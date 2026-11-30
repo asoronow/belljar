@@ -103,7 +103,8 @@ def optimise_field(
 
     Raises:
         ValueError: If ``grids`` is empty or holds a grid of fewer than
-            ``_MIN_GRID`` points per side, or the tissue mask is empty.
+            ``_MIN_GRID`` points per side, or the tissue mask is empty or so
+            small that no cell of the feature grid samples it.
     """
     if not grids:
         raise ValueError("the field needs at least one control grid")
@@ -119,6 +120,11 @@ def optimise_field(
         torch.eye(2, 3)[None], [1, 1, rows, columns], align_corners=True
     )
     tissue_weight = _at_feature_resolution(tissue_mask, (rows, columns))[0, 0]
+    if not tissue_weight.sum() > 0:
+        raise ValueError(
+            "the tissue mask covers no cell of the feature grid: it is too small to be sampled "
+            f"at {rows} by {columns} cells"
+        )
     tissue_outline = _blur(tissue_weight[None, None])
     atlas_outline = _blur(_at_feature_resolution(atlas_mask, (rows, columns)))
 

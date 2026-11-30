@@ -184,3 +184,12 @@ def test_empty_tissue_mask_is_refused() -> None:
 
     with pytest.raises(ValueError, match="tissue mask is empty"):
         optimise_field(features, features, np.zeros((ROWS, COLUMNS), bool), FULL)
+
+
+def test_tissue_mask_of_specks_that_no_feature_cell_samples_is_refused() -> None:
+    features = _pattern(_positions())
+    specks = np.zeros((10 * ROWS, 10 * COLUMNS), bool)
+    specks[0, 0] = specks[21, 37] = specks[300, 412] = True
+
+    with pytest.raises(ValueError, match="covers no cell of the feature grid"):
+        optimise_field(features, features, specks, FULL, iterations=2)
