@@ -398,7 +398,7 @@ class _Section:
 
     def contrast(self, first: BoolImage, second: BoolImage) -> float:
         """Mean brightness of ``first`` minus that of ``second``, in tissue standard deviations."""
-        return float(self.smooth[first].mean() - self.smooth[second].mean()) / self.spread
+        return _contrast(self.smooth, first, second, self.spread)
 
     def z_score(self, ids: NDArray[np.int64]) -> float | None:
         """Mean brightness of the structures in ``ids`` against the whole tissue.
@@ -463,12 +463,18 @@ def _layer4_offset(
     down_y, down_x = np.gradient(depth)
     length = np.sqrt(down_x**2 + down_y**2) + 1e-6
     down_x, down_y = down_x / length, down_y / length
-    shape = section.labels.shape
-    rows, cols = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float32)
+
+    # Only sensory cortex is read from each shifted image, so the shifting is
+    # done inside its bounding box.
+    window = _bounding_window(sensory)
+    sensory = sensory[window]
+    smooth = section.smooth[window]
+    down_x, down_y = down_x[window], down_y[window]
+    rows, cols = np.mgrid[window].astype(np.float32)
 
     # cv2.remap takes no 32-bit integer image, and a float32 copy cannot hold
     # structure ids above 2**24 exactly, so the two layers travel as small codes.
-    codes = np.zeros(shape, np.uint8)
+    codes = np.zeros(section.labels.shape, np.uint8)
     codes[section.masks.of(groups.layer_4)] = 1
     codes[section.masks.of(groups.layer_5)] = 2
 
@@ -486,7 +492,7 @@ def _layer4_offset(
         layer_4 = (moved == 1) & sensory
         layer_5 = (moved == 2) & sensory
         if layer_4.sum() > 150 and layer_5.sum() > 150:
-            contrasts[index] = section.contrast(layer_4, layer_5)
+            contrasts[index] = _contrast(smooth, layer_4, layer_5, section.spread)
     if np.isnan(contrasts).all():
         return None
     best = int(np.nanargmax(contrasts))
@@ -544,6 +550,17 @@ def _edge_alignment(section: _Section) -> float | None:
     if interior_gradient == 0:
         return None
     return float(gradient[edges].mean() / interior_gradient)
+
+
+def _contrast(smooth: FloatImage, first: BoolImage, second: BoolImage, spread: float) -> float:
+    return float(smooth[first].mean() - smooth[second].mean()) / spread
+
+
+def _bounding_window(mask: BoolImage) -> tuple[slice, slice]:
+    """Row and column slices of the smallest box holding every pixel of a non-empty mask."""
+    rows = np.flatnonzero(mask.any(axis=1))
+    cols = np.flatnonzero(mask.any(axis=0))
+    return slice(int(rows[0]), int(rows[-1]) + 1), slice(int(cols[0]), int(cols[-1]) + 1)
 
 
 def _as_mask(mask: NDArray) -> BoolImage:
