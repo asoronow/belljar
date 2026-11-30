@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -53,6 +54,23 @@ class TestTissueReferenceMask:
         assert result[100, 230]
         assert not result[7, 292]
         assert not result[100, 160]
+
+    def test_speckled_image_keeps_its_largest_piece(self) -> None:
+        # Fifty blobs of about 2% of the foreground each: none reaches the 3% share.
+        image = np.zeros((400, 500), dtype=np.uint8)
+        for row in range(5):
+            for col in range(10):
+                top, left = 20 + 80 * row, 20 + 48 * col
+                image[top : top + 12, left : left + 12] = 255
+        image[20:34, 20:34] = 255
+
+        result = tissue_reference_mask(image)
+
+        assert result[28, 28]
+        assert not result[26, 74]
+        assert not result[106, 26]
+        count, _ = cv2.connectedComponents(result.astype(np.uint8))
+        assert count == 2
 
     def test_blank_image_gives_empty_mask(self) -> None:
         assert not tissue_reference_mask(np.zeros((64, 64), dtype=np.uint8)).any()

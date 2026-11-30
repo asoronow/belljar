@@ -116,7 +116,9 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
 
     Thresholds the blurred image at half its Otsu level, closes small holes,
     and keeps every connected piece holding at least 3% of the foreground, so
-    a section torn in two keeps both halves while debris is dropped.
+    a section torn in two keeps both halves while debris is dropped. The
+    largest piece is kept whatever its share, so an image that has any
+    foreground never yields an empty mask.
 
     Args:
         tissue: 8-bit grayscale section, bright tissue on a dark slide.
@@ -133,8 +135,9 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
     if count <= 1:
         return closed.astype(bool)
     areas = stats[1:, cv2.CC_STAT_AREA]
-    kept = 1 + np.flatnonzero(areas >= 0.03 * areas.sum())
-    return np.isin(components, kept)
+    keep = areas >= 0.03 * areas.sum()
+    keep[np.argmax(areas)] = True
+    return np.isin(components, 1 + np.flatnonzero(keep))
 
 
 def outline_dice(labels: LabelImage, tissue_mask: BoolImage) -> float:
