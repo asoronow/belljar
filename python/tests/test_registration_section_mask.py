@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import typing
 from typing import TYPE_CHECKING
 
 import cv2
@@ -280,6 +281,12 @@ class TestIsolateSection:
             hull_of(at_edge), hull_of(centred)[:, margin : margin + width]
         )
 
+    def test_mask_fields_resolve_to_runtime_types(self) -> None:
+        hints = typing.get_type_hints(SectionMasks)
+
+        assert set(hints) == {"outline", "hull", "tissue", "gaps", "rebuilt"}
+        assert hints["rebuilt"] is bool
+
     def test_masks_are_boolean_images_of_the_section_shape(
         self, design: NDArray[np.uint8], atlas_mask: BoolImage
     ) -> None:
@@ -512,15 +519,17 @@ class TestDarkSmoothGaps:
         assert not (gaps & smooth_bright).any()
         assert (gaps & textured_dark).sum() < 0.05 * textured_dark.sum()
 
-    def test_hole_found_over_less_than_a_five_hundredth_of_the_hull_is_ignored(
+    def test_hole_counts_by_the_share_of_the_hull_it_is_found_over(
         self, design: NDArray[np.uint8], section: BoolImage
     ) -> None:
-        small, large = design.copy(), design.copy()
-        small[_ellipse(CANVAS, CENTRE, (8, 8))] = SLIDE
-        large[_ellipse(CANVAS, CENTRE, (12, 12))] = SLIDE
+        design[_ellipse(CANVAS, CENTRE, (8, 8))] = SLIDE
+        image = _render(design)
+        smaller_hull = _ellipse(CANVAS, CENTRE, (125, 98))
 
-        assert not dark_smooth_gaps(_render(small), section).any()
-        assert dark_smooth_gaps(_render(large), section).sum() > 0.002 * section.sum()
+        in_smaller_hull = dark_smooth_gaps(image, smaller_hull)
+
+        assert not dark_smooth_gaps(image, section).any()
+        assert 0.002 * smaller_hull.sum() < in_smaller_hull.sum() < 0.002 * section.sum()
 
     def test_gaps_stop_short_of_the_hull_edge(
         self, design: NDArray[np.uint8], section: BoolImage

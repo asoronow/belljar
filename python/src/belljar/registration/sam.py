@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 
     from belljar.registration.section_mask import PointPromptPredictor
 
+__all__ = ["SAM_MODEL_TYPE", "load_sam_predictor"]
+
 SAM_MODEL_TYPE = "vit_b"
 
 
