@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import typing
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -105,6 +105,25 @@ class ScriptedPredictor:
         multimask_output: bool,
     ) -> tuple[NDArray[np.bool_], NDArray[np.float32], NDArray[np.float32]]:
         return self.masks, self.scores, np.zeros((len(self.masks), 256, 256), np.float32)
+
+
+class FixedAnswerPredictor:
+    """Answers every click with whatever it was built with, checked or not."""
+
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+
+    def set_image(self, image: NDArray[np.uint8]) -> None:
+        pass
+
+    def predict(
+        self,
+        *,
+        point_coords: NDArray[np.float32],
+        point_labels: NDArray[np.integer],
+        multimask_output: bool,
+    ) -> Any:
+        return self.answer
 
 
 def _ellipse(
@@ -281,6 +300,19 @@ class TestIsolateSection:
             hull_of(at_edge), hull_of(centred)[:, margin : margin + width]
         )
 
+    def test_outline_with_no_solid_tissue_is_not_a_section(self) -> None:
+        strip = np.zeros((100, 100), bool)
+        strip[44:56, 10:90] = True
+        assert strip.mean() > 0.08
+        image = _render(_design(strip))
+        predictor = ScriptedPredictor([strip])
+        np.testing.assert_array_equal(
+            propose_section(image, np.ones((12, 80), bool), predictor), strip
+        )
+
+        with pytest.raises(SectionNotFoundError, match="no solid tissue"):
+            isolate_section(image, np.ones((12, 80), bool), predictor)
+
     def test_mask_fields_resolve_to_runtime_types(self) -> None:
         hints = typing.get_type_hints(SectionMasks)
 
@@ -426,8 +458,101 @@ class TestProposeSection:
     def test_no_usable_proposal_raises(self, atlas_mask: BoolImage) -> None:
         blank = np.full(CANVAS, SLIDE, np.uint8)
 
-        with pytest.raises(SectionNotFoundError):
+        with pytest.raises(
+            SectionNotFoundError,
+            match="none of the 147 candidate masks .* 147 did not cover between 3% and 92%",
+        ):
             propose_section(blank, atlas_mask, ComponentPredictor(_bands(blank)))
+
+    def test_failure_counts_what_each_rule_turned_down(
+        self, design: NDArray[np.uint8], section: BoolImage, atlas_mask: BoolImage
+    ) -> None:
+        speck = _ellipse(CANVAS, (40, 40), (10, 10))
+        fragment = _ellipse(CANVAS, CENTRE, (60, 50))
+        assert 0.03 < fragment.mean() < 0.08
+        slide = ~section
+        predictor = ScriptedPredictor(
+            [speck, speck, section, slide, fragment], scores=[0.9, 0.9, 0.5, 0.9, 0.9]
+        )
+
+        with pytest.raises(SectionNotFoundError) as raised:
+            propose_section(_render(design), atlas_mask, predictor)
+
+        assert str(raised.value) == (
+            "none of the 245 candidate masks could be the section: "
+            "98 did not cover between 3% and 92% of the image, 49 were scored below 0.7, "
+            "49 were no brighter than the rest of the image, and "
+            "49 covered no more than 8% of the image"
+        )
+
+    @pytest.mark.parametrize(
+        "no_masks",
+        [
+            (np.zeros((0, *CANVAS), bool), np.zeros(0, np.float32), np.zeros((0, 256, 256))),
+            ([], [], []),
+        ],
+    )
+    def test_predictor_that_returns_no_masks_finds_no_section(
+        self, design: NDArray[np.uint8], atlas_mask: BoolImage, no_masks: tuple[Any, Any, Any]
+    ) -> None:
+        with pytest.raises(SectionNotFoundError, match="returned no candidate masks"):
+            propose_section(_render(design), atlas_mask, FixedAnswerPredictor(no_masks))
+
+    @pytest.mark.parametrize(
+        ("answer", "message"),
+        [
+            (
+                (np.ones((3, 200, 250), bool), np.full(3, 0.9), None),
+                r"masks of shape \(candidates, height, width\) matching the \(400, 500\) image "
+                r"it was given, got \(3, 200, 250\)",
+            ),
+            (
+                (np.ones(CANVAS, bool), np.full(1, 0.9), None),
+                r"got \(400, 500\)",
+            ),
+            (
+                (np.ones((3, *CANVAS), bool), np.full(2, 0.9), None),
+                r"one score per mask, got 3 masks and scores of shape \(2,\)",
+            ),
+            (
+                (np.full((3, *CANVAS), 255, np.uint8), np.full(3, 0.9), None),
+                "boolean or 0/1 masks, got uint8 masks with other values",
+            ),
+            (
+                (np.full((3, *CANVAS), -4.5, np.float32), np.full(3, 0.9), None),
+                "boolean or 0/1 masks, got float32 masks with other values",
+            ),
+            (
+                (np.ones((3, *CANVAS), bool), np.full(3, 0.9)),
+                r"must return \(masks, scores, logits\), got tuple",
+            ),
+            (None, r"must return \(masks, scores, logits\), got NoneType"),
+        ],
+    )
+    def test_predictor_breaking_its_contract_is_named(
+        self, design: NDArray[np.uint8], atlas_mask: BoolImage, answer: object, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match="PointPromptPredictor.predict .*" + message):
+            propose_section(_render(design), atlas_mask, FixedAnswerPredictor(answer))
+
+    def test_zero_and_one_masks_are_read_as_boolean(
+        self, design: NDArray[np.uint8], section: BoolImage, atlas_mask: BoolImage
+    ) -> None:
+        image = _render(design)
+        as_integers = (section.astype(np.uint8)[None], np.array([0.9]), None)
+
+        proposal = propose_section(image, atlas_mask, FixedAnswerPredictor(as_integers))
+
+        assert proposal.dtype == np.bool_
+        np.testing.assert_array_equal(proposal, section)
+
+    def test_atlas_mask_that_is_not_a_single_image_is_rejected(
+        self, design: NDArray[np.uint8], atlas_mask: BoolImage
+    ) -> None:
+        predictor = ComponentPredictor(_bands(design))
+
+        with pytest.raises(ValueError, match=r"atlas mask must be a 2-D image, got shape \(2, 330"):
+            propose_section(_render(design), np.stack([atlas_mask] * 2), predictor)
 
     def test_empty_atlas_mask_is_rejected(self, design: NDArray[np.uint8]) -> None:
         with pytest.raises(ValueError, match="atlas mask"):

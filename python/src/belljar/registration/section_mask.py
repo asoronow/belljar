@@ -88,6 +88,8 @@ _TEXTURE_CALM_WINDOW = 11
 _GAP_EDGE_MARGIN = 9
 _GAP_OPENING = 5
 
+_PREDICT = "PointPromptPredictor.predict"
+
 
 class PointPromptPredictor(Protocol):
     """The part of a promptable segmentation model that section isolation uses.
@@ -174,9 +176,11 @@ def isolate_section(
         around the tissue and the other masks are derived again from it.
 
     Raises:
-        SectionNotFoundError: If no candidate mask could be the section.
-        ValueError: If ``image`` is not an 8-bit grayscale image or
-            ``atlas_mask`` is empty.
+        SectionNotFoundError: If no candidate mask could be the section, or
+            the outline holds no solid tissue.
+        ValueError: If ``image`` is not an 8-bit grayscale image,
+            ``atlas_mask`` is not a 2-D image or is empty, or the predictor
+            returns something other than its contract allows.
     """
     outline = propose_section(image, atlas_mask, predictor)
     hull, solid = _hull_and_tissue(image, outline)
@@ -185,6 +189,11 @@ def isolate_section(
         outline = _fill_holes(solid)
         hull, solid = _hull_and_tissue(image, outline)
         rebuilt = True
+    if not solid.any():
+        raise SectionNotFoundError(
+            "the section outline holds no solid tissue once its gaps, thin rims and specks "
+            "are removed"
+        )
     return SectionMasks(
         outline=outline, hull=hull, tissue=solid, gaps=hull & ~solid, rebuilt=rebuilt
     )
@@ -228,33 +237,37 @@ def propose_section(
         The proposed section outline.
 
     Raises:
-        SectionNotFoundError: If no candidate qualifies.
-        ValueError: If ``image`` is not an 8-bit grayscale image or
-            ``atlas_mask`` is empty.
+        SectionNotFoundError: If no candidate qualifies. The message counts
+            the masks seen and the ones each rule turned down.
+        ValueError: If ``image`` is not an 8-bit grayscale image,
+            ``atlas_mask`` is not a 2-D image or is empty, or the predictor
+            returns something other than its contract allows.
     """
     if image.ndim != 2 or image.dtype != np.uint8:
         raise ValueError(
             "the section must be an 8-bit grayscale image, "
             f"got {image.dtype} with shape {image.shape}"
         )
-    atlas_mask = np.asarray(atlas_mask, dtype=bool)
+    atlas_mask = np.asarray(atlas_mask)
+    if atlas_mask.ndim != 2:
+        raise ValueError(f"the atlas mask must be a 2-D image, got shape {atlas_mask.shape}")
+    atlas_mask = atlas_mask.astype(bool)
     if not atlas_mask.any():
         raise ValueError("the atlas mask is empty")
 
-    candidates = _candidates(image, predictor)
+    candidates, rejections = _candidates(image, predictor)
     atlas_shape = _normalised_shape(atlas_mask)
 
     best: tuple[float, BoolImage] | None = None
     for mask, score in candidates:
         if mask.mean() <= MIN_SECTION_SHARE_OF_IMAGE:
+            rejections.too_small_to_pick += 1
             continue
         quality = _shape_agreement(mask, atlas_shape) * score
         if best is None or quality > best[0]:
             best = (quality, mask)
     if best is None:
-        raise SectionNotFoundError(
-            "no candidate mask is bright, large and confidently segmented enough to be the section"
-        )
+        raise SectionNotFoundError(rejections.describe())
 
     merged = _merge_pieces(best[1], [mask for mask, _ in candidates], image, atlas_shape)
     return drop_specks(merged)
@@ -365,7 +378,33 @@ def _hull_and_tissue(image: GreyImage, outline: BoolImage) -> tuple[BoolImage, B
     return hull, solid_tissue(hull & ~dark_smooth_gaps(image, hull))
 
 
-def _candidates(image: GreyImage, predictor: PointPromptPredictor) -> list[tuple[BoolImage, float]]:
+@dataclass
+class _Rejections:
+    """How many candidate masks the model returned and how many each rule turned down."""
+
+    seen: int = 0
+    wrong_size: int = 0
+    low_score: int = 0
+    not_brighter: int = 0
+    too_small_to_pick: int = 0
+
+    def describe(self) -> str:
+        if self.seen == 0:
+            return "the predictor returned no candidate masks"
+        smallest, largest = PROPOSAL_SHARE_OF_IMAGE
+        return (
+            f"none of the {self.seen} candidate masks could be the section: "
+            f"{self.wrong_size} did not cover between {smallest:.0%} and {largest:.0%} of the "
+            f"image, {self.low_score} were scored below {MIN_PROPOSAL_SCORE}, "
+            f"{self.not_brighter} were no brighter than the rest of the image, and "
+            f"{self.too_small_to_pick} covered no more than {MIN_SECTION_SHARE_OF_IMAGE:.0%} of "
+            "the image"
+        )
+
+
+def _candidates(
+    image: GreyImage, predictor: PointPromptPredictor
+) -> tuple[list[tuple[BoolImage, float]], _Rejections]:
     """Click the model over the image and keep the masks that could be tissue, with their scores."""
     height, width = image.shape
     enhanced = cv2.createCLAHE(_CONTRAST_CLIP_LIMIT, _CONTRAST_TILES).apply(image)
@@ -373,26 +412,65 @@ def _candidates(image: GreyImage, predictor: PointPromptPredictor) -> list[tuple
 
     smallest, largest = PROPOSAL_SHARE_OF_IMAGE
     candidates: list[tuple[BoolImage, float]] = []
+    rejections = _Rejections()
     for row_share in np.linspace(*CLICK_SPAN, CLICK_GRID):
         for column_share in np.linspace(*CLICK_SPAN, CLICK_GRID):
-            masks, scores, _ = predictor.predict(
+            prediction = predictor.predict(
                 point_coords=np.array(
                     [[column_share * width, row_share * height]], dtype=np.float32
                 ),
                 point_labels=np.array([1]),
                 multimask_output=True,
             )
+            masks, scores = _checked_prediction(prediction, image.shape)
             for mask, score in zip(masks, scores, strict=True):
-                if not smallest < mask.mean() < largest or score < MIN_PROPOSAL_SCORE:
+                rejections.seen += 1
+                if not smallest < mask.mean() < largest:
+                    rejections.wrong_size += 1
+                    continue
+                if score < MIN_PROPOSAL_SCORE:
+                    rejections.low_score += 1
                     continue
                 piece = _largest_piece(mask)
                 if image[piece].mean() <= image[~piece].mean():
+                    rejections.not_brighter += 1
                     continue
                 candidates.append((piece, float(score)))
-    return candidates
+    return candidates, rejections
 
 
-def _largest_piece(mask: NDArray) -> BoolImage:
+def _checked_prediction(
+    prediction: object, image_shape: tuple[int, ...]
+) -> tuple[NDArray[np.bool_], NDArray]:
+    """Check what a predictor returned against its contract; return boolean masks and scores."""
+    if not isinstance(prediction, tuple) or len(prediction) != 3:
+        raise ValueError(
+            f"{_PREDICT} must return (masks, scores, logits), got {type(prediction).__name__}"
+        )
+    masks, scores = np.asarray(prediction[0]), np.asarray(prediction[1])
+    if len(masks) == 0 and scores.size == 0:
+        return np.zeros((0, *image_shape), bool), scores.reshape(0)
+    if masks.ndim != 3 or masks.shape[1:] != image_shape:
+        raise ValueError(
+            f"{_PREDICT} must return masks of shape (candidates, height, width) matching the "
+            f"{image_shape} image it was given, got {masks.shape}"
+        )
+    if scores.shape != (len(masks),):
+        raise ValueError(
+            f"{_PREDICT} must return one score per mask, got {len(masks)} masks and scores of "
+            f"shape {scores.shape}"
+        )
+    if masks.dtype == np.bool_:
+        return masks, scores
+    if not ((masks == 0) | (masks == 1)).all():
+        raise ValueError(
+            f"{_PREDICT} must return boolean or 0/1 masks, got {masks.dtype} masks with other "
+            "values"
+        )
+    return masks.astype(bool), scores
+
+
+def _largest_piece(mask: BoolImage) -> BoolImage:
     _, pieces, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
     return pieces == 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
 
