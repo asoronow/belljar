@@ -352,3 +352,71 @@ class TestComparePaired:
     def test_unequal_lengths_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="length"):
             compare_paired([1.0, 2.0], [1.0])
+
+
+class TestLargeStructureIds:
+    """Real atlases have ids far above 2**24; every metric must read them exactly."""
+
+    def test_metrics_match_the_small_id_run(self, groups: StructureGroups) -> None:
+        large_groups = StructureGroups.from_structure_map(syn.large_id_structure_map())
+        small_predicted, small_reference = _toothed_labels(4), syn.cortex_labels(3)
+        predicted = syn.large_id_labels(small_predicted)
+        reference = syn.large_id_labels(small_reference)
+
+        assert dice_per_structure(predicted, reference, large_groups) == dice_per_structure(
+            small_predicted, small_reference, groups
+        )
+        assert layer_accuracy(predicted, reference, large_groups) == layer_accuracy(
+            small_predicted, small_reference, groups
+        )
+        assert layer_boundary_distances(
+            predicted, reference, large_groups
+        ) == layer_boundary_distances(small_predicted, small_reference, groups)
+        assert jaggedness(predicted, large_groups) == jaggedness(small_predicted, groups)
+        assert waviness(predicted, large_groups) == waviness(small_predicted, groups)
+        assert np.array_equal(
+            layer_code_map(predicted, large_groups), layer_code_map(small_predicted, groups)
+        )
+
+
+class TestSmallImages:
+    def test_nothing_raises_on_a_20_px_image(self, groups: StructureGroups) -> None:
+        labels = np.full((20, 20), syn.SS_L23, dtype=np.uint32)
+        labels[:5] = syn.SS_L1
+        labels[10:15] = syn.SS_L4
+        labels[15:] = syn.SS_L5
+
+        # Only the whole image, the cortex down to layer 5, reaches the 400 px a region needs.
+        assert jaggedness(labels, groups) == 0.0
+        assert waviness(labels, groups) is None
+        assert layer_accuracy(labels, labels, groups) == 1.0
+        distances = layer_boundary_distances(labels, labels, groups)
+        assert distances.interfaces == {}
+        assert distances.pooled is None
+        table = dice_per_structure(labels, labels, groups)
+        assert table["Ctx layer 1"] is None
+        assert table["Isocortex"] == 1.0
+        assert table[BRAIN_OUTLINE] == 1.0
+
+
+class TestInputsAreLeftAlone:
+    def test_metrics(self, groups: StructureGroups) -> None:
+        predicted, reference = _toothed_labels(4), syn.cortex_labels(3)
+        originals = (predicted.copy(), reference.copy())
+
+        dice_per_structure(predicted, reference, groups)
+        layer_accuracy(predicted, reference, groups)
+        layer_boundary_distances(predicted, reference, groups, um_per_px=10.0)
+        layer_code_map(predicted, groups)
+        jaggedness(predicted, groups)
+        waviness(predicted, groups)
+
+        assert np.array_equal(predicted, originals[0])
+        assert np.array_equal(reference, originals[1])
+
+    def test_boundary_amplitude(self) -> None:
+        mask = np.zeros((100, 100), dtype=bool)
+        mask[:50, ::2] = True
+        original = mask.copy()
+        assert boundary_amplitude(mask, sigma=3.0) is not None
+        assert np.array_equal(mask, original)
