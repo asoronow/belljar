@@ -8,10 +8,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _POLISH_SAMPLING_SHARE = 0.3
 _EXACT_FINEST_SAMPLING_SHARE = 0.1
+_DEFAULT_ITK_THREADS = 4
 
 
 class StrictModel(BaseModel):
@@ -67,11 +68,11 @@ class ItkExecution(NamedTuple):
 
 
 class DenseRegistrationConfig(StrictModel):
-    """Configuration for the dense first registration pass.
+    """Configuration for the dense registration.
 
-    The pass runs an outline affine, a displacement field fitted on image
-    features, and a mutual-information B-spline polish, then resamples the
-    atlas labels once through the result.
+    The registration runs an outline affine, a displacement field fitted on
+    image features, and a mutual-information B-spline polish, then resamples
+    the atlas labels once through the result.
     """
 
     feature_long_side: int = Field(
@@ -85,7 +86,10 @@ class DenseRegistrationConfig(StrictModel):
     control_grids: tuple[Annotated[int, Field(ge=2)], ...] = Field(
         default=(5, 9, 17),
         min_length=1,
-        description="Control points per side of each grid of the feature field, coarsest first.",
+        description=(
+            "Control points per side of each grid of the feature field, coarsest first; "
+            "every grid finer than the one before."
+        ),
     )
     bending_weight: float = Field(
         default=0.2, ge=0.0, description="Weight of the stiffness penalty on the feature field."
@@ -106,9 +110,20 @@ class DenseRegistrationConfig(StrictModel):
     )
     polish: bool = Field(default=True, description="Fit the mutual-information B-spline polish.")
     polish_mesh: int = Field(
-        default=4, ge=1, description="Cells per side of the polish's coarsest control mesh."
+        default=4,
+        ge=1,
+        le=32,
+        description="Cells per side of the polish's coarsest control mesh.",
     )
-    polish_levels: int = Field(default=2, ge=1, description="Resolution levels of the polish.")
+    polish_levels: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description=(
+            "Resolution levels of the polish; each level doubles the mesh and halves the "
+            "pixel size."
+        ),
+    )
     polish_iterations: int = Field(
         default=40, ge=1, description="Most optimiser steps per level of the polish."
     )
@@ -120,13 +135,16 @@ class DenseRegistrationConfig(StrictModel):
     exact: bool = Field(
         default=False,
         description=(
-            "Run the ITK fits on one thread so that repeated runs give identical labels. "
-            "ITK sums its measures over threads in an order that varies between runs, which "
-            "moves labels by about a pixel along region boundaries."
+            "Run the ITK fits on one thread, so that repeated runs give identical labels; "
+            "with more threads ITK sums its measures in an order that is not fixed. Identical "
+            "output holds on one machine with one build of the libraries, and the thread count "
+            "of torch is the caller's to fix."
         ),
     )
     itk_threads: int = Field(
-        default=4, ge=1, description="Threads for the ITK fits when 'exact' is off."
+        default=_DEFAULT_ITK_THREADS,
+        ge=1,
+        description="Threads for the ITK fits when 'exact' is off; leave it alone when on.",
     )
     folding_limit: float = Field(
         default=0.005,
@@ -138,11 +156,29 @@ class DenseRegistrationConfig(StrictModel):
         ),
     )
 
+    @field_validator("control_grids")
+    @classmethod
+    def _each_grid_is_finer(cls, grids: tuple[int, ...]) -> tuple[int, ...]:
+        if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
+            raise ValueError(f"control_grids must be strictly increasing, got {grids}")
+        return grids
+
+    @model_validator(mode="after")
+    def _exact_runs_on_one_thread(self) -> DenseRegistrationConfig:
+        # A saved config carries the default thread count beside 'exact', so the default
+        # cannot be told from a deliberate choice and is let through with 1.
+        if self.exact and self.itk_threads not in (1, _DEFAULT_ITK_THREADS):
+            raise ValueError(
+                f"exact mode runs on one thread, but itk_threads is {self.itk_threads}; "
+                "leave itk_threads at its default or turn exact off"
+            )
+        return self
+
     def itk_execution(self) -> ItkExecution:
         """Thread count and polish sampling that follow from ``exact``.
 
-        One thread is several times slower in the polish, most of it at the
-        finest level, so exact runs sample fewer pixels there.
+        Exact runs sample fewer pixels at the polish's finest level, where a
+        single thread costs the most time.
         """
         coarser_levels = (_POLISH_SAMPLING_SHARE,) * (self.polish_levels - 1)
         if self.exact:

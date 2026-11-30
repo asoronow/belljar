@@ -59,7 +59,19 @@ def test_default_runs_on_the_configured_threads_and_samples_every_level_alike() 
 
 def test_exact_runs_on_one_thread_and_samples_the_finest_level_less() -> None:
     assert DenseRegistrationConfig(exact=True).itk_execution() == ItkExecution(1, (0.3, 0.1))
-    assert DenseRegistrationConfig(exact=True, itk_threads=8).itk_execution().threads == 1
+
+
+def test_exact_with_another_thread_count_is_refused() -> None:
+    with pytest.raises(ValidationError, match="exact mode runs on one thread"):
+        DenseRegistrationConfig(exact=True, itk_threads=8)
+
+
+@pytest.mark.parametrize("threads", [1, 4], ids=["one", "the default"])
+def test_exact_accepts_one_thread_and_the_default_a_saved_config_carries(threads: int) -> None:
+    settings = DenseRegistrationConfig(exact=True, itk_threads=threads)
+
+    assert settings.itk_execution().threads == 1
+    assert DenseRegistrationConfig.model_validate(settings.model_dump()) == settings
 
 
 @pytest.mark.parametrize(
@@ -84,6 +96,13 @@ def test_sampling_has_one_share_per_polish_level(
     [
         {"control_grids": ()},
         {"control_grids": (5, 1)},
+        {"control_grids": (9, 5)},
+        {"control_grids": (5, 5, 9)},
+        {"feature_components": 0},
+        {"feature_long_side": 13},
+        {"polish_mesh": 0},
+        {"polish_mesh": 33},
+        {"polish_levels": 6},
         {"itk_threads": 0},
         {"polish_levels": 0},
         {"field_iterations": 0},
@@ -92,7 +111,7 @@ def test_sampling_has_one_share_per_polish_level(
         {"label_vote_sigma": -1.0},
         {"bspline_grid_size": 10},
     ],
-    ids=lambda values: next(iter(values)),
+    ids=lambda values: "{}={}".format(*next(iter(values.items()))),
 )
 def test_unusable_settings_are_refused(values: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
