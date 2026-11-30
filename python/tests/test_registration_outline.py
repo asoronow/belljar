@@ -17,7 +17,7 @@ def pair() -> synthetic.SyntheticPair:
 
 
 def test_known_affine_is_recovered_from_the_two_masks(pair: synthetic.SyntheticPair) -> None:
-    transform = outline_affine(pair.mask, pair.labels > 0, threads=1)
+    transform = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
 
     rows, columns = synthetic.landmarks(pair.mask)
     found = dense_map(transform, pair.mask.shape)[rows, columns]
@@ -50,8 +50,8 @@ def test_rectangles_are_laid_edge_on_edge() -> None:
 
 
 def test_one_thread_gives_the_same_transform_every_time(pair: synthetic.SyntheticPair) -> None:
-    one = outline_affine(pair.mask, pair.labels > 0, threads=1)
-    two = outline_affine(pair.mask, pair.labels > 0, threads=1)
+    one = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
+    two = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
 
     assert one.GetParameters() == two.GetParameters()
 
@@ -59,7 +59,7 @@ def test_one_thread_gives_the_same_transform_every_time(pair: synthetic.Syntheti
 def test_process_wide_thread_count_is_left_alone(pair: synthetic.SyntheticPair) -> None:
     before = sitk.ProcessObject.GetGlobalDefaultNumberOfThreads()
 
-    outline_affine(pair.mask, pair.labels > 0, threads=before + 1)
+    outline_affine(pair.mask, pair.atlas_labels > 0, threads=before + 1)
 
     assert sitk.ProcessObject.GetGlobalDefaultNumberOfThreads() == before
 
@@ -70,9 +70,9 @@ def test_one_thread_does_not_depend_on_the_process_wide_thread_count(
     before = sitk.ProcessObject.GetGlobalDefaultNumberOfThreads()
     try:
         sitk.ProcessObject.SetGlobalDefaultNumberOfThreads(1)
-        alone = outline_affine(pair.mask, pair.labels > 0, threads=1)
+        alone = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
         sitk.ProcessObject.SetGlobalDefaultNumberOfThreads(3)
-        among_three = outline_affine(pair.mask, pair.labels > 0, threads=1)
+        among_three = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
     finally:
         sitk.ProcessObject.SetGlobalDefaultNumberOfThreads(before)
 
@@ -81,7 +81,7 @@ def test_one_thread_does_not_depend_on_the_process_wide_thread_count(
 
 @pytest.mark.parametrize("empty", ["tissue", "atlas"])
 def test_empty_mask_is_refused(pair: synthetic.SyntheticPair, empty: str) -> None:
-    masks = {"tissue": pair.mask, "atlas": pair.labels > 0}
+    masks = {"tissue": pair.mask, "atlas": pair.atlas_labels > 0}
     masks[empty] = np.zeros_like(masks[empty])
 
     with pytest.raises(ValueError, match=f"the {empty} mask is empty"):
@@ -90,4 +90,4 @@ def test_empty_mask_is_refused(pair: synthetic.SyntheticPair, empty: str) -> Non
 
 def test_mask_that_is_not_an_image_is_refused(pair: synthetic.SyntheticPair) -> None:
     with pytest.raises(ValueError, match="tissue mask must be a 2-D image"):
-        outline_affine(np.ones((4, 4, 3), bool), pair.labels > 0, threads=1)
+        outline_affine(np.ones((4, 4, 3), bool), pair.atlas_labels > 0, threads=1)

@@ -40,12 +40,12 @@ _VOTE_REACH_MARGIN = 2
 
 
 def resample_labels(
-    labels: NDArray[np.integer], transform: sitk.Transform, shape: tuple[int, int]
+    atlas_labels: NDArray[np.integer], transform: sitk.Transform, shape: tuple[int, int]
 ) -> NDArray[np.uint32]:
     """Resample atlas labels onto the section grid, once, by nearest neighbour.
 
     Args:
-        labels: Atlas label slice.
+        atlas_labels: Atlas label slice.
         transform: Section point -> atlas point.
         shape: Shape of the section image.
 
@@ -54,7 +54,7 @@ def resample_labels(
         sent, ``OUTSIDE_ATLAS`` where that lies outside the atlas slice.
     """
     resampled = sitk.Resample(
-        sitk.GetImageFromArray(labels.astype(np.uint32)),
+        sitk.GetImageFromArray(atlas_labels.astype(np.uint32)),
         _grid(shape),
         transform,
         sitk.sitkNearestNeighbor,
@@ -122,21 +122,24 @@ def dense_map(transform: sitk.Transform, shape: tuple[int, int]) -> NDArray[np.f
     )
 
 
-def sample_labels(labels: NDArray[_LabelT], positions: NDArray[np.floating]) -> NDArray[_LabelT]:
+def sample_labels(
+    atlas_labels: NDArray[_LabelT], positions: NDArray[np.floating]
+) -> NDArray[_LabelT]:
     """Look up atlas labels at the atlas positions of a dense map.
 
-    The lookup is an integer index into ``labels``. An image remap would pass
-    the ids through 32-bit floats, which hold integers exactly only up to
+    The lookup is an integer index into ``atlas_labels``. An image remap would
+    pass the ids through 32-bit floats, which hold integers exactly only up to
     2**24, and atlas structure ids run far above that.
 
     Args:
-        labels: Atlas label slice.
+        atlas_labels: Atlas label slice.
         positions: Atlas x and y of each section pixel, of shape
             (height, width, 2), as :func:`dense_map` returns.
 
     Returns:
         The label at the atlas pixel nearest to each position, of the dtype of
-        ``labels``; ``OUTSIDE_ATLAS`` for positions outside the atlas slice.
+        ``atlas_labels``; ``OUTSIDE_ATLAS`` for positions outside the atlas
+        slice.
 
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
@@ -145,9 +148,10 @@ def sample_labels(labels: NDArray[_LabelT], positions: NDArray[np.floating]) -> 
         raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
     x = np.rint(positions[..., 0]).astype(np.int64)
     y = np.rint(positions[..., 1]).astype(np.int64)
-    inside = (x >= 0) & (x < labels.shape[1]) & (y >= 0) & (y < labels.shape[0])
-    sampled = np.full(positions.shape[:2], OUTSIDE_ATLAS, labels.dtype)
-    sampled[inside] = labels[y[inside], x[inside]]
+    height, width = atlas_labels.shape
+    inside = (x >= 0) & (x < width) & (y >= 0) & (y < height)
+    sampled = np.full(positions.shape[:2], OUTSIDE_ATLAS, atlas_labels.dtype)
+    sampled[inside] = atlas_labels[y[inside], x[inside]]
     return sampled
 
 

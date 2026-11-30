@@ -1,8 +1,9 @@
-"""The first registration pass: atlas labels onto a section, pixel by pixel.
+"""Dense registration: atlas labels onto a section, pixel by pixel.
 
-Given a section image, the atlas slice chosen for it, that slice's labels and
-a mask of the section, the pass builds one transform from section points to
-atlas points in up to three stages, each starting from the one before.
+Given a section image, a mask of the section, the atlas slice chosen for it
+and that slice's labels, the registration builds one transform from section
+points to atlas points in up to three stages, each starting from the one
+before.
 
     outline     An affine transform that lays the atlas outline over the
                 section outline.
@@ -12,34 +13,51 @@ atlas points in up to three stages, each starting from the one before.
     polish      A B-spline correction that maximises the mutual information
                 of the grey values.
 
-The labels are then resampled through the whole transform once, by nearest
-neighbour, and the steps that leaves along region boundaries are rounded by a
-vote.
+The atlas labels are then resampled through the whole transform once, by
+nearest neighbour, and the steps that leaves along region boundaries are
+rounded by a vote.
 
-:func:`prepare` fits the outline and takes the features, and
-:func:`register_dense` fits the other two stages, so one preparation can be
-registered with those stages set differently.
+The work is split by what it depends on, so that a section registered to
+several atlas inputs repeats none of it.
+
+    prepare_section     The section alone: its contrast-enhanced image and its
+                        features, before they are reduced.
+    prepare             The section with one atlas slice: the outline affine,
+                        the atlas under it, and the features of both reduced
+                        together.
+    register_dense      The feature field, the polish and the labels.
+
+:func:`register_section` runs the three in a row for a section that is
+registered once. A section registered again, to a changed atlas slice, under
+another mask and from the affine already found, shares the rest::
+
+    section = prepare_section(tissue, mask, extractor, settings)
+    first = prepare(section, atlas, atlas_labels, extractor, settings)
+    again = prepare(
+        section.with_mask(other_mask), cut_atlas, cut_labels, extractor, settings,
+        affine=first.affine,
+    )
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 import SimpleITK as sitk
+import torch
 
 from belljar.config import DenseRegistrationConfig
-from belljar.registration.features import reduce_pair
+from belljar.registration.features import load_dinov2_extractor, reduce_pair
 from belljar.registration.field import field_to_displacement, optimise_field
 from belljar.registration.labels import folding_share, resample_labels, smooth_labels
 from belljar.registration.outline import outline_affine
 from belljar.registration.polish import polish_transform
 
 if TYPE_CHECKING:
-    import torch
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
@@ -52,8 +70,12 @@ __all__ = [
     "CONTRAST_TILES",
     "DenseResult",
     "Prepared",
+    "SectionInput",
+    "load_feature_extractor",
     "prepare",
+    "prepare_section",
     "register_dense",
+    "register_section",
 ]
 
 logger = logging.getLogger(__name__)
@@ -63,50 +85,76 @@ CONTRAST_TILES = (8, 8)
 
 
 @dataclass(frozen=True, eq=False)
-class Prepared:
-    """A section and its atlas slice, brought together as far as the outline affine.
+class SectionInput:
+    """What a dense registration needs of the section, whatever it is registered to.
 
     Attributes:
         tissue: 8-bit grayscale section image, bright where there is tissue.
-        atlas: 8-bit atlas reference slice.
-        labels: Atlas label slice matching ``atlas``.
         mask: Section mask, of the shape of ``tissue``.
-        affine: Outline affine, section point -> atlas point.
         contrast_tissue: ``tissue`` after contrast-limited adaptive histogram
             equalisation.
-        tissue_features: Reduced features of ``contrast_tissue``; None when
-            the preparation was made without features.
-        atlas_features: Reduced features of the atlas slice under the affine,
-            on the section grid; None when ``tissue_features`` is.
-        atlas_mask: Mask of the atlas slice under the affine, on the section
-            grid.
+        raw_features: Features of ``contrast_tissue`` as the extractor gave
+            them, before any reduction; None when the section was prepared
+            without features. They are taken from the whole image, so they do
+            not depend on ``mask``.
     """
 
     tissue: GreyImage
-    atlas: GreyImage
-    labels: NDArray[np.uint32]
     mask: BoolImage
-    affine: sitk.AffineTransform
     contrast_tissue: GreyImage
+    raw_features: torch.Tensor | None
+
+    def with_mask(self, mask: BoolImage) -> SectionInput:
+        """Return the same section under another mask, sharing its images and features.
+
+        Raises:
+            ValueError: If ``mask`` does not have the shape of the section or
+                is empty.
+        """
+        return replace(self, mask=_checked_section_mask(mask, self.tissue))
+
+
+@dataclass(frozen=True, eq=False)
+class Prepared:
+    """A section and one atlas slice, brought together as far as the outline affine.
+
+    Attributes:
+        section: The section side.
+        atlas: 8-bit atlas reference slice.
+        atlas_labels: Atlas label slice matching ``atlas``, in atlas space.
+        affine: Section point -> atlas point: the outline affine, or the
+            transform given in its place.
+        tissue_features: Features of the section reduced together with
+            ``atlas_features``; None when the preparation holds no features.
+        atlas_features: Reduced features of the atlas slice under ``affine``,
+            on the section grid; None when ``tissue_features`` is.
+        atlas_mask_on_section: The labelled part of the atlas slice under
+            ``affine``, on the section grid.
+    """
+
+    section: SectionInput
+    atlas: GreyImage
+    atlas_labels: NDArray[np.uint32]
+    affine: sitk.Transform
     tissue_features: torch.Tensor | None
     atlas_features: torch.Tensor | None
-    atlas_mask: BoolImage
+    atlas_mask_on_section: BoolImage
 
 
 @dataclass(frozen=True, eq=False)
 class DenseResult:
-    """Outcome of the first registration pass.
+    """Outcome of a dense registration.
 
     Attributes:
-        labels: Atlas labels on the section grid.
+        labels: Atlas labels carried onto the section grid.
         transform: Section point -> atlas point; the transform ``labels`` were
             resampled through.
         atlas: Atlas reference slice that ``transform`` maps into.
-        atlas_labels: Label slice that ``transform`` maps into.
+        atlas_labels: Atlas label slice that ``transform`` maps into.
         folding: Share of the section mask at which the fitted transform folds,
             measured before any fallback.
         used_affine_fallback: Whether the fitted transform folded too much and
-            ``transform`` is the outline affine alone.
+            ``transform`` is the affine alone.
     """
 
     labels: NDArray[np.uint32]
@@ -117,67 +165,143 @@ class DenseResult:
     used_affine_fallback: bool
 
 
-def prepare(
+def load_feature_extractor(
+    settings: DenseRegistrationConfig | None = None, device: str | torch.device | None = None
+) -> FeatureExtractor:
+    """Load the feature model as the settings ask for it.
+
+    Args:
+        settings: Registration settings; the defaults when omitted.
+            ``feature_long_side`` is read here.
+        device: Device to run the model on, as
+            :func:`belljar.registration.features.load_dinov2_extractor` takes
+            it.
+
+    Returns:
+        The extractor to hand to :func:`prepare_section` and :func:`prepare`.
+    """
+    if settings is None:
+        settings = DenseRegistrationConfig()
+    return load_dinov2_extractor(device=device, long_side=settings.feature_long_side)
+
+
+def prepare_section(
     tissue: GreyImage,
-    atlas: GreyImage,
-    labels: NDArray[np.integer],
     mask: BoolImage,
     extractor: FeatureExtractor | None,
     settings: DenseRegistrationConfig | None = None,
-) -> Prepared:
-    """Fit the outline affine and take the features the feature field is fitted on.
+) -> SectionInput:
+    """Enhance the section's contrast and take its features.
 
-    The atlas slice and its mask are resampled onto the section grid through
-    the affine, the section image is contrast-enhanced with ``CONTRAST_TILES``
-    tiles clipped at ``CONTRAST_CLIP_LIMIT``, and features are taken from both
-    images and reduced together.
+    The image is contrast-enhanced with ``CONTRAST_TILES`` tiles clipped at
+    ``CONTRAST_CLIP_LIMIT``, and the features are taken from the result.
 
     Args:
         tissue: 8-bit grayscale section image, bright where there is tissue.
-        atlas: 8-bit atlas reference slice chosen for the section.
-        labels: Atlas label slice matching ``atlas``; zero outside the brain.
         mask: Section mask, of the shape of ``tissue``.
-        extractor: Feature extractor for both images. May be None when
+        extractor: Feature extractor. May be None when
             ``settings.feature_field`` is off; no features are taken then.
+        settings: Registration settings; the defaults when omitted. Only
+            ``feature_field`` is read here.
+
+    Returns:
+        The section side of a registration.
+
+    Raises:
+        ValueError: If ``tissue`` is not an 8-bit grayscale image, ``mask``
+            does not have its shape or is empty, the feature field is on and
+            no extractor is given, or the extractor returns something other
+            than a float32 tensor of shape (1, channels, rows, columns).
+    """
+    if settings is None:
+        settings = DenseRegistrationConfig()
+    _require_grey(tissue, "section")
+    mask = _checked_section_mask(mask, tissue)
+    contrast_tissue = np.asarray(
+        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
+    )
+    raw_features = None
+    if settings.feature_field:
+        if extractor is None:
+            raise ValueError("the feature field needs a feature extractor")
+        raw_features = _features(extractor, contrast_tissue, "section")
+    return SectionInput(
+        tissue=tissue, mask=mask, contrast_tissue=contrast_tissue, raw_features=raw_features
+    )
+
+
+def prepare(
+    section: SectionInput,
+    atlas: GreyImage,
+    atlas_labels: NDArray[np.integer],
+    extractor: FeatureExtractor | None,
+    settings: DenseRegistrationConfig | None = None,
+    *,
+    affine: sitk.Transform | None = None,
+) -> Prepared:
+    """Bring a section and an atlas slice together as far as the outline affine.
+
+    The outline affine is fitted on the section mask and the labelled part of
+    the atlas slice, unless a transform is given in its place. The atlas slice
+    and its labelled part are resampled onto the section grid through it,
+    features are taken from the resampled slice, and they are reduced together
+    with the section's.
+
+    Args:
+        section: What :func:`prepare_section` returned, or the same under
+            another mask.
+        atlas: 8-bit atlas reference slice chosen for the section.
+        atlas_labels: Atlas label slice matching ``atlas``; zero outside the
+            brain.
+        extractor: Feature extractor, the one the section was prepared with.
+            May be None when ``settings.feature_field`` is off.
         settings: Registration settings; the defaults when omitted. The
             thread count, the number of feature components and whether
-            features are taken at all are read here.
+            features are used at all are read here.
+        affine: Section point -> atlas point, to use in place of fitting the
+            outline affine: the affine of an earlier preparation of the same
+            section, for one.
 
     Returns:
         The preparation.
 
     Raises:
-        ValueError: If an image is not 2-D, ``tissue`` or ``atlas`` is not
-            8-bit, ``labels`` and ``atlas`` or ``mask`` and ``tissue`` differ
-            in shape, ``mask`` or ``labels`` is empty, or the feature field is
-            on and no extractor is given.
+        ValueError: If ``atlas`` is not an 8-bit grayscale image,
+            ``atlas_labels`` does not have its shape or labels no pixel,
+            ``affine`` is not a transform of the plane, the feature field is
+            on and the section holds no features or no extractor is given, or
+            the extractor returns something other than a float32 tensor of
+            shape (1, channels, rows, columns).
     """
     if settings is None:
         settings = DenseRegistrationConfig()
-    _require_grey(tissue, "section")
     _require_grey(atlas, "atlas slice")
-    if labels.shape != atlas.shape:
+    if atlas_labels.shape != atlas.shape:
         raise ValueError(
-            f"the labels have shape {labels.shape} but the atlas slice has shape {atlas.shape}"
+            f"the atlas labels have shape {atlas_labels.shape} but the atlas slice has shape "
+            f"{atlas.shape}"
         )
-    mask = np.asarray(mask)
-    if mask.shape != tissue.shape:
-        raise ValueError(
-            f"the section mask has shape {mask.shape} but the section has shape {tissue.shape}"
-        )
-    mask = mask.astype(bool)
-    brain = labels > 0
+    atlas_mask = atlas_labels > 0
+    if not atlas_mask.any():
+        raise ValueError("the atlas label slice has no labelled atlas pixels")
+    feature_inputs = _feature_inputs(section, extractor, settings)
 
-    affine = outline_affine(mask, brain, threads=settings.itk_execution().threads)
-    section_grid = sitk.GetImageFromArray(tissue)
+    if affine is None:
+        affine = outline_affine(section.mask, atlas_mask, threads=settings.itk_execution().threads)
+    elif affine.GetDimension() != 2:
+        raise ValueError(
+            f"the affine must be a transform of the plane, got one of {affine.GetDimension()} "
+            "dimensions"
+        )
+    section_grid = sitk.GetImageFromArray(section.tissue)
     atlas_on_section = sitk.GetArrayFromImage(
         sitk.Resample(
             sitk.GetImageFromArray(atlas), section_grid, affine, sitk.sitkLinear, 0, sitk.sitkUInt8
         )
     )
-    brain_on_section = sitk.GetArrayFromImage(
+    atlas_mask_on_section = sitk.GetArrayFromImage(
         sitk.Resample(
-            sitk.GetImageFromArray(brain.astype(np.uint8)),
+            sitk.GetImageFromArray(atlas_mask.astype(np.uint8)),
             section_grid,
             affine,
             sitk.sitkNearestNeighbor,
@@ -185,27 +309,23 @@ def prepare(
             sitk.sitkUInt8,
         )
     )
-    contrast_tissue = np.asarray(
-        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
-    )
 
     tissue_features = atlas_features = None
-    if settings.feature_field:
-        if extractor is None:
-            raise ValueError("the feature field needs a feature extractor")
+    if feature_inputs is not None:
+        raw_tissue_features, atlas_extractor = feature_inputs
         tissue_features, atlas_features = reduce_pair(
-            extractor(contrast_tissue), extractor(atlas_on_section), settings.feature_components
+            raw_tissue_features,
+            _features(atlas_extractor, atlas_on_section, "atlas slice"),
+            settings.feature_components,
         )
     return Prepared(
-        tissue=tissue,
+        section=section,
         atlas=atlas,
-        labels=labels.astype(np.uint32),
-        mask=mask,
+        atlas_labels=atlas_labels.astype(np.uint32),
         affine=affine,
-        contrast_tissue=contrast_tissue,
         tissue_features=tissue_features,
         atlas_features=atlas_features,
-        atlas_mask=brain_on_section > 0,
+        atlas_mask_on_section=atlas_mask_on_section > 0,
     )
 
 
@@ -215,13 +335,13 @@ def register_dense(
     """Fit the feature field and the polish on a preparation and carry the labels over.
 
     ``settings.feature_field`` and ``settings.polish`` switch the two stages
-    on and off independently; with both off the transform is the outline
-    affine.
+    on and off independently; with both off the transform is the affine of
+    the preparation.
 
     A fitted transform may fold the section over itself where the images gave
     it nothing to hold on to. When it folds on more than
     ``settings.folding_limit`` of the section mask, it is dropped and the
-    labels are carried over by the outline affine alone.
+    labels are carried over by the affine alone.
 
     Args:
         prepared: What :func:`prepare` returned.
@@ -239,7 +359,8 @@ def register_dense(
     if settings is None:
         settings = DenseRegistrationConfig()
     execution = settings.itk_execution()
-    shape = _shape(prepared.tissue)
+    section = prepared.section
+    shape = _shape(section.tissue)
 
     transform = sitk.CompositeTransform(2)
     transform.AddTransform(prepared.affine)
@@ -247,10 +368,10 @@ def register_dense(
         transform.AddTransform(_feature_field_transform(prepared, settings))
     if settings.polish:
         correction = polish_transform(
-            prepared.contrast_tissue,
+            section.contrast_tissue,
             prepared.atlas,
-            prepared.mask,
-            prepared.labels > 0,
+            section.mask,
+            prepared.atlas_labels > 0,
             transform,
             sampling=execution.polish_sampling,
             threads=execution.threads,
@@ -260,27 +381,44 @@ def register_dense(
         )
         transform.AddTransform(correction)
 
-    folding = folding_share(transform, shape, prepared.mask)
+    folding = folding_share(transform, shape, section.mask)
     used_affine_fallback = folding > settings.folding_limit
     if used_affine_fallback:
         logger.warning(
             "the registration folds on %.2f%% of the section, more than the %.2f%% allowed; "
-            "falling back to the outline affine",
+            "falling back to the affine",
             100 * folding,
             100 * settings.folding_limit,
         )
         transform = sitk.CompositeTransform(2)
         transform.AddTransform(prepared.affine)
 
-    labels = resample_labels(prepared.labels, transform, shape)
+    labels = resample_labels(prepared.atlas_labels, transform, shape)
     return DenseResult(
         labels=smooth_labels(labels, settings.label_vote_sigma),
         transform=transform,
         atlas=prepared.atlas,
-        atlas_labels=prepared.labels,
+        atlas_labels=prepared.atlas_labels,
         folding=folding,
         used_affine_fallback=used_affine_fallback,
     )
+
+
+def register_section(
+    tissue: GreyImage,
+    mask: BoolImage,
+    atlas: GreyImage,
+    atlas_labels: NDArray[np.integer],
+    extractor: FeatureExtractor | None,
+    settings: DenseRegistrationConfig | None = None,
+) -> DenseResult:
+    """Register a section to an atlas slice in one call.
+
+    Runs :func:`prepare_section`, :func:`prepare` and :func:`register_dense`
+    in a row, with their arguments and their errors.
+    """
+    section = prepare_section(tissue, mask, extractor, settings)
+    return register_dense(prepare(section, atlas, atlas_labels, extractor, settings), settings)
 
 
 def _shape(image: NDArray) -> tuple[int, int]:
@@ -295,6 +433,46 @@ def _require_grey(image: NDArray, name: str) -> None:
         )
 
 
+def _checked_section_mask(mask: BoolImage, tissue: GreyImage) -> BoolImage:
+    mask = np.asarray(mask)
+    if mask.shape != tissue.shape:
+        raise ValueError(
+            f"the section mask has shape {mask.shape} but the section has shape {tissue.shape}"
+        )
+    mask = mask.astype(bool)
+    if not mask.any():
+        raise ValueError("the section mask is empty")
+    return mask
+
+
+def _feature_inputs(
+    section: SectionInput, extractor: FeatureExtractor | None, settings: DenseRegistrationConfig
+) -> tuple[torch.Tensor, FeatureExtractor] | None:
+    """The section's raw features and the extractor for the atlas; None with the field off."""
+    if not settings.feature_field:
+        return None
+    if section.raw_features is None:
+        raise ValueError("the feature field is on but the section was prepared without features")
+    if extractor is None:
+        raise ValueError("the feature field needs a feature extractor")
+    return section.raw_features, extractor
+
+
+def _features(extractor: FeatureExtractor, image: GreyImage, name: str) -> torch.Tensor:
+    """Run the extractor and hold its result to the extractor's contract."""
+    features = extractor(image)
+    if not isinstance(features, torch.Tensor):
+        returned = type(features).__name__
+    elif features.ndim != 4 or features.shape[0] != 1 or features.dtype != torch.float32:
+        returned = f"a {features.dtype} tensor of shape {tuple(features.shape)}"
+    else:
+        return features
+    raise ValueError(
+        "the feature extractor must return a float32 tensor of shape "
+        f"(1, channels, rows, columns); for the {name} it returned {returned}"
+    )
+
+
 def _feature_field_transform(
     prepared: Prepared, settings: DenseRegistrationConfig
 ) -> sitk.DisplacementFieldTransform:
@@ -302,20 +480,21 @@ def _feature_field_transform(
     if prepared.tissue_features is None or prepared.atlas_features is None:
         raise ValueError(
             "the feature field is on but the preparation holds no features; "
-            "prepare with the same settings"
+            "prepare with the feature field on"
         )
+    section = prepared.section
     field = optimise_field(
         prepared.tissue_features,
         prepared.atlas_features,
-        prepared.mask,
-        prepared.atlas_mask,
+        section.mask,
+        prepared.atlas_mask_on_section,
         grids=settings.control_grids,
         iterations=settings.field_iterations,
         bending_weight=settings.bending_weight,
         outline_weight=settings.outline_weight,
         learning_rate=settings.field_learning_rate,
     )
-    displacement = field_to_displacement(field, _shape(prepared.tissue))
+    displacement = field_to_displacement(field, _shape(section.tissue))
     transform = sitk.DisplacementFieldTransform(2)
     transform.SetDisplacementField(sitk.GetImageFromArray(displacement, isVector=True))
     return transform

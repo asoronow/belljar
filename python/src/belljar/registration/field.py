@@ -51,7 +51,7 @@ def optimise_field(
     tissue_features: torch.Tensor,
     atlas_features: torch.Tensor,
     tissue_mask: BoolImage,
-    atlas_mask: BoolImage,
+    atlas_mask_on_section: BoolImage,
     *,
     grids: Sequence[int] = CONTROL_GRIDS,
     iterations: int = FIELD_ITERATIONS,
@@ -89,8 +89,8 @@ def optimise_field(
             section by an affine transform, with unit vectors of the same
             number of channels.
         tissue_mask: Section mask, at any resolution; True on tissue.
-        atlas_mask: Mask of the atlas slice under the same affine transform,
-            at any resolution.
+        atlas_mask_on_section: Mask of the atlas slice under the same affine
+            transform, on the section grid, at any resolution.
         grids: Control points per side of each grid, coarsest first.
         iterations: Optimiser steps per grid.
         bending_weight: Weight of the stiffness part.
@@ -126,7 +126,7 @@ def optimise_field(
             f"at {rows} by {columns} cells"
         )
     tissue_outline = _blur(tissue_weight[None, None])
-    atlas_outline = _blur(_at_feature_resolution(atlas_mask, (rows, columns)))
+    atlas_outline = _blur(_at_feature_resolution(atlas_mask_on_section, (rows, columns)))
 
     field = torch.zeros(1, 2, grids[0], grids[0])
     for points in grids:

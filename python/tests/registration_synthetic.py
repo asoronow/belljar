@@ -45,7 +45,7 @@ class SyntheticPair:
         tissue: The section image.
         mask: The section's mask.
         atlas: The atlas reference slice.
-        labels: The atlas label slice.
+        atlas_labels: The atlas label slice.
         atlas_positions: The atlas x and y each section pixel was taken from,
             of shape (height, width, 2).
     """
@@ -53,7 +53,7 @@ class SyntheticPair:
     tissue: GreyImage
     mask: BoolImage
     atlas: GreyImage
-    labels: NDArray[np.uint32]
+    atlas_labels: NDArray[np.uint32]
     atlas_positions: NDArray[np.float32]
 
 
@@ -114,7 +114,11 @@ def synthetic_pair(*, bend: bool = True) -> SyntheticPair:
     # A section is not stained like the atlas: its grey values follow another curve.
     stained = (255.0 * (seen.astype(np.float32) / 255.0) ** 0.8).astype(np.uint8)
     return SyntheticPair(
-        tissue=stained, mask=brain > 0, atlas=atlas, labels=labels, atlas_positions=positions
+        tissue=stained,
+        mask=brain > 0,
+        atlas=atlas,
+        atlas_labels=labels,
+        atlas_positions=positions,
     )
 
 
