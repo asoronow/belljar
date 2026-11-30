@@ -208,6 +208,18 @@ def test_folding_is_measured_inside_the_mask_only() -> None:
     assert folding_share(transform, TISSUE_SHAPE, on_the_fold) == 1.0
 
 
+def test_transform_that_is_not_a_number_counts_as_folded() -> None:
+    displacement = np.zeros((*TISSUE_SHAPE, 2), np.float64)
+    displacement[40:60] = np.nan
+    transform = sitk.DisplacementFieldTransform(2)
+    transform.SetDisplacementField(sitk.GetImageFromArray(displacement, isVector=True))
+    broken = np.zeros(TISSUE_SHAPE, bool)
+    broken[42:58] = True
+
+    assert folding_share(transform, TISSUE_SHAPE, broken) == 1.0
+    assert folding_share(transform, TISSUE_SHAPE) >= 20 / TISSUE_SHAPE[0]
+
+
 def test_folding_inside_an_empty_mask_is_refused() -> None:
     with pytest.raises(ValueError, match="empty"):
         folding_share(_similarity(), TISSUE_SHAPE, np.zeros(TISSUE_SHAPE, bool))

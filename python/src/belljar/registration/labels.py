@@ -158,7 +158,8 @@ def folding_share(
 
     A transform folds where the determinant of its Jacobian is zero or
     negative: neighbouring section pixels are sent to atlas positions in
-    reversed order, so a stretch of the atlas is laid down more than once.
+    reversed order, so a stretch of the atlas is laid down more than once. A
+    pixel at which the determinant is not a number counts as folded.
 
     Args:
         transform: Section point -> atlas point.
@@ -172,7 +173,9 @@ def folding_share(
         ValueError: If ``mask`` is given and is empty.
     """
     field = sitk.GetImageFromArray(_displacement(transform, shape), isVector=True)
-    folded = sitk.GetArrayFromImage(sitk.DisplacementFieldJacobianDeterminant(field)) <= 0
+    determinant = sitk.GetArrayFromImage(sitk.DisplacementFieldJacobianDeterminant(field))
+    # Written as a negation so that a determinant that is not a number counts as folded.
+    folded = ~(determinant > 0)
     if mask is None:
         return float(folded.mean())
     mask = np.asarray(mask, dtype=bool)
