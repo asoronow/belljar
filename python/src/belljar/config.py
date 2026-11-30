@@ -186,6 +186,42 @@ class DenseRegistrationConfig(StrictModel):
         return ItkExecution(self.itk_threads, (*coarser_levels, _POLISH_SAMPLING_SHARE))
 
 
+class AtlasCutConfig(StrictModel):
+    """Configuration for the atlas cut.
+
+    A section with tears and missing pieces is registered to an atlas slice
+    that has none, and the atlas tissue with nowhere to go is spread over the
+    empty slide. The cut erases the atlas along the tear, so that the atlas
+    slice can come apart where the section did.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Search a damaged section for the cut. A cut handed in by the caller is used "
+            "whether this is on or off."
+        ),
+    )
+    min_damage: float = Field(
+        default=0.02,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Smallest share of the tissue area that atlas tissue must cover on empty slide, "
+            "ventricles aside, for a section to count as damaged."
+        ),
+    )
+    fit_margin: float = Field(
+        default=0.005,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "How far the fit of a registration to the cut atlas may fall below the fit of the "
+            "registration to the whole atlas and still replace it."
+        ),
+    )
+
+
 class DetectionConfig(StrictModel):
     """Configuration for cell/neuron detection."""
 
@@ -357,6 +393,7 @@ class BelljarConfig(StrictModel):
 
     registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
+    atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)
