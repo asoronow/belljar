@@ -1,0 +1,418 @@
+"""Polarity of an image: bright tissue on a dark slide, or dark tissue on a bright one."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import cv2
+import numpy as np
+import pytest
+import tifffile
+
+from belljar.imaging.polarity import (
+    Polarity,
+    decide,
+    from_metadata,
+    from_pixels,
+    load_image,
+    to_bright_tissue,
+)
+from tests import registration_fixtures as fixtures
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+SLIDE_SHAPE = (300, 400)
+BRAIN_SECTIONS = ("R309_R309_s004", "R309_R309_s012", "R219_R219_s010", "R236_R236_s020")
+
+
+def _section_on_slide(slide: int, tissue: int) -> NDArray[np.uint8]:
+    """A textured elliptical section in the middle of a flat, slightly noisy slide."""
+    rng = np.random.default_rng(0)
+    height, width = SLIDE_SHAPE
+    image = np.full(SLIDE_SHAPE, float(slide)) + rng.normal(0, 2, SLIDE_SHAPE)
+    section = np.zeros(SLIDE_SHAPE, np.uint8)
+    cv2.ellipse(section, (width // 2, height // 2), (120, 90), 0, 0, 360, 1, -1)
+    inside = section.astype(bool)
+    image[inside] = tissue + rng.normal(0, 12, int(inside.sum()))
+    return np.clip(image, 0, 255).astype(np.uint8)
+
+
+@pytest.fixture
+def fluorescence_image() -> NDArray[np.uint8]:
+    return _section_on_slide(slide=8, tissue=150)
+
+
+@pytest.fixture
+def brightfield_image() -> NDArray[np.uint8]:
+    return _section_on_slide(slide=235, tissue=90)
+
+
+class TestFromPixels:
+    def test_dark_border_reads_as_fluorescence(self, fluorescence_image: NDArray[np.uint8]) -> None:
+        evidence = from_pixels(fluorescence_image)
+
+        assert evidence.polarity is Polarity.FLUORESCENCE
+        assert evidence.confidence > 0.9
+        assert "0% of the image border" in evidence.reason
+
+    def test_bright_border_reads_as_brightfield(self, brightfield_image: NDArray[np.uint8]) -> None:
+        evidence = from_pixels(brightfield_image)
+
+        assert evidence.polarity is Polarity.BRIGHTFIELD
+        assert evidence.confidence > 0.9
+        assert "100% of the image border" in evidence.reason
+
+    def test_negating_an_image_flips_the_reading(
+        self, fluorescence_image: NDArray[np.uint8], brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        assert from_pixels(255 - fluorescence_image).polarity is Polarity.BRIGHTFIELD
+        assert from_pixels(255 - brightfield_image).polarity is Polarity.FLUORESCENCE
+
+    def test_sixteen_bit_images_are_read_by_their_own_range(
+        self, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        deep = fluorescence_image.astype(np.uint16) * 16
+
+        assert from_pixels(deep).polarity is Polarity.FLUORESCENCE
+        assert from_pixels(deep.max() - deep).polarity is Polarity.BRIGHTFIELD
+
+    def test_colour_images_are_read_from_their_grey_level(
+        self, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        colour = cv2.cvtColor(brightfield_image, cv2.COLOR_GRAY2BGR)
+        with_alpha = cv2.cvtColor(brightfield_image, cv2.COLOR_GRAY2BGRA)
+
+        assert from_pixels(colour).polarity is Polarity.BRIGHTFIELD
+        assert from_pixels(with_alpha).polarity is Polarity.BRIGHTFIELD
+
+    def test_an_image_stack_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="grayscale or colour"):
+            from_pixels(np.zeros((4, 30, 40, 3), np.uint8))
+
+
+class TestLoadImage:
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
+    def test_min_is_white_tiff_loads_like_its_min_is_black_twin(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8], dtype: type
+    ) -> None:
+        pixels = fluorescence_image.astype(dtype)
+        tifffile.imwrite(tmp_path / "black.tif", pixels, photometric="minisblack")
+        tifffile.imwrite(
+            tmp_path / "white.tif", np.iinfo(dtype).max - pixels, photometric="miniswhite"
+        )
+
+        from_black = load_image(tmp_path / "black.tif")
+        from_white = load_image(tmp_path / "white.tif")
+
+        assert from_white.dtype == dtype
+        np.testing.assert_array_equal(from_black, pixels)
+        np.testing.assert_array_equal(from_white, pixels)
+
+    def test_png_keeps_its_stored_values(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        deep = fluorescence_image.astype(np.uint16) * 200
+        cv2.imwrite(str(tmp_path / "deep.png"), deep)
+
+        loaded = load_image(tmp_path / "deep.png")
+
+        assert loaded.dtype == np.uint16
+        np.testing.assert_array_equal(loaded, deep)
+
+    def test_missing_file_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="nothing.png"):
+            load_image(tmp_path / "nothing.png")
+
+
+def _write_ome(path: Path, pixels: NDArray[np.uint8], **channel: object) -> None:
+    tifffile.imwrite(path, pixels, ome=True, metadata={"axes": "YX", "Channel": channel})
+
+
+class TestFromMetadata:
+    def test_formats_without_tags_say_nothing(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        cv2.imwrite(str(tmp_path / "section.png"), fluorescence_image)
+
+        evidence = from_metadata(tmp_path / "section.png")
+
+        assert evidence.polarity is None
+        assert evidence.reason == "format carries no imaging-mode tags"
+
+    def test_plain_tiff_says_nothing(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        tifffile.imwrite(tmp_path / "plain.tif", fluorescence_image, metadata=None)
+        tifffile.imwrite(
+            tmp_path / "colour.TIFF",
+            cv2.cvtColor(fluorescence_image, cv2.COLOR_GRAY2RGB),
+            photometric="rgb",
+            metadata=None,
+        )
+
+        plain = from_metadata(tmp_path / "plain.tif")
+        colour = from_metadata(tmp_path / "colour.TIFF")
+
+        assert plain.polarity is None
+        assert plain.reason == "TIFF PhotometricInterpretation=MINISBLACK, mode not stated"
+        assert colour.polarity is None
+        assert colour.reason == "RGB TIFF, mode not stated"
+
+    @pytest.mark.parametrize(
+        ("channel", "expected", "reason"),
+        [
+            (
+                {"ContrastMethod": "Fluorescence"},
+                Polarity.FLUORESCENCE,
+                "OME ContrastMethod=Fluorescence",
+            ),
+            (
+                {"AcquisitionMode": "LaserScanningConfocalMicroscopy"},
+                Polarity.FLUORESCENCE,
+                "OME AcquisitionMode=LaserScanningConfocalMicroscopy",
+            ),
+            (
+                {"ContrastMethod": "Brightfield"},
+                Polarity.BRIGHTFIELD,
+                "OME ContrastMethod=Brightfield",
+            ),
+            (
+                {"IlluminationType": "Transmitted"},
+                Polarity.BRIGHTFIELD,
+                "OME IlluminationType=Transmitted",
+            ),
+            (
+                {"EmissionWavelength": 461},
+                Polarity.FLUORESCENCE,
+                "OME channel has a fluorophore or wavelength",
+            ),
+            (
+                {"Name": "tdTomato"},
+                Polarity.FLUORESCENCE,
+                "channel name matches a fluorophore (tdTomato)",
+            ),
+            (
+                {"Name": "Nissl"},
+                Polarity.BRIGHTFIELD,
+                "description matches a brightfield stain (Nissl)",
+            ),
+        ],
+    )
+    def test_ome_channel_attributes(
+        self,
+        tmp_path: Path,
+        fluorescence_image: NDArray[np.uint8],
+        channel: dict[str, object],
+        expected: Polarity,
+        reason: str,
+    ) -> None:
+        _write_ome(tmp_path / "section.ome.tif", fluorescence_image, **channel)
+
+        evidence = from_metadata(tmp_path / "section.ome.tif")
+
+        assert evidence.polarity is expected
+        assert evidence.reason == reason
+
+    def test_stain_named_in_the_description(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        tifffile.imwrite(
+            tmp_path / "described.tif",
+            fluorescence_image,
+            description="Cresyl violet, 40 um",
+            metadata=None,
+        )
+        tifffile.imwrite(
+            tmp_path / "imagej.tif",
+            fluorescence_image,
+            imagej=True,
+            metadata={"Info": "channel: Alexa 594"},
+        )
+
+        assert from_metadata(tmp_path / "described.tif").polarity is Polarity.BRIGHTFIELD
+        assert from_metadata(tmp_path / "imagej.tif").polarity is Polarity.FLUORESCENCE
+
+    def test_image_size_is_not_taken_for_a_wavelength(self, tmp_path: Path) -> None:
+        _write_ome(tmp_path / "wide.ome.tif", np.zeros((488, 640), np.uint8), Name="channel 0")
+
+        evidence = from_metadata(tmp_path / "wide.ome.tif")
+
+        assert evidence.polarity is None
+
+
+class TestDecide:
+    def test_pixels_alone(self, tmp_path: Path, brightfield_image: NDArray[np.uint8]) -> None:
+        cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
+
+        decision = decide(tmp_path / "section.png")
+
+        assert decision.polarity is Polarity.BRIGHTFIELD
+        assert decision.source == "pixels"
+        assert decision.metadata is None
+        assert decision.pixels is Polarity.BRIGHTFIELD
+        assert not decision.conflict
+        assert decision.note == (
+            "format carries no imaging-mode tags; 100% of the image border is in the bright class"
+        )
+
+    def test_metadata_and_pixels_agree(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        _write_ome(tmp_path / "section.ome.tif", fluorescence_image, Name="DAPI")
+
+        decision = decide(tmp_path / "section.ome.tif")
+
+        assert decision.polarity is Polarity.FLUORESCENCE
+        assert decision.source == "metadata and pixels agree"
+        assert decision.metadata is Polarity.FLUORESCENCE
+        assert not decision.conflict
+
+    def test_pixels_win_over_stale_metadata_and_the_conflict_is_flagged(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Fluorescence")
+
+        decision = decide(tmp_path / "section.ome.tif")
+
+        assert decision.polarity is Polarity.BRIGHTFIELD
+        assert decision.source == "pixels"
+        assert decision.metadata is Polarity.FLUORESCENCE
+        assert decision.pixels is Polarity.BRIGHTFIELD
+        assert decision.conflict
+        assert decision.note == (
+            "metadata says fluorescence (OME ContrastMethod=Fluorescence) but the image looks "
+            "like brightfield (100% of the image border is in the bright class)"
+        )
+
+    @pytest.mark.parametrize("user", [Polarity.FLUORESCENCE, "fluorescence"])
+    def test_user_setting_overrides_metadata_and_pixels(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8], user: Polarity | str
+    ) -> None:
+        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Brightfield")
+
+        decision = decide(tmp_path / "section.ome.tif", user=user)
+
+        assert decision.polarity is Polarity.FLUORESCENCE
+        assert decision.source == "user setting"
+        assert decision.metadata is Polarity.BRIGHTFIELD
+        assert decision.pixels is Polarity.BRIGHTFIELD
+        assert not decision.conflict
+
+    def test_unknown_user_setting_is_rejected(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
+
+        with pytest.raises(ValueError, match="darkfield"):
+            decide(tmp_path / "section.png", user="darkfield")
+
+    def test_given_image_is_used_instead_of_the_file(
+        self,
+        tmp_path: Path,
+        fluorescence_image: NDArray[np.uint8],
+        brightfield_image: NDArray[np.uint8],
+    ) -> None:
+        cv2.imwrite(str(tmp_path / "section.png"), fluorescence_image)
+
+        decision = decide(tmp_path / "section.png", image=brightfield_image)
+
+        assert decision.polarity is Polarity.BRIGHTFIELD
+
+    def test_min_is_white_storage_does_not_change_the_decision(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        tifffile.imwrite(tmp_path / "white.tif", 255 - fluorescence_image, photometric="miniswhite")
+
+        assert decide(tmp_path / "white.tif").polarity is Polarity.FLUORESCENCE
+
+    def test_decision_serialises_to_json(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Fluorescence")
+
+        as_dict = decide(tmp_path / "section.ome.tif").to_dict()
+
+        assert json.loads(json.dumps(as_dict)) == as_dict
+        assert as_dict["polarity"] == "brightfield"
+        assert as_dict["metadata"] == "fluorescence"
+        assert as_dict["pixels"] == "brightfield"
+        assert as_dict["conflict"] is True
+        assert as_dict["confidence"] == pytest.approx(1.0)
+        assert set(as_dict) == {
+            "polarity",
+            "source",
+            "metadata",
+            "pixels",
+            "confidence",
+            "conflict",
+            "note",
+        }
+
+
+class TestToBrightTissue:
+    def test_brightfield_becomes_bright_tissue_on_a_zero_background(
+        self, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        bright = to_bright_tissue(brightfield_image, Polarity.BRIGHTFIELD)
+
+        height, width = SLIDE_SHAPE
+        slide = bright[:20, :20]
+        tissue = bright[height // 2 - 20 : height // 2 + 20, width // 2 - 20 : width // 2 + 20]
+        assert bright.dtype == np.uint8
+        assert np.median(bright) == 0
+        assert slide.mean() < 2
+        assert tissue.mean() == pytest.approx(235 - 90, abs=3)
+        assert from_pixels(bright).polarity is Polarity.FLUORESCENCE
+
+    def test_brightfield_matches_invert_then_subtract_the_slide_level(
+        self, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        inverted = 255 - brightfield_image.astype(np.int16)
+        expected = np.clip(inverted - int(np.median(inverted)), 0, 255).astype(np.uint8)
+
+        np.testing.assert_array_equal(
+            to_bright_tissue(brightfield_image, Polarity.BRIGHTFIELD), expected
+        )
+
+    def test_fluorescence_is_returned_unchanged(
+        self, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        assert to_bright_tissue(fluorescence_image, Polarity.FLUORESCENCE) is fluorescence_image
+
+    def test_brightfield_must_be_eight_bit(self, brightfield_image: NDArray[np.uint8]) -> None:
+        with pytest.raises(ValueError, match="uint8"):
+            to_bright_tissue(brightfield_image.astype(np.uint16), Polarity.BRIGHTFIELD)
+
+
+@pytest.fixture(scope="module")
+def manifest() -> fixtures.RegistrationManifest:
+    try:
+        return fixtures.load_manifest()
+    except FileNotFoundError as missing:
+        pytest.skip(str(missing))
+
+
+class TestFixtureSections:
+    def test_every_allen_plate_reads_as_fluorescence_and_its_negative_as_brightfield(
+        self, manifest: fixtures.RegistrationManifest
+    ) -> None:
+        plates = [key for key, row in manifest.sections.items() if row["set"] == "allen"]
+        assert plates
+
+        for key in plates:
+            tissue = fixtures.load_section(key, manifest).tissue
+            assert from_pixels(tissue).polarity is Polarity.FLUORESCENCE, key
+            assert from_pixels(255 - tissue).polarity is Polarity.BRIGHTFIELD, key
+
+    @pytest.mark.parametrize("key", BRAIN_SECTIONS)
+    def test_brain_sections_read_as_fluorescence_and_their_negatives_as_brightfield(
+        self, manifest: fixtures.RegistrationManifest, key: str
+    ) -> None:
+        tissue = fixtures.load_section(key, manifest).tissue
+
+        assert from_pixels(tissue).polarity is Polarity.FLUORESCENCE
+        assert from_pixels(255 - tissue).polarity is Polarity.BRIGHTFIELD
