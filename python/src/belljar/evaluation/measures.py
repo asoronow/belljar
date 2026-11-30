@@ -273,8 +273,8 @@ def layer4_offset(
     down_x, down_y = down_x / length, down_y / length
     rows, cols = np.mgrid[0 : labels.shape[0], 0 : labels.shape[1]].astype(np.float32)
 
-    # The remap interpolates in float32, which cannot hold raw structure ids
-    # exactly, so the two layers travel through it as the codes 1 and 2.
+    # cv2.remap takes no 32-bit integer image, and a float32 copy cannot hold
+    # structure ids above 2**24 exactly, so the two layers travel as small codes.
     codes = np.zeros(labels.shape, np.uint8)
     codes[np.isin(labels, groups.layer_4)] = 1
     codes[np.isin(labels, groups.layer_5)] = 2
@@ -283,6 +283,8 @@ def layer4_offset(
     spread = _spread(smooth, tissue_mask)
     contrasts = np.full(len(LAYER4_SHIFTS_PERCENT), np.nan)
     for index, percent in enumerate(LAYER4_SHIFTS_PERCENT):
+        # A float32 scalar keeps the sampling grid in single precision under both
+        # NumPy 1 and NumPy 2 promotion rules; a float64 one would not under NumPy 2.
         shift_px = np.float32(percent / 100 * thickness)
         moved = cv2.remap(
             codes,
@@ -410,7 +412,8 @@ def edge_alignment(tissue: TissueImage, labels: LabelImage, tissue_mask: BoolIma
         cv2.Sobel(smooth, cv2.CV_32F, 1, 0),
         cv2.Sobel(smooth, cv2.CV_32F, 0, 1),
     )
-    # Fifteen pixels in from the tissue edge, the slide no longer contributes to the gradient.
+    # The tissue outline is the strongest edge in the image; starting the interior
+    # 15 px inside it keeps that edge out of both means.
     interior = cv2.erode(_as_mask(tissue_mask).astype(np.uint8), disc(15)).astype(bool)
     edges = _label_edges(labels) & interior & (labels > 0)
     if not edges.any():
