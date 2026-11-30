@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import pickle
 import subprocess
 import sys
 import types
@@ -103,12 +105,57 @@ def test_apple_gpu_is_preferred_then_cuda_then_cpu(
     assert _model(load_sam_predictor(weights)).moves == [expected]
 
 
-def test_model_the_accelerator_refuses_runs_on_the_cpu(
-    monkeypatch: pytest.MonkeyPatch, weights: Path
+def test_model_the_accelerator_refuses_runs_on_the_cpu_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, weights: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _install_stand_in(monkeypatch, mps=True, cuda=False, refuses=("mps",))
 
-    assert _model(load_sam_predictor(weights)).moves == ["mps", "cpu"]
+    with caplog.at_level(logging.WARNING, logger="belljar.registration.sam"):
+        predictor = load_sam_predictor(weights)
+
+    assert _model(predictor).moves == ["mps", "cpu"]
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert caplog.records[0].getMessage() == (
+        "Segment Anything could not be moved to mps (TypeError: cannot run on mps); "
+        "running it on the CPU"
+    )
+
+
+def test_accepted_accelerator_logs_nothing(
+    monkeypatch: pytest.MonkeyPatch, weights: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _install_stand_in(monkeypatch, mps=True, cuda=False)
+
+    with caplog.at_level(logging.WARNING, logger="belljar.registration.sam"):
+        load_sam_predictor(weights)
+
+    assert not caplog.records
+
+
+def test_weights_the_stand_in_cannot_unpickle_name_the_file(
+    monkeypatch: pytest.MonkeyPatch, weights: Path
+) -> None:
+    _install_stand_in(monkeypatch, mps=False, cuda=False)
+
+    def unreadable(checkpoint: str) -> StandInModel:
+        raise pickle.UnpicklingError("invalid load key, 'x'")
+
+    monkeypatch.setitem(sys.modules["segment_anything"].sam_model_registry, "vit_b", unreadable)
+
+    with pytest.raises(RuntimeError, match=f"could not be loaded from {weights}") as raised:
+        load_sam_predictor(weights)
+    assert "UnpicklingError: invalid load key" in str(raised.value)
+    assert isinstance(raised.value.__cause__, pickle.UnpicklingError)
+
+
+def test_file_that_is_not_a_checkpoint_names_the_file(tmp_path: Path) -> None:
+    pytest.importorskip("torch", exc_type=ImportError)
+    pytest.importorskip("segment_anything", exc_type=ImportError)
+    not_weights = tmp_path / "sam_vit_b.pth"
+    not_weights.write_bytes(b"these are not model weights\n" * 50)
+
+    with pytest.raises(RuntimeError, match=f"could not be loaded from {not_weights}"):
+        load_sam_predictor(not_weights, device="cpu")
 
 
 def test_explicit_device_is_used_without_a_fallback(

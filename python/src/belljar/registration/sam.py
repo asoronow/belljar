@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,8 @@ if TYPE_CHECKING:
     from belljar.registration.section_mask import PointPromptPredictor
 
 __all__ = ["SAM_MODEL_TYPE", "load_sam_predictor"]
+
+logger = logging.getLogger(__name__)
 
 SAM_MODEL_TYPE = "vit_b"
 
@@ -24,15 +27,17 @@ def load_sam_predictor(
         weights_path: The ``sam_vit_b`` checkpoint file.
         device: Device to run the model on. When omitted, the Apple GPU is
             preferred, then CUDA, then the CPU, and a model that cannot be
-            moved to the chosen accelerator runs on the CPU instead. A device
-            given explicitly is used as it is, and a failure to move the model
-            there is raised.
+            moved to the chosen accelerator runs on the CPU instead, with a
+            logged warning naming the failure. A device given explicitly is
+            used as it is, and a failure to move the model there is raised.
 
     Returns:
         A predictor ready for :func:`belljar.registration.section_mask.isolate_section`.
 
     Raises:
         FileNotFoundError: If the weights file does not exist.
+        RuntimeError: If the file is there but is not a checkpoint this model
+            can be built from.
     """
     path = Path(weights_path).expanduser()
     if not path.is_file():
@@ -41,7 +46,15 @@ def load_sam_predictor(
     import torch
     from segment_anything import SamPredictor, sam_model_registry
 
-    model = sam_model_registry[SAM_MODEL_TYPE](checkpoint=str(path))
+    # A file that is not a checkpoint fails in the unpickler, in the archive reader or in the
+    # state-dict check, each with its own error type and none of them naming the file.
+    try:
+        model = sam_model_registry[SAM_MODEL_TYPE](checkpoint=str(path))
+    except Exception as error:
+        raise RuntimeError(
+            f"Segment Anything weights could not be loaded from {path} "
+            f"({type(error).__name__}: {error})"
+        ) from error
     if device is not None:
         return SamPredictor(model.to(device))
 
@@ -55,6 +68,12 @@ def load_sam_predictor(
         model = model.to(preferred)
     # An accelerator can reject the model in backend-specific ways (an operator or a dtype it
     # lacks), and none of them should stop the model from running on the CPU.
-    except Exception:
+    except Exception as error:
+        logger.warning(
+            "Segment Anything could not be moved to %s (%s: %s); running it on the CPU",
+            preferred,
+            type(error).__name__,
+            error,
+        )
         model = model.to("cpu")
     return SamPredictor(model)
