@@ -11,6 +11,7 @@ from belljar.imaging.polarity import (
     from_pixels,
     load_image,
     to_bright_tissue,
+    to_grey_uint8,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "from_pixels",
     "load_image",
     "to_bright_tissue",
+    "to_grey_uint8",
 ]

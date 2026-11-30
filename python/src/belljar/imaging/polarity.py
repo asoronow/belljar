@@ -62,7 +62,7 @@ _BRIGHTFIELD_MODES = ("bright", "transmitted")
 
 _ANALYSIS_MAX_SIDE = 800
 _ANALYSIS_BLUR_SIGMA = 2.0
-_RANGE_PERCENTILES = (0.5, 99.5)
+RANGE_PERCENTILES = (0.5, 99.5)
 _BORDER_SHARE_OF_SHORT_SIDE = 0.03
 _BORDER_MIN_PX = 2
 
@@ -234,20 +234,25 @@ def from_pixels(image: NDArray) -> PixelEvidence:
     slide surrounds the section, so the class that fills the border is the
     slide: a bright border means brightfield.
 
+    A section that fills the frame and touches all four edges puts tissue on
+    the border instead, and reads as the opposite polarity with high
+    confidence. A conflict with the metadata in which the pixel confidence is
+    high is that case.
+
+    An image of one flat level has no border class to speak of. It keeps the
+    polarity the rule gives it, fluorescence when it is all zero and
+    brightfield otherwise, at confidence 0.
+
     Args:
-        image: Grayscale image, or a colour image with three or four channels
-            last. Colour is reduced to grey with BGR weights whatever the
-            channel order, which the border test is insensitive to. Any dtype;
-            images that are not 8-bit are rescaled by their own 0.5th to
-            99.5th percentile range.
+        image: Any image :func:`to_grey_uint8` accepts.
 
     Returns:
         The polarity, how one-sided the border is, and the border share behind it.
 
     Raises:
-        ValueError: If the image is neither grayscale nor colour.
+        ValueError: If :func:`to_grey_uint8` rejects the image.
     """
-    grey = _to_grey_uint8(image)
+    grey = to_grey_uint8(image)
     scale = min(1.0, _ANALYSIS_MAX_SIDE / max(grey.shape))
     small = cv2.resize(grey, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     smooth = cv2.GaussianBlur(small, (0, 0), _ANALYSIS_BLUR_SIGMA)
@@ -261,11 +266,84 @@ def from_pixels(image: NDArray) -> PixelEvidence:
 
     bright_share = float(bright[border].mean())
     polarity = Polarity.BRIGHTFIELD if bright_share > 0.5 else Polarity.FLUORESCENCE
+    if smooth.min() == smooth.max():
+        return PixelEvidence(
+            polarity=polarity,
+            confidence=0.0,
+            reason="the image is one flat level, so its border cannot tell slide from tissue",
+        )
     return PixelEvidence(
         polarity=polarity,
         confidence=abs(bright_share - 0.5) * 2,
         reason=f"{bright_share:.0%} of the image border is in the bright class",
     )
+
+
+def to_grey_uint8(image: NDArray) -> NDArray[np.uint8]:
+    """Reduce a loaded image to 8-bit grayscale.
+
+    This is the step between :func:`load_image` and the functions that work
+    on a section, which take an 8-bit grayscale image.
+
+    Colour is reduced with BGR weights whatever the channel order, and an
+    alpha channel is ignored. An 8-bit image keeps its values; any other
+    depth is rescaled so that the ``RANGE_PERCENTILES`` percentiles of its own
+    values span 0 to 255. Values that are not finite are set to the low end
+    of that range, except positive infinity, which is set to the high end.
+
+    Args:
+        image: Grayscale image of shape (height, width), or colour image of
+            shape (height, width, 3) or (height, width, 4). Boolean, integer
+            or floating point.
+
+    Returns:
+        The image as 8-bit grayscale.
+
+    Raises:
+        ValueError: If the image is empty, is not boolean, integer or
+            floating point, has no finite value, or has another shape. A
+            planar image, with its channels first, is named as such.
+    """
+    image = np.asarray(image)
+    is_number = np.issubdtype(image.dtype, np.integer) or np.issubdtype(image.dtype, np.floating)
+    if not (is_number or image.dtype == np.bool_):
+        raise ValueError(
+            f"expected a boolean, integer or floating-point image, got dtype {image.dtype}"
+        )
+    if image.size == 0:
+        raise ValueError(f"the image is empty: shape {image.shape}")
+
+    if image.ndim == 2:
+        grey = image
+    elif image.ndim == 3 and image.shape[2] in (3, 4):
+        natively_convertible = image.dtype in (np.uint8, np.uint16, np.float32)
+        colour = image if natively_convertible else image.astype(np.float32)
+        code = cv2.COLOR_BGR2GRAY if image.shape[2] == 3 else cv2.COLOR_BGRA2GRAY
+        grey = np.asarray(cv2.cvtColor(colour, code))
+    elif image.ndim == 3 and image.shape[0] in (3, 4):
+        raise ValueError(
+            f"expected the channels last, got a planar image of shape {image.shape} "
+            "with its channels first; move them last with np.moveaxis(image, 0, -1)"
+        )
+    else:
+        raise ValueError(
+            f"expected a grayscale or colour image, got an array of shape {image.shape}"
+        )
+
+    if grey.dtype == np.uint8:
+        return np.asarray(grey, dtype=np.uint8)
+    if grey.dtype == np.bool_:
+        grey = grey.astype(np.uint8)
+    finite = np.isfinite(grey)
+    if finite.all():
+        low, high = np.percentile(grey, RANGE_PERCENTILES)
+    elif finite.any():
+        low, high = np.percentile(grey[finite], RANGE_PERCENTILES)
+        grey = np.nan_to_num(grey, nan=low, posinf=high, neginf=low)
+    else:
+        raise ValueError("the image has no finite value")
+    spread = max(high - low, 1e-6)
+    return np.clip((grey.astype(np.float32) - low) / spread * 255, 0, 255).astype(np.uint8)
 
 
 def load_image(path: Path | str) -> NDArray:
@@ -335,7 +413,9 @@ def decide(
     Args:
         path: Image file; its metadata is always read.
         image: The image's pixels when already loaded; read from ``path`` with
-            :func:`load_image` when omitted.
+            :func:`load_image` when omitted. They must be as :func:`load_image`
+            returns them, with the values of a MinIsWhite TIFF already flipped:
+            the stored values of such a file read as the opposite polarity.
         user: Polarity set by the user, as a :class:`Polarity` or its value.
 
     Returns:
@@ -393,19 +473,22 @@ def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity) -> NDArray[np
     fluorescence image is returned as it is.
 
     Args:
-        image: 8-bit grayscale image.
+        image: 8-bit grayscale image, as :func:`to_grey_uint8` returns.
         polarity: Polarity of ``image``.
 
     Returns:
         An 8-bit image in which brighter means more tissue.
 
     Raises:
-        ValueError: If a brightfield image is not 8-bit.
+        ValueError: If the image is not 8-bit grayscale.
     """
+    if image.ndim != 2 or image.dtype != np.uint8:
+        raise ValueError(
+            "expected a 2-D uint8 image, as to_grey_uint8 returns, "
+            f"got {image.dtype} with shape {image.shape}"
+        )
     if Polarity(polarity) is Polarity.FLUORESCENCE:
         return image
-    if image.dtype != np.uint8:
-        raise ValueError(f"a brightfield image must be uint8 to be inverted, got {image.dtype}")
     inverted = 255 - image
     slide_level = int(np.median(inverted))
     return np.clip(inverted.astype(np.int16) - slide_level, 0, 255).astype(np.uint8)
@@ -425,21 +508,3 @@ def _imagej_text(imagej_metadata: dict[str, Any] | None) -> list[str]:
 
 def _is_tiff_like(path: Path) -> bool:
     return is_tiff(path) or path.suffix.lower() == _BIGTIFF_SUFFIX
-
-
-def _to_grey_uint8(image: NDArray) -> NDArray[np.uint8]:
-    if image.ndim == 2:
-        grey = image
-    elif image.ndim == 3 and image.shape[2] == 3:
-        grey = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    elif image.ndim == 3 and image.shape[2] == 4:
-        grey = cv2.cvtColor(image, cv2.COLOR_BGRA2GRAY)
-    else:
-        raise ValueError(
-            f"expected a grayscale or colour image, got an array of shape {image.shape}"
-        )
-    if grey.dtype == np.uint8:
-        return np.asarray(grey, dtype=np.uint8)
-    low, high = np.percentile(grey, _RANGE_PERCENTILES)
-    spread = max(high - low, 1e-6)
-    return np.clip((grey.astype(np.float32) - low) / spread * 255, 0, 255).astype(np.uint8)

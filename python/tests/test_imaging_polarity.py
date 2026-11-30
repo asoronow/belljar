@@ -18,6 +18,7 @@ from belljar.imaging.polarity import (
     from_pixels,
     load_image,
     to_bright_tissue,
+    to_grey_uint8,
 )
 from tests import registration_fixtures as fixtures
 
@@ -93,6 +94,115 @@ class TestFromPixels:
     def test_an_image_stack_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="grayscale or colour"):
             from_pixels(np.zeros((4, 30, 40, 3), np.uint8))
+
+    def test_section_filling_the_frame_reads_as_the_opposite_polarity(self) -> None:
+        rng = np.random.default_rng(0)
+        tissue_to_every_edge = np.clip(150 + rng.normal(0, 12, SLIDE_SHAPE), 0, 255).astype(
+            np.uint8
+        )
+        cv2.ellipse(tissue_to_every_edge, (200, 150), (60, 40), 0, 0, 360, 8, -1)
+
+        evidence = from_pixels(tissue_to_every_edge)
+
+        assert evidence.polarity is Polarity.BRIGHTFIELD
+        assert evidence.confidence > 0.9
+
+    @pytest.mark.parametrize(
+        ("level", "expected"),
+        [(0, Polarity.FLUORESCENCE), (7, Polarity.BRIGHTFIELD), (255, Polarity.BRIGHTFIELD)],
+    )
+    def test_flat_image_has_no_confidence(self, level: int, expected: Polarity) -> None:
+        evidence = from_pixels(np.full(SLIDE_SHAPE, level, np.uint8))
+
+        assert evidence.polarity is expected
+        assert evidence.confidence == 0.0
+        assert "one flat level" in evidence.reason
+
+
+class TestToGreyUint8:
+    def test_eight_bit_grayscale_keeps_its_values(
+        self, fluorescence_image: NDArray[np.uint8]
+    ) -> None:
+        np.testing.assert_array_equal(to_grey_uint8(fluorescence_image), fluorescence_image)
+
+    @pytest.mark.parametrize("dtype", [np.uint16, np.int32, np.float32, np.float64])
+    def test_deeper_images_are_spread_over_the_eight_bit_range(
+        self, fluorescence_image: NDArray[np.uint8], dtype: type
+    ) -> None:
+        deep = fluorescence_image.astype(dtype) * 40
+
+        grey = to_grey_uint8(deep)
+
+        assert grey.dtype == np.uint8
+        assert grey.shape == SLIDE_SHAPE
+        assert grey[:20, :20].mean() < 10
+        assert grey[140:160, 190:210].mean() > 150
+        assert grey.max() == 255
+
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.int16, np.float32, np.float64])
+    @pytest.mark.parametrize("channels", [3, 4])
+    def test_colour_is_reduced_to_one_channel(
+        self, brightfield_image: NDArray[np.uint8], dtype: type, channels: int
+    ) -> None:
+        colour = np.dstack([brightfield_image.astype(dtype)] * channels)
+
+        grey = to_grey_uint8(colour)
+
+        assert grey.dtype == np.uint8
+        assert grey.shape == SLIDE_SHAPE
+        assert grey[:20, :20].mean() > grey[140:160, 190:210].mean() + 100
+
+    def test_bilevel_image_becomes_black_and_white(self) -> None:
+        ink = np.zeros((40, 50), bool)
+        ink[10:30, 10:40] = True
+
+        np.testing.assert_array_equal(to_grey_uint8(ink), ink.astype(np.uint8) * 255)
+
+    def test_values_that_are_not_finite_take_the_ends_of_the_range(self) -> None:
+        ramp = np.tile(np.linspace(0.0, 1.0, 200, dtype=np.float32), (50, 1))
+        holed = ramp.copy()
+        holed[0, 0], holed[0, 1], holed[0, 2] = np.nan, -np.inf, np.inf
+
+        grey = to_grey_uint8(holed)
+
+        assert grey[0, :2].tolist() == [0, 0]
+        assert grey[0, 2] >= 254
+        np.testing.assert_allclose(grey[1:], to_grey_uint8(ramp)[1:], atol=1)
+
+    def test_planar_colour_is_named_as_such(self, brightfield_image: NDArray[np.uint8]) -> None:
+        planar = np.stack([brightfield_image] * 3)
+
+        with pytest.raises(ValueError, match="planar image of shape .* channels first"):
+            to_grey_uint8(planar)
+
+    @pytest.mark.parametrize(
+        ("image", "message"),
+        [
+            (np.zeros((30, 40, 2), np.uint8), "grayscale or colour"),
+            (np.zeros((4, 30, 40, 3), np.uint8), "grayscale or colour"),
+            (np.zeros(40, np.uint8), "grayscale or colour"),
+            (np.zeros((30, 40), np.complex64), "dtype complex64"),
+            (np.zeros((0, 40), np.uint8), "empty"),
+            (np.full((30, 40), np.nan, np.float32), "no finite value"),
+        ],
+    )
+    def test_anything_else_is_rejected(self, image: NDArray, message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            to_grey_uint8(image)
+
+    def test_loaded_brightfield_tiff_becomes_bright_tissue_in_eight_bits(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        stored = np.dstack([brightfield_image.astype(np.uint16) * 200] * 3)
+        tifffile.imwrite(tmp_path / "section.tif", stored, photometric="rgb")
+
+        loaded = load_image(tmp_path / "section.tif")
+        grey = to_grey_uint8(loaded)
+        bright = to_bright_tissue(grey, decide(tmp_path / "section.tif", image=loaded).polarity)
+
+        assert bright.dtype == np.uint8
+        assert bright.shape == SLIDE_SHAPE
+        assert from_pixels(bright).polarity is Polarity.FLUORESCENCE
 
 
 class TestLoadImage:
@@ -544,9 +654,14 @@ class TestToBrightTissue:
     ) -> None:
         assert to_bright_tissue(fluorescence_image, Polarity.FLUORESCENCE) is fluorescence_image
 
-    def test_brightfield_must_be_eight_bit(self, brightfield_image: NDArray[np.uint8]) -> None:
-        with pytest.raises(ValueError, match="uint8"):
-            to_bright_tissue(brightfield_image.astype(np.uint16), Polarity.BRIGHTFIELD)
+    @pytest.mark.parametrize("polarity", list(Polarity))
+    def test_image_must_be_eight_bit_grayscale_whatever_the_polarity(
+        self, brightfield_image: NDArray[np.uint8], polarity: Polarity
+    ) -> None:
+        with pytest.raises(ValueError, match="2-D uint8"):
+            to_bright_tissue(brightfield_image.astype(np.uint16), polarity)
+        with pytest.raises(ValueError, match="2-D uint8"):
+            to_bright_tissue(np.dstack([brightfield_image] * 3), polarity)
 
 
 @pytest.fixture(scope="module")
