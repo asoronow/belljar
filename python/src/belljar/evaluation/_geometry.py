@@ -8,6 +8,8 @@ import cv2
 import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from numpy.typing import NDArray
 
     from belljar.evaluation.structures import StructureGroups
@@ -65,15 +67,57 @@ def distance_to(mask: BoolImage) -> NDArray[np.float32]:
     return np.asarray(distance, dtype=np.float32)
 
 
+class LabelMasks:
+    """Masks of structure id sets in one label image, each computed once.
+
+    ``of(ids)`` returns what ``np.isin(labels, ids)`` would. The distinct ids
+    of the image are found once; every mask is then a lookup over those few
+    ids instead of a pass of each pixel against the id set.
+    """
+
+    def __init__(self, labels: NDArray[np.integer]) -> None:
+        self.labels = labels
+        self._index: tuple[NDArray[np.integer], NDArray[np.intp]] | None = None
+        self._masks: dict[int, tuple[NDArray[np.int64], BoolImage]] = {}
+
+    @property
+    def index(self) -> tuple[NDArray[np.integer], NDArray[np.intp]]:
+        """The distinct ids of the image, ascending, and each pixel's position among them."""
+        if self._index is None:
+            present, position = np.unique(self.labels, return_inverse=True)
+            self._index = (present, position.reshape(self.labels.shape))
+        return self._index
+
+    def of(self, ids: NDArray[np.int64]) -> BoolImage:
+        """Read-only mask of the pixels whose id is in ``ids``."""
+        # Entries are keyed by the identity of the id array and hold on to it,
+        # so the key cannot be reused by another array while the entry lives.
+        entry = self._masks.get(id(ids))
+        if entry is None:
+            present, position = self.index
+            mask = np.isin(present, ids)[position]
+            mask.flags.writeable = False
+            entry = (ids, mask)
+            self._masks[id(ids)] = entry
+        return entry[1]
+
+    def of_any(self, id_sets: Sequence[NDArray[np.int64]]) -> BoolImage:
+        """Mask of the pixels whose id is in any of ``id_sets``."""
+        mask = np.zeros(self.labels.shape, dtype=bool)
+        for ids in id_sets:
+            mask |= self.of(ids)
+        return mask
+
+
 def cortical_borders(
-    labels: NDArray[np.integer],
+    masks: LabelMasks,
     groups: StructureGroups,
     min_cortex_px: int,
 ) -> tuple[BoolImage, BoolImage, BoolImage] | None:
     """Find the isocortex of a label image and the pixels that bound it above and below.
 
     Args:
-        labels: Label image.
+        masks: Masks of the label image.
         groups: Structure id groups of the atlas the labels come from.
         min_cortex_px: Smallest isocortex area worth measuring.
 
@@ -83,11 +127,11 @@ def cortical_borders(
         when the cortex is smaller than ``min_cortex_px`` or either border has
         fewer than 50 pixels.
     """
-    cortex = np.isin(labels, groups.isocortex)
+    cortex = masks.of(groups.isocortex)
     if cortex.sum() < min_cortex_px:
         return None
-    pia = ~cortex & dilate(np.isin(labels, groups.layer_1))
-    white_matter = ~cortex & dilate(np.isin(labels, groups.layer_6))
+    pia = ~cortex & dilate(masks.of(groups.layer_1))
+    white_matter = ~cortex & dilate(masks.of(groups.layer_6))
     if pia.sum() < 50 or white_matter.sum() < 50:
         return None
     return cortex, pia, white_matter

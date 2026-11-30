@@ -41,12 +41,14 @@ differ in shape, or when the section is not uint8.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
 from belljar.evaluation._geometry import (
+    LabelMasks,
     cortical_borders,
     dilate,
     disc,
@@ -146,10 +148,7 @@ def outline_dice(labels: LabelImage, tissue_mask: BoolImage) -> float:
         Dice coefficient in [0, 1]; 0 when both are empty.
     """
     require_images(labels=labels, tissue_mask=tissue_mask)
-    labelled = labels > 0
-    tissue_mask = _as_mask(tissue_mask)
-    overlap = (labelled & tissue_mask).sum()
-    return float(2 * overlap / max(labelled.sum() + tissue_mask.sum(), 1))
+    return _outline_dice(labels > 0, _as_mask(tissue_mask))
 
 
 def coverage(labels: LabelImage, tissue_mask: BoolImage) -> float:
@@ -163,8 +162,7 @@ def coverage(labels: LabelImage, tissue_mask: BoolImage) -> float:
         Fraction in [0, 1]; 0 when the mask is empty.
     """
     require_images(labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    return float(((labels > 0) & tissue_mask).sum() / max(tissue_mask.sum(), 1))
+    return _coverage(labels > 0, _as_mask(tissue_mask))
 
 
 def boundary_step(
@@ -191,22 +189,7 @@ def boundary_step(
         Layer 2/3 minus layer 1 brightness in tissue standard deviations, or
         None when too little of the boundary lies inside the tissue.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    layer_1 = np.isin(labels, groups.layer_1)
-    layer_2_3 = np.isin(labels, groups.layer_2_3)
-    boundary = (dilate(layer_1) & layer_2_3) | (dilate(layer_2_3) & layer_1)
-    # A boundary on the tissue edge compares tissue with slide, not layer with layer.
-    boundary &= cv2.erode(tissue_mask.astype(np.uint8), disc(radius)).astype(bool)
-    if boundary.sum() < 100:
-        return None
-    near = cv2.dilate(boundary.astype(np.uint8), disc(radius)).astype(bool) & tissue_mask
-    above = near & layer_1
-    below = near & layer_2_3
-    if above.sum() < 200 or below.sum() < 200:
-        return None
-    smooth = _smoothed(tissue)
-    return _contrast(smooth, below, above, _spread(smooth, tissue_mask))
+    return _boundary_step(_Section(tissue, labels, tissue_mask), groups, radius)
 
 
 def layer4_band(
@@ -227,15 +210,7 @@ def layer4_band(
         The contrast in tissue standard deviations, or None when either layer
         covers 300 pixels or fewer of sensory cortex.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    sensory = np.isin(labels, groups.sensory_cortex) & tissue_mask
-    layer_4 = np.isin(labels, groups.layer_4) & sensory
-    layer_5 = np.isin(labels, groups.layer_5) & sensory
-    if layer_4.sum() <= 300 or layer_5.sum() <= 300:
-        return None
-    smooth = _smoothed(tissue)
-    return _contrast(smooth, layer_4, layer_5, _spread(smooth, tissue_mask))
+    return _layer4_band(_Section(tissue, labels, tissue_mask), groups)
 
 
 def layer4_offset(
@@ -265,57 +240,7 @@ def layer4_offset(
         labelled pia or white matter border, or too little sensory cortex.
     """
     require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask, region=region)
-    tissue_mask = _as_mask(tissue_mask)
-    borders = cortical_borders(labels, groups, min_cortex_px=3000)
-    if borders is None:
-        return None
-    cortex, pia, white_matter = borders
-    sensory = np.isin(labels, groups.sensory_cortex) & tissue_mask
-    if region is not None:
-        sensory &= _as_mask(region)
-    if sensory.sum() < 1500:
-        return None
-
-    depth = cv2.GaussianBlur(distance_to(pia), (0, 0), 2)
-    thickness = float(np.median((depth + distance_to(white_matter))[cortex]))
-    down_y, down_x = np.gradient(depth)
-    length = np.sqrt(down_x**2 + down_y**2) + 1e-6
-    down_x, down_y = down_x / length, down_y / length
-    rows, cols = np.mgrid[0 : labels.shape[0], 0 : labels.shape[1]].astype(np.float32)
-
-    # cv2.remap takes no 32-bit integer image, and a float32 copy cannot hold
-    # structure ids above 2**24 exactly, so the two layers travel as small codes.
-    codes = np.zeros(labels.shape, np.uint8)
-    codes[np.isin(labels, groups.layer_4)] = 1
-    codes[np.isin(labels, groups.layer_5)] = 2
-
-    smooth = _smoothed(tissue)
-    spread = _spread(smooth, tissue_mask)
-    contrasts = np.full(len(LAYER4_SHIFTS_PERCENT), np.nan)
-    for index, percent in enumerate(LAYER4_SHIFTS_PERCENT):
-        # A float32 scalar keeps the sampling grid in single precision under both
-        # NumPy 1 and NumPy 2 promotion rules; a float64 one would not under NumPy 2.
-        shift_px = np.float32(percent / 100 * thickness)
-        moved = cv2.remap(
-            codes,
-            (cols - shift_px * down_x).astype(np.float32),
-            (rows - shift_px * down_y).astype(np.float32),
-            cv2.INTER_NEAREST,
-        )
-        layer_4 = (moved == 1) & sensory
-        layer_5 = (moved == 2) & sensory
-        if layer_4.sum() > 150 and layer_5.sum() > 150:
-            contrasts[index] = _contrast(smooth, layer_4, layer_5, spread)
-    if np.isnan(contrasts).all():
-        return None
-    best = int(np.nanargmax(contrasts))
-    at_zero = contrasts[len(LAYER4_SHIFTS_PERCENT) // 2]
-    return Layer4Offset(
-        best_percent=float(LAYER4_SHIFTS_PERCENT[best]),
-        contrast_at_zero=None if np.isnan(at_zero) else float(at_zero),
-        contrast_at_best=float(contrasts[best]),
-        thickness_px=thickness,
-    )
+    return _layer4_offset(_Section(tissue, labels, tissue_mask), groups, region)
 
 
 def granule_score(
@@ -339,9 +264,7 @@ def granule_score(
         The z-score of the labelled granule layer, or None when it covers 50
         pixels or fewer of the tissue.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    return _z_score(_smoothed(tissue), labels, groups.dentate_granule, tissue_mask)
+    return _granule_score(_Section(tissue, labels, tissue_mask), groups)
 
 
 def pooled_layer_contrast(
@@ -369,14 +292,7 @@ def pooled_layer_contrast(
         Difference of the two z-scores, or None when either layer covers 50
         pixels or fewer of the tissue.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    smooth = _smoothed(tissue)
-    layer_2_3 = _z_score(smooth, labels, groups.any_region_layer_2_3, tissue_mask)
-    layer_1 = _z_score(smooth, labels, groups.any_region_layer_1, tissue_mask)
-    if layer_2_3 is None or layer_1 is None:
-        return None
-    return layer_2_3 - layer_1
+    return _pooled_layer_contrast(_Section(tissue, labels, tissue_mask), groups)
 
 
 def variance_explained(
@@ -396,18 +312,7 @@ def variance_explained(
         Fraction in [0, 1], or None when the mask is empty or the tissue has
         no brightness variation.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    tissue_mask = _as_mask(tissue_mask)
-    values = _smoothed(tissue).astype(np.float64)[tissue_mask]
-    if values.size == 0:
-        return None
-    total = ((values - values.mean()) ** 2).sum()
-    if total == 0:
-        return None
-    _, label_index = np.unique(labels[tissue_mask], return_inverse=True)
-    label_means = np.bincount(label_index, weights=values) / np.bincount(label_index)
-    residual = ((values - label_means[label_index]) ** 2).sum()
-    return float(1 - residual / total)
+    return _variance_explained(_Section(tissue, labels, tissue_mask))
 
 
 def edge_alignment(tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage) -> float | None:
@@ -423,22 +328,7 @@ def edge_alignment(tissue: TissueImage, labels: LabelImage, tissue_mask: BoolIma
         the tissue interior, or None when no boundary lies in the interior or
         the interior is flat.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    smooth = _smoothed(tissue, sigma=2.0)
-    gradient = np.hypot(
-        cv2.Sobel(smooth, cv2.CV_32F, 1, 0),
-        cv2.Sobel(smooth, cv2.CV_32F, 0, 1),
-    )
-    # The tissue outline is the strongest edge in the image; starting the interior
-    # 15 px inside it keeps that edge out of both means.
-    interior = cv2.erode(_as_mask(tissue_mask).astype(np.uint8), disc(15)).astype(bool)
-    edges = _label_edges(labels) & interior & (labels > 0)
-    if not edges.any():
-        return None
-    interior_gradient = gradient[interior].mean()
-    if interior_gradient == 0:
-        return None
-    return float(gradient[edges].mean() / interior_gradient)
+    return _edge_alignment(_Section(tissue, labels, tissue_mask))
 
 
 def section_measures(
@@ -458,55 +348,215 @@ def section_measures(
     Returns:
         The measures, with None for any that the section cannot support.
     """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
-    offset = layer4_offset(tissue, labels, tissue_mask, groups)
+    section = _Section(tissue, labels, tissue_mask)
+    offset = _layer4_offset(section, groups, region=None)
     return SectionMeasures(
-        outline=outline_dice(labels, tissue_mask),
-        coverage=coverage(labels, tissue_mask),
-        step=boundary_step(tissue, labels, tissue_mask, groups),
-        l4_band=layer4_band(tissue, labels, tissue_mask, groups),
+        outline=_outline_dice(section.labelled, section.tissue_mask),
+        coverage=_coverage(section.labelled, section.tissue_mask),
+        step=_boundary_step(section, groups, radius=6),
+        l4_band=_layer4_band(section, groups),
         l4_offset=None if offset is None else offset.best_percent,
-        granule=granule_score(tissue, labels, tissue_mask, groups),
-        l23_l1=pooled_layer_contrast(tissue, labels, tissue_mask, groups),
-        variance_explained=variance_explained(tissue, labels, tissue_mask),
-        edge_alignment=edge_alignment(tissue, labels, tissue_mask),
+        granule=_granule_score(section, groups),
+        l23_l1=_pooled_layer_contrast(section, groups),
+        variance_explained=_variance_explained(section),
+        edge_alignment=_edge_alignment(section),
     )
+
+
+class _Section:
+    """One section's images with the intermediates its measures share, each computed once.
+
+    Building it checks the images, so nothing is computed for malformed input.
+    """
+
+    def __init__(self, tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage) -> None:
+        require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
+        self.tissue = tissue
+        self.labels = labels
+        self.tissue_mask = _as_mask(tissue_mask)
+        self.masks = LabelMasks(labels)
+
+    @cached_property
+    def labelled(self) -> BoolImage:
+        """Pixels that carry any label."""
+        return self.labels > 0
+
+    @cached_property
+    def smooth(self) -> FloatImage:
+        """The section smoothed at ``SMOOTHING_SIGMA``."""
+        return _smoothed(self.tissue, SMOOTHING_SIGMA)
+
+    @cached_property
+    def tissue_values(self) -> NDArray[np.float32]:
+        """Smoothed brightness of the tissue pixels, in row order."""
+        return self.smooth[self.tissue_mask]
+
+    @cached_property
+    def spread(self) -> float:
+        """Standard deviation of the tissue's brightness, floored away from zero."""
+        return float(self.tissue_values.std()) + _SPREAD_FLOOR
+
+    def contrast(self, first: BoolImage, second: BoolImage) -> float:
+        """Mean brightness of ``first`` minus that of ``second``, in tissue standard deviations."""
+        return float(self.smooth[first].mean() - self.smooth[second].mean()) / self.spread
+
+    def z_score(self, ids: NDArray[np.int64]) -> float | None:
+        """Mean brightness of the structures in ``ids`` against the whole tissue.
+
+        None when they cover 50 pixels or fewer of the tissue.
+        """
+        region = self.masks.of(ids) & self.tissue_mask
+        if region.sum() <= 50:
+            return None
+        return float(self.smooth[region].mean() - self.tissue_values.mean()) / self.spread
+
+
+def _outline_dice(labelled: BoolImage, tissue_mask: BoolImage) -> float:
+    overlap = (labelled & tissue_mask).sum()
+    return float(2 * overlap / max(labelled.sum() + tissue_mask.sum(), 1))
+
+
+def _coverage(labelled: BoolImage, tissue_mask: BoolImage) -> float:
+    return float((labelled & tissue_mask).sum() / max(tissue_mask.sum(), 1))
+
+
+def _boundary_step(section: _Section, groups: StructureGroups, radius: int) -> float | None:
+    layer_1 = section.masks.of(groups.layer_1)
+    layer_2_3 = section.masks.of(groups.layer_2_3)
+    boundary = (dilate(layer_1) & layer_2_3) | (dilate(layer_2_3) & layer_1)
+    # A boundary on the tissue edge compares tissue with slide, not layer with layer.
+    boundary &= cv2.erode(section.tissue_mask.astype(np.uint8), disc(radius)).astype(bool)
+    if boundary.sum() < 100:
+        return None
+    near = cv2.dilate(boundary.astype(np.uint8), disc(radius)).astype(bool) & section.tissue_mask
+    above = near & layer_1
+    below = near & layer_2_3
+    if above.sum() < 200 or below.sum() < 200:
+        return None
+    return section.contrast(below, above)
+
+
+def _layer4_band(section: _Section, groups: StructureGroups) -> float | None:
+    sensory = section.masks.of(groups.sensory_cortex) & section.tissue_mask
+    layer_4 = section.masks.of(groups.layer_4) & sensory
+    layer_5 = section.masks.of(groups.layer_5) & sensory
+    if layer_4.sum() <= 300 or layer_5.sum() <= 300:
+        return None
+    return section.contrast(layer_4, layer_5)
+
+
+def _layer4_offset(
+    section: _Section, groups: StructureGroups, region: BoolImage | None
+) -> Layer4Offset | None:
+    borders = cortical_borders(section.masks, groups, min_cortex_px=3000)
+    if borders is None:
+        return None
+    cortex, pia, white_matter = borders
+    sensory = section.masks.of(groups.sensory_cortex) & section.tissue_mask
+    if region is not None:
+        sensory &= _as_mask(region)
+    if sensory.sum() < 1500:
+        return None
+
+    depth = cv2.GaussianBlur(distance_to(pia), (0, 0), 2)
+    thickness = float(np.median((depth + distance_to(white_matter))[cortex]))
+    down_y, down_x = np.gradient(depth)
+    length = np.sqrt(down_x**2 + down_y**2) + 1e-6
+    down_x, down_y = down_x / length, down_y / length
+    shape = section.labels.shape
+    rows, cols = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float32)
+
+    # cv2.remap takes no 32-bit integer image, and a float32 copy cannot hold
+    # structure ids above 2**24 exactly, so the two layers travel as small codes.
+    codes = np.zeros(shape, np.uint8)
+    codes[section.masks.of(groups.layer_4)] = 1
+    codes[section.masks.of(groups.layer_5)] = 2
+
+    contrasts = np.full(len(LAYER4_SHIFTS_PERCENT), np.nan)
+    for index, percent in enumerate(LAYER4_SHIFTS_PERCENT):
+        # A float32 scalar keeps the sampling grid in single precision under both
+        # NumPy 1 and NumPy 2 promotion rules; a float64 one would not under NumPy 2.
+        shift_px = np.float32(percent / 100 * thickness)
+        moved = cv2.remap(
+            codes,
+            (cols - shift_px * down_x).astype(np.float32),
+            (rows - shift_px * down_y).astype(np.float32),
+            cv2.INTER_NEAREST,
+        )
+        layer_4 = (moved == 1) & sensory
+        layer_5 = (moved == 2) & sensory
+        if layer_4.sum() > 150 and layer_5.sum() > 150:
+            contrasts[index] = section.contrast(layer_4, layer_5)
+    if np.isnan(contrasts).all():
+        return None
+    best = int(np.nanargmax(contrasts))
+    at_zero = contrasts[len(LAYER4_SHIFTS_PERCENT) // 2]
+    return Layer4Offset(
+        best_percent=float(LAYER4_SHIFTS_PERCENT[best]),
+        contrast_at_zero=None if np.isnan(at_zero) else float(at_zero),
+        contrast_at_best=float(contrasts[best]),
+        thickness_px=thickness,
+    )
+
+
+def _granule_score(section: _Section, groups: StructureGroups) -> float | None:
+    return section.z_score(groups.dentate_granule)
+
+
+def _pooled_layer_contrast(section: _Section, groups: StructureGroups) -> float | None:
+    layer_2_3 = section.z_score(groups.any_region_layer_2_3)
+    layer_1 = section.z_score(groups.any_region_layer_1)
+    if layer_2_3 is None or layer_1 is None:
+        return None
+    return layer_2_3 - layer_1
+
+
+def _variance_explained(section: _Section) -> float | None:
+    values = section.tissue_values.astype(np.float64)
+    if values.size == 0:
+        return None
+    total = ((values - values.mean()) ** 2).sum()
+    if total == 0:
+        return None
+    _, id_position = section.masks.index
+    label_index = id_position[section.tissue_mask]
+    counts = np.bincount(label_index)
+    sums = np.bincount(label_index, weights=values)
+    # Ids of the image that lie wholly outside the tissue have no pixel here.
+    label_means = np.divide(sums, counts, out=np.zeros_like(sums), where=counts > 0)
+    residual = ((values - label_means[label_index]) ** 2).sum()
+    return float(1 - residual / total)
+
+
+def _edge_alignment(section: _Section) -> float | None:
+    smooth = _smoothed(section.tissue, sigma=2.0)
+    gradient = np.hypot(
+        cv2.Sobel(smooth, cv2.CV_32F, 1, 0),
+        cv2.Sobel(smooth, cv2.CV_32F, 0, 1),
+    )
+    # The tissue outline is the strongest edge in the image; starting the interior
+    # 15 px inside it keeps that edge out of both means.
+    interior = cv2.erode(section.tissue_mask.astype(np.uint8), disc(15)).astype(bool)
+    edges = _label_edges(section.labels) & interior & section.labelled
+    if not edges.any():
+        return None
+    interior_gradient = gradient[interior].mean()
+    if interior_gradient == 0:
+        return None
+    return float(gradient[edges].mean() / interior_gradient)
 
 
 def _as_mask(mask: NDArray) -> BoolImage:
     return np.asarray(mask, dtype=bool)
 
 
-def _smoothed(tissue: TissueImage, sigma: float = SMOOTHING_SIGMA) -> FloatImage:
+def _smoothed(tissue: TissueImage, sigma: float) -> FloatImage:
     """Blur the section while it is still 8-bit, then convert to float32.
 
     Blurring before the conversion rounds the result to whole grey levels;
     every measure is defined on that rounded image.
     """
     return cv2.GaussianBlur(tissue, (0, 0), sigma).astype(np.float32)
-
-
-def _spread(smooth: FloatImage, tissue_mask: BoolImage) -> float:
-    """Standard deviation of the tissue's brightness, floored away from zero."""
-    return float(smooth[tissue_mask].std()) + _SPREAD_FLOOR
-
-
-def _contrast(smooth: FloatImage, first: BoolImage, second: BoolImage, spread: float) -> float:
-    """Mean brightness of ``first`` minus that of ``second``, in units of ``spread``."""
-    return float(smooth[first].mean() - smooth[second].mean()) / spread
-
-
-def _z_score(
-    smooth: FloatImage,
-    labels: LabelImage,
-    ids: NDArray[np.int64],
-    tissue_mask: BoolImage,
-) -> float | None:
-    """Mean brightness of the structures in ``ids`` against the whole tissue."""
-    region = np.isin(labels, ids) & tissue_mask
-    if region.sum() <= 50:
-        return None
-    return _contrast(smooth, region, tissue_mask, _spread(smooth, tissue_mask))
 
 
 def _label_edges(labels: LabelImage) -> BoolImage:

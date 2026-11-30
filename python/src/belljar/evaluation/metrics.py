@@ -27,6 +27,7 @@ import numpy as np
 from scipy import ndimage, stats
 
 from belljar.evaluation._geometry import (
+    LabelMasks,
     cortical_borders,
     dilate,
     distance_to,
@@ -143,10 +144,12 @@ def dice_per_structure(
         no labelled pixel on either side.
     """
     require_images(predicted=predicted, reference=reference)
+    predicted_masks = LabelMasks(predicted)
+    reference_masks = LabelMasks(reference)
     table: dict[str, float | None] = {}
     for name, ids in groups.dice_structures.items():
-        in_predicted = np.isin(predicted, ids)
-        in_reference = np.isin(reference, ids)
+        in_predicted = predicted_masks.of(ids)
+        in_reference = reference_masks.of(ids)
         if in_reference.sum() < min_px:
             table[name] = None
         else:
@@ -177,9 +180,10 @@ def layer_code_map(labels: LabelImage, groups: StructureGroups) -> NDArray[np.ui
         any other labelled tissue, 0 for unlabelled pixels.
     """
     require_images(labels=labels)
+    masks = LabelMasks(labels)
     codes = np.zeros(labels.shape, np.uint8)
     for code, ids in enumerate(groups.layers, start=1):
-        codes[np.isin(labels, ids)] = code
+        codes[masks.of(ids)] = code
     codes[(labels > 0) & (codes == 0)] = _BELOW_CORTEX
     return codes
 
@@ -274,14 +278,7 @@ def boundary_amplitude(mask: BoolImage, sigma: float) -> float | None:
         or vanishes when smoothed.
     """
     require_images(mask=mask)
-    if mask.sum() < 400:
-        return None
-    smoothed = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), sigma) > 0.5
-    contours, _ = cv2.findContours(smoothed.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
-    outline_length = sum(len(contour) for contour in contours)
-    if outline_length == 0:
-        return None
-    return float((smoothed ^ mask).sum() / outline_length)
+    return _boundary_amplitude(mask, sigma)
 
 
 def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) -> float | None:
@@ -300,9 +297,9 @@ def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) 
         Amplitude in pixels, or None when no region is large enough.
     """
     require_images(labels=labels)
+    masks = LabelMasks(labels)
     amplitudes = [
-        boundary_amplitude(np.isin(labels, ids), sigma)
-        for ids in _cortex_down_to_each_layer(groups)
+        _boundary_amplitude(region, sigma) for region in _cortex_down_to_each_layer(masks, groups)
     ]
     return _mean_of_present(amplitudes)
 
@@ -326,7 +323,8 @@ def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> f
         no labelled pia or white matter border, or no measurable interface.
     """
     require_images(labels=labels)
-    borders = cortical_borders(labels, groups, min_cortex_px=2000)
+    masks = LabelMasks(labels)
+    borders = cortical_borders(masks, groups, min_cortex_px=2000)
     if borders is None:
         return None
     cortex, pia, white_matter = borders
@@ -340,8 +338,7 @@ def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> f
         return np.asarray(summed, dtype=np.float32)
 
     spreads: list[float] = []
-    for ids in _cortex_down_to_each_layer(groups)[:-1]:
-        above = np.isin(labels, ids)
+    for above in _cortex_down_to_each_layer(masks, groups)[:-1]:
         interface = (above & dilate(cortex & ~above)).astype(np.float32)
         if interface.sum() < 100:
             continue
@@ -405,6 +402,17 @@ def compare_paired(
     )
 
 
+def _boundary_amplitude(mask: BoolImage, sigma: float) -> float | None:
+    if mask.sum() < 400:
+        return None
+    smoothed = cv2.GaussianBlur(mask.astype(np.float32), (0, 0), sigma) > 0.5
+    contours, _ = cv2.findContours(smoothed.astype(np.uint8), cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    outline_length = sum(len(contour) for contour in contours)
+    if outline_length == 0:
+        return None
+    return float((smoothed ^ mask).sum() / outline_length)
+
+
 def _dice(first: BoolImage, second: BoolImage) -> float | None:
     total = first.sum() + second.sum()
     if total == 0:
@@ -444,7 +452,9 @@ def _summarise(distances: NDArray[np.float64], in_micrometres: bool) -> Distance
     )
 
 
-def _cortex_down_to_each_layer(groups: StructureGroups) -> list[NDArray[np.int64]]:
-    """Id sets covering the cortex from the pia down to the bottom of each layer in turn."""
-    layers = groups.layers
-    return [np.concatenate(layers[: index + 1]) for index in range(len(layers))]
+def _cortex_down_to_each_layer(masks: LabelMasks, groups: StructureGroups) -> list[BoolImage]:
+    """Masks of the cortex from the pia down to the bottom of each layer in turn."""
+    regions: list[BoolImage] = []
+    for depth in range(1, len(groups.layers) + 1):
+        regions.append(masks.of_any(groups.layers[:depth]))
+    return regions
