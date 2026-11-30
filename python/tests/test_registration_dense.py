@@ -22,6 +22,7 @@ from belljar.registration.dense import (
     prepare_section,
     register_dense,
     register_once,
+    transform_before_polish,
 )
 from belljar.registration.labels import (
     dense_map,
@@ -525,6 +526,22 @@ class TestStageSwitches:
 
         with pytest.raises(ValueError, match="holds no features"):
             register_dense(without, _settings())
+
+
+class TestTransformBeforePolish:
+    def test_it_is_the_affine_and_the_feature_field_of_the_full_registration(
+        self, prepared: Prepared, full: DenseResult
+    ) -> None:
+        before = transform_before_polish(prepared, _settings())
+
+        assert _stages(before) == [AFFINE, FIELD]
+        assert _stage_parameters(before) == _stage_parameters(full.transform)[:2]
+
+    def test_without_the_feature_field_it_is_the_affine(self, prepared: Prepared) -> None:
+        before = transform_before_polish(prepared, _settings(feature_field=False))
+
+        assert _stages(before) == [AFFINE]
+        assert _stage_parameters(before) == [prepared.affine.GetParameters()]
 
 
 class TestSettingsReachTheStages:

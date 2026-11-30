@@ -76,6 +76,7 @@ __all__ = [
     "prepare_section",
     "register_dense",
     "register_once",
+    "transform_before_polish",
 ]
 
 logger = logging.getLogger(__name__)
@@ -362,10 +363,7 @@ def register_dense(
     section = prepared.section
     shape = _shape(section.tissue)
 
-    transform = sitk.CompositeTransform(2)
-    transform.AddTransform(prepared.affine)
-    if settings.feature_field:
-        transform.AddTransform(_feature_field_transform(prepared, settings))
+    transform = transform_before_polish(prepared, settings)
     if settings.polish:
         correction = polish_transform(
             section.contrast_tissue,
@@ -402,6 +400,37 @@ def register_dense(
         folding=folding,
         used_affine_fallback=used_affine_fallback,
     )
+
+
+def transform_before_polish(
+    prepared: Prepared, settings: DenseRegistrationConfig | None = None
+) -> sitk.CompositeTransform:
+    """Fit the transform a dense registration hands to its polish.
+
+    The affine of the preparation, followed by the feature field when
+    ``settings.feature_field`` is on. The fit is a plain function of the
+    preparation and the settings, so it gives the transform that
+    :func:`register_dense` polished for the same two.
+
+    Args:
+        prepared: What :func:`prepare` returned.
+        settings: Registration settings; the defaults when omitted. The
+            settings of the feature field are read here.
+
+    Returns:
+        Section point -> atlas point, without the polish.
+
+    Raises:
+        ValueError: If the feature field is on and ``prepared`` holds no
+            features.
+    """
+    if settings is None:
+        settings = DenseRegistrationConfig()
+    transform = sitk.CompositeTransform(2)
+    transform.AddTransform(prepared.affine)
+    if settings.feature_field:
+        transform.AddTransform(_feature_field_transform(prepared, settings))
+    return transform
 
 
 def register_once(
