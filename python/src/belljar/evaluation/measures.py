@@ -33,7 +33,9 @@ scored. Those two are stain-independent.
 
 All functions take the section as an 8-bit grayscale image, the labels as an
 integer image of atlas structure ids (0 for unlabelled) and the tissue mask as
-a boolean image, all of the same shape.
+a boolean image, all of the same shape. Each raises ``ValueError`` before
+computing anything when an image is not two-dimensional, when two images
+differ in shape, or when the section is not uint8.
 """
 
 from __future__ import annotations
@@ -44,7 +46,13 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from belljar.evaluation._geometry import cortical_borders, dilate, disc, distance_to
+from belljar.evaluation._geometry import (
+    cortical_borders,
+    dilate,
+    disc,
+    distance_to,
+    require_images,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -113,11 +121,8 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
 
     Returns:
         Boolean mask of the tissue.
-
-    Raises:
-        ValueError: If the image is not 8-bit.
     """
-    _require_8_bit(tissue)
+    require_images(tissue=tissue)
     blurred = cv2.GaussianBlur(tissue, (0, 0), 3)
     otsu_level, _ = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     foreground = (blurred > 0.5 * otsu_level).astype(np.uint8)
@@ -140,6 +145,7 @@ def outline_dice(labels: LabelImage, tissue_mask: BoolImage) -> float:
     Returns:
         Dice coefficient in [0, 1]; 0 when both are empty.
     """
+    require_images(labels=labels, tissue_mask=tissue_mask)
     labelled = labels > 0
     tissue_mask = _as_mask(tissue_mask)
     overlap = (labelled & tissue_mask).sum()
@@ -156,6 +162,7 @@ def coverage(labels: LabelImage, tissue_mask: BoolImage) -> float:
     Returns:
         Fraction in [0, 1]; 0 when the mask is empty.
     """
+    require_images(labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     return float(((labels > 0) & tissue_mask).sum() / max(tissue_mask.sum(), 1))
 
@@ -184,6 +191,7 @@ def boundary_step(
         Layer 2/3 minus layer 1 brightness in tissue standard deviations, or
         None when too little of the boundary lies inside the tissue.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     layer_1 = np.isin(labels, groups.layer_1)
     layer_2_3 = np.isin(labels, groups.layer_2_3)
@@ -219,6 +227,7 @@ def layer4_band(
         The contrast in tissue standard deviations, or None when either layer
         covers 300 pixels or fewer of sensory cortex.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     sensory = np.isin(labels, groups.sensory_cortex) & tissue_mask
     layer_4 = np.isin(labels, groups.layer_4) & sensory
@@ -255,6 +264,7 @@ def layer4_offset(
         The offset, or None when the section has too little cortex, no
         labelled pia or white matter border, or too little sensory cortex.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask, region=region)
     tissue_mask = _as_mask(tissue_mask)
     borders = cortical_borders(labels, groups, min_cortex_px=3000)
     if borders is None:
@@ -329,6 +339,7 @@ def granule_score(
         The z-score of the labelled granule layer, or None when it covers 50
         pixels or fewer of the tissue.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     return _z_score(_smoothed(tissue), labels, groups.dentate_granule, tissue_mask)
 
@@ -358,6 +369,7 @@ def pooled_layer_contrast(
         Difference of the two z-scores, or None when either layer covers 50
         pixels or fewer of the tissue.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     smooth = _smoothed(tissue)
     layer_2_3 = _z_score(smooth, labels, groups.any_region_layer_2_3, tissue_mask)
@@ -384,6 +396,7 @@ def variance_explained(
         Fraction in [0, 1], or None when the mask is empty or the tissue has
         no brightness variation.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     tissue_mask = _as_mask(tissue_mask)
     values = _smoothed(tissue).astype(np.float64)[tissue_mask]
     if values.size == 0:
@@ -410,6 +423,7 @@ def edge_alignment(tissue: TissueImage, labels: LabelImage, tissue_mask: BoolIma
         the tissue interior, or None when no boundary lies in the interior or
         the interior is flat.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     smooth = _smoothed(tissue, sigma=2.0)
     gradient = np.hypot(
         cv2.Sobel(smooth, cv2.CV_32F, 1, 0),
@@ -444,6 +458,7 @@ def section_measures(
     Returns:
         The measures, with None for any that the section cannot support.
     """
+    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
     offset = layer4_offset(tissue, labels, tissue_mask, groups)
     return SectionMeasures(
         outline=outline_dice(labels, tissue_mask),
@@ -458,11 +473,6 @@ def section_measures(
     )
 
 
-def _require_8_bit(tissue: NDArray) -> None:
-    if tissue.dtype != np.uint8:
-        raise ValueError(f"tissue image must be uint8, got {tissue.dtype}")
-
-
 def _as_mask(mask: NDArray) -> BoolImage:
     return np.asarray(mask, dtype=bool)
 
@@ -473,7 +483,6 @@ def _smoothed(tissue: TissueImage, sigma: float = SMOOTHING_SIGMA) -> FloatImage
     Blurring before the conversion rounds the result to whole grey levels;
     every measure is defined on that rounded image.
     """
-    _require_8_bit(tissue)
     return cv2.GaussianBlur(tissue, (0, 0), sigma).astype(np.float32)
 
 
