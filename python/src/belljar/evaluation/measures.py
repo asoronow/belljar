@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     TissueImage = NDArray[np.uint8]
 
 SMOOTHING_SIGMA = 1.5
+BOUNDARY_STEP_RADIUS = 6
 LAYER4_SHIFTS_PERCENT: tuple[float, ...] = tuple(float(percent) for percent in range(-14, 15))
 
 _SPREAD_FLOOR = 1e-6
@@ -178,7 +179,7 @@ def boundary_step(
     labels: LabelImage,
     tissue_mask: BoolImage,
     groups: StructureGroups,
-    radius: int = 6,
+    radius: int = BOUNDARY_STEP_RADIUS,
 ) -> float | None:
     """Brightness step across the layer 1 | layer 2/3 boundary.
 
@@ -361,7 +362,7 @@ def section_measures(
     return SectionMeasures(
         outline=_outline_dice(section.labelled, section.tissue_mask),
         coverage=_coverage(section.labelled, section.tissue_mask),
-        step=_boundary_step(section, groups, radius=6),
+        step=_boundary_step(section, groups, BOUNDARY_STEP_RADIUS),
         l4_band=_layer4_band(section, groups),
         l4_offset=None if offset is None else offset.best_percent,
         granule=_granule_score(section, groups),
