@@ -336,15 +336,39 @@ class TestSectionMeasures:
         result = section_measures(tissue, labels, mask, groups)
 
         assert isinstance(result, SectionMeasures)
-        assert result.outline == outline_dice(labels, mask)
-        assert result.coverage == coverage(labels, mask)
-        assert result.step == boundary_step(tissue, labels, mask, groups)
-        assert result.l4_band == layer4_band(tissue, labels, mask, groups)
+        assert all(value is not None for value in result.to_dict().values())
+        assert result.outline == 1.0
+        assert result.coverage == 1.0
+        assert result.step == pytest.approx(1.45, abs=0.02)
+        assert result.l4_band == pytest.approx(1.81, abs=0.02)
         assert result.l4_offset == 0.0
-        assert result.granule == granule_score(tissue, labels, mask, groups)
-        assert result.l23_l1 == pooled_layer_contrast(tissue, labels, mask, groups)
-        assert result.variance_explained == variance_explained(tissue, labels, mask)
-        assert result.edge_alignment == edge_alignment(tissue, labels, mask)
+        assert result.granule == pytest.approx(2.28, abs=0.02)
+        assert result.l23_l1 == pytest.approx(1.71, abs=0.02)
+        assert result.variance_explained == pytest.approx(0.974, abs=0.005)
+        assert result.edge_alignment == pytest.approx(6.87, abs=0.05)
+
+    def test_agrees_with_the_single_measure_functions(
+        self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels(4)
+        result = section_measures(tissue, labels, mask, groups)
+        offset = layer4_offset(tissue, labels, mask, groups)
+
+        assert offset is not None
+        assert result.l4_offset == offset.best_percent
+        singles = {
+            "outline": outline_dice(labels, mask),
+            "coverage": coverage(labels, mask),
+            "step": boundary_step(tissue, labels, mask, groups),
+            "l4_band": layer4_band(tissue, labels, mask, groups),
+            "l4_offset": offset.best_percent,
+            "granule": granule_score(tissue, labels, mask, groups),
+            "l23_l1": pooled_layer_contrast(tissue, labels, mask, groups),
+            "variance_explained": variance_explained(tissue, labels, mask),
+            "edge_alignment": edge_alignment(tissue, labels, mask),
+        }
+        assert None not in singles.values()
+        assert result.to_dict() == singles
 
     def test_to_dict_has_one_entry_per_measure(
         self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups
@@ -378,3 +402,98 @@ class TestSectionMeasures:
         assert result.l23_l1 is None
         assert result.variance_explained == pytest.approx(0.0, abs=1e-12)
         assert result.edge_alignment is None
+
+
+class TestSmallImages:
+    def test_layer_measures_are_none_on_a_20_px_image(self, groups: StructureGroups) -> None:
+        tissue = np.full((20, 20), 120, dtype=np.uint8)
+        tissue[:10] = 60
+        labels = np.full((20, 20), syn.SS_L23, dtype=np.uint32)
+        labels[:5] = syn.SS_L1
+        labels[10:15] = syn.SS_L4
+        labels[15:] = syn.SS_L5
+        mask = np.ones((20, 20), dtype=bool)
+
+        result = section_measures(tissue, labels, mask, groups)
+
+        assert result.outline == 1.0
+        assert result.coverage == 1.0
+        assert result.step is None
+        assert result.l4_band is None
+        assert result.l4_offset is None
+        assert result.granule is None
+        assert result.variance_explained is not None
+        assert layer4_offset(tissue, labels, mask, groups) is None
+        assert boundary_step(tissue, labels, mask, groups) is None
+        assert layer4_band(tissue, labels, mask, groups) is None
+
+
+class TestInputsAreLeftAlone:
+    def test_section_measures(
+        self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels(3)
+        originals = (tissue.copy(), labels.copy(), mask.copy())
+
+        section_measures(tissue, labels, mask, groups)
+
+        for image, original in zip((tissue, labels, mask), originals, strict=True):
+            assert np.array_equal(image, original)
+
+    def test_layer4_offset_with_a_region(
+        self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels(3)
+        region = np.zeros(mask.shape, dtype=bool)
+        region[:, 40:200] = True
+        originals = (tissue.copy(), labels.copy(), mask.copy(), region.copy())
+
+        assert layer4_offset(tissue, labels, mask, groups, region=region) is not None
+
+        for image, original in zip((tissue, labels, mask, region), originals, strict=True):
+            assert np.array_equal(image, original)
+
+    def test_integer_masks_are_read_as_boolean(
+        self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels()
+        as_uint8 = mask.astype(np.uint8) * 255
+        expected = section_measures(tissue, labels, mask, groups)
+        assert section_measures(tissue, labels, as_uint8, groups) == expected
+        assert as_uint8.dtype == np.uint8
+        assert as_uint8.max() == 255
+
+
+class TestLargeStructureIds:
+    """Real atlases have ids far above 2**24, which float32 cannot hold exactly."""
+
+    @pytest.fixture(scope="class")
+    def large_groups(self) -> StructureGroups:
+        return StructureGroups.from_structure_map(syn.large_id_structure_map())
+
+    def test_the_large_ids_do_not_fit_float32(self, large_groups: StructureGroups) -> None:
+        labels = syn.large_id_labels(syn.cortex_labels())
+        assert labels[labels > 0].min() > 2**24
+        assert large_groups.missing() == []
+        for ids in (large_groups.layer_4, large_groups.layer_5):
+            assert ids.size > 0
+            assert not np.any(ids.astype(np.float32).astype(np.int64) == ids)
+
+    @pytest.mark.parametrize("shift", [0, 8, -8])
+    def test_scores_match_the_small_id_run(
+        self,
+        shift: int,
+        tissue: np.ndarray,
+        mask: np.ndarray,
+        groups: StructureGroups,
+        large_groups: StructureGroups,
+    ) -> None:
+        small = syn.cortex_labels(shift)
+        large = syn.large_id_labels(small)
+
+        expected = section_measures(tissue, small, mask, groups)
+        assert None not in expected.to_dict().values()
+        assert section_measures(tissue, large, mask, large_groups) == expected
+        expected_offset = layer4_offset(tissue, small, mask, groups)
+        assert expected_offset is not None
+        assert layer4_offset(tissue, large, mask, large_groups) == expected_offset

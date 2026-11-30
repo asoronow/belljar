@@ -190,3 +190,47 @@ def cortex_tissue_mask() -> np.ndarray:
     mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
     mask[PIA_ROW:] = True
     return mask
+
+
+# Ids the structure groups look structures up by. A real atlas keeps these small while
+# giving many leaf structures ids in the hundreds of millions.
+GROUP_ROOT_IDS = frozenset(
+    {
+        0,
+        ISOCORTEX,
+        SOMATOSENSORY,
+        VISUAL,
+        HIPPOCAMPAL_FORMATION,
+        DENTATE_GYRUS,
+        AMMONS_HORN,
+        THALAMUS,
+        HYPOTHALAMUS,
+        MIDBRAIN,
+        STRIATUM,
+        FIBER_TRACTS,
+        VENTRICLES,
+    }
+)
+LARGE_ID_OFFSET = 600_000_000
+
+
+def _large(structure_id: int) -> int:
+    return structure_id if structure_id in GROUP_ROOT_IDS else structure_id + LARGE_ID_OFFSET
+
+
+def large_id_structure_map() -> dict[int, dict[str, Any]]:
+    """The synthetic ontology with every id but the group roots moved above 2**24."""
+    return {
+        _large(structure_id): {
+            **entry,
+            "id_path": "/".join(str(_large(int(part))) for part in entry["id_path"].split("/")),
+        }
+        for structure_id, entry in synthetic_structure_map().items()
+    }
+
+
+def large_id_labels(labels: np.ndarray) -> np.ndarray:
+    """A label image re-keyed to match :func:`large_id_structure_map`."""
+    moved = labels.astype(np.uint32)
+    moved[(labels > 0) & ~np.isin(labels, list(GROUP_ROOT_IDS))] += LARGE_ID_OFFSET
+    return moved
