@@ -1,6 +1,7 @@
 """Properties of a section image that the pipeline needs before it can work on it."""
 
 from belljar.imaging.polarity import (
+    ImageDecodeError,
     MetadataEvidence,
     PixelEvidence,
     Polarity,
@@ -13,6 +14,7 @@ from belljar.imaging.polarity import (
 )
 
 __all__ = [
+    "ImageDecodeError",
     "MetadataEvidence",
     "PixelEvidence",
     "Polarity",

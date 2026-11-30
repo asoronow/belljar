@@ -67,6 +67,10 @@ _BORDER_SHARE_OF_SHORT_SIDE = 0.03
 _BORDER_MIN_PX = 2
 
 
+class ImageDecodeError(ValueError):
+    """An image file exists but its pixels could not be read from it."""
+
+
 class Polarity(str, Enum):
     """How tissue brightness relates to the slide around it."""
 
@@ -156,6 +160,9 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
     and a bare laser line counts only in a channel name; in free text it must
     be followed by ``nm``.
 
+    Reading never fails: a file whose tags cannot be parsed states no polarity,
+    and the reason names the error.
+
     Args:
         path: Image file.
 
@@ -166,7 +173,15 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
     path = Path(path)
     if not _is_tiff_like(path):
         return MetadataEvidence(None, "format carries no imaging-mode tags")
+    # A damaged or mislabelled file fails inside the TIFF parser with its own error, with struct,
+    # OS, key or value errors, and none of them may keep the pixels from deciding.
+    try:
+        return _from_tiff_tags(path)
+    except Exception as error:
+        return MetadataEvidence(None, f"metadata unreadable: {type(error).__name__}")
 
+
+def _from_tiff_tags(path: Path) -> MetadataEvidence:
     with tifffile.TiffFile(path) as tiff:
         page = tiff.pages.first
         ome = tiff.ome_metadata or ""
@@ -271,24 +286,39 @@ def load_image(path: Path | str) -> NDArray:
         The pixel values in the dtype they are stored in.
 
     Raises:
-        FileNotFoundError: If a file that is not a TIFF cannot be read.
+        FileNotFoundError: If there is no file at ``path``.
+        ImageDecodeError: If the file is there but cannot be decoded, or is a
+            MinIsWhite TIFF of signed integers, which have no white level.
     """
     path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"image file not found: {path}")
     if not _is_tiff_like(path):
         image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
         if image is None:
-            raise FileNotFoundError(f"Failed to read image: {path}")
+            raise ImageDecodeError(f"image file could not be decoded: {path}")
         return image
 
-    with tifffile.TiffFile(path) as tiff:
-        page = tiff.pages.first
-        values = page.asarray()
-        min_is_white = getattr(page.photometric, "name", "") == "MINISWHITE"
+    try:
+        with tifffile.TiffFile(path) as tiff:
+            page = tiff.pages.first
+            values = page.asarray()
+            min_is_white = getattr(page.photometric, "name", "") == "MINISWHITE"
+    except Exception as error:
+        raise ImageDecodeError(
+            f"TIFF file could not be decoded: {path} ({type(error).__name__}: {error})"
+        ) from error
     if not min_is_white:
         return values
-    is_integer = np.issubdtype(values.dtype, np.integer)
-    white = np.iinfo(values.dtype).max if is_integer else values.max()
-    return white - values
+    if values.dtype == np.bool_:
+        return ~values
+    if np.issubdtype(values.dtype, np.unsignedinteger):
+        return np.iinfo(values.dtype).max - values
+    if np.issubdtype(values.dtype, np.floating):
+        return values.max() - values
+    raise ImageDecodeError(
+        f"MinIsWhite TIFF of {values.dtype} samples has no white level to flip against: {path}"
+    )
 
 
 def decide(

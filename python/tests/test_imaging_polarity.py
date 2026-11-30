@@ -11,6 +11,7 @@ import pytest
 import tifffile
 
 from belljar.imaging.polarity import (
+    ImageDecodeError,
     Polarity,
     decide,
     from_metadata,
@@ -123,9 +124,48 @@ class TestLoadImage:
         assert loaded.dtype == np.uint16
         np.testing.assert_array_equal(loaded, deep)
 
-    def test_missing_file_raises(self, tmp_path: Path) -> None:
-        with pytest.raises(FileNotFoundError, match="nothing.png"):
-            load_image(tmp_path / "nothing.png")
+    def test_bilevel_min_is_white_tiff_is_flipped(self, tmp_path: Path) -> None:
+        ink = np.zeros((40, 50), bool)
+        ink[10:20, 10:30] = True
+        tifffile.imwrite(tmp_path / "bilevel.tif", ink, photometric="miniswhite")
+
+        loaded = load_image(tmp_path / "bilevel.tif")
+
+        assert loaded.dtype == np.bool_
+        np.testing.assert_array_equal(loaded, ~ink)
+
+    def test_signed_min_is_white_tiff_is_refused(self, tmp_path: Path) -> None:
+        tifffile.imwrite(
+            tmp_path / "signed.tif", np.zeros((40, 50), np.int16), photometric="miniswhite"
+        )
+
+        with pytest.raises(ImageDecodeError, match="int16"):
+            load_image(tmp_path / "signed.tif")
+
+    @pytest.mark.parametrize("name", ["nothing.png", "nothing.tif"])
+    def test_missing_file_raises(self, tmp_path: Path, name: str) -> None:
+        with pytest.raises(FileNotFoundError, match=name):
+            load_image(tmp_path / name)
+
+    @pytest.mark.parametrize("name", ["scrambled.png", "scrambled.tif", "cut_short.tif"])
+    def test_file_that_cannot_be_decoded_says_so(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8], name: str
+    ) -> None:
+        _write_damaged_files(tmp_path, fluorescence_image)
+
+        with pytest.raises(ImageDecodeError, match=f"could not be decoded: .*{name}") as raised:
+            load_image(tmp_path / name)
+        assert not isinstance(raised.value, FileNotFoundError)
+
+
+def _write_damaged_files(folder: Path, pixels: NDArray[np.uint8]) -> None:
+    """Files that are not what their name says, and TIFFs cut off in the pixels and in the tags."""
+    (folder / "scrambled.png").write_bytes(b"not an image at all\n" * 20)
+    (folder / "scrambled.tif").write_bytes(b"not an image at all\n" * 20)
+    tifffile.imwrite(folder / "whole.tif", pixels, metadata=None)
+    stored = (folder / "whole.tif").read_bytes()
+    (folder / "cut_short.tif").write_bytes(stored[: len(stored) // 2])
+    (folder / "header_only.tif").write_bytes(stored[:6])
 
 
 def _write_ome(path: Path, pixels: NDArray[np.uint8], **channel: object) -> None:
@@ -252,6 +292,24 @@ class TestFromMetadata:
         evidence = from_metadata(tmp_path / "wide.ome.tif")
 
         assert evidence.polarity is None
+
+    @pytest.mark.parametrize(
+        ("name", "reason"),
+        [
+            ("scrambled.tif", "metadata unreadable: TiffFileError"),
+            ("header_only.tif", "metadata unreadable: error"),
+            ("absent.tif", "metadata unreadable: FileNotFoundError"),
+        ],
+    )
+    def test_unreadable_tags_say_nothing_and_name_the_error(
+        self, tmp_path: Path, fluorescence_image: NDArray[np.uint8], name: str, reason: str
+    ) -> None:
+        _write_damaged_files(tmp_path, fluorescence_image)
+
+        evidence = from_metadata(tmp_path / name)
+
+        assert evidence.polarity is None
+        assert evidence.reason == reason
 
     def test_imagej_header_fields_are_not_searched(self, tmp_path: Path) -> None:
         pixels = np.zeros((20, 30), np.uint8)
@@ -408,6 +466,22 @@ class TestDecide:
         decision = decide(tmp_path / "section.png", image=brightfield_image)
 
         assert decision.polarity is Polarity.BRIGHTFIELD
+
+    @pytest.mark.parametrize("name", ["scrambled.tif", "header_only.tif", "cut_short.tif"])
+    @pytest.mark.parametrize("user", [None, "fluorescence"])
+    def test_unreadable_tags_leave_the_decision_to_the_given_image(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8], name: str, user: str | None
+    ) -> None:
+        _write_damaged_files(tmp_path, brightfield_image)
+
+        decision = decide(tmp_path / name, image=brightfield_image, user=user)
+
+        assert decision.metadata is None
+        assert decision.pixels is Polarity.BRIGHTFIELD
+        assert decision.polarity is (
+            Polarity.BRIGHTFIELD if user is None else Polarity.FLUORESCENCE
+        )
+        assert not decision.conflict
 
     def test_min_is_white_storage_does_not_change_the_decision(
         self, tmp_path: Path, fluorescence_image: NDArray[np.uint8]
