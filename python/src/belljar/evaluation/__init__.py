@@ -16,6 +16,8 @@ from belljar.evaluation.measures import (
     variance_explained,
 )
 from belljar.evaluation.metrics import (
+    BRAIN_OUTLINE,
+    LAYER_INTERFACES,
     DistanceSummary,
     LayerBoundaryDistances,
     PairedComparison,
@@ -30,9 +32,12 @@ from belljar.evaluation.metrics import (
     mean_layer_dice,
     waviness,
 )
-from belljar.evaluation.structures import StructureGroups
+from belljar.evaluation.structures import LAYER_NAMES, StructureGroups
 
 __all__ = [
+    "BRAIN_OUTLINE",
+    "LAYER_INTERFACES",
+    "LAYER_NAMES",
     "DistanceSummary",
     "Layer4Offset",
     "LayerBoundaryDistances",

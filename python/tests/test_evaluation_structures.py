@@ -168,3 +168,15 @@ class TestMissing:
             "fiber_tracts",
             *DICE_GROUP_ROOTS,
         ]
+
+
+def test_package_exports_the_names_results_are_keyed_by() -> None:
+    import belljar.evaluation as evaluation
+    from belljar.evaluation import metrics
+
+    assert evaluation.LAYER_NAMES is LAYER_NAMES
+    assert evaluation.LAYER_INTERFACES is metrics.LAYER_INTERFACES
+    assert evaluation.BRAIN_OUTLINE == "Brain outline"
+    assert sorted(evaluation.__all__) == sorted(set(evaluation.__all__))
+    assert all(hasattr(evaluation, name) for name in evaluation.__all__)
+    assert not hasattr(evaluation, "fixtures")
