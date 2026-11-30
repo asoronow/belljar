@@ -20,6 +20,7 @@ from belljar.registration.section_mask import (
     section_hull,
     solid_tissue,
 )
+from tests.registration_synthetic import ScriptedPredictor
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -85,26 +86,6 @@ class ComponentPredictor:
         region = components == components[row, column]
         masks = np.stack([region, ndi.binary_fill_holes(region), same_band])
         return masks, np.array(self.SCORES, np.float32), np.zeros((3, 256, 256), np.float32)
-
-
-class ScriptedPredictor:
-    """Answers every click with the same candidate masks."""
-
-    def __init__(self, masks: list[BoolImage], scores: list[float] | None = None) -> None:
-        self.masks = np.stack(masks)
-        self.scores = np.array(scores or [0.9] * len(masks), np.float32)
-
-    def set_image(self, image: NDArray[np.uint8]) -> None:
-        assert image.shape == (*self.masks.shape[1:], 3)
-
-    def predict(
-        self,
-        *,
-        point_coords: NDArray[np.float32],
-        point_labels: NDArray[np.integer],
-        multimask_output: bool,
-    ) -> tuple[NDArray[np.bool_], NDArray[np.float32], NDArray[np.float32]]:
-        return self.masks, self.scores, np.zeros((len(self.masks), 256, 256), np.float32)
 
 
 class FixedAnswerPredictor:
