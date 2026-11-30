@@ -6,9 +6,21 @@ fitted by gradient descent, coarse grids first: each grid starts from the
 previous one's result, so large shifts are settled before fine ones are
 allowed.
 
-Positions and displacements are in normalised coordinates: -1 and 1 are the
-centres of the first and last pixel along an axis, x before y. A displacement
-``u`` at a section position ``p`` means the atlas is read at ``p + u``.
+Positions and displacements are in normalised coordinates, x before y, and a
+displacement ``u`` at a section position ``p`` means the atlas is read at
+``p + u``. The two functions here place the ends of that scale differently.
+
+    optimise_field          -1 and 1 are the centres of the first and last
+                            cell of the feature grid along an axis.
+    field_to_displacement   -1 and 1 are the centres of the first and last
+                            pixel of the image, so one unit is
+                            ``(width - 1) / 2`` pixels along x and
+                            ``(height - 1) / 2`` along y.
+
+A feature cell covers several pixels, so the centre of the first cell is not
+the centre of the first pixel, and the two scales differ by a fraction of a
+cell at the image edges. They are kept as they are: every registration result
+depends on both.
 """
 
 from __future__ import annotations
@@ -168,6 +180,10 @@ def optimise_field(
 def field_to_displacement(field: torch.Tensor, shape: tuple[int, int]) -> NDArray[np.float64]:
     """Interpolate a control-point field to a displacement in pixels for every pixel.
 
+    The control points are spread from the first pixel centre to the last
+    along each axis, and one normalised unit becomes ``(width - 1) / 2``
+    pixels along x and ``(height - 1) / 2`` along y.
+
     Args:
         field: Control-point displacements in normalised coordinates, of shape
             (1, 2, points, points), as :func:`optimise_field` returns.
@@ -180,7 +196,6 @@ def field_to_displacement(field: torch.Tensor, shape: tuple[int, int]) -> NDArra
     height, width = shape
     dense = functional.interpolate(field, (height, width), mode="bicubic", align_corners=True)
     normalised = dense[0].numpy()
-    # A normalised unit is half the distance between the first and last pixel centres.
     x = normalised[0] * (width - 1) / 2
     y = normalised[1] * (height - 1) / 2
     return np.stack([x, y], axis=-1).astype(np.float64)

@@ -126,6 +126,16 @@ def load_dinov2_extractor(
     The weights are the pretrained ones the ``timm`` library resolves for that
     name, read from its local cache when they are there.
 
+    A registration normally gets its extractor from
+    :func:`belljar.registration.dense.load_feature_extractor`, which takes the
+    long side from the registration settings, so that the settings stay the
+    one place it is chosen.
+
+    Only moving the model to a device is guarded here. An operator the
+    accelerator lacks is not met until an image goes through the model, and
+    the error is then raised by that call: there is no fallback to the CPU
+    once the extractor is loaded.
+
     Args:
         device: Device to run the model on. When omitted, the Apple GPU is
             preferred, then CUDA, then the CPU, and a model that cannot be
@@ -157,8 +167,8 @@ def load_dinov2_extractor(
         preferred = "cpu"
     try:
         model = model.to(preferred)
-    # An accelerator can reject the model in backend-specific ways (an operator or a dtype it
-    # lacks), and none of them should stop the model from running on the CPU.
+    # Moving a model fails in backend-specific ways (a dtype the accelerator lacks, no memory
+    # left on it), and none of them should stop the model from running on the CPU.
     except Exception as error:
         logger.warning(
             "DINOv2 could not be moved to %s (%s: %s); running it on the CPU",

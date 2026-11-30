@@ -1,4 +1,4 @@
-"""Settings of the dense registration pass."""
+"""Settings of the dense registration."""
 
 from __future__ import annotations
 
