@@ -40,7 +40,7 @@ differ in shape, or when the section is not uint8.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
 
@@ -55,6 +55,7 @@ from belljar.evaluation._geometry import (
     distance_to,
     require_images,
 )
+from belljar.evaluation._plain import plain_fields
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -91,6 +92,10 @@ class Layer4Offset:
     contrast_at_best: float
     thickness_px: float
 
+    def to_dict(self) -> dict[str, float | None]:
+        """Return the fields as JSON-safe values keyed by field name."""
+        return plain_fields(self)
+
 
 @dataclass(frozen=True)
 class SectionMeasures:
@@ -107,8 +112,8 @@ class SectionMeasures:
     edge_alignment: float | None
 
     def to_dict(self) -> dict[str, float | None]:
-        """Return the measures keyed by field name."""
-        return asdict(self)
+        """Return the measures as JSON-safe values keyed by field name."""
+        return plain_fields(self)
 
 
 def tissue_reference_mask(tissue: TissueImage) -> BoolImage:

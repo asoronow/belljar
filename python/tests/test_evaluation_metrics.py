@@ -326,28 +326,28 @@ class TestComparePaired:
         assert result.mean_a == pytest.approx(3.0)
         assert result.mean_b == pytest.approx(3.25)
         assert result.a_wins == 1
-        assert math.isnan(result.p_value)
+        assert result.p_value is None
 
     def test_no_p_value_below_six_pairs(self) -> None:
         result = compare_paired([2.0] * 5, [1.0] * 5)
         assert result.n == 5
         assert result.a_wins == 5
-        assert math.isnan(result.p_value)
+        assert result.p_value is None
 
     def test_no_p_value_when_every_difference_is_zero(self) -> None:
         values = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
         result = compare_paired(values, values)
         assert result.n == 7
         assert result.a_wins == 0
-        assert math.isnan(result.p_value)
+        assert result.p_value is None
 
     def test_no_pairs_left(self) -> None:
         result = compare_paired([None, 1.0], [1.0, None])
         assert result.n == 0
-        assert math.isnan(result.mean_a)
-        assert math.isnan(result.mean_b)
+        assert result.mean_a is None
+        assert result.mean_b is None
         assert result.a_wins == 0
-        assert math.isnan(result.p_value)
+        assert result.p_value is None
 
     def test_unequal_lengths_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="length"):

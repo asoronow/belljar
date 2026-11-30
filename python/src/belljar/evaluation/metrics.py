@@ -20,7 +20,7 @@ two-dimensional or when two images differ in shape.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import cv2
 import numpy as np
@@ -33,6 +33,7 @@ from belljar.evaluation._geometry import (
     distance_to,
     require_images,
 )
+from belljar.evaluation._plain import plain_fields, plain_number
 from belljar.evaluation.structures import LAYER_NAMES
 
 if TYPE_CHECKING:
@@ -76,6 +77,10 @@ class DistanceSummary:
     p95: float
     within_50um: float | None
 
+    def to_dict(self) -> dict[str, float | None]:
+        """Return the fields as JSON-safe values keyed by field name."""
+        return plain_fields(self)
+
 
 @dataclass(frozen=True)
 class LayerBoundaryDistances:
@@ -101,6 +106,15 @@ class LayerBoundaryDistances:
             return None
         return float(np.mean([summary.median for summary in self.interfaces.values()]))
 
+    def to_dict(self) -> dict[str, Any]:
+        """Return the unit, the summaries and ``mean_of_medians`` as JSON-safe values."""
+        return {
+            "unit": self.unit,
+            "interfaces": {name: summary.to_dict() for name, summary in self.interfaces.items()},
+            "pooled": None if self.pooled is None else self.pooled.to_dict(),
+            "mean_of_medians": plain_number(self.mean_of_medians),
+        }
+
 
 @dataclass(frozen=True)
 class PairedComparison:
@@ -108,18 +122,28 @@ class PairedComparison:
 
     Attributes:
         n: Number of pairs with a value on both sides.
-        mean_a: Mean of the first run over those pairs; NaN when there are none.
-        mean_b: Mean of the second run over those pairs; NaN when there are none.
+        mean_a: Mean of the first run over those pairs; None when there are none.
+        mean_b: Mean of the second run over those pairs; None when there are none.
         a_wins: Number of pairs in which the first run is strictly better.
-        p_value: Two-sided Wilcoxon signed-rank p-value; NaN with fewer than
+        p_value: Two-sided Wilcoxon signed-rank p-value; None with fewer than
             six pairs or when no pair differs.
     """
 
     n: int
-    mean_a: float
-    mean_b: float
+    mean_a: float | None
+    mean_b: float | None
     a_wins: int
-    p_value: float
+    p_value: float | None
+
+    def to_dict(self) -> dict[str, float | int | None]:
+        """Return the fields as JSON-safe values keyed by field name."""
+        return {
+            "n": int(self.n),
+            "mean_a": plain_number(self.mean_a),
+            "mean_b": plain_number(self.mean_b),
+            "a_wins": int(self.a_wins),
+            "p_value": plain_number(self.p_value),
+        }
 
 
 def dice_per_structure(
@@ -388,13 +412,13 @@ def compare_paired(
     first, second = first[paired], second[paired]
     n = int(paired.sum())
     if n == 0:
-        nan = float("nan")
-        return PairedComparison(n=0, mean_a=nan, mean_b=nan, a_wins=0, p_value=nan)
+        return PairedComparison(n=0, mean_a=None, mean_b=None, a_wins=0, p_value=None)
 
     difference = first - second if higher_is_better else second - first
-    p_value = float("nan")
+    p_value: float | None = None
     if n > 5 and np.any(first != second):
-        p_value = float(np.asarray(stats.wilcoxon(first, second), dtype=np.float64)[1])
+        statistic_and_p = np.asarray(stats.wilcoxon(first, second), dtype=np.float64)
+        p_value = plain_number(statistic_and_p[1])
     return PairedComparison(
         n=n,
         mean_a=float(first.mean()),
