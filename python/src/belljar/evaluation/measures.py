@@ -17,10 +17,10 @@ image with the brightness of the section itself, inside a mask of the tissue.
                         label.
     granule             Dentate granule layer brightness against the tissue
                         mean, in tissue standard deviations.
-    l23_l1              Pooled layer 2/3 minus layer 1 brightness, in tissue
-                        standard deviations. One-sided: a boundary drawn too
-                        deep is not penalised. Kept for comparison with
-                        results that predate ``step``.
+    l23_l1              Layer 2/3 minus layer 1 brightness, in tissue standard
+                        deviations, pooled over every layered structure of the
+                        section. One-sided: it falls when the boundary is drawn
+                        too deep and hardly moves when it is drawn too shallow.
     variance_explained  Share of the tissue's brightness variance explained by
                         giving every label its mean brightness.
     edge_alignment      Mean brightness gradient on label boundaries over the
@@ -341,9 +341,12 @@ def pooled_layer_contrast(
 ) -> float | None:
     """Brightness of all layer 2/3 minus all layer 1, pooled over the section.
 
-    Uses the any-region layer sets of ``StructureGroups``. A boundary drawn
-    too deep still scores well here because the pooled layer 2/3 stays bright;
-    ``boundary_step`` is the two-sided replacement.
+    Reads the any-region layer sets of ``StructureGroups``, so layered
+    structures outside the isocortex count. The measure is one-sided: labels
+    drawn too deep put bright layer 2/3 tissue under the layer 1 label and
+    lower it, while labels drawn too shallow leave the layer 1 label on the
+    dim outer fringe of the tissue and hardly move it. ``boundary_step``
+    reacts to both.
 
     Args:
         tissue: 8-bit grayscale section.

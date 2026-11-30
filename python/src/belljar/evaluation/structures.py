@@ -76,10 +76,11 @@ class StructureGroups:
         fiber_tracts: The fiber tracts and their descendants.
         named_groups: The ten large structures Dice is reported for, keyed by
             display name in the order of ``DICE_GROUP_ROOTS``.
-        any_region_layer_1: Every structure, in the isocortex or not, whose
-            name contains "layer 1".
-        any_region_layer_2_3: Every structure, in the isocortex or not, whose
-            name contains "layer 2/3", "layer 2" or "layer 3".
+        any_region_layer_1: Every structure whose name contains "layer 1":
+            the isocortex layers plus the entorhinal, olfactory and
+            cortical-amygdala ones.
+        any_region_layer_2_3: Every structure whose name contains
+            "layer 2/3", "layer 2" or "layer 3", over the same regions.
     """
 
     isocortex: IdArray
@@ -93,11 +94,11 @@ class StructureGroups:
     ventricles: IdArray
     fiber_tracts: IdArray
     named_groups: Mapping[str, IdArray]
-    # The pooled layer contrast was defined on these looser sets, which also
-    # take in the layered structures outside the isocortex (entorhinal,
-    # olfactory, cortical amygdala). Scoring it on the isocortex-only sets
-    # would make its values incomparable with every earlier result, so both
-    # definitions exist and only that one measure reads these two.
+    # These two match by name alone, so on top of the isocortex they hold the
+    # entorhinal, olfactory and cortical-amygdala layers. They are a different
+    # definition from layer_1 and layer_2_3, not a superset to prefer:
+    # ``pooled_layer_contrast`` is defined over all layered tissue and reads
+    # these; the other layer measures are defined on the isocortex.
     any_region_layer_1: IdArray
     any_region_layer_2_3: IdArray
 
