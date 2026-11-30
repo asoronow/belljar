@@ -6,8 +6,8 @@ must be inverted first. This module decides which kind an image is, from two
 pieces of evidence:
 
     metadata    The imaging mode an OME-TIFF records for its channels, a
-                fluorophore or wavelength on a channel, or a stain named in a
-                channel name or in the image description.
+                fluorophore or wavelength on a channel, or a fluorophore or
+                stain named in a channel name or in the file's free text.
     pixels      The brightness class that fills the image border is the slide,
                 and a bright slide means brightfield.
 
@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import cv2
 import numpy as np
@@ -40,15 +40,23 @@ _BIGTIFF_SUFFIX = ".btf"
 _OME_MODE_ATTRIBUTES = re.compile(r'(ContrastMethod|IlluminationType|AcquisitionMode)="([^"]+)"')
 _OME_FLUOROPHORE_ATTRIBUTES = re.compile(r'(Fluor|EmissionWavelength|ExcitationWavelength)="')
 _OME_CHANNEL_NAMES = re.compile(r'Channel[^>]*Name="([^"]+)"')
+# Names are delimited by letters rather than by \b, which would treat the underscore and digits
+# of "DAPI_1" or "Alexa594" as part of the word. Fluorescent proteins carry prefixes (eGFP, mRFP,
+# sfGFP), so only the end of their names is anchored.
 _FLUOROPHORE_NAMES = re.compile(
-    r"dapi|hoechst|gfp|yfp|rfp|tdtomato|mcherry|cy[357]|alexa|fitc|tritc|af\d{3}"
-    r"|\b(405|488|555|561|568|594|640|647)\b",
+    r"(?:(?<![a-z])(?:dapi|hoechst|tdtomato|mcherry|cy[357]|alexa(?:[ _-]?fluor)?|fitc|tritc"
+    r"|af\d{3})|gfp|yfp|rfp)(?![a-z])",
     re.IGNORECASE,
 )
 _BRIGHTFIELD_STAINS = re.compile(
-    r"brightfield|bright field|nissl|cresyl|h&e|hematoxylin|dab|thionin|transmitted",
+    r"(?<![a-z])(?:bright[ -]?field|nissl|cresyl|h&e|ha?ematoxylin|dab|thionin|transmitted)"
+    r"(?![a-z])",
     re.IGNORECASE,
 )
+_LASER_LINES = "405|488|555|561|568|594|640|647"
+_LASER_LINE_IN_CHANNEL_NAME = re.compile(rf"(?<![\d.])(?:{_LASER_LINES})(?![\d.])")
+_LASER_LINE_WITH_UNIT = re.compile(rf"(?<![\d.])(?:{_LASER_LINES})\s?nm(?![a-z])", re.IGNORECASE)
+_IMAGEJ_TEXT_FIELDS = ("Info", "Labels")
 _FLUORESCENCE_MODES = ("fluor", "confocal", "photon")
 _BRIGHTFIELD_MODES = ("bright", "transmitted")
 
@@ -138,8 +146,15 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
     decides: an OME ``ContrastMethod``, ``IlluminationType`` or
     ``AcquisitionMode`` naming a fluorescence or a transmitted-light mode; a
     fluorophore or an excitation or emission wavelength on an OME channel; a
-    fluorophore name, then a brightfield stain name, in the channel names, the
-    image description or the ImageJ metadata.
+    fluorophore name or a laser line, then a brightfield stain name, in the
+    metadata text.
+
+    The metadata text is the OME channel names and the file's free text: the
+    ImageJ ``Info`` and ``Labels`` fields, and the image description unless it
+    is the OME or ImageJ header. Header fields hold image sizes, value ranges
+    and pixel spacings that read like laser lines, so they are never searched,
+    and a bare laser line counts only in a channel name; in free text it must
+    be followed by ``nm``.
 
     Args:
         path: Image file.
@@ -155,10 +170,9 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
     with tifffile.TiffFile(path) as tiff:
         page = tiff.pages.first
         ome = tiff.ome_metadata or ""
-        # An OME description is the XML already held in `ome`; searching it as free text would
-        # take numeric attributes such as SizeX="640" for laser lines.
-        description = "" if page.is_ome else page.description or ""
-        imagej = str(tiff.imagej_metadata or "")
+        free_text = _imagej_text(tiff.imagej_metadata)
+        if not (page.is_ome or page.is_imagej):
+            free_text.append(page.description or "")
         photometric = getattr(page.photometric, "name", str(page.photometric))
         samples_per_pixel = page.samplesperpixel
 
@@ -173,16 +187,24 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
             Polarity.FLUORESCENCE, "OME channel has a fluorophore or wavelength"
         )
 
-    names = " ".join([*_OME_CHANNEL_NAMES.findall(ome), description, imagej])
-    fluorophore = _FLUOROPHORE_NAMES.search(names)
+    channel_names = "\n".join(_OME_CHANNEL_NAMES.findall(ome))
+    text = "\n".join([channel_names, *free_text])
+    fluorophore = _FLUOROPHORE_NAMES.search(text)
     if fluorophore:
         return MetadataEvidence(
-            Polarity.FLUORESCENCE, f"channel name matches a fluorophore ({fluorophore.group(0)})"
+            Polarity.FLUORESCENCE, f"metadata text names a fluorophore ({fluorophore.group(0)})"
         )
-    stain = _BRIGHTFIELD_STAINS.search(names)
+    laser_line = _LASER_LINE_IN_CHANNEL_NAME.search(channel_names) or _LASER_LINE_WITH_UNIT.search(
+        text
+    )
+    if laser_line:
+        return MetadataEvidence(
+            Polarity.FLUORESCENCE, f"metadata text names a laser line ({laser_line.group(0)})"
+        )
+    stain = _BRIGHTFIELD_STAINS.search(text)
     if stain:
         return MetadataEvidence(
-            Polarity.BRIGHTFIELD, f"description matches a brightfield stain ({stain.group(0)})"
+            Polarity.BRIGHTFIELD, f"metadata text names a brightfield stain ({stain.group(0)})"
         )
 
     if photometric == "RGB" and samples_per_pixel >= 3:
@@ -357,6 +379,18 @@ def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity) -> NDArray[np
     inverted = 255 - image
     slide_level = int(np.median(inverted))
     return np.clip(inverted.astype(np.int16) - slide_level, 0, 255).astype(np.uint8)
+
+
+def _imagej_text(imagej_metadata: dict[str, Any] | None) -> list[str]:
+    """The fields of ImageJ metadata that hold text written by a person or an acquisition."""
+    texts: list[str] = []
+    for field in _IMAGEJ_TEXT_FIELDS:
+        value = (imagej_metadata or {}).get(field)
+        if isinstance(value, str):
+            texts.append(value)
+        elif isinstance(value, (list, tuple)):
+            texts.extend(str(item) for item in value)
+    return texts
 
 
 def _is_tiff_like(path: Path) -> bool:

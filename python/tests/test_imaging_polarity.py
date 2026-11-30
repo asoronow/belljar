@@ -193,12 +193,22 @@ class TestFromMetadata:
             (
                 {"Name": "tdTomato"},
                 Polarity.FLUORESCENCE,
-                "channel name matches a fluorophore (tdTomato)",
+                "metadata text names a fluorophore (tdTomato)",
             ),
             (
                 {"Name": "Nissl"},
                 Polarity.BRIGHTFIELD,
-                "description matches a brightfield stain (Nissl)",
+                "metadata text names a brightfield stain (Nissl)",
+            ),
+            (
+                {"Name": "488"},
+                Polarity.FLUORESCENCE,
+                "metadata text names a laser line (488)",
+            ),
+            (
+                {"Name": "DAPI_1"},
+                Polarity.FLUORESCENCE,
+                "metadata text names a fluorophore (DAPI)",
             ),
         ],
     )
@@ -242,6 +252,83 @@ class TestFromMetadata:
         evidence = from_metadata(tmp_path / "wide.ome.tif")
 
         assert evidence.polarity is None
+
+    def test_imagej_header_fields_are_not_searched(self, tmp_path: Path) -> None:
+        pixels = np.zeros((20, 30), np.uint8)
+        tifffile.imwrite(
+            tmp_path / "ranges.tif", pixels, imagej=True, metadata={"max": 640.0, "spacing": 0.488}
+        )
+        tifffile.imwrite(
+            tmp_path / "frames.tif",
+            pixels,
+            description="ImageJ=1.53t\nimages=488\nslices=488\nunit=nm\nmax=561.0\n",
+            metadata=None,
+        )
+
+        for name in ("ranges.tif", "frames.tif"):
+            with tifffile.TiffFile(tmp_path / name) as tiff:
+                assert tiff.is_imagej, name
+            assert from_metadata(tmp_path / name).polarity is None, name
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "pixel size 0.488 um, 640 x 488 px",
+            "exposure 488 ms, gain 640",
+            "1488 nm fibre laser",
+            "imaged by Alexander",
+            "Dabney lab, slide 12",
+            "animal Lucy3, section 4",
+            "DABCO mounting medium",
+        ],
+    )
+    def test_text_that_only_resembles_a_stain_or_a_laser_line_says_nothing(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        pixels = np.zeros((20, 30), np.uint8)
+        tifffile.imwrite(tmp_path / "described.tif", pixels, description=text, metadata=None)
+        tifffile.imwrite(tmp_path / "imagej.tif", pixels, imagej=True, metadata={"Info": text})
+
+        assert from_metadata(tmp_path / "described.tif").polarity is None
+        assert from_metadata(tmp_path / "imagej.tif").polarity is None
+
+    @pytest.mark.parametrize(
+        ("text", "expected", "named"),
+        [
+            ("Cy3 secondary", Polarity.FLUORESCENCE, "a fluorophore (Cy3)"),
+            ("Alexa 594", Polarity.FLUORESCENCE, "a fluorophore (Alexa)"),
+            ("AlexaFluor488", Polarity.FLUORESCENCE, "a fluorophore (AlexaFluor)"),
+            ("AF488", Polarity.FLUORESCENCE, "a fluorophore (AF488)"),
+            ("ch2_eGFP", Polarity.FLUORESCENCE, "a fluorophore (GFP)"),
+            ("excitation 488 nm", Polarity.FLUORESCENCE, "a laser line (488 nm)"),
+            ("laser 561nm", Polarity.FLUORESCENCE, "a laser line (561nm)"),
+            ("DAB_counterstain", Polarity.BRIGHTFIELD, "a brightfield stain (DAB)"),
+            ("H&E", Polarity.BRIGHTFIELD, "a brightfield stain (H&E)"),
+            ("bright-field, 10x", Polarity.BRIGHTFIELD, "a brightfield stain (bright-field)"),
+        ],
+    )
+    def test_stains_fluorophores_and_laser_lines_named_in_free_text(
+        self, tmp_path: Path, text: str, expected: Polarity, named: str
+    ) -> None:
+        pixels = np.zeros((20, 30), np.uint8)
+        tifffile.imwrite(tmp_path / "described.tif", pixels, description=text, metadata=None)
+        tifffile.imwrite(tmp_path / "imagej.tif", pixels, imagej=True, metadata={"Info": text})
+        tifffile.imwrite(tmp_path / "labels.tif", pixels, imagej=True, metadata={"Labels": [text]})
+
+        for name in ("described.tif", "imagej.tif", "labels.tif"):
+            evidence = from_metadata(tmp_path / name)
+            assert evidence.polarity is expected, name
+            assert evidence.reason == f"metadata text names {named}", name
+
+    def test_bare_laser_line_counts_only_in_a_channel_name(self, tmp_path: Path) -> None:
+        pixels = np.zeros((20, 30), np.uint8)
+        tifffile.imwrite(tmp_path / "described.tif", pixels, description="488", metadata=None)
+        _write_ome(tmp_path / "channel.ome.tif", pixels, Name="Ch 488")
+        _write_ome(tmp_path / "decimal.ome.tif", pixels, Name="gain 0.488")
+
+        assert from_metadata(tmp_path / "described.tif").polarity is None
+        assert from_metadata(tmp_path / "channel.ome.tif").polarity is Polarity.FLUORESCENCE
+        assert from_metadata(tmp_path / "decimal.ome.tif").polarity is None
 
 
 class TestDecide:
