@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from belljar.evaluation.fixtures import (
+from tests.registration_fixtures import (
     FIXTURES_ENV,
     Floors,
     Tolerances,

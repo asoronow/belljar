@@ -35,32 +35,12 @@ _STRUCTURE_MAP = "structure_map.json"
 
 @dataclass(frozen=True)
 class Floors:
-    """Scores a registration run must not fall below.
+    """The ``floors`` block of the manifest: bounds a registration run is held to.
 
-    "Version 10" is the registration shipped in Belljar 10, whose scores the
-    manifest records per section. The "cut" is the automatic atlas cut applied
-    to torn sections.
-
-    Attributes:
-        allen_mean_dice_min: Lowest acceptable mean Dice over the Allen plates.
-        allen_no_plate_below_v10: Whether every Allen plate must score at
-            least its version 10 Dice.
-        allen_jaggedness_max_px: Highest acceptable jaggedness on the Allen
-            plates, in pixels.
-        r309_mean_outline_min: Lowest acceptable mean outline Dice over the
-            R309 sections.
-        r309_damaged_cut_outline_min: Lowest acceptable outline Dice over the
-            damaged R309 sections that are cut.
-        r309_coverage_min_every_section: Lowest acceptable coverage on any
-            single R309 section.
-        brains_mean_outline_min: Lowest acceptable mean outline Dice over the
-            brain sections.
-        brains_outline_not_below_v10: Whether the brain sections' outline Dice
-            must reach their version 10 values.
-        untouched_plates_cut_on_vs_off_dice_within: Largest Dice change that
-            enabling the cut may cause on Allen plates that are not torn.
-        cut_fires_on_no_untouched_plate_except: The only Allen plates that
-            are not torn on which the cut may fire.
+    Each field is the manifest key of the same name, and the key says what it
+    bounds: a ``_min`` field is a lowest acceptable score, a ``_max`` field a
+    highest acceptable one, a ``_within`` field a largest acceptable change,
+    and a boolean field switches a comparison against recorded scores on.
     """
 
     allen_mean_dice_min: float
@@ -77,13 +57,9 @@ class Floors:
 
 @dataclass(frozen=True)
 class Tolerances:
-    """How much two runs of the same section may differ.
+    """The ``tolerances`` block of the manifest: how much repeated runs may differ.
 
-    Attributes:
-        repeat_run_changed_px_intact_max: Largest share of labelled pixels
-            that may change between runs of an intact section.
-        repeat_run_changed_px_damaged_max: The same for a damaged section.
-        repeat_run_mean_dice_within: Largest change in mean Dice between runs.
+    Each field is the manifest key of the same name.
     """
 
     repeat_run_changed_px_intact_max: float
@@ -113,8 +89,8 @@ class RegistrationManifest:
             least ``set`` and ``file``, plus the scores recorded for it.
         exact: Stem of a file in ``exact/`` -> the section it belongs to and
             the scores recorded for its labels.
-        floors: Scores a run must not fall below.
-        tolerances: How much repeated runs may differ.
+        floors: The manifest's ``floors`` block.
+        tolerances: The manifest's ``tolerances`` block.
     """
 
     sections: dict[str, dict[str, Any]]

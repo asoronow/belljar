@@ -11,7 +11,6 @@ from typing import Any
 import numpy as np
 import pytest
 
-from belljar.evaluation import fixtures
 from belljar.evaluation.measures import (
     Layer4Offset,
     layer4_offset,
@@ -29,6 +28,7 @@ from belljar.evaluation.metrics import (
     waviness,
 )
 from belljar.evaluation.structures import StructureGroups
+from tests import registration_fixtures as fixtures
 
 EXACT_STEMS = ("281", "R219_s010", "R309_s004")
 HAND_LABELLED_STEMS = ("281",)
