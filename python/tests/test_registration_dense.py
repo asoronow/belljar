@@ -21,7 +21,7 @@ from belljar.registration.dense import (
     prepare,
     prepare_section,
     register_dense,
-    register_section,
+    register_once,
 )
 from belljar.registration.labels import (
     dense_map,
@@ -53,7 +53,7 @@ def _settings(**changes: Any) -> DenseRegistrationConfig:
 
 
 def _run(pair: synthetic.SyntheticPair, settings: DenseRegistrationConfig) -> DenseResult:
-    return register_section(
+    return register_once(
         pair.tissue,
         pair.mask,
         pair.atlas,

@@ -27,7 +27,7 @@ several atlas inputs repeats none of it.
                         together.
     register_dense      The feature field, the polish and the labels.
 
-:func:`register_section` runs the three in a row for a section that is
+:func:`register_once` runs the three in a row for a section that is
 registered once. A section registered again, to a changed atlas slice, under
 another mask and from the affine already found, shares the rest::
 
@@ -75,7 +75,7 @@ __all__ = [
     "prepare",
     "prepare_section",
     "register_dense",
-    "register_section",
+    "register_once",
 ]
 
 logger = logging.getLogger(__name__)
@@ -404,7 +404,7 @@ def register_dense(
     )
 
 
-def register_section(
+def register_once(
     tissue: GreyImage,
     mask: BoolImage,
     atlas: GreyImage,
