@@ -318,9 +318,11 @@ def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> f
         window: Side of the box in pixels.
 
     Returns:
-        Mean spread across the interfaces, scaled to pixels by the median
-        cortical thickness, or None when the section has too little cortex,
-        no labelled pia or white matter border, or no measurable interface.
+        Mean spread across the measurable interfaces, scaled to pixels by the
+        median cortical thickness. An interface is left out when it has fewer
+        than 100 pixels or when no box holds more than half a window's length
+        of it. None when the section has too little cortex, no labelled pia
+        or white matter border, or no measurable interface.
     """
     require_images(labels=labels)
     masks = LabelMasks(labels)
@@ -349,7 +351,7 @@ def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> f
         # of a fragment, not of the boundary.
         dense = (interface > 0) & (count > window * 0.5)
         if not dense.any():
-            return None
+            continue
         mean_depth = depth_sum[dense] / count[dense]
         variance = np.clip(depth_square_sum[dense] / count[dense] - mean_depth**2, 0, None)
         spreads.append(float(np.sqrt(variance).mean()) * thickness)

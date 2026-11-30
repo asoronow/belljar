@@ -205,14 +205,19 @@ def _toothed_labels(tooth: int) -> np.ndarray:
     return labels
 
 
-def _wavy_labels(amplitude: float, period: float) -> np.ndarray:
-    """Synthetic cortex whose layer 4 | layer 5 boundary is a sine wave."""
+def _wavy_labels(amplitude: float, period: float, boundary: int = 100) -> np.ndarray:
+    """Synthetic cortex with one layer boundary bent into a sine wave.
+
+    ``boundary`` is the resting row of the bent boundary: 100 is layer 4 | layer 5 and
+    80 is layer 2/3 | layer 4.
+    """
+    above, below = {100: (syn.SS_L4, syn.SS_L5), 80: (syn.SS_L23, syn.SS_L4)}[boundary]
     labels = syn.cortex_labels()
     rows = np.arange(syn.HEIGHT)[:, None]
-    boundary = 100 + np.round(amplitude * np.sin(2 * np.pi * np.arange(syn.WIDTH) / period))
-    in_layers = (rows >= 80) & (rows < 140)
-    labels[in_layers & (rows < boundary)] = syn.SS_L4
-    labels[in_layers & (rows >= boundary)] = syn.SS_L5
+    wave = boundary + np.round(amplitude * np.sin(2 * np.pi * np.arange(syn.WIDTH) / period))
+    in_layers = (rows >= boundary - 20) & (rows < boundary + 20)
+    labels[in_layers & (rows < wave)] = above
+    labels[in_layers & (rows >= wave)] = below
     return labels
 
 
@@ -261,6 +266,24 @@ class TestWaviness:
     def test_none_without_enough_cortex(self, groups: StructureGroups) -> None:
         labels = np.full((60, 60), syn.CAUDOPUTAMEN, dtype=np.uint32)
         assert waviness(labels, groups) is None
+
+    def test_an_interface_in_scattered_fragments_is_skipped(self, groups: StructureGroups) -> None:
+        # Layers 5 and 6 survive only in 12 px columns 80 px apart, so the two deepest
+        # interfaces have over 100 pixels in total but never 31 of them inside one window.
+        labels = np.tile(_wavy_labels(amplitude=6.0, period=60.0, boundary=80), (1, 3))
+        columns = (np.arange(labels.shape[1]) - 20) % 80 < 12
+        deep = np.isin(labels, [syn.SS_L5, syn.SS_L6A])
+        labels[deep & ~columns] = syn.CORPUS_CALLOSUM
+
+        fragmented = waviness(labels, groups)
+        intact = waviness(_wavy_labels(amplitude=6.0, period=60.0, boundary=80), groups)
+
+        assert fragmented is not None
+        assert intact is not None
+        # Two interfaces are left, one of them wavy, where the intact cortex has four. The
+        # reading is only roughly doubled because the white matter border, and with it
+        # the depth scale, now exists around the columns alone.
+        assert fragmented == pytest.approx(2 * intact, rel=0.25)
 
 
 class TestComparePaired:
