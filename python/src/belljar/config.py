@@ -6,8 +6,12 @@ Replaces hardcoded values scattered across demons.py, find_neurons.py, map.py, e
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
+
+_POLISH_SAMPLING_SHARE = 0.3
+_EXACT_FINEST_SAMPLING_SHARE = 0.1
 
 
 class StrictModel(BaseModel):
@@ -47,6 +51,103 @@ class RegistrationConfig(StrictModel):
         default={"layer 4": 15, "layer 5": -7},
         description="Per-layer intensity adjustments applied before registration.",
     )
+
+
+class ItkExecution(NamedTuple):
+    """How the ITK fits of a dense registration are run.
+
+    Attributes:
+        threads: Number of threads each fit runs on.
+        polish_sampling: Share of the pixels the polish estimates its measure
+            from at each resolution level, coarsest first.
+    """
+
+    threads: int
+    polish_sampling: tuple[float, ...]
+
+
+class DenseRegistrationConfig(StrictModel):
+    """Configuration for the dense first registration pass.
+
+    The pass runs an outline affine, a displacement field fitted on image
+    features, and a mutual-information B-spline polish, then resamples the
+    atlas labels once through the result.
+    """
+
+    feature_long_side: int = Field(
+        default=1260,
+        ge=14,
+        description="Pixels the long side of an image is scaled to before features are taken.",
+    )
+    feature_components: int = Field(
+        default=24, ge=1, description="Principal components the features are reduced to."
+    )
+    control_grids: tuple[Annotated[int, Field(ge=2)], ...] = Field(
+        default=(5, 9, 17),
+        min_length=1,
+        description="Control points per side of each grid of the feature field, coarsest first.",
+    )
+    bending_weight: float = Field(
+        default=0.2, ge=0.0, description="Weight of the stiffness penalty on the feature field."
+    )
+    outline_weight: float = Field(
+        default=4.0,
+        ge=0.0,
+        description="Weight of the term holding the atlas outline on the section outline.",
+    )
+    field_iterations: int = Field(
+        default=150, ge=1, description="Optimiser steps per control grid of the feature field."
+    )
+    field_learning_rate: float = Field(
+        default=0.01, gt=0.0, description="Adam step size of the feature field."
+    )
+    feature_field: bool = Field(
+        default=True, description="Fit the feature field; without it the affine goes to the polish."
+    )
+    polish: bool = Field(default=True, description="Fit the mutual-information B-spline polish.")
+    polish_mesh: int = Field(
+        default=4, ge=1, description="Cells per side of the polish's coarsest control mesh."
+    )
+    polish_levels: int = Field(default=2, ge=1, description="Resolution levels of the polish.")
+    polish_iterations: int = Field(
+        default=40, ge=1, description="Most optimiser steps per level of the polish."
+    )
+    label_vote_sigma: float = Field(
+        default=1.5,
+        ge=0.0,
+        description="Width in pixels of the vote that smooths the resampled labels (0 = off).",
+    )
+    exact: bool = Field(
+        default=False,
+        description=(
+            "Run the ITK fits on one thread so that repeated runs give identical labels. "
+            "ITK sums its measures over threads in an order that varies between runs, which "
+            "moves labels by about a pixel along region boundaries."
+        ),
+    )
+    itk_threads: int = Field(
+        default=4, ge=1, description="Threads for the ITK fits when 'exact' is off."
+    )
+    folding_limit: float = Field(
+        default=0.005,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Largest share of tissue pixels at which the transform may fold; above it the "
+            "result falls back to the outline affine."
+        ),
+    )
+
+    def itk_execution(self) -> ItkExecution:
+        """Thread count and polish sampling that follow from ``exact``.
+
+        One thread is several times slower in the polish, most of it at the
+        finest level, so exact runs sample fewer pixels there.
+        """
+        coarser_levels = (_POLISH_SAMPLING_SHARE,) * (self.polish_levels - 1)
+        if self.exact:
+            return ItkExecution(1, (*coarser_levels, _EXACT_FINEST_SAMPLING_SHARE))
+        return ItkExecution(self.itk_threads, (*coarser_levels, _POLISH_SAMPLING_SHARE))
 
 
 class DetectionConfig(StrictModel):
@@ -219,6 +320,7 @@ class BelljarConfig(StrictModel):
     """Top-level application configuration."""
 
     registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
+    dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)
