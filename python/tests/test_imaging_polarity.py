@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import typing
 from typing import TYPE_CHECKING
 
 import cv2
@@ -11,8 +12,10 @@ import pytest
 import tifffile
 
 from belljar.imaging.polarity import (
+    DecisionSource,
     ImageDecodeError,
     Polarity,
+    PolarityDecision,
     decide,
     from_metadata,
     from_pixels,
@@ -522,7 +525,7 @@ class TestDecide:
         decision = decide(tmp_path / "section.ome.tif")
 
         assert decision.polarity is Polarity.FLUORESCENCE
-        assert decision.source == "metadata and pixels agree"
+        assert decision.source == "metadata_and_pixels"
         assert decision.metadata is Polarity.FLUORESCENCE
         assert not decision.conflict
 
@@ -552,7 +555,7 @@ class TestDecide:
         decision = decide(tmp_path / "section.ome.tif", user=user)
 
         assert decision.polarity is Polarity.FLUORESCENCE
-        assert decision.source == "user setting"
+        assert decision.source == "user"
         assert decision.metadata is Polarity.BRIGHTFIELD
         assert decision.pixels is Polarity.BRIGHTFIELD
         assert not decision.conflict
@@ -562,7 +565,7 @@ class TestDecide:
     ) -> None:
         cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
 
-        with pytest.raises(ValueError, match="darkfield"):
+        with pytest.raises(ValueError, match="'darkfield'.*'fluorescence', 'brightfield'"):
             decide(tmp_path / "section.png", user="darkfield")
 
     def test_given_image_is_used_instead_of_the_file(
@@ -600,6 +603,13 @@ class TestDecide:
 
         assert decide(tmp_path / "white.tif").polarity is Polarity.FLUORESCENCE
 
+    def test_decision_fields_resolve_to_runtime_types(self) -> None:
+        hints = typing.get_type_hints(PolarityDecision)
+
+        assert hints["source"] is DecisionSource
+        assert set(typing.get_args(DecisionSource)) == {"user", "pixels", "metadata_and_pixels"}
+        assert hints["polarity"] is Polarity
+
     def test_decision_serialises_to_json(
         self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
     ) -> None:
@@ -609,6 +619,7 @@ class TestDecide:
 
         assert json.loads(json.dumps(as_dict)) == as_dict
         assert as_dict["polarity"] == "brightfield"
+        assert as_dict["source"] == "pixels"
         assert as_dict["metadata"] == "fluorescence"
         assert as_dict["pixels"] == "brightfield"
         assert as_dict["conflict"] is True
@@ -648,6 +659,12 @@ class TestToBrightTissue:
         np.testing.assert_array_equal(
             to_bright_tissue(brightfield_image, Polarity.BRIGHTFIELD), expected
         )
+
+    def test_unknown_polarity_is_rejected_with_the_valid_values(
+        self, brightfield_image: NDArray[np.uint8]
+    ) -> None:
+        with pytest.raises(ValueError, match="'darkfield'.*'fluorescence', 'brightfield'"):
+            to_bright_tissue(brightfield_image, "darkfield")
 
     def test_fluorescence_is_returned_unchanged(
         self, fluorescence_image: NDArray[np.uint8]

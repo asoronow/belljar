@@ -33,7 +33,22 @@ from belljar.io.formats import is_tiff
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    DecisionSource = Literal["user setting", "pixels", "metadata and pixels agree"]
+__all__ = [
+    "DecisionSource",
+    "ImageDecodeError",
+    "MetadataEvidence",
+    "PixelEvidence",
+    "Polarity",
+    "PolarityDecision",
+    "decide",
+    "from_metadata",
+    "from_pixels",
+    "load_image",
+    "to_bright_tissue",
+    "to_grey_uint8",
+]
+
+DecisionSource = Literal["user", "pixels", "metadata_and_pixels"]
 
 _BIGTIFF_SUFFIX = ".btf"
 
@@ -113,10 +128,15 @@ class PolarityDecision:
 
     Attributes:
         polarity: The polarity to use.
-        source: Which evidence settled it.
+        source: Which evidence settled it: ``"user"`` for a user setting,
+            ``"pixels"`` when the metadata is silent or disagrees, and
+            ``"metadata_and_pixels"`` when the two agree.
         metadata: The polarity read from the metadata, or None.
         pixels: The polarity read from the pixels.
-        confidence: Confidence of the pixel reading, from 0 to 1.
+        confidence: Confidence of the pixel reading, from 0 to 1. It describes
+            ``pixels`` only, not ``polarity``: a user setting overrides even a
+            confident pixel reading, and a section that fills the frame gives a
+            confident reading that is wrong.
         conflict: Whether the metadata and the pixels disagree while the pixels
             decide. Never set when a user setting decides.
         note: The reasons behind both readings; empty when a user setting decides.
@@ -422,9 +442,12 @@ def decide(
         The polarity to use together with both readings.
 
     Raises:
-        ValueError: If ``user`` is not a known polarity.
+        FileNotFoundError: If ``image`` is omitted and there is no file at ``path``.
+        ImageDecodeError: If ``image`` is omitted and the file cannot be decoded.
+        ValueError: If ``user`` is not a known polarity; the message lists the
+            valid values.
     """
-    chosen = Polarity(user) if user else None
+    chosen = _as_polarity(user) if user else None
     if image is None:
         image = load_image(path)
     metadata = from_metadata(path)
@@ -434,7 +457,7 @@ def decide(
     if chosen is not None:
         return PolarityDecision(
             polarity=chosen,
-            source="user setting",
+            source="user",
             metadata=stated,
             pixels=pixels.polarity,
             confidence=pixels.confidence,
@@ -452,7 +475,7 @@ def decide(
         )
     else:
         conflict = False
-        source = "pixels" if stated is None else "metadata and pixels agree"
+        source = "pixels" if stated is None else "metadata_and_pixels"
         note = f"{metadata.reason}; {pixels.reason}"
     return PolarityDecision(
         polarity=pixels.polarity,
@@ -465,7 +488,7 @@ def decide(
     )
 
 
-def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity) -> NDArray[np.uint8]:
+def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity | str) -> NDArray[np.uint8]:
     """Make tissue bright on a dark slide, whatever the polarity of the image.
 
     A brightfield image is inverted and the slide level, taken as the median
@@ -474,24 +497,33 @@ def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity) -> NDArray[np
 
     Args:
         image: 8-bit grayscale image, as :func:`to_grey_uint8` returns.
-        polarity: Polarity of ``image``.
+        polarity: Polarity of ``image``, as a :class:`Polarity` or its value.
 
     Returns:
         An 8-bit image in which brighter means more tissue.
 
     Raises:
-        ValueError: If the image is not 8-bit grayscale.
+        ValueError: If the image is not 8-bit grayscale or ``polarity`` is not
+            a known polarity.
     """
     if image.ndim != 2 or image.dtype != np.uint8:
         raise ValueError(
             "expected a 2-D uint8 image, as to_grey_uint8 returns, "
             f"got {image.dtype} with shape {image.shape}"
         )
-    if Polarity(polarity) is Polarity.FLUORESCENCE:
+    if _as_polarity(polarity) is Polarity.FLUORESCENCE:
         return image
     inverted = 255 - image
     slide_level = int(np.median(inverted))
     return np.clip(inverted.astype(np.int16) - slide_level, 0, 255).astype(np.uint8)
+
+
+def _as_polarity(value: Polarity | str) -> Polarity:
+    try:
+        return Polarity(value)
+    except ValueError:
+        valid = ", ".join(repr(polarity.value) for polarity in Polarity)
+        raise ValueError(f"unknown polarity {value!r}; the valid values are {valid}") from None
 
 
 def _imagej_text(imagej_metadata: dict[str, Any] | None) -> list[str]:
