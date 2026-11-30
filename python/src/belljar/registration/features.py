@@ -95,6 +95,10 @@ class _Dinov2Extractor:
                 "features are taken from an 8-bit grayscale image, "
                 f"got {image.dtype} with shape {image.shape}"
             )
+        if image.size == 0:
+            raise ValueError(
+                f"features cannot be taken from an image without pixels, got shape {image.shape}"
+            )
         height, width = image.shape
         scale = self._long_side / max(height, width)
         rows = max(int(round(height * scale / PATCH_SIZE)), 1)

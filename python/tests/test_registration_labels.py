@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
+from belljar.registration import labels as labels_module
 from belljar.registration.labels import (
+    OUTSIDE_ATLAS,
     dense_map,
     folding_share,
     resample_labels,
@@ -176,11 +178,19 @@ def test_vote_removes_single_pixel_steps_from_a_straight_edge() -> None:
     np.testing.assert_array_equal(smoothed, clean)
 
 
-def test_vote_with_no_width_returns_the_labels_unchanged() -> None:
+def test_vote_with_no_width_returns_a_copy_of_the_labels() -> None:
     labels = _disc_labels()
     labels[10, 10] = 3
 
-    np.testing.assert_array_equal(smooth_labels(labels, 0.0), labels)
+    unvoted = smooth_labels(labels, 0.0)
+
+    np.testing.assert_array_equal(unvoted, labels)
+    assert not np.shares_memory(unvoted, labels)
+
+
+def test_fill_value_for_pixels_outside_the_atlas_is_public() -> None:
+    assert OUTSIDE_ATLAS == 0
+    assert "OUTSIDE_ATLAS" in labels_module.__all__
 
 
 def test_smooth_transform_does_not_fold() -> None:

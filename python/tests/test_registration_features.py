@@ -247,6 +247,15 @@ def test_extractor_takes_only_8_bit_grey_images(library: StandInLibrary, image: 
         extractor(image)
 
 
+@pytest.mark.parametrize("shape", [(0, 20), (20, 0)], ids=["no rows", "no columns"])
+def test_image_without_pixels_is_refused(library: StandInLibrary, shape: tuple[int, int]) -> None:
+    extractor = load_dinov2_extractor(device="cpu")
+
+    with pytest.raises(ValueError, match="image without pixels"):
+        extractor(np.zeros(shape, np.uint8))
+    assert not library.model.inputs
+
+
 def test_reduced_features_are_unit_vectors_with_the_asked_number_of_components() -> None:
     first, second = _random_pair()
 

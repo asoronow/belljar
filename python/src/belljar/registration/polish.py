@@ -96,15 +96,17 @@ def polish_transform(
         reaches the atlas through the correction first, then ``initial``.
 
     Raises:
-        ValueError: If ``sampling`` does not hold one value per level.
+        ValueError: If ``sampling`` does not hold one value per level, a mask
+            does not have the shape of its image, or an image holds a single
+            grey value, which leaves mutual information nothing to compare.
     """
     if len(sampling) != levels:
         raise ValueError(
             f"the polish needs one sampling share per level, got {len(sampling)} "
             f"for {levels} levels"
         )
-    fixed = _with_mask(tissue, tissue_mask)
-    moving = _with_mask(atlas, atlas_mask)
+    fixed = _with_mask(tissue, tissue_mask, "section", "section mask")
+    moving = _with_mask(atlas, atlas_mask, "atlas slice", "atlas mask")
     finest = levels - 1
 
     method = sitk.ImageRegistrationMethod()
@@ -135,10 +137,20 @@ def polish_transform(
     return method.Execute(fixed, moving)
 
 
-def _with_mask(image: GreyImage, mask: BoolImage) -> sitk.Image:
+def _with_mask(image: GreyImage, mask: BoolImage, image_name: str, mask_name: str) -> sitk.Image:
     """The image rescaled to between 0 and 1, cut to its blurred mask, with the mask blended in."""
+    mask = np.asarray(mask)
+    if mask.shape != image.shape:
+        raise ValueError(
+            f"the {mask_name} has shape {mask.shape} but the {image_name} has shape {image.shape}"
+        )
+    if image.min() == image.max():
+        raise ValueError(
+            f"the {image_name} holds a single grey value, {int(image.min())}, "
+            "and cannot be polished"
+        )
     weights = sitk.SmoothingRecursiveGaussian(
-        sitk.GetImageFromArray(np.asarray(mask).astype(np.float32)), [_MASK_SIGMA, _MASK_SIGMA]
+        sitk.GetImageFromArray(mask.astype(np.float32)), [_MASK_SIGMA, _MASK_SIGMA]
     )
     grey = sitk.RescaleIntensity(sitk.Cast(sitk.GetImageFromArray(image), sitk.sitkFloat32), 0, 1)
     return grey * weights + MASK_BLEND * weights

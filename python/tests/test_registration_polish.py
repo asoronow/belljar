@@ -9,13 +9,15 @@ import pytest
 import SimpleITK as sitk
 
 from belljar.registration.labels import dense_map
-from belljar.registration.polish import polish_transform
+from belljar.registration.polish import POLISH_ITERATIONS, polish_transform
 from tests import registration_synthetic as synthetic
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 SAMPLING = (0.3, 0.3)
+# Enough for a fit to move its control points; not enough to converge.
+FEW_STEPS = 3
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +41,11 @@ def correction(pair: synthetic.SyntheticPair, affine: sitk.AffineTransform) -> s
 
 
 def _polish(
-    pair: synthetic.SyntheticPair, initial: sitk.Transform, *, threads: int = 1
+    pair: synthetic.SyntheticPair,
+    initial: sitk.Transform,
+    *,
+    threads: int = 1,
+    iterations: int = POLISH_ITERATIONS,
 ) -> sitk.Transform:
     return polish_transform(
         pair.tissue,
@@ -49,6 +55,7 @@ def _polish(
         initial,
         sampling=SAMPLING,
         threads=threads,
+        iterations=iterations,
     )
 
 
@@ -89,11 +96,13 @@ def test_correction_is_a_b_spline_over_the_section(
 
 
 def test_one_thread_gives_the_same_correction_every_time(
-    pair: synthetic.SyntheticPair, affine: sitk.AffineTransform, correction: sitk.Transform
+    pair: synthetic.SyntheticPair, affine: sitk.AffineTransform
 ) -> None:
-    again = _polish(pair, affine)
+    one = _polish(pair, affine, iterations=FEW_STEPS)
+    two = _polish(pair, affine, iterations=FEW_STEPS)
 
-    assert again.GetParameters() == correction.GetParameters()
+    assert any(one.GetParameters())
+    assert one.GetParameters() == two.GetParameters()
 
 
 def test_initial_transform_is_left_as_it_was(
@@ -101,7 +110,7 @@ def test_initial_transform_is_left_as_it_was(
 ) -> None:
     before = affine.GetParameters()
 
-    _polish(pair, affine)
+    _polish(pair, affine, iterations=FEW_STEPS)
 
     assert affine.GetParameters() == before
 
@@ -111,9 +120,54 @@ def test_process_wide_thread_count_is_left_alone(
 ) -> None:
     before = sitk.ProcessObject.GetGlobalDefaultNumberOfThreads()
 
-    _polish(pair, affine, threads=before + 1)
+    _polish(pair, affine, threads=before + 1, iterations=FEW_STEPS)
 
     assert sitk.ProcessObject.GetGlobalDefaultNumberOfThreads() == before
+
+
+@pytest.mark.parametrize("constant", ["tissue", "atlas"])
+def test_image_of_a_single_grey_value_is_refused(
+    pair: synthetic.SyntheticPair, affine: sitk.AffineTransform, constant: str
+) -> None:
+    images = {"tissue": pair.tissue, "atlas": pair.atlas}
+    images[constant] = np.full_like(images[constant], 90)
+    name = {"tissue": "section", "atlas": "atlas slice"}[constant]
+
+    with pytest.raises(ValueError, match=f"the {name} holds a single grey value"):
+        polish_transform(
+            images["tissue"],
+            images["atlas"],
+            pair.mask,
+            pair.atlas_labels > 0,
+            affine,
+            sampling=SAMPLING,
+            threads=1,
+        )
+
+
+@pytest.mark.parametrize(
+    ("wrong", "message"),
+    [
+        ("tissue", r"section mask has shape \(5, 5\) but the section has shape \(210, 190\)"),
+        ("atlas", r"atlas mask has shape \(5, 5\) but the atlas slice has shape \(160, 140\)"),
+    ],
+)
+def test_mask_of_another_shape_than_its_image_is_refused(
+    pair: synthetic.SyntheticPair, affine: sitk.AffineTransform, wrong: str, message: str
+) -> None:
+    masks = {"tissue": pair.mask, "atlas": pair.atlas_labels > 0}
+    masks[wrong] = np.ones((5, 5), bool)
+
+    with pytest.raises(ValueError, match=message):
+        polish_transform(
+            pair.tissue,
+            pair.atlas,
+            masks["tissue"],
+            masks["atlas"],
+            affine,
+            sampling=SAMPLING,
+            threads=1,
+        )
 
 
 def test_sampling_must_name_every_level(

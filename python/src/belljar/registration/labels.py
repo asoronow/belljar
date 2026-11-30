@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 __all__ = [
+    "OUTSIDE_ATLAS",
     "dense_map",
     "folding_share",
     "resample_labels",
@@ -75,14 +76,14 @@ def smooth_labels(labels: NDArray[_LabelT], sigma: float) -> NDArray[_LabelT]:
 
     Args:
         labels: Label image.
-        sigma: Width of the vote in pixels. Zero or less returns ``labels``
-            unchanged.
+        sigma: Width of the vote in pixels. Zero or less returns a copy of
+            ``labels``.
 
     Returns:
         The voted label image, of the dtype of ``labels``.
     """
     if sigma <= 0:
-        return labels
+        return labels.copy()
     ids, position = np.unique(labels, return_inverse=True)
     boxes = ndi.find_objects(position.reshape(labels.shape) + 1)
     reach = int(_VOTE_REACH_SIGMAS * sigma) + _VOTE_REACH_MARGIN
