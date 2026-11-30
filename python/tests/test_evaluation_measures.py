@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from belljar.evaluation.measures import (
+    LAYER4_SHIFTS_PERCENT,
     SectionMeasures,
     boundary_step,
     coverage,
@@ -186,6 +187,11 @@ class TestLayer4Offset:
         assert offset.best_percent == pytest.approx(expected_percent, abs=1.0)
         assert offset.contrast_at_zero is not None
         assert offset.contrast_at_best > offset.contrast_at_zero
+
+    def test_shifts_are_fixed_and_include_zero(self) -> None:
+        assert isinstance(LAYER4_SHIFTS_PERCENT, tuple)
+        assert list(LAYER4_SHIFTS_PERCENT) == [float(percent) for percent in range(-14, 15)]
+        assert 0.0 in LAYER4_SHIFTS_PERCENT
 
     def test_none_with_too_little_cortex(
         self, tissue: np.ndarray, mask: np.ndarray, groups: StructureGroups

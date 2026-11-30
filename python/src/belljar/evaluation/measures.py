@@ -67,7 +67,7 @@ if TYPE_CHECKING:
     TissueImage = NDArray[np.uint8]
 
 SMOOTHING_SIGMA = 1.5
-LAYER4_SHIFTS_PERCENT = np.arange(-14, 15, 1.0)
+LAYER4_SHIFTS_PERCENT: tuple[float, ...] = tuple(float(percent) for percent in range(-14, 15))
 
 _SPREAD_FLOOR = 1e-6
 
@@ -225,10 +225,10 @@ def layer4_offset(
 ) -> Layer4Offset | None:
     """Find the depth shift that would put the layer 4 label on the bright band.
 
-    Slides the layer 4 and layer 5 labels along the cortical depth axis, from
-    14% of the cortical thickness shallower to 14% deeper in 1% steps, and
-    reports the shift with the highest layer 4 minus layer 5 contrast in
-    sensory cortex.
+    Slides the layer 4 and layer 5 labels along the cortical depth axis by
+    each shift in ``LAYER4_SHIFTS_PERCENT``, a percentage of the cortical
+    thickness, and reports the shift with the highest layer 4 minus layer 5
+    contrast in sensory cortex.
 
     Args:
         tissue: 8-bit grayscale section.
@@ -499,9 +499,9 @@ def _layer4_offset(
     if np.isnan(contrasts).all():
         return None
     best = int(np.nanargmax(contrasts))
-    at_zero = contrasts[len(LAYER4_SHIFTS_PERCENT) // 2]
+    at_zero = contrasts[LAYER4_SHIFTS_PERCENT.index(0.0)]
     return Layer4Offset(
-        best_percent=float(LAYER4_SHIFTS_PERCENT[best]),
+        best_percent=LAYER4_SHIFTS_PERCENT[best],
         contrast_at_zero=None if np.isnan(at_zero) else float(at_zero),
         contrast_at_best=float(contrasts[best]),
         thickness_px=thickness,
