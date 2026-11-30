@@ -1,0 +1,788 @@
+"""Alignment of a whole section on synthetic slides, with stand-ins for both models."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
+import pytest
+import SimpleITK as sitk
+
+from belljar.config import AtlasCutConfig, DenseRegistrationConfig
+from belljar.registration import section as section_module
+from belljar.registration.atlas_cut import (
+    MIN_DAMAGE,
+    Candidate,
+    clear_gaps,
+    near_ventricles,
+    tissue_fit,
+    torn_tissue,
+)
+from belljar.registration.dense import DenseResult, Prepared, register_once
+from belljar.registration.section import (
+    AlignmentReport,
+    CutOrigin,
+    SectionAlignment,
+    align_section,
+)
+from belljar.registration.section_mask import SectionMasks, isolate_section
+from tests import registration_synthetic as synthetic
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from numpy.typing import NDArray
+
+    from belljar.registration.features import FeatureExtractor
+
+    BoolImage = NDArray[np.bool_]
+
+VENTRICLE_IDS = np.array([synthetic.VENTRICLE])
+
+# Enough steps for the fits to settle on a synthetic section. The stand-in features pull the
+# field harder at the edge of a tear than the folding guard allows by default, so the guard is
+# loosened for the first pass to keep its field.
+SETTINGS = {
+    "feature_components": 6,
+    "exact": True,
+    "field_iterations": 40,
+    "polish_iterations": 5,
+    "folding_limit": 0.05,
+}
+# No fit at all: the outline affine and nothing after it.
+BARE = {"feature_field": False, "polish": False}
+
+MAX_CUT_PX_FROM_THE_TEAR = 10
+MIN_PIECE_COVERAGE = 0.95
+
+
+@dataclass(frozen=True, eq=False)
+class FirstPass:
+    """What an alignment starts from, worked out apart from it."""
+
+    masks: SectionMasks
+    result: DenseResult
+
+    @property
+    def labels_off_the_gaps(self) -> NDArray[np.uint32]:
+        return clear_gaps(self.result.labels, self.masks.gaps, VENTRICLE_IDS)
+
+
+def _settings(**changes: Any) -> DenseRegistrationConfig:
+    return DenseRegistrationConfig(**{**SETTINGS, **changes})
+
+
+def _predictor(slide: synthetic.SyntheticSlide) -> synthetic.ScriptedPredictor:
+    return synthetic.ScriptedPredictor([slide.section])
+
+
+def _align(
+    slide: synthetic.SyntheticSlide,
+    *,
+    settings: DenseRegistrationConfig | None = None,
+    extractor: FeatureExtractor | None = synthetic.derivative_features,
+    **arguments: Any,
+) -> SectionAlignment:
+    return align_section(
+        slide.tissue,
+        slide.atlas,
+        slide.atlas_labels,
+        predictor=_predictor(slide),
+        extractor=extractor,
+        ventricle_ids=VENTRICLE_IDS,
+        settings=_settings() if settings is None else settings,
+        **arguments,
+    )
+
+
+def _first_pass(slide: synthetic.SyntheticSlide) -> FirstPass:
+    masks = isolate_section(slide.tissue, slide.atlas_labels > 0, _predictor(slide))
+    result = register_once(
+        slide.tissue,
+        masks.outline,
+        slide.atlas,
+        slide.atlas_labels,
+        synthetic.derivative_features,
+        _settings(),
+    )
+    return FirstPass(masks=masks, result=result)
+
+
+def _tear_in_the_atlas(slide: synthetic.SyntheticSlide) -> BoolImage:
+    """Where the tear lies in the atlas slice, by the map the section was made with."""
+    positions = np.rint(slide.atlas_positions[slide.tear]).astype(int)
+    height, width = slide.atlas.shape
+    inside = (
+        (positions[:, 0] >= 0)
+        & (positions[:, 0] < width)
+        & (positions[:, 1] >= 0)
+        & (positions[:, 1] < height)
+    )
+    landed = np.zeros(slide.atlas.shape, np.uint8)
+    landed[positions[inside, 1], positions[inside, 0]] = 1
+    return cv2.morphologyEx(landed, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)).astype(bool)
+
+
+def _grown(mask: BoolImage, reach: int) -> BoolImage:
+    kernel = np.ones((2 * reach + 1, 2 * reach + 1), np.uint8)
+    return cv2.dilate(mask.astype(np.uint8), kernel).astype(bool)
+
+
+def _stage_parameters(transform: sitk.Transform) -> list[tuple[float, ...]]:
+    composite = sitk.CompositeTransform(transform)
+    return [
+        composite.GetNthTransform(index).GetParameters()
+        for index in range(composite.GetNumberOfTransforms())
+    ]
+
+
+def _counting(calls: list[NDArray[np.uint8]]) -> FeatureExtractor:
+    def extractor(image: NDArray[np.uint8]) -> Any:
+        calls.append(image)
+        return synthetic.derivative_features(image)
+
+    return extractor
+
+
+@pytest.fixture(scope="module")
+def intact_slide() -> synthetic.SyntheticSlide:
+    return synthetic.synthetic_slide(torn=False)
+
+
+@pytest.fixture(scope="module")
+def torn_slide() -> synthetic.SyntheticSlide:
+    return synthetic.synthetic_slide(torn=True)
+
+
+@pytest.fixture(scope="module")
+def intact(intact_slide: synthetic.SyntheticSlide) -> SectionAlignment:
+    return _align(intact_slide)
+
+
+@pytest.fixture(scope="module")
+def torn(torn_slide: synthetic.SyntheticSlide) -> SectionAlignment:
+    return _align(torn_slide)
+
+
+@pytest.fixture(scope="module")
+def intact_first(intact_slide: synthetic.SyntheticSlide) -> FirstPass:
+    return _first_pass(intact_slide)
+
+
+@pytest.fixture(scope="module")
+def torn_first(torn_slide: synthetic.SyntheticSlide) -> FirstPass:
+    return _first_pass(torn_slide)
+
+
+class TestSyntheticSlides:
+    def test_tear_is_found_as_a_gap_inside_the_outline(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+    ) -> None:
+        masks = torn.masks
+
+        np.testing.assert_array_equal(masks.outline, torn_slide.section)
+        assert (masks.gaps & torn_slide.tear).sum() > 0.8 * torn_slide.tear.sum()
+        assert (masks.gaps & torn_slide.tear).sum() > 0.9 * masks.gaps.sum()
+        assert cv2.connectedComponents(masks.tissue.astype(np.uint8))[0] - 1 == 2
+        assert not masks.rebuilt
+
+    def test_intact_section_has_next_to_no_gaps(self, intact: SectionAlignment) -> None:
+        assert intact.report.gap_share < 0.005
+
+
+class TestIntactSection:
+    def test_no_cut_is_attempted(self, intact: SectionAlignment) -> None:
+        report = intact.report
+
+        assert report.damage < MIN_DAMAGE
+        assert report.cut_origin is CutOrigin.NONE
+        assert report.candidate is Candidate.FIRST
+        assert report.cut_px == 0
+        assert report.fit_cut is None and report.fit_cut_refit is None
+        assert intact.cut is None
+
+    def test_result_is_the_first_pass_with_labels_off_the_gaps(
+        self, intact: SectionAlignment, intact_first: FirstPass
+    ) -> None:
+        np.testing.assert_array_equal(intact.registration.labels, intact_first.result.labels)
+        np.testing.assert_array_equal(intact.labels, intact_first.labels_off_the_gaps)
+        assert intact.labels.dtype == np.uint32
+
+    def test_section_is_registered_once(self, intact_slide: synthetic.SyntheticSlide) -> None:
+        calls: list[NDArray[np.uint8]] = []
+
+        _align(intact_slide, extractor=_counting(calls))
+
+        assert len(calls) == 2
+
+    def test_report_describes_the_first_pass(
+        self, intact: SectionAlignment, intact_first: FirstPass
+    ) -> None:
+        report, masks = intact.report, intact_first.masks
+
+        assert report.gap_share == masks.gaps.sum() / masks.hull.sum()
+        assert report.outline_rebuilt is False
+        assert report.fit_first == tissue_fit(intact_first.result.labels, masks.tissue)
+        assert report.tissue_coverage == (intact.labels > 0)[masks.tissue].mean()
+        assert report.tissue_coverage > 0.99
+        assert report.folding == intact_first.result.folding
+        assert report.used_affine_fallback is False
+
+
+class TestTornSection:
+    def test_cut_is_attempted(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+    ) -> None:
+        report = torn.report
+
+        assert report.damage >= MIN_DAMAGE
+        assert report.cut_origin is CutOrigin.AUTOMATIC
+        assert torn.cut is not None
+        assert torn.cut.shape == torn_slide.atlas.shape and torn.cut.dtype == np.bool_
+        assert report.cut_px == torn.cut.sum() > 0
+        assert report.fit_cut is not None and report.fit_cut_refit is not None
+
+    def test_registration_to_the_cut_atlas_fits_the_tissue_better_and_is_used(
+        self, torn: SectionAlignment
+    ) -> None:
+        report = torn.report
+
+        assert report.candidate in (Candidate.CUT, Candidate.CUT_REFIT)
+        fits = {Candidate.CUT: report.fit_cut, Candidate.CUT_REFIT: report.fit_cut_refit}
+        assert fits[report.candidate] == max(report.fit_cut, report.fit_cut_refit)
+        assert fits[report.candidate] > report.fit_first
+        assert fits[report.candidate] == tissue_fit(torn.registration.labels, torn.masks.tissue)
+
+    def test_cut_lies_where_the_section_tore(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+    ) -> None:
+        assert torn.cut is not None
+        tear = _tear_in_the_atlas(torn_slide)
+
+        assert not (torn.cut & ~_grown(tear, MAX_CUT_PX_FROM_THE_TEAR)).any()
+        cut_rows, tear_rows = np.flatnonzero(torn.cut.any(axis=1)), np.flatnonzero(tear.any(axis=1))
+        assert np.ptp(cut_rows) > 0.8 * np.ptp(tear_rows)
+
+    def test_cut_spares_the_ventricle_the_tear_crosses(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+    ) -> None:
+        assert torn.cut is not None
+        ventricle = torn_slide.atlas_labels == synthetic.VENTRICLE
+
+        assert (_tear_in_the_atlas(torn_slide) & ventricle).any()
+        assert not (torn.cut & near_ventricles(torn_slide.atlas_labels, VENTRICLE_IDS)).any()
+
+    def test_chosen_registration_maps_into_the_cut_atlas(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+    ) -> None:
+        assert torn.cut is not None
+        chosen = torn.registration
+
+        assert not chosen.atlas[torn.cut].any() and not chosen.atlas_labels[torn.cut].any()
+        np.testing.assert_array_equal(chosen.atlas[~torn.cut], torn_slide.atlas[~torn.cut])
+        np.testing.assert_array_equal(
+            chosen.atlas_labels[~torn.cut], torn_slide.atlas_labels[~torn.cut]
+        )
+
+    def test_labels_do_not_remain_on_the_tear(
+        self, torn: SectionAlignment, torn_first: FirstPass
+    ) -> None:
+        gaps = torn.masks.gaps
+        first, chosen = torn_first.result.labels, torn.registration.labels
+
+        assert (~np.isin(first[gaps], [0, *VENTRICLE_IDS])).sum() > 0.2 * gaps.sum()
+        assert (~np.isin(chosen[gaps], [0, *VENTRICLE_IDS])).any()
+        assert np.isin(torn.labels[gaps], [0, *VENTRICLE_IDS]).all()
+        np.testing.assert_array_equal(torn.labels, clear_gaps(chosen, gaps, VENTRICLE_IDS))
+
+    def test_ventricle_labels_stay_on_the_tear(self, torn: SectionAlignment) -> None:
+        assert (torn.labels[torn.masks.gaps] == synthetic.VENTRICLE).any()
+
+    def test_both_pieces_are_labelled(self, torn: SectionAlignment) -> None:
+        count, pieces = cv2.connectedComponents(torn.masks.tissue.astype(np.uint8))
+
+        assert count - 1 == 2
+        for piece in (1, 2):
+            assert (torn.labels > 0)[pieces == piece].mean() > MIN_PIECE_COVERAGE
+        assert torn.report.tissue_coverage > MIN_PIECE_COVERAGE
+
+
+class TestRegistrationsRun:
+    """Which mask, which atlas and which affine each registration of a torn section gets."""
+
+    @pytest.fixture
+    def prepared(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> list[tuple[Prepared, sitk.Transform | None]]:
+        real = section_module.prepare
+        calls: list[tuple[Prepared, sitk.Transform | None]] = []
+
+        def recording(*arguments: Any, affine: sitk.Transform | None = None) -> Prepared:
+            result = real(*arguments, affine=affine)
+            calls.append((result, affine))
+            return result
+
+        monkeypatch.setattr(section_module, "prepare", recording)
+        return calls
+
+    @pytest.fixture
+    def before_polish(self, monkeypatch: pytest.MonkeyPatch) -> list[Prepared]:
+        real = section_module.transform_before_polish
+        calls: list[Prepared] = []
+
+        def recording(prepared: Prepared, settings: DenseRegistrationConfig) -> sitk.Transform:
+            calls.append(prepared)
+            return real(prepared, settings)
+
+        monkeypatch.setattr(section_module, "transform_before_polish", recording)
+        return calls
+
+    @pytest.fixture
+    def located(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[BoolImage, sitk.Transform]]:
+        real = section_module.locate_cut
+        calls: list[tuple[BoolImage, sitk.Transform]] = []
+
+        def recording(torn: BoolImage, transform: sitk.Transform, *rest: Any) -> BoolImage:
+            calls.append((torn, transform))
+            return real(torn, transform, *rest)
+
+        monkeypatch.setattr(section_module, "locate_cut", recording)
+        return calls
+
+    def test_first_pass_takes_the_outline_and_the_cut_candidates_the_solid_tissue(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn: SectionAlignment,
+        prepared: list[tuple[Prepared, sitk.Transform | None]],
+        before_polish: list[Prepared],
+    ) -> None:
+        extracted: list[NDArray[np.uint8]] = []
+
+        result = _align(torn_slide, extractor=_counting(extracted))
+
+        assert result.cut is not None
+        (first, first_affine), (kept, kept_affine), (refit, refit_affine) = prepared
+        np.testing.assert_array_equal(first.section.mask, result.masks.outline)
+        np.testing.assert_array_equal(kept.section.mask, result.masks.tissue)
+        np.testing.assert_array_equal(refit.section.mask, result.masks.tissue)
+
+        assert first.atlas is torn_slide.atlas
+        for candidate in (kept, refit):
+            np.testing.assert_array_equal(candidate.atlas == 0, (first.atlas == 0) | result.cut)
+            np.testing.assert_array_equal(
+                candidate.atlas_labels, np.where(result.cut, 0, torn_slide.atlas_labels)
+            )
+
+        assert first_affine is None and refit_affine is None
+        assert kept_affine is first.affine
+        assert kept.affine.GetParameters() == first.affine.GetParameters()
+        assert refit.affine.GetParameters() != first.affine.GetParameters()
+
+        assert before_polish == [first]
+        for candidate in (kept, refit):
+            assert candidate.section.raw_features is first.section.raw_features
+            assert candidate.section.contrast_tissue is first.section.contrast_tissue
+        assert len(extracted) == 4
+        np.testing.assert_array_equal(result.labels, torn.labels)
+
+    def test_chosen_registration_starts_from_the_affine_its_candidate_was_given(
+        self, torn: SectionAlignment, torn_first: FirstPass
+    ) -> None:
+        chosen_affine = _stage_parameters(torn.registration.transform)[0]
+        kept_the_affine = chosen_affine == _stage_parameters(torn_first.result.transform)[0]
+
+        assert kept_the_affine == (torn.report.candidate is Candidate.CUT)
+
+    def test_torn_pixels_go_into_the_atlas_through_the_first_pass_without_its_polish(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn_first: FirstPass,
+        before_polish: list[Prepared],
+        located: list[tuple[BoolImage, sitk.Transform]],
+    ) -> None:
+        _align(torn_slide)
+
+        ((torn_pixels, transform),) = located
+        np.testing.assert_array_equal(
+            torn_pixels, torn_tissue(torn_first.result.labels, torn_first.masks, VENTRICLE_IDS)
+        )
+        np.testing.assert_array_equal(before_polish[0].section.mask, torn_first.masks.outline)
+        assert _stage_parameters(transform) == _stage_parameters(torn_first.result.transform)[:2]
+        assert len(_stage_parameters(torn_first.result.transform)) == 3
+
+    def test_torn_pixels_of_a_fallen_back_first_pass_go_through_its_affine(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        monkeypatch: pytest.MonkeyPatch,
+        before_polish: list[Prepared],
+        located: list[tuple[BoolImage, sitk.Transform]],
+    ) -> None:
+        real = section_module.register_dense
+        registered: list[DenseResult] = []
+
+        def falling_back(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
+            result = real(prepared, settings)
+            if not registered:
+                result = replace(result, transform=prepared.affine, used_affine_fallback=True)
+            registered.append(result)
+            return result
+
+        monkeypatch.setattr(section_module, "register_dense", falling_back)
+
+        result = _align(torn_slide)
+
+        assert result.report.cut_origin is CutOrigin.AUTOMATIC
+        assert [transform for _, transform in located] == [registered[0].transform]
+        assert before_polish == []
+
+
+class TestSwitchedOff:
+    @pytest.fixture(scope="class")
+    def switched_off(self, torn_slide: synthetic.SyntheticSlide) -> SectionAlignment:
+        return _align(torn_slide, cut_settings=AtlasCutConfig(enabled=False))
+
+    def test_no_cut_is_attempted_on_a_damaged_section(
+        self, switched_off: SectionAlignment, torn: SectionAlignment
+    ) -> None:
+        report = switched_off.report
+
+        assert report.damage == torn.report.damage >= MIN_DAMAGE
+        assert report.cut_origin is CutOrigin.NONE
+        assert report.candidate is Candidate.FIRST
+        assert report.cut_px == 0
+        assert report.fit_cut is None and report.fit_cut_refit is None
+        assert switched_off.cut is None
+
+    def test_result_is_the_first_pass_with_labels_off_the_gaps(
+        self, switched_off: SectionAlignment, torn_first: FirstPass
+    ) -> None:
+        np.testing.assert_array_equal(switched_off.registration.labels, torn_first.result.labels)
+        np.testing.assert_array_equal(switched_off.labels, torn_first.labels_off_the_gaps)
+        assert np.isin(switched_off.labels[switched_off.masks.gaps], [0, *VENTRICLE_IDS]).all()
+
+    def test_damage_below_the_limit_of_the_settings_attempts_no_cut(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+    ) -> None:
+        above = AtlasCutConfig(min_damage=min(2 * torn.report.damage, 1.0))
+
+        result = _align(torn_slide, settings=_settings(polish=False), cut_settings=above)
+
+        assert result.report.damage < above.min_damage
+        assert result.report.cut_origin is CutOrigin.NONE
+        assert result.cut is None
+
+    def test_damage_at_the_limit_attempts_the_cut(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+    ) -> None:
+        at = AtlasCutConfig(min_damage=torn.report.damage)
+
+        result = _align(torn_slide, cut_settings=at)
+
+        assert result.report.cut_origin is CutOrigin.AUTOMATIC
+        np.testing.assert_array_equal(result.labels, torn.labels)
+
+
+class TestSuppliedCut:
+    @staticmethod
+    def _no_search(monkeypatch: pytest.MonkeyPatch) -> None:
+        def refuse(*_: object) -> BoolImage:
+            raise AssertionError("a supplied cut must not be searched for")
+
+        monkeypatch.setattr(section_module, "locate_cut", refuse)
+
+    def test_supplied_cut_is_used_in_place_of_a_search_and_reported_as_supplied(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn: SectionAlignment,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        assert torn.cut is not None
+        edited = _grown(torn.cut, 1)
+        assert edited.sum() > torn.cut.sum()
+        self._no_search(monkeypatch)
+
+        result = _align(torn_slide, cut=edited)
+
+        assert result.report.cut_origin is CutOrigin.SUPPLIED
+        assert result.cut is not None
+        np.testing.assert_array_equal(result.cut, edited)
+        assert result.report.cut_px == edited.sum()
+        assert result.report.candidate in (Candidate.CUT, Candidate.CUT_REFIT)
+        assert not result.registration.atlas_labels[edited].any()
+        assert np.isin(result.labels[result.masks.gaps], [0, *VENTRICLE_IDS]).all()
+
+    def test_supplied_cut_is_used_on_an_undamaged_section_with_the_search_switched_off(
+        self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        drawn = np.zeros(intact_slide.atlas.shape, bool)
+        drawn[20:120, 66:69] = True
+        self._no_search(monkeypatch)
+
+        result = _align(
+            intact_slide,
+            settings=_settings(polish=False),
+            cut_settings=AtlasCutConfig(enabled=False),
+            cut=drawn,
+        )
+
+        assert result.report.damage < MIN_DAMAGE
+        assert result.report.cut_origin is CutOrigin.SUPPLIED
+        assert result.report.fit_cut is not None and result.report.fit_cut_refit is not None
+        assert result.cut is not None
+        np.testing.assert_array_equal(result.cut, drawn)
+
+    def test_empty_supplied_cut_asks_for_none_on_a_damaged_section(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn_first: FirstPass,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        self._no_search(monkeypatch)
+
+        result = _align(torn_slide, cut=np.zeros(torn_slide.atlas.shape, bool))
+
+        assert result.report.damage >= MIN_DAMAGE
+        assert result.report.cut_origin is CutOrigin.SUPPLIED
+        assert result.report.candidate is Candidate.FIRST
+        assert result.report.cut_px == 0
+        assert result.report.fit_cut is None
+        assert result.cut is None
+        np.testing.assert_array_equal(result.labels, torn_first.labels_off_the_gaps)
+
+    @pytest.mark.parametrize(
+        ("cut", "message"),
+        [
+            (np.zeros(synthetic.ATLAS_SHAPE, np.uint8), "boolean image"),
+            (np.zeros(synthetic.SECTION_SHAPE, bool), "boolean image"),
+            (np.ones(synthetic.ATLAS_SHAPE, bool), "no labelled atlas pixels"),
+        ],
+        ids=["not boolean", "not of the atlas shape", "erases the whole atlas"],
+    )
+    def test_unusable_cut_is_refused(
+        self, intact_slide: synthetic.SyntheticSlide, cut: NDArray, message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            _align(intact_slide, cut=cut)
+
+
+class TestRefine:
+    def test_refiner_receives_the_chosen_registration_and_its_labels_are_the_result(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+    ) -> None:
+        received: list[tuple[Any, ...]] = []
+        refined = np.full(torn_slide.tissue.shape, synthetic.THALAMUS, np.int64)
+        refined[:, :100] = synthetic.VENTRICLE
+
+        def refine(*arguments: Any) -> NDArray[np.int64]:
+            received.append(arguments)
+            return refined
+
+        result = _align(torn_slide, refine=refine)
+
+        assert result.report.candidate is torn.report.candidate is not Candidate.FIRST
+        chosen = result.registration
+        ((tissue, atlas, atlas_labels, transform, tissue_mask, sigma),) = received
+        assert tissue is torn_slide.tissue
+        assert atlas is chosen.atlas and atlas_labels is chosen.atlas_labels
+        assert transform is chosen.transform
+        np.testing.assert_array_equal(tissue_mask, result.masks.tissue)
+        assert sigma == _settings().label_vote_sigma
+
+        gaps = result.masks.gaps
+        np.testing.assert_array_equal(chosen.labels, torn.registration.labels)
+        np.testing.assert_array_equal(result.labels, clear_gaps(refined, gaps, VENTRICLE_IDS))
+        assert (result.labels[gaps] == synthetic.VENTRICLE).any()
+        assert not (result.labels[gaps] == synthetic.THALAMUS).any()
+        assert result.labels.dtype == np.uint32
+        assert result.report.tissue_coverage == 1.0
+
+    @pytest.mark.parametrize(
+        ("refined", "returned"),
+        [
+            (np.zeros((4, 4), np.uint32), r"uint32 with shape \(4, 4\)"),
+            (np.zeros(synthetic.synthetic_slide(torn=False).tissue.shape, np.float32), "float32"),
+            (None, "NoneType"),
+        ],
+        ids=["another shape", "not integers", "nothing"],
+    )
+    def test_refiner_that_breaks_its_contract_is_named(
+        self, intact_slide: synthetic.SyntheticSlide, refined: Any, returned: str
+    ) -> None:
+        with pytest.raises(ValueError, match=f"label refiner must return.*{returned}"):
+            _align(
+                intact_slide,
+                settings=_settings(**BARE),
+                extractor=None,
+                refine=lambda *_: refined,
+            )
+
+
+class TestAcceptance:
+    """The choice among registrations whose labels are scripted, so their fits are known."""
+
+    FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.003}
+
+    @pytest.fixture
+    def masks(self, intact_slide: synthetic.SyntheticSlide) -> SectionMasks:
+        return isolate_section(
+            intact_slide.tissue, intact_slide.atlas_labels > 0, _predictor(intact_slide)
+        )
+
+    @pytest.fixture
+    def align_scripted(
+        self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[..., SectionAlignment]:
+        drawn = np.zeros(intact_slide.atlas.shape, bool)
+        drawn[20:120, 66:69] = True
+
+        def align(
+            first: BoolImage, kept: BoolImage, refit: BoolImage, **arguments: Any
+        ) -> SectionAlignment:
+            scripted = iter(zip(self.FOLDING.values(), (first, kept, refit), strict=True))
+
+            def register(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
+                folding, labelled = next(scripted)
+                return DenseResult(
+                    labels=np.where(labelled, synthetic.CORTEX, 0).astype(np.uint32),
+                    transform=prepared.affine,
+                    atlas=prepared.atlas,
+                    atlas_labels=prepared.atlas_labels,
+                    folding=folding,
+                    used_affine_fallback=folding == self.FOLDING["refit"],
+                )
+
+            monkeypatch.setattr(section_module, "register_dense", register)
+            return _align(
+                intact_slide, settings=_settings(**BARE), extractor=None, cut=drawn, **arguments
+            )
+
+        return align
+
+    @staticmethod
+    def _short_of(tissue: BoolImage, rows: int) -> BoolImage:
+        """The tissue without its first rows: labels that fit it worse the more rows are left."""
+        first_row = int(np.flatnonzero(tissue.any(axis=1))[0])
+        shortened = tissue.copy()
+        shortened[: first_row + rows] = False
+        return shortened
+
+    def test_cut_candidates_worse_than_the_first_pass_by_more_than_the_margin_are_rejected(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        worse, worst = self._short_of(masks.tissue, 30), self._short_of(masks.tissue, 40)
+        margin = AtlasCutConfig().fit_margin
+
+        result = align_scripted(masks.tissue, worse, worst)
+
+        report = result.report
+        assert report.fit_first == 1.0
+        assert report.fit_cut == tissue_fit(worse.astype(np.uint8), masks.tissue)
+        assert report.fit_cut_refit == tissue_fit(worst.astype(np.uint8), masks.tissue)
+        assert report.fit_cut_refit < report.fit_cut < report.fit_first - margin
+        assert report.candidate is Candidate.FIRST
+        assert report.cut_origin is CutOrigin.SUPPLIED
+        assert report.cut_px > 0 and result.cut is not None
+        assert report.folding == self.FOLDING["first"]
+        np.testing.assert_array_equal(result.registration.labels > 0, masks.tissue)
+        np.testing.assert_array_equal(result.labels > 0, masks.tissue)
+
+    def test_margin_is_the_one_of_the_settings(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        worse, worst = self._short_of(masks.tissue, 30), self._short_of(masks.tissue, 40)
+
+        result = align_scripted(
+            masks.tissue, worse, worst, cut_settings=AtlasCutConfig(fit_margin=0.5)
+        )
+
+        assert result.report.candidate is Candidate.CUT
+        np.testing.assert_array_equal(result.registration.labels > 0, worse)
+
+    def test_cut_candidate_within_the_margin_of_the_first_pass_is_used(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        close, worse = self._short_of(masks.tissue, 1), self._short_of(masks.tissue, 30)
+
+        result = align_scripted(masks.tissue, worse, close)
+
+        report = result.report
+        assert report.fit_first - AtlasCutConfig().fit_margin < report.fit_cut_refit < 1.0
+        assert report.candidate is Candidate.CUT_REFIT
+        assert report.folding == self.FOLDING["refit"]
+        assert report.used_affine_fallback is True
+        np.testing.assert_array_equal(result.registration.labels > 0, close)
+
+    def test_cut_candidates_that_fit_alike_give_the_one_that_kept_the_affine(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        worse = self._short_of(masks.tissue, 30)
+
+        result = align_scripted(worse, masks.tissue, masks.tissue)
+
+        assert result.report.fit_cut == result.report.fit_cut_refit == 1.0
+        assert result.report.candidate is Candidate.CUT
+        assert result.report.folding == self.FOLDING["kept"]
+        assert result.report.used_affine_fallback is False
+
+
+class TestReport:
+    @staticmethod
+    def _assert_plain(as_dict: dict[str, Any]) -> None:
+        for key, value in as_dict.items():
+            assert type(key) is str
+            assert value is None or type(value) in (float, int, bool, str), (key, type(value))
+        assert json.loads(json.dumps(as_dict, allow_nan=False)) == as_dict
+
+    def test_report_of_a_cut_section_survives_strict_json(self, torn: SectionAlignment) -> None:
+        as_dict = torn.report.to_dict()
+
+        self._assert_plain(as_dict)
+        assert None not in as_dict.values()
+        assert as_dict["candidate"] == torn.report.candidate.value
+        assert as_dict["cut_origin"] == "automatic"
+        assert as_dict["cut_px"] == torn.report.cut_px
+        assert as_dict["damage"] == torn.report.damage
+
+    def test_report_of_an_intact_section_has_no_cut_fits(self, intact: SectionAlignment) -> None:
+        as_dict = intact.report.to_dict()
+
+        self._assert_plain(as_dict)
+        assert as_dict["fit_cut"] is None and as_dict["fit_cut_refit"] is None
+        assert as_dict["candidate"] == "first" and as_dict["cut_origin"] == "none"
+
+    def test_numpy_scalars_and_numbers_json_cannot_hold_become_plain(self) -> None:
+        report = AlignmentReport(
+            gap_share=np.float32(0.25),  # type: ignore[arg-type]
+            outline_rebuilt=np.bool_(True),  # type: ignore[arg-type]
+            damage=float("nan"),
+            cut_px=np.int64(12),  # type: ignore[arg-type]
+            candidate=Candidate.CUT_REFIT,
+            cut_origin=CutOrigin.SUPPLIED,
+            fit_first=np.float64(0.5),  # type: ignore[arg-type]
+            fit_cut=float("inf"),
+            fit_cut_refit=None,
+            tissue_coverage=1.0,
+            folding=0.0,
+            used_affine_fallback=False,
+        )
+
+        as_dict = report.to_dict()
+
+        self._assert_plain(as_dict)
+        assert as_dict == {
+            "gap_share": 0.25,
+            "outline_rebuilt": True,
+            "damage": None,
+            "cut_px": 12,
+            "candidate": "cut_refit",
+            "cut_origin": "supplied",
+            "fit_first": 0.5,
+            "fit_cut": None,
+            "fit_cut_refit": None,
+            "tissue_coverage": 1.0,
+            "folding": 0.0,
+            "used_affine_fallback": False,
+        }
