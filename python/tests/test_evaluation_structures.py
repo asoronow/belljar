@@ -128,3 +128,43 @@ class TestStructureGroups:
         groups = StructureGroups.from_structure_map(structure_map)
         assert _ids(groups.isocortex) == {315, 9}
         assert _ids(groups.layer_4) == {9}
+
+
+class TestMissing:
+    def test_complete_atlas_has_nothing_missing(self, groups: StructureGroups) -> None:
+        assert groups.missing() == []
+
+    def test_names_the_groups_an_atlas_lacks(self) -> None:
+        structure_map = syn.synthetic_structure_map()
+        without_sensory_or_thalamus = {
+            structure_id: entry
+            for structure_id, entry in structure_map.items()
+            if f"/{syn.SOMATOSENSORY}" not in entry["id_path"]
+            and f"/{syn.VISUAL}" not in entry["id_path"]
+            and structure_id != syn.THALAMUS
+        }
+        groups = StructureGroups.from_structure_map(without_sensory_or_thalamus)
+        # Layer 4 exists only in the two sensory areas of the synthetic atlas.
+        assert groups.missing() == ["layer_4", "sensory_cortex", "Thalamus"]
+
+    def test_an_atlas_with_other_ids_misses_every_ancestor_group(self) -> None:
+        shifted = {
+            structure_id + 5000: {
+                **entry,
+                "id_path": "/".join(str(int(part) + 5000) for part in entry["id_path"].split("/")),
+            }
+            for structure_id, entry in syn.synthetic_structure_map().items()
+        }
+        missing = StructureGroups.from_structure_map(shifted).missing()
+        assert missing == [
+            "isocortex",
+            "layer_1",
+            "layer_2_3",
+            "layer_4",
+            "layer_5",
+            "layer_6",
+            "sensory_cortex",
+            "ventricles",
+            "fiber_tracts",
+            *DICE_GROUP_ROOTS,
+        ]

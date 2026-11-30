@@ -8,7 +8,7 @@ those sets once from an atlas structure map.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -111,6 +111,24 @@ class StructureGroups:
     def dice_structures(self) -> dict[str, IdArray]:
         """The named groups followed by the five cortical layers, keyed by display name."""
         return {**self.named_groups, **dict(zip(LAYER_NAMES, self.layers, strict=True))}
+
+    def missing(self) -> list[str]:
+        """Name the groups that the atlas has no structure for.
+
+        An empty group makes every measure that reads it report None, exactly
+        as a section without that tissue does. This tells the two apart: a
+        mouse atlas with the expected ids returns an empty list.
+
+        Returns:
+            Field names of the empty id sets, in field order, followed by the
+            display names of the empty entries of ``named_groups``.
+        """
+        id_sets = {
+            field.name: getattr(self, field.name)
+            for field in fields(self)
+            if field.name != "named_groups"
+        }
+        return [name for name, ids in {**id_sets, **self.named_groups}.items() if ids.size == 0]
 
     @classmethod
     def from_structure_map(cls, structure_map: Mapping[int, Mapping[str, Any]]) -> StructureGroups:

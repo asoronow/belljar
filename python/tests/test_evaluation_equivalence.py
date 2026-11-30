@@ -178,3 +178,7 @@ def test_real_structure_map_groups(groups: StructureGroups) -> None:
         assert set(strict.tolist()) < set(loose.tolist())
         assert np.isin(strict, groups.isocortex).all()
         assert not np.isin(np.setdiff1d(loose, strict), groups.isocortex).any()
+
+
+def test_real_structure_map_misses_no_group(groups: StructureGroups) -> None:
+    assert groups.missing() == []
