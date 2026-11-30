@@ -6,8 +6,13 @@ Replaces hardcoded values scattered across demons.py, find_neurons.py, map.py, e
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+_POLISH_SAMPLING_SHARE = 0.3
+_EXACT_FINEST_SAMPLING_SHARE = 0.1
+_DEFAULT_ITK_THREADS = 4
 
 
 class StrictModel(BaseModel):
@@ -47,6 +52,138 @@ class RegistrationConfig(StrictModel):
         default={"layer 4": 15, "layer 5": -7},
         description="Per-layer intensity adjustments applied before registration.",
     )
+
+
+class ItkExecution(NamedTuple):
+    """How the ITK fits of a dense registration are run.
+
+    Attributes:
+        threads: Number of threads each fit runs on.
+        polish_sampling: Share of the pixels the polish estimates its measure
+            from at each resolution level, coarsest first.
+    """
+
+    threads: int
+    polish_sampling: tuple[float, ...]
+
+
+class DenseRegistrationConfig(StrictModel):
+    """Configuration for the dense registration.
+
+    The registration runs an outline affine, a displacement field fitted on
+    image features, and a mutual-information B-spline polish, then resamples
+    the atlas labels once through the result.
+    """
+
+    feature_long_side: int = Field(
+        default=1260,
+        ge=14,
+        description="Pixels the long side of an image is scaled to before features are taken.",
+    )
+    feature_components: int = Field(
+        default=24, ge=1, description="Principal components the features are reduced to."
+    )
+    control_grids: tuple[Annotated[int, Field(ge=2)], ...] = Field(
+        default=(5, 9, 17),
+        min_length=1,
+        description=(
+            "Control points per side of each grid of the feature field, coarsest first; "
+            "every grid finer than the one before."
+        ),
+    )
+    bending_weight: float = Field(
+        default=0.2, ge=0.0, description="Weight of the stiffness penalty on the feature field."
+    )
+    outline_weight: float = Field(
+        default=4.0,
+        ge=0.0,
+        description="Weight of the term holding the atlas outline on the section outline.",
+    )
+    field_iterations: int = Field(
+        default=150, ge=1, description="Optimiser steps per control grid of the feature field."
+    )
+    field_learning_rate: float = Field(
+        default=0.01, gt=0.0, description="Adam step size of the feature field."
+    )
+    feature_field: bool = Field(
+        default=True, description="Fit the feature field; without it the affine goes to the polish."
+    )
+    polish: bool = Field(default=True, description="Fit the mutual-information B-spline polish.")
+    polish_mesh: int = Field(
+        default=4,
+        ge=1,
+        le=32,
+        description="Cells per side of the polish's coarsest control mesh.",
+    )
+    polish_levels: int = Field(
+        default=2,
+        ge=1,
+        le=5,
+        description=(
+            "Resolution levels of the polish; each level doubles the mesh and halves the "
+            "pixel size."
+        ),
+    )
+    polish_iterations: int = Field(
+        default=40, ge=1, description="Most optimiser steps per level of the polish."
+    )
+    label_vote_sigma: float = Field(
+        default=1.5,
+        ge=0.0,
+        description="Width in pixels of the vote that smooths the resampled labels (0 = off).",
+    )
+    exact: bool = Field(
+        default=False,
+        description=(
+            "Run the ITK fits on one thread, so that repeated runs give identical labels; "
+            "with more threads ITK sums its measures in an order that is not fixed. Identical "
+            "output holds on one machine with one build of the libraries, and the thread count "
+            "of torch is the caller's to fix."
+        ),
+    )
+    itk_threads: int = Field(
+        default=_DEFAULT_ITK_THREADS,
+        ge=1,
+        description="Threads for the ITK fits when 'exact' is off; leave it alone when on.",
+    )
+    folding_limit: float = Field(
+        default=0.005,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Largest share of tissue pixels at which the transform may fold; above it the "
+            "result falls back to the outline affine."
+        ),
+    )
+
+    @field_validator("control_grids")
+    @classmethod
+    def _each_grid_is_finer(cls, grids: tuple[int, ...]) -> tuple[int, ...]:
+        if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
+            raise ValueError(f"control_grids must be strictly increasing, got {grids}")
+        return grids
+
+    @model_validator(mode="after")
+    def _exact_runs_on_one_thread(self) -> DenseRegistrationConfig:
+        # A saved config carries the default thread count beside 'exact', so the default
+        # cannot be told from a deliberate choice and is let through with 1.
+        if self.exact and self.itk_threads not in (1, _DEFAULT_ITK_THREADS):
+            raise ValueError(
+                f"exact mode runs on one thread, but itk_threads is {self.itk_threads}; "
+                "leave itk_threads at its default or turn exact off"
+            )
+        return self
+
+    def itk_execution(self) -> ItkExecution:
+        """Thread count and polish sampling that follow from ``exact``.
+
+        Exact runs sample fewer pixels at the polish's finest level, where a
+        single thread costs the most time.
+        """
+        coarser_levels = (_POLISH_SAMPLING_SHARE,) * (self.polish_levels - 1)
+        if self.exact:
+            return ItkExecution(1, (*coarser_levels, _EXACT_FINEST_SAMPLING_SHARE))
+        return ItkExecution(self.itk_threads, (*coarser_levels, _POLISH_SAMPLING_SHARE))
 
 
 class DetectionConfig(StrictModel):
@@ -219,6 +356,7 @@ class BelljarConfig(StrictModel):
     """Top-level application configuration."""
 
     registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
+    dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)
