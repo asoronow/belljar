@@ -13,6 +13,7 @@ from belljar.registration import labels as labels_module
 from belljar.registration.labels import (
     OUTSIDE_ATLAS,
     dense_map,
+    displacement_field,
     folding_share,
     resample_labels,
     sample_labels,
@@ -100,6 +101,17 @@ def test_resampling_fills_pixels_mapped_outside_the_atlas_with_zero() -> None:
     resampled = resample_labels(_disc_labels(), shift, TISSUE_SHAPE)
 
     assert not resampled.any()
+
+
+def test_displacement_field_holds_the_shift_of_every_tissue_pixel_in_double_precision() -> None:
+    shifts = displacement_field(_similarity(), TISSUE_SHAPE)
+
+    atlas_x, atlas_y = _atlas_points(TISSUE_SHAPE)
+    y, x = np.mgrid[0 : TISSUE_SHAPE[0], 0 : TISSUE_SHAPE[1]]
+    assert shifts.shape == (*TISSUE_SHAPE, 2)
+    assert shifts.dtype == np.float64
+    np.testing.assert_allclose(x + shifts[..., 0], atlas_x, rtol=0, atol=1e-10)
+    np.testing.assert_allclose(y + shifts[..., 1], atlas_y, rtol=0, atol=1e-10)
 
 
 def test_dense_map_holds_the_atlas_point_of_every_tissue_pixel() -> None:
