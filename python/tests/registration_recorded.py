@@ -1,4 +1,4 @@
-"""What the tests that compare with recorded runs share: the models and the recorded files.
+"""What the tests that compare with the recorded fixtures share: the models and the files.
 
 Every function here skips the calling test when what it needs is missing, and
 none of them downloads anything.

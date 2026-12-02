@@ -1,7 +1,7 @@
 """Section isolation with the real model must reproduce the masks recorded in the fixtures.
 
 The fixtures hold, for three sections, the outline, hull, tissue and gap masks
-of a reference run. These tests need the fixture folder, the model weights and
+recorded for them. These tests need the fixture folder, the model weights and
 the model library, and are skipped without any of them.
 """
 

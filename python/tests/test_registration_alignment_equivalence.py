@@ -1,10 +1,10 @@
-"""Alignment of a whole section must reproduce the run recorded in the fixtures.
+"""Alignment of a whole section must reproduce what the fixtures recorded for it.
 
-The fixtures hold, for three sections, the labels of a reference run as they
-were before refinement, off the gaps, and beside them what that run measured
-and decided: the share of gaps, whether the outline was rebuilt, the damage,
-the size of the cut, the fit of every registration and the registration the
-labels were taken from. One of the sections is intact and two are damaged.
+The fixtures hold, for three sections, the labels recorded without refinement
+and off the gaps, and beside them what was measured and decided on the way:
+the share of gaps, whether the outline was rebuilt, the damage, the size of
+the cut, the fit of every registration and the registration the labels were
+taken from. One of the sections is intact and two are damaged.
 
 Both models run as this machine's libraries compute them, so the alignment is
 held to bounds. These tests need the fixture folder, the weights of both
