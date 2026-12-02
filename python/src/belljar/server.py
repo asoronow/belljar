@@ -199,10 +199,11 @@ class BelljarServer:
     def _models_fetch(self, params: Any = None) -> dict[str, Any]:
         """Download the missing weight files and verify the ones that are there.
 
-        A download is reported by progress notifications counting bytes. A
-        file that fails does not stop the others; its message is in
-        ``errors``, and the status of every file follows as ``models.status``
-        gives it.
+        Like a pipeline step, the call runs to completion before the server
+        answers anything else, and reports a download meanwhile through
+        progress notifications counting bytes. A file that fails does not
+        stop the others; its message is in ``errors``, and the status of
+        every file follows as ``models.status`` gives it.
         """
         errors: list[str] = []
         for weight in registration_weights.REGISTRATION_WEIGHTS:
