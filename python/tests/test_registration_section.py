@@ -42,15 +42,12 @@ if TYPE_CHECKING:
 
 VENTRICLE_IDS = np.array([synthetic.VENTRICLE])
 
-# Enough steps for the fits to settle on a synthetic section. The stand-in features pull the
-# field harder at the edge of a tear than the folding guard allows by default, so the guard is
-# loosened for the first pass to keep its field.
+# Enough steps for the fits to settle on a synthetic section.
 SETTINGS = {
     "feature_components": 6,
     "exact": True,
     "field_iterations": 40,
     "polish_iterations": 5,
-    "folding_limit": 0.05,
 }
 # No fit at all: the outline affine and nothing after it.
 BARE = {"feature_field": False, "polish": False}

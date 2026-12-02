@@ -154,8 +154,9 @@ class DenseResult:
         atlas_labels: Atlas label slice that ``transform`` maps into.
         folding: Share of the section mask at which the fitted transform folds,
             measured before any fallback.
-        used_affine_fallback: Whether the fitted transform folded too much and
-            ``transform`` is the affine alone.
+        used_affine_fallback: Whether the fitted transform folded on more than
+            the ``folding_limit`` of the settings and ``transform`` is the
+            affine alone.
     """
 
     labels: NDArray[np.uint32]
@@ -342,13 +343,17 @@ def register_dense(
     A fitted transform may fold the section over itself where the images gave
     it nothing to hold on to. When it folds on more than
     ``settings.folding_limit`` of the section mask, it is dropped and the
-    labels are carried over by the affine alone.
+    labels are carried over by the affine alone. A transform that folds on
+    less is kept: small folds beside an open ventricle or the midline leave
+    the rest of a registration good, and the affine alone fits such a section
+    far worse. Above ``settings.folding_check`` a warning names the folded
+    share, which the result carries either way.
 
     Args:
         prepared: What :func:`prepare` returned.
         settings: Registration settings; the defaults when omitted. The
-            settings of the feature field, the polish, the vote and the
-            folding limit are read here.
+            settings of the feature field, the polish, the vote and the two
+            folding shares are read here.
 
     Returns:
         The labels on the section grid with the transform they came through.
@@ -390,6 +395,13 @@ def register_dense(
         )
         transform = sitk.CompositeTransform(2)
         transform.AddTransform(prepared.affine)
+    elif folding > settings.folding_check:
+        logger.warning(
+            "the registration folds on %.2f%% of the section, more than the %.2f%% that passes "
+            "unremarked; the result is kept and the section should be checked",
+            100 * folding,
+            100 * settings.folding_check,
+        )
 
     labels = resample_labels(prepared.atlas_labels, transform, shape)
     return DenseResult(

@@ -146,12 +146,22 @@ class DenseRegistrationConfig(StrictModel):
         ge=1,
         description="Threads for the ITK fits when 'exact' is off; leave it alone when on.",
     )
-    folding_limit: float = Field(
+    folding_check: float = Field(
         default=0.005,
         ge=0.0,
         le=1.0,
         description=(
-            "Largest share of tissue pixels at which the transform may fold; above it the "
+            "Largest share of the section mask at which the transform may fold unremarked; "
+            "above it the result is kept and the section is marked for checking. No larger "
+            "than 'folding_limit'."
+        ),
+    )
+    folding_limit: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Largest share of the section mask at which the transform may fold; above it the "
             "result falls back to the outline affine."
         ),
     )
@@ -162,6 +172,16 @@ class DenseRegistrationConfig(StrictModel):
         if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
             raise ValueError(f"control_grids must be strictly increasing, got {grids}")
         return grids
+
+    @model_validator(mode="after")
+    def _check_share_is_within_the_limit(self) -> DenseRegistrationConfig:
+        if self.folding_check > self.folding_limit:
+            raise ValueError(
+                f"folding_check is {self.folding_check}, above the folding_limit of "
+                f"{self.folding_limit}; a transform that folds on more than the limit is dropped, "
+                "so the check share cannot exceed it"
+            )
+        return self
 
     @model_validator(mode="after")
     def _exact_runs_on_one_thread(self) -> DenseRegistrationConfig:
