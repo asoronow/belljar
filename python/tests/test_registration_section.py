@@ -653,21 +653,24 @@ class TestRefine:
     @pytest.mark.parametrize(
         ("refined", "returned"),
         [
-            (np.zeros((4, 4), np.uint32), r"uint32 with shape \(4, 4\)"),
-            (np.zeros(synthetic.synthetic_slide(torn=False).tissue.shape, np.float32), "float32"),
-            (None, "NoneType"),
+            (lambda _: np.zeros((4, 4), np.uint32), r"uint32 with shape \(4, 4\)"),
+            (lambda shape: np.zeros(shape, np.float32), "float32"),
+            (lambda _: None, "NoneType"),
         ],
         ids=["another shape", "not integers", "nothing"],
     )
     def test_refiner_that_breaks_its_contract_is_named(
-        self, intact_slide: synthetic.SyntheticSlide, refined: Any, returned: str
+        self,
+        intact_slide: synthetic.SyntheticSlide,
+        refined: Callable[[tuple[int, ...]], Any],
+        returned: str,
     ) -> None:
         with pytest.raises(ValueError, match=f"label refiner must return.*{returned}"):
             _align(
                 intact_slide,
                 settings=_settings(**BARE),
                 extractor=None,
-                refine=lambda *_: refined,
+                refine=lambda tissue, *_: refined(tissue.shape),
             )
 
 
