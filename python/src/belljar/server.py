@@ -27,6 +27,7 @@ from belljar.pipeline.detect import DetectStep
 from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.max_projection import MaxProjectionStep
 from belljar.pipeline.sharpen import SharpenStep
+from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -81,6 +82,22 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     }
 
 
+def _weight_status_to_dict(status: registration_weights.WeightStatus) -> dict[str, Any]:
+    weight = status.weight
+    return {
+        "name": weight.name,
+        "title": weight.title,
+        "file_name": weight.file_name,
+        "path": str(status.path),
+        "state": status.state,
+        "size": weight.size,
+        "size_on_disk": status.size_on_disk,
+        "sha256": weight.sha256,
+        "url": weight.url,
+        "licence": weight.licence,
+    }
+
+
 def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in updates.items():
@@ -107,6 +124,8 @@ class BelljarServer:
         self._handlers["config.set"] = self._set_config
         self._handlers["ping"] = self._ping
         self._handlers["pipeline.validate"] = self._validate_step
+        self._handlers["models.status"] = self._models_status
+        self._handlers["models.fetch"] = self._models_fetch
 
         for step_name in STEP_CLASSES:
             self._handlers[f"pipeline.{step_name}"] = self._pipeline_handler(step_name)
@@ -161,6 +180,44 @@ class BelljarServer:
             raise _invalid_params("config.set", e) from e
         self._steps.clear()
         return self._get_config()
+
+    def _models_status(self, params: Any = None) -> dict[str, Any]:
+        """Report the registration's weight files as they stand, without hashing any.
+
+        Each file's ``state`` is ``verified``, ``unverified``, ``wrong_size``
+        or ``missing``.
+        """
+        models_dir = self.config.models_dir
+        return {
+            "models_dir": str(models_dir),
+            "files": [
+                _weight_status_to_dict(registration_weights.weight_status(weight, models_dir))
+                for weight in registration_weights.REGISTRATION_WEIGHTS
+            ],
+        }
+
+    def _models_fetch(self, params: Any = None) -> dict[str, Any]:
+        """Download the missing weight files and verify the ones that are there.
+
+        A download is reported by progress notifications counting bytes. A
+        file that fails does not stop the others; its message is in
+        ``errors``, and the status of every file follows as ``models.status``
+        gives it.
+        """
+        errors: list[str] = []
+        for weight in registration_weights.REGISTRATION_WEIGHTS:
+            try:
+                registration_weights.ensure_weight(
+                    weight, self.config.models_dir, progress=self._send_download_progress
+                )
+            except registration_weights.WeightsError as e:
+                errors.append(str(e))
+        return {"success": not errors, "errors": errors, **self._models_status()}
+
+    def _send_download_progress(
+        self, weight: registration_weights.WeightFile, received: int, expected: int
+    ) -> None:
+        self.send_progress(received, expected, f"Downloading {weight.file_name}")
 
     def _ping(self, params: Any = None) -> str:
         return "pong"
