@@ -8,8 +8,9 @@
                 is intact and keeps the first pass.
     cut         On a damaged section the torn pixels are carried into the
                 atlas slice through the first pass without its polish, and
-                the atlas is erased along them. A cut handed in by the caller
-                takes the place of that search.
+                the atlas is erased along them. A cut that would erase every
+                labelled atlas pixel is not made. A cut handed in by the
+                caller takes the place of that search.
     candidates  The solid tissue is registered to the cut atlas twice: once
                 from the affine of the first pass, once with the affine
                 fitted again, because pieces that moved far apart need
@@ -132,7 +133,8 @@ class AlignmentReport:
         cut_px: Atlas pixels of the cut; 0 when there is none.
         candidate: The registration the labels were taken from.
         cut_origin: Where the cut came from. With ``AUTOMATIC`` and no cut
-            pixels, the search found nothing to cut.
+            pixels, the search found nothing to cut, or a cut that would have
+            left no labelled atlas pixel.
         fit_first: Fit of the first pass to the tissue.
         fit_cut: Fit of the registration to the cut atlas that kept the first
             pass's affine; None when the atlas was not cut.
@@ -266,6 +268,8 @@ def align_section(
             else transform_before_polish(whole, settings)
         )
         cut = locate_cut(torn, unpolished, atlas, atlas_labels, ventricle_ids)
+        if not _leaves_labelled_atlas(cut, atlas_labels):
+            cut = None
     else:
         origin = CutOrigin.NONE
     if cut is not None and not cut.any():
@@ -326,9 +330,13 @@ def _checked_cut(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> BoolImage
             f"the cut must be a boolean image of the atlas slice's shape {atlas_labels.shape}, "
             f"got {cut.dtype} with shape {cut.shape}"
         )
-    if cut.any() and not ((atlas_labels > 0) & ~cut).any():
+    if cut.any() and not _leaves_labelled_atlas(cut, atlas_labels):
         raise ValueError("the cut leaves no labelled atlas pixels")
     return cut
+
+
+def _leaves_labelled_atlas(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> bool:
+    return bool(((atlas_labels > 0) & ~cut).any())
 
 
 def _checked_refined(refined: object, tissue: GreyImage) -> NDArray[np.uint32]:

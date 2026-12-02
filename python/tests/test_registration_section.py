@@ -499,6 +499,29 @@ class TestSearchWithoutACut:
         np.testing.assert_array_equal(result.registration.labels, intact_first.result.labels)
         np.testing.assert_array_equal(result.labels, intact_first.labels_off_the_gaps)
 
+    def test_search_whose_cut_would_erase_the_whole_atlas_keeps_the_first_pass(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn_first: FirstPass,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def everything(*_: object) -> BoolImage:
+            return torn_slide.atlas_labels > 0
+
+        monkeypatch.setattr(section_module, "locate_cut", everything)
+
+        result = _align(torn_slide)
+
+        report = result.report
+        assert report.damage >= MIN_DAMAGE
+        assert report.cut_origin is CutOrigin.AUTOMATIC
+        assert report.candidate is Candidate.FIRST
+        assert report.cut_px == 0
+        assert report.fit_cut is None and report.fit_cut_refit is None
+        assert result.cut is None
+        np.testing.assert_array_equal(result.registration.labels, torn_first.result.labels)
+        np.testing.assert_array_equal(result.labels, torn_first.labels_off_the_gaps)
+
 
 class TestSuppliedCut:
     @staticmethod
