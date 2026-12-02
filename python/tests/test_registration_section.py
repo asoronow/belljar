@@ -226,6 +226,7 @@ class TestIntactSection:
         assert report.tissue_coverage == (intact.labels > 0)[masks.tissue].mean()
         assert report.tissue_coverage > 0.99
         assert report.folding == intact_first.result.folding
+        assert report.check_folding is False
         assert report.used_affine_fallback is False
 
 
@@ -652,9 +653,8 @@ class TestAcceptance:
                 )
 
             monkeypatch.setattr(section_module, "register_dense", register)
-            return _align(
-                intact_slide, settings=_settings(**BARE), extractor=None, cut=drawn, **arguments
-            )
+            arguments.setdefault("settings", _settings(**BARE))
+            return _align(intact_slide, extractor=None, cut=drawn, **arguments)
 
         return align
 
@@ -709,6 +709,7 @@ class TestAcceptance:
         assert report.fit_first - AtlasCutConfig().fit_margin < report.fit_cut_refit < 1.0
         assert report.candidate is Candidate.CUT_REFIT
         assert report.folding == self.FOLDING["refit"]
+        assert report.check_folding is False
         assert report.used_affine_fallback is True
         np.testing.assert_array_equal(result.registration.labels > 0, close)
 
@@ -723,6 +724,36 @@ class TestAcceptance:
         assert result.report.candidate is Candidate.CUT
         assert result.report.folding == self.FOLDING["kept"]
         assert result.report.used_affine_fallback is False
+
+    def test_fold_of_the_chosen_registration_above_the_check_share_marks_the_section(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        worse = self._short_of(masks.tissue, 30)
+        check = (self.FOLDING["first"] + self.FOLDING["kept"]) / 2
+        settings = _settings(**BARE, folding_check=check)
+
+        first_chosen = align_scripted(masks.tissue, worse, worse, settings=settings)
+        kept_chosen = align_scripted(worse, masks.tissue, masks.tissue, settings=settings)
+
+        assert first_chosen.report.candidate is Candidate.FIRST
+        assert first_chosen.report.folding < check
+        assert first_chosen.report.check_folding is False
+        assert kept_chosen.report.candidate is Candidate.CUT
+        assert kept_chosen.report.folding > check
+        assert kept_chosen.report.check_folding is True
+        assert kept_chosen.report.used_affine_fallback is False
+
+    def test_fold_at_the_check_share_does_not_mark_the_section(
+        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    ) -> None:
+        worse = self._short_of(masks.tissue, 30)
+        settings = _settings(**BARE, folding_check=self.FOLDING["kept"])
+
+        result = align_scripted(worse, masks.tissue, masks.tissue, settings=settings)
+
+        assert result.report.candidate is Candidate.CUT
+        assert result.report.folding == settings.folding_check
+        assert result.report.check_folding is False
 
 
 class TestReport:
@@ -763,6 +794,7 @@ class TestReport:
             fit_cut_refit=None,
             tissue_coverage=1.0,
             folding=0.0,
+            check_folding=np.bool_(False),  # type: ignore[arg-type]
             used_affine_fallback=False,
         )
 
@@ -781,5 +813,6 @@ class TestReport:
             "fit_cut_refit": None,
             "tissue_coverage": 1.0,
             "folding": 0.0,
+            "check_folding": False,
             "used_affine_fallback": False,
         }

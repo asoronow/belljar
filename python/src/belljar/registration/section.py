@@ -142,8 +142,12 @@ class AlignmentReport:
             final labels.
         folding: Share of its section mask at which the transform of the
             chosen registration folded, before any fallback.
-        used_affine_fallback: Whether the chosen registration folded too much
-            and its labels came through the affine alone.
+        check_folding: Whether that share is above the ``folding_check`` of
+            the settings, so that the section wants looking at. True whenever
+            ``used_affine_fallback`` is.
+        used_affine_fallback: Whether the chosen registration folded on more
+            than the ``folding_limit`` of the settings and its labels came
+            through the affine alone.
     """
 
     gap_share: float
@@ -157,6 +161,7 @@ class AlignmentReport:
     fit_cut_refit: float | None
     tissue_coverage: float
     folding: float
+    check_folding: bool
     used_affine_fallback: bool
 
     def to_dict(self) -> dict[str, float | int | bool | str | None]:
@@ -308,6 +313,7 @@ def align_section(
         fit_cut_refit=fit_cut_refit,
         tissue_coverage=float((labels > 0)[masks.tissue].mean()),
         folding=chosen.folding,
+        check_folding=chosen.folding > settings.folding_check,
         used_affine_fallback=chosen.used_affine_fallback,
     )
     return SectionAlignment(labels=labels, masks=masks, registration=chosen, cut=cut, report=report)
