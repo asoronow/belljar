@@ -200,13 +200,18 @@ def synthetic_slide(*, torn: bool) -> SyntheticSlide:
     )
 
 
-def derivative_features(image: GreyImage) -> torch.Tensor:
+def derivative_features(image: GreyImage, *, long_side: int | None = None) -> torch.Tensor:
     """Stand-in feature extractor: the image and its derivatives at a few scales.
 
     One feature vector per ``FEATURE_CELL`` pixel cell, holding the smoothed
     image and its x and y derivatives at each of ``FEATURE_SIGMAS``. It is a
-    plain function of the image, the same on every call.
+    plain function of the image, the same on every call. With ``long_side``
+    the image is first scaled so that its long side spans that many pixels.
     """
+    if long_side is not None:
+        scale = long_side / max(image.shape)
+        size = (max(round(image.shape[1] * scale), 1), max(round(image.shape[0] * scale), 1))
+        image = cv2.resize(image, size, interpolation=cv2.INTER_CUBIC)
     height, width = image.shape
     size = (max(width // FEATURE_CELL, 1), max(height // FEATURE_CELL, 1))
     small = cv2.resize(image, size, interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0

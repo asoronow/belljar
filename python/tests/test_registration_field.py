@@ -9,7 +9,11 @@ import pytest
 import torch
 from torch.nn import functional
 
-from belljar.registration.field import field_to_displacement, optimise_field
+from belljar.registration.field import (
+    covers_feature_grid,
+    field_to_displacement,
+    optimise_field,
+)
 
 ROWS, COLUMNS = 48, 60
 FULL = np.ones((ROWS, COLUMNS), bool)
@@ -193,3 +197,33 @@ def test_tissue_mask_of_specks_that_no_feature_cell_samples_is_refused() -> None
 
     with pytest.raises(ValueError, match="covers no cell of the feature grid"):
         optimise_field(features, features, specks, FULL, iterations=2)
+
+
+def test_mask_reaches_the_feature_grid_where_a_cell_centre_lies_on_tissue() -> None:
+    specks = np.zeros((10 * ROWS, 10 * COLUMNS), bool)
+    specks[0, 0] = specks[21, 37] = specks[300, 412] = True
+    # The centre of the first cell lies between pixels 4 and 5 along either axis.
+    on_a_centre = np.zeros((10 * ROWS, 10 * COLUMNS), bool)
+    on_a_centre[4, 4] = True
+    line_between_centres = np.zeros((10 * ROWS, 10 * COLUMNS), bool)
+    line_between_centres[:, 20:22] = True
+
+    assert covers_feature_grid(FULL, (ROWS, COLUMNS))
+    assert covers_feature_grid(on_a_centre, (ROWS, COLUMNS))
+    assert not covers_feature_grid(specks, (ROWS, COLUMNS))
+    assert not covers_feature_grid(line_between_centres, (ROWS, COLUMNS))
+    assert not covers_feature_grid(np.zeros((ROWS, COLUMNS), bool), (ROWS, COLUMNS))
+
+
+@pytest.mark.parametrize("column", [20, 23, 24, 25, 28])
+def test_field_is_fitted_under_exactly_the_masks_that_reach_the_feature_grid(column: int) -> None:
+    features = _pattern(_positions())
+    line = np.zeros((10 * ROWS, 10 * COLUMNS), bool)
+    line[:, column : column + 2] = True
+
+    if covers_feature_grid(line, (ROWS, COLUMNS)):
+        field = optimise_field(features, features, line, FULL, iterations=2)
+        assert torch.isfinite(field).all()
+    else:
+        with pytest.raises(ValueError, match="covers no cell of the feature grid"):
+            optimise_field(features, features, line, FULL, iterations=2)

@@ -138,9 +138,9 @@ def _stage_parameters(transform: sitk.Transform) -> list[tuple[float, ...]]:
 
 
 def _counting(calls: list[NDArray[np.uint8]]) -> FeatureExtractor:
-    def extractor(image: NDArray[np.uint8]) -> Any:
+    def extractor(image: NDArray[np.uint8], *, long_side: int | None = None) -> Any:
         calls.append(image)
-        return synthetic.derivative_features(image)
+        return synthetic.derivative_features(image, long_side=long_side)
 
     return extractor
 

@@ -204,6 +204,22 @@ def test_image_is_scaled_to_whole_patches_with_the_long_side_as_asked(
     assert features.dtype == torch.float32
 
 
+def test_long_side_asked_for_in_a_call_holds_for_that_call_alone(
+    library: StandInLibrary,
+) -> None:
+    extractor = load_dinov2_extractor(device="cpu", long_side=140)
+    image = np.zeros((300, 200), np.uint8)
+
+    magnified = extractor(image, long_side=280)
+    as_loaded = extractor(image)
+
+    # 200 * 280 / 300 = 186.7, which is 13.33 patches and rounds to 13.
+    assert library.model.inputs[0].shape == (1, 3, 280, 13 * PATCH_SIZE)
+    assert magnified.shape == (1, STAND_IN_CHANNELS, 20, 13)
+    assert library.model.inputs[1].shape == (1, 3, 140, 7 * PATCH_SIZE)
+    assert as_loaded.shape == (1, STAND_IN_CHANNELS, 10, 7)
+
+
 def test_grey_image_is_repeated_over_three_channels_and_normalised_as_imagenet(
     library: StandInLibrary,
 ) -> None:

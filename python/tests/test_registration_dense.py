@@ -104,9 +104,9 @@ def _field_folding_in_a_patch(*_: object, **__: object) -> torch.Tensor:
 
 
 def _counting(calls: list[NDArray[np.uint8]]) -> FeatureExtractor:
-    def extractor(image: NDArray[np.uint8]) -> torch.Tensor:
+    def extractor(image: NDArray[np.uint8], *, long_side: int | None = None) -> torch.Tensor:
         calls.append(image)
-        return synthetic.derivative_features(image)
+        return synthetic.derivative_features(image, long_side=long_side)
 
     return extractor
 
@@ -302,7 +302,9 @@ class TestSectionPreparation:
         self, pair: synthetic.SyntheticPair, returned: Any, described: str
     ) -> None:
         with pytest.raises(ValueError, match=f"for the section it returned .*{described}"):
-            prepare_section(pair.tissue, pair.mask, lambda image: returned, _settings())
+            prepare_section(
+                pair.tissue, pair.mask, lambda image, *, long_side=None: returned, _settings()
+            )
 
 
 class TestPreparation:

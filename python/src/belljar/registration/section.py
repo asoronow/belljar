@@ -247,6 +247,8 @@ def align_section(
         refine: Applied to the chosen registration to produce the final
             labels, before they come off the gaps. Without it the labels are
             those of the registration.
+            :func:`belljar.registration.refine.label_refiner` builds the
+            refinement of the settings.
 
     Returns:
         The labels with the masks, the registration and the cut behind them.
