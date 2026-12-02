@@ -12,6 +12,7 @@ import pytest
 import SimpleITK as sitk
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
+from belljar.evaluation.measures import variance_explained
 from belljar.registration import section as section_module
 from belljar.registration.atlas_cut import (
     Candidate,
@@ -199,6 +200,7 @@ class TestIntactSection:
         assert report.candidate is Candidate.FIRST
         assert report.cut_px == 0
         assert report.fit_cut is None and report.fit_cut_refit is None
+        assert report.explained_cut is None and report.explained_cut_refit is None
         assert intact.cut is None
 
     def test_result_is_the_first_pass_with_labels_off_the_gaps(
@@ -241,17 +243,34 @@ class TestTornSection:
         assert torn.cut.shape == torn_slide.atlas.shape and torn.cut.dtype == np.bool_
         assert report.cut_px == torn.cut.sum() > 0
         assert report.fit_cut is not None and report.fit_cut_refit is not None
+        assert report.explained_cut is not None and report.explained_cut_refit is not None
 
-    def test_registration_to_the_cut_atlas_fits_the_tissue_better_and_is_used(
-        self, torn: SectionAlignment
+    def test_registration_to_the_cut_atlas_that_explains_the_tissue_better_is_used(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
     ) -> None:
         report = torn.report
 
         assert report.candidate in (Candidate.CUT, Candidate.CUT_REFIT)
+        explained = {
+            Candidate.CUT: report.explained_cut,
+            Candidate.CUT_REFIT: report.explained_cut_refit,
+        }
+        assert explained[report.candidate] == max(report.explained_cut, report.explained_cut_refit)
+        assert explained[report.candidate] == variance_explained(
+            torn_slide.tissue, torn.registration.labels, torn.masks.tissue
+        )
         fits = {Candidate.CUT: report.fit_cut, Candidate.CUT_REFIT: report.fit_cut_refit}
-        assert fits[report.candidate] == max(report.fit_cut, report.fit_cut_refit)
         assert fits[report.candidate] > report.fit_first
         assert fits[report.candidate] == tissue_fit(torn.registration.labels, torn.masks.tissue)
+
+    def test_labels_on_the_tear_do_not_count_towards_the_brightness_explained(
+        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+    ) -> None:
+        tissue = torn.masks.tissue
+        as_registered = variance_explained(torn_slide.tissue, torn.registration.labels, tissue)
+
+        assert (torn.labels != torn.registration.labels).any()
+        assert variance_explained(torn_slide.tissue, torn.labels, tissue) == as_registered
 
     def test_cut_lies_where_the_section_tore(
         self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
@@ -680,7 +699,7 @@ class TestRefine:
 
 
 class TestAcceptance:
-    """The choice among registrations whose labels are scripted, so their fits are known."""
+    """The choice among registrations whose labels are scripted, so what they measure is known."""
 
     FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.06}
 
@@ -691,6 +710,22 @@ class TestAcceptance:
         )
 
     @pytest.fixture
+    def following(
+        self, intact_slide: synthetic.SyntheticSlide
+    ) -> Callable[[BoolImage], NDArray[np.uint32]]:
+        """Labels over an area that explain much of the tissue's brightness wherever it lies.
+
+        One label holds the pixels brighter than the tissue's median and another the rest.
+        """
+        bright = intact_slide.tissue > np.median(intact_slide.tissue[intact_slide.section])
+
+        def labels(area: BoolImage) -> NDArray[np.uint32]:
+            split = np.where(bright, synthetic.CORTEX, synthetic.STRIATUM)
+            return np.where(area, split, 0).astype(np.uint32)
+
+        return labels
+
+    @pytest.fixture
     def align_scripted(
         self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
     ) -> Callable[..., SectionAlignment]:
@@ -698,14 +733,15 @@ class TestAcceptance:
         drawn[20:120, 66:69] = True
 
         def align(
-            first: BoolImage, kept: BoolImage, refit: BoolImage, **arguments: Any
+            first: NDArray, kept: NDArray, refit: NDArray, **arguments: Any
         ) -> SectionAlignment:
+            """Align with every registration scripted as its labels, or as the area of one label."""
             scripted = iter(zip(self.FOLDING.values(), (first, kept, refit), strict=True))
 
             def register(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
-                folding, labelled = next(scripted)
+                folding, labels = next(scripted)
                 return DenseResult(
-                    labels=np.where(labelled, synthetic.CORTEX, 0).astype(np.uint32),
+                    labels=self._blind(labels) if labels.dtype == np.bool_ else labels,
                     transform=prepared.affine,
                     atlas=prepared.atlas,
                     atlas_labels=prepared.atlas_labels,
@@ -720,6 +756,11 @@ class TestAcceptance:
         return align
 
     @staticmethod
+    def _blind(area: BoolImage) -> NDArray[np.uint32]:
+        """One label over an area: labels that explain next to none of the tissue's brightness."""
+        return np.where(area, synthetic.CORTEX, 0).astype(np.uint32)
+
+    @staticmethod
     def _short_of(tissue: BoolImage, rows: int) -> BoolImage:
         """The tissue without its first rows: labels that fit it worse the more rows are left."""
         first_row = int(np.flatnonzero(tissue.any(axis=1))[0])
@@ -728,12 +769,15 @@ class TestAcceptance:
         return shortened
 
     def test_cut_candidates_worse_than_the_first_pass_by_more_than_the_margin_are_rejected(
-        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
     ) -> None:
         worse, worst = self._short_of(masks.tissue, 30), self._short_of(masks.tissue, 40)
         margin = AtlasCutConfig().fit_margin
 
-        result = align_scripted(masks.tissue, worse, worst)
+        result = align_scripted(masks.tissue, following(worse), worst)
 
         report = result.report
         assert report.fit_first == 1.0
@@ -748,43 +792,124 @@ class TestAcceptance:
         np.testing.assert_array_equal(result.labels > 0, masks.tissue)
 
     def test_margin_is_the_one_of_the_settings(
-        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
     ) -> None:
         worse, worst = self._short_of(masks.tissue, 30), self._short_of(masks.tissue, 40)
 
         result = align_scripted(
-            masks.tissue, worse, worst, cut_settings=AtlasCutConfig(fit_margin=0.5)
+            masks.tissue, following(worse), worst, cut_settings=AtlasCutConfig(fit_margin=0.5)
         )
 
+        assert result.report.explained_cut > result.report.explained_cut_refit
         assert result.report.candidate is Candidate.CUT
         np.testing.assert_array_equal(result.registration.labels > 0, worse)
 
-    def test_cut_candidate_within_the_margin_of_the_first_pass_is_used(
-        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    def test_cut_candidate_that_explains_more_of_the_tissue_is_used_though_the_other_fits_better(
+        self,
+        intact_slide: synthetic.SyntheticSlide,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
     ) -> None:
-        close, worse = self._short_of(masks.tissue, 1), self._short_of(masks.tissue, 30)
+        first = self._short_of(masks.tissue, 30)
+        explains = following(self._short_of(masks.tissue, 1))
+        covers = self._blind(masks.tissue)
+
+        kept_explains = align_scripted(first, explains, covers)
+        refit_explains = align_scripted(first, covers, explains)
+
+        report = kept_explains.report
+        assert report.explained_cut == variance_explained(
+            intact_slide.tissue, explains, masks.tissue
+        )
+        assert report.explained_cut_refit == variance_explained(
+            intact_slide.tissue, covers, masks.tissue
+        )
+        assert report.explained_cut > report.explained_cut_refit
+        assert report.fit_first < report.fit_cut < report.fit_cut_refit == 1.0
+        assert report.candidate is Candidate.CUT
+        np.testing.assert_array_equal(kept_explains.registration.labels, explains)
+
+        report = refit_explains.report
+        assert report.explained_cut_refit > report.explained_cut
+        assert report.fit_first < report.fit_cut_refit < report.fit_cut == 1.0
+        assert report.candidate is Candidate.CUT_REFIT
+        np.testing.assert_array_equal(refit_explains.registration.labels, explains)
+
+    def test_better_fitting_cut_candidate_is_used_when_the_brightness_explained_is_unknown(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        first = self._short_of(masks.tissue, 30)
+        explains = following(self._short_of(masks.tissue, 1))
+        monkeypatch.setattr(section_module, "variance_explained", lambda *_: None)
+
+        result = align_scripted(first, explains, self._blind(masks.tissue))
+
+        report = result.report
+        assert report.explained_cut is None and report.explained_cut_refit is None
+        assert report.fit_first < report.fit_cut < report.fit_cut_refit == 1.0
+        assert report.candidate is Candidate.CUT_REFIT
+
+    def test_cut_candidate_within_the_margin_of_the_first_pass_is_used(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
+    ) -> None:
+        close, worse = following(self._short_of(masks.tissue, 1)), self._short_of(masks.tissue, 30)
 
         result = align_scripted(masks.tissue, worse, close)
 
         report = result.report
+        assert report.explained_cut_refit > report.explained_cut
         assert report.fit_first - AtlasCutConfig().fit_margin < report.fit_cut_refit < 1.0
         assert report.candidate is Candidate.CUT_REFIT
         assert report.folding == self.FOLDING["refit"]
         assert report.check_folding is True
         assert report.used_affine_fallback is True
-        np.testing.assert_array_equal(result.registration.labels > 0, close)
+        np.testing.assert_array_equal(result.registration.labels, close)
 
-    def test_cut_candidates_that_fit_alike_give_the_one_that_kept_the_affine(
-        self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
+    def test_cut_candidate_that_explains_more_is_rejected_below_the_margin_though_the_other_fits(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
+    ) -> None:
+        explains = following(self._short_of(masks.tissue, 30))
+        margin = AtlasCutConfig().fit_margin
+
+        result = align_scripted(masks.tissue, explains, masks.tissue)
+
+        report = result.report
+        assert report.explained_cut > report.explained_cut_refit
+        assert report.fit_cut < report.fit_first - margin < report.fit_cut_refit
+        assert report.candidate is Candidate.FIRST
+        assert report.folding == self.FOLDING["first"]
+
+    def test_cut_candidates_that_explain_the_tissue_alike_give_the_one_that_kept_the_affine(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_scripted: Callable[..., SectionAlignment],
     ) -> None:
         worse = self._short_of(masks.tissue, 30)
+        beyond_the_tissue = following(_grown(masks.tissue, 1))
 
-        result = align_scripted(worse, masks.tissue, masks.tissue)
+        result = align_scripted(worse, beyond_the_tissue, following(masks.tissue))
 
-        assert result.report.fit_cut == result.report.fit_cut_refit == 1.0
-        assert result.report.candidate is Candidate.CUT
-        assert result.report.folding == self.FOLDING["kept"]
-        assert result.report.used_affine_fallback is False
+        report = result.report
+        assert report.explained_cut == report.explained_cut_refit
+        assert report.fit_first < report.fit_cut < report.fit_cut_refit == 1.0
+        assert report.candidate is Candidate.CUT
+        assert report.folding == self.FOLDING["kept"]
+        assert report.used_affine_fallback is False
 
     def test_fold_of_the_chosen_registration_above_the_check_share_marks_the_section(
         self, masks: SectionMasks, align_scripted: Callable[..., SectionAlignment]
@@ -834,12 +959,17 @@ class TestReport:
         assert as_dict["cut_origin"] == "automatic"
         assert as_dict["cut_px"] == torn.report.cut_px
         assert as_dict["damage"] == torn.report.damage
+        assert as_dict["explained_cut"] == torn.report.explained_cut
+        assert as_dict["explained_cut_refit"] == torn.report.explained_cut_refit
 
-    def test_report_of_an_intact_section_has_no_cut_fits(self, intact: SectionAlignment) -> None:
+    def test_report_of_an_intact_section_has_no_measures_of_cut_candidates(
+        self, intact: SectionAlignment
+    ) -> None:
         as_dict = intact.report.to_dict()
 
         self._assert_plain(as_dict)
         assert as_dict["fit_cut"] is None and as_dict["fit_cut_refit"] is None
+        assert as_dict["explained_cut"] is None and as_dict["explained_cut_refit"] is None
         assert as_dict["candidate"] == "first" and as_dict["cut_origin"] == "none"
 
     def test_numpy_scalars_and_numbers_json_cannot_hold_become_plain(self) -> None:
@@ -853,6 +983,8 @@ class TestReport:
             fit_first=np.float64(0.5),  # type: ignore[arg-type]
             fit_cut=float("inf"),
             fit_cut_refit=None,
+            explained_cut=np.float32(0.125),  # type: ignore[arg-type]
+            explained_cut_refit=None,
             tissue_coverage=1.0,
             folding=0.0,
             check_folding=np.bool_(False),  # type: ignore[arg-type]
@@ -872,6 +1004,8 @@ class TestReport:
             "fit_first": 0.5,
             "fit_cut": None,
             "fit_cut_refit": None,
+            "explained_cut": 0.125,
+            "explained_cut_refit": None,
             "tissue_coverage": 1.0,
             "folding": 0.0,
             "check_folding": False,

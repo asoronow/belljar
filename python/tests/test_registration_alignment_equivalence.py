@@ -3,8 +3,10 @@
 The fixtures hold, for three sections, the labels recorded without refinement
 and off the gaps, and beside them what was measured and decided on the way:
 the share of gaps, whether the outline was rebuilt, the damage, the size of
-the cut, the fit of every registration and the registration the labels were
-taken from. One of the sections is intact and two are damaged.
+the cut, the fit of every registration, how much of the tissue's brightness
+the labels of each registration to the cut atlas explain, and the
+registration the labels were taken from. One of the sections is intact and
+two are damaged.
 
 Both models run as this machine's libraries compute them, so the alignment is
 held to bounds. These tests need the fixture folder, the weights of both
@@ -42,14 +44,14 @@ SETTINGS = DenseRegistrationConfig(exact=True)
 # Builds of torch round the features of the model in their last bits, and every fit after
 # them moves a little with that. The damage and the fits are shares of the tissue area.
 MAX_SHARE_DIFFERENCE = 0.005
+# The brightness that labels explain depends on where every label boundary lies, not on the
+# outline alone, so it moves more than a fit does, and most where the affine was fitted again.
+MAX_EXPLAINED_DIFFERENCE = 0.025
 # The cut follows the first pass, so its line lies a few pixels aside under other features.
 MAX_CUT_PX_DIFFERENCE = 0.05
 # A section that keeps its first pass differs as one dense registration does. On a cut
-# section the cut moves as well, and the registrations to the cut atlas start from it. The
-# refitted affine of R309_s004 lies far from the affine of its first pass and turns with a
-# cut line a few pixels aside; its bound tells that registration from the other two of the
-# section, which differ from it on nine labelled pixels in ten, and no more than that.
-MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.12, "R309_s004": 0.35}
+# section the cut moves as well, and the registrations to the cut atlas start from it.
+MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.07, "R309_s004": 0.09}
 
 
 @dataclass(frozen=True, eq=False)
@@ -132,9 +134,14 @@ def test_recorded_measures_are_reproduced(case: Case) -> None:
     assert report.gap_share == pytest.approx(info["gap_frac"], abs=MAX_SHARE_DIFFERENCE)
     assert report.damage == pytest.approx(info["damage"], abs=MAX_SHARE_DIFFERENCE)
     assert report.fit_first == pytest.approx(info["fit_first"], abs=MAX_SHARE_DIFFERENCE)
-    for name in ("fit_cut", "fit_cut_refit"):
+    for name, bound in (
+        ("fit_cut", MAX_SHARE_DIFFERENCE),
+        ("fit_cut_refit", MAX_SHARE_DIFFERENCE),
+        ("explained_cut", MAX_EXPLAINED_DIFFERENCE),
+        ("explained_cut_refit", MAX_EXPLAINED_DIFFERENCE),
+    ):
         if name in info:
-            assert getattr(report, name) == pytest.approx(info[name], abs=MAX_SHARE_DIFFERENCE)
+            assert getattr(report, name) == pytest.approx(info[name], abs=bound)
         else:
             assert getattr(report, name) is None
     assert abs(report.cut_px - info["cut_px"]) <= MAX_CUT_PX_DIFFERENCE * info["cut_px"]

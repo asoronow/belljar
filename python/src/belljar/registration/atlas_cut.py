@@ -16,6 +16,10 @@ along the tear lets the atlas slice come apart where the section did.
     fit         How well the labelled area of a registration covers the
                 tissue: what a registration to the cut atlas is compared with
                 a registration to the whole one on.
+    choice      Which registration the labels are taken from. Two
+                registrations to the cut atlas are compared with each other
+                on how much of the tissue's brightness their labels explain,
+                which fit does not see.
 
 Masks are boolean images, section masks on the section grid and the cut on
 the atlas grid. Positions are (x, y) in pixels and shapes (height, width).
@@ -297,29 +301,51 @@ def tissue_fit(labels: NDArray[np.integer], tissue: BoolImage) -> float:
 
 
 def pick_candidate(
-    fit_first: float, fit_cut: float, fit_cut_refit: float, margin: float
+    *,
+    fit_first: float,
+    fit_cut: float,
+    fit_cut_refit: float,
+    explained_cut: float | None,
+    explained_cut_refit: float | None,
+    margin: float,
 ) -> Candidate:
-    """Choose the registration a section's labels are taken from, by fit.
+    """Choose the registration a section's labels are taken from.
 
-    Of the two registrations to the cut atlas the better fitting one is
-    considered, the one that kept the affine when they fit alike. It replaces
-    the registration to the whole atlas unless it fits worse by more than
-    ``margin``.
+    Of the two registrations to the cut atlas, the one whose labels explain
+    more of the tissue's brightness is considered, the one that kept the
+    affine when they explain alike. Fit cannot tell the two apart: it sees
+    only how much of the tissue is covered, and labels in a wrong pose can
+    cover the tissue as well as labels in the right one. When the brightness
+    explained is unknown for either, the better fitting one is considered, the
+    one that kept the affine when they fit alike.
+
+    The registration considered replaces the one to the whole atlas unless
+    its own fit is worse than ``fit_first`` by more than ``margin``. The fit
+    of the other registration to the cut atlas plays no part in that.
 
     Args:
         fit_first: :func:`tissue_fit` of the registration to the whole atlas.
         fit_cut: Fit of the registration to the cut atlas that kept the affine.
         fit_cut_refit: Fit of the one that fitted the affine again.
-        margin: How far a cut candidate may fall below ``fit_first``.
+        explained_cut: Share of the tissue's brightness variance explained by
+            the labels of the registration that kept the affine; None when it
+            cannot be measured.
+        explained_cut_refit: The same for the one that fitted the affine again.
+        margin: How far the fit of the registration considered may fall below
+            ``fit_first``.
 
     Returns:
         The candidate to use.
     """
-    if fit_cut >= fit_cut_refit:
-        best, best_fit = Candidate.CUT, fit_cut
+    if explained_cut is None or explained_cut_refit is None:
+        kept_affine_wins = fit_cut >= fit_cut_refit
     else:
-        best, best_fit = Candidate.CUT_REFIT, fit_cut_refit
-    return best if best_fit >= fit_first - margin else Candidate.FIRST
+        kept_affine_wins = explained_cut >= explained_cut_refit
+    if kept_affine_wins:
+        considered, fit = Candidate.CUT, fit_cut
+    else:
+        considered, fit = Candidate.CUT_REFIT, fit_cut_refit
+    return considered if fit >= fit_first - margin else Candidate.FIRST
 
 
 def clear_gaps(

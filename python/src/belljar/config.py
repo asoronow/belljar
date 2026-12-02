@@ -236,8 +236,8 @@ class AtlasCutConfig(StrictModel):
         ge=0.0,
         le=1.0,
         description=(
-            "How far the fit of a registration to the cut atlas may fall below the fit of the "
-            "registration to the whole atlas and still replace it."
+            "How far the fit of the registration chosen among those to the cut atlas may fall "
+            "below the fit of the registration to the whole atlas and still replace it."
         ),
     )
 

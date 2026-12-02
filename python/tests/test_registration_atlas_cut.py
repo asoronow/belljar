@@ -417,23 +417,58 @@ class TestTissueFit:
 class TestPickCandidate:
     MARGIN = 0.005
 
-    def test_better_cut_candidate_replaces_the_first_pass(self) -> None:
-        assert pick_candidate(0.93, 0.98, 0.97, self.MARGIN) is Candidate.CUT
-        assert pick_candidate(0.93, 0.97, 0.98, self.MARGIN) is Candidate.CUT_REFIT
+    @staticmethod
+    def _pick(
+        fit_first: float,
+        kept: tuple[float, float | None],
+        refit: tuple[float, float | None],
+        margin: float = MARGIN,
+    ) -> Candidate:
+        """Choose between cut candidates given as (fit, brightness explained)."""
+        return pick_candidate(
+            fit_first=fit_first,
+            fit_cut=kept[0],
+            fit_cut_refit=refit[0],
+            explained_cut=kept[1],
+            explained_cut_refit=refit[1],
+            margin=margin,
+        )
 
-    def test_tie_between_the_cut_candidates_goes_to_the_kept_affine(self) -> None:
-        assert pick_candidate(0.93, 0.97, 0.97, self.MARGIN) is Candidate.CUT
+    def test_candidate_that_explains_more_wins_though_the_other_fits_better(self) -> None:
+        assert self._pick(0.93, (0.97, 0.48), (0.99, 0.38)) is Candidate.CUT
+        assert self._pick(0.93, (0.99, 0.38), (0.97, 0.48)) is Candidate.CUT_REFIT
 
-    def test_cut_candidate_within_the_margin_below_the_first_pass_is_used(self) -> None:
-        assert pick_candidate(0.96, 0.9575, 0.94, self.MARGIN) is Candidate.CUT
-        assert pick_candidate(0.96, 0.94, 0.9575, self.MARGIN) is Candidate.CUT_REFIT
+    def test_candidates_that_explain_alike_give_the_kept_affine_whatever_their_fits(self) -> None:
+        assert self._pick(0.93, (0.97, 0.4), (0.99, 0.4)) is Candidate.CUT
+        assert self._pick(0.93, (0.99, 0.4), (0.97, 0.4)) is Candidate.CUT
 
-    def test_cut_candidates_worse_by_more_than_the_margin_are_rejected(self) -> None:
-        assert pick_candidate(0.96, 0.954, 0.95, self.MARGIN) is Candidate.FIRST
+    @pytest.mark.parametrize(
+        ("explained_cut", "explained_cut_refit"),
+        [(None, 0.2), (0.2, None), (None, None)],
+        ids=["kept affine", "fitted again", "both"],
+    )
+    def test_better_fit_wins_when_the_brightness_explained_is_unknown(
+        self, explained_cut: float | None, explained_cut_refit: float | None
+    ) -> None:
+        def pick(fit_cut: float, fit_cut_refit: float) -> Candidate:
+            return self._pick(0.93, (fit_cut, explained_cut), (fit_cut_refit, explained_cut_refit))
+
+        assert pick(0.98, 0.97) is Candidate.CUT
+        assert pick(0.97, 0.98) is Candidate.CUT_REFIT
+        assert pick(0.97, 0.97) is Candidate.CUT
+
+    def test_winner_within_the_margin_below_the_first_pass_is_used(self) -> None:
+        assert self._pick(0.96, (0.9575, 0.5), (0.94, 0.3)) is Candidate.CUT
+        assert self._pick(0.96, (0.94, 0.3), (0.9575, 0.5)) is Candidate.CUT_REFIT
+
+    def test_winner_worse_by_more_than_the_margin_is_refused_though_the_other_fits(self) -> None:
+        assert self._pick(0.96, (0.954, 0.5), (0.99, 0.3)) is Candidate.FIRST
+        assert self._pick(0.96, (0.99, 0.3), (0.954, 0.5)) is Candidate.FIRST
+        assert self._pick(0.96, (0.954, None), (0.95, None)) is Candidate.FIRST
 
     def test_margin_is_the_one_given(self) -> None:
-        assert pick_candidate(0.96, 0.954, 0.95, 0.01) is Candidate.CUT
-        assert pick_candidate(0.96, 0.9599, 0.95, 0.0) is Candidate.FIRST
+        assert self._pick(0.96, (0.954, 0.5), (0.95, 0.3), margin=0.01) is Candidate.CUT
+        assert self._pick(0.96, (0.9599, 0.5), (0.95, 0.3), margin=0.0) is Candidate.FIRST
 
     def test_candidates_carry_their_names(self) -> None:
         assert [candidate.value for candidate in Candidate] == ["first", "cut", "cut_refit"]
