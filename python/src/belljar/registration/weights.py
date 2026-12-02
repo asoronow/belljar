@@ -277,8 +277,7 @@ def ensure_weight(
                 weight,
             )
         logger.info("Downloading %s from %s", weight.file_name, weight.url)
-        _download(weight, models_dir, progress)
-        _record(models_dir, weight, path.stat(), fetched=True)
+        _record(models_dir, weight, _download(weight, models_dir, progress), fetched=True)
         logger.info("Downloaded and verified %s", path)
         return path
 
@@ -357,8 +356,16 @@ def _download(
     weight: WeightFile,
     models_dir: Path,
     progress: WeightProgress | None,
-) -> None:
-    """Download a weight file into its place, keeping nothing unless it is the registered one."""
+) -> os.stat_result:
+    """Download a weight file into its place, keeping nothing unless it is the registered one.
+
+    Returns:
+        The stat of the file that was put in place.
+
+    Raises:
+        WeightsUnavailableError: If the file could not be fetched or written.
+        WeightsMismatchError: If what arrived is not the registered file.
+    """
     part_path = models_dir / f"{weight.file_name}.{secrets.token_hex(4)}.part"
     try:
         models_dir.mkdir(parents=True, exist_ok=True)
@@ -377,6 +384,9 @@ def _download(
                 sha256,
                 weight.size,
             )
+        # Renaming changes neither the size nor the modification time, so the stat is taken
+        # here, where a failure is reported as the rest of the download is.
+        placed = part_path.stat()
         os.replace(part_path, models_dir / weight.file_name)
     except (OSError, http.client.HTTPException) as error:
         raise WeightsUnavailableError(
@@ -390,6 +400,7 @@ def _download(
         # replace the error being raised.
         with contextlib.suppress(OSError):
             part_path.unlink()
+    return placed
 
 
 class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):

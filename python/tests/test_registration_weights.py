@@ -154,6 +154,19 @@ class TestDownload:
         fetched_at = datetime.fromisoformat(record["fetched_at"])
         assert before <= fetched_at <= datetime.now(timezone.utc)
 
+    def test_file_that_cannot_be_moved_into_place_is_unavailable(
+        self, weights_source: LocalSource, models_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(source: Path, destination: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(destination))
+
+        monkeypatch.setattr(os, "replace", refuse)
+
+        with pytest.raises(WeightsUnavailableError, match="PermissionError"):
+            ensure_weight(weights_source.weight(BODY), models_dir)
+
+        assert _names(models_dir) == []
+
     def test_request_carries_a_generic_user_agent_and_nothing_else_of_the_sender(
         self, weights_source: LocalSource, models_dir: Path
     ) -> None:
