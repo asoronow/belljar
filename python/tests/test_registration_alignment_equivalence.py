@@ -50,11 +50,8 @@ MAX_EXPLAINED_DIFFERENCE = 0.025
 # The cut follows the first pass, so its line lies a few pixels aside under other features.
 MAX_CUT_PX_DIFFERENCE = 0.05
 # A section that keeps its first pass differs as one dense registration does. On a cut
-# section the cut moves as well, and the registrations to the cut atlas start from it. The
-# refitted affine of R309_s004 lies far from the affine of its first pass and turns with a
-# cut line a few pixels aside; its bound tells that registration from the other two of the
-# section, which differ from it on nine labelled pixels in ten, and no more than that.
-MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.12, "R309_s004": 0.35}
+# section the cut moves as well, and the registrations to the cut atlas start from it.
+MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.07, "R309_s004": 0.09}
 
 
 @dataclass(frozen=True, eq=False)
