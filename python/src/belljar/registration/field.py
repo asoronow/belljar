@@ -44,6 +44,7 @@ __all__ = [
     "FIELD_ITERATIONS",
     "FIELD_LEARNING_RATE",
     "OUTLINE_WEIGHT",
+    "covers_feature_grid",
     "field_to_displacement",
     "optimise_field",
 ]
@@ -175,6 +176,27 @@ def optimise_field(
             optimiser.step()
         field = control.detach()
     return field
+
+
+def covers_feature_grid(tissue_mask: BoolImage, grid_shape: tuple[int, int]) -> bool:
+    """Tell whether a tissue mask reaches any cell of a feature grid.
+
+    The mask is brought to the feature grid by reading it at the centre of
+    every cell, between the pixels around that centre. Tissue that lies
+    between the cell centres, a line a pixel or two wide for one, reaches no
+    cell, and neither does an empty mask. :func:`optimise_field` averages its
+    feature loss over the cells the mask reaches and refuses a mask that
+    reaches none.
+
+    Args:
+        tissue_mask: Section mask, at any resolution; True on tissue.
+        grid_shape: Rows and columns of the feature grid.
+
+    Returns:
+        Whether :func:`optimise_field` can be fitted under the mask on
+        features of that grid.
+    """
+    return bool(_at_feature_resolution(tissue_mask, grid_shape).sum() > 0)
 
 
 def field_to_displacement(field: torch.Tensor, shape: tuple[int, int]) -> NDArray[np.float64]:
