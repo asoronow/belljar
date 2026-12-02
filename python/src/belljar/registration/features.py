@@ -55,11 +55,15 @@ _IMAGENET_STD = (0.229, 0.224, 0.225)
 class FeatureExtractor(Protocol):
     """Turns an 8-bit grayscale image into a map of feature vectors."""
 
-    def __call__(self, image: GreyImage) -> torch.Tensor:
+    def __call__(self, image: GreyImage, *, long_side: int | None = None) -> torch.Tensor:
         """Describe the image patch by patch.
 
         Args:
             image: 8-bit grayscale image.
+            long_side: Length in pixels the long side of the image is scaled
+                to for this call; the extractor's own when omitted. A tile of
+                an image, given a long side of its own, is described more
+                finely than it is within the whole image.
 
         Returns:
             Float tensor of shape (1, channels, rows, columns) on the CPU, one
@@ -80,14 +84,14 @@ class _TokenModel(Protocol):
 
 
 class _Dinov2Extractor:
-    """A DINOv2 vision transformer applied to grey images at a fixed long side."""
+    """A DINOv2 vision transformer applied to grey images scaled to a set long side."""
 
     def __init__(self, model: _TokenModel, device: str | torch.device, long_side: int) -> None:
         self._model = model
         self._device = device
         self._long_side = long_side
 
-    def __call__(self, image: GreyImage) -> torch.Tensor:
+    def __call__(self, image: GreyImage, *, long_side: int | None = None) -> torch.Tensor:
         import torch
 
         if image.ndim != 2 or image.dtype != np.uint8:
@@ -99,8 +103,10 @@ class _Dinov2Extractor:
             raise ValueError(
                 f"features cannot be taken from an image without pixels, got shape {image.shape}"
             )
+        if long_side is None:
+            long_side = self._long_side
         height, width = image.shape
-        scale = self._long_side / max(height, width)
+        scale = long_side / max(height, width)
         rows = max(int(round(height * scale / PATCH_SIZE)), 1)
         columns = max(int(round(width * scale / PATCH_SIZE)), 1)
         resized = cv2.resize(
@@ -142,9 +148,9 @@ def load_dinov2_extractor(
             moved to the chosen accelerator runs on the CPU instead, with a
             logged warning naming the failure. A device given explicitly is
             used as it is, and a failure to move the model there is raised.
-        long_side: Length in pixels the long side of every image is scaled to
-            before it is cut into patches. Each side is rounded to a whole
-            number of patches.
+        long_side: Length in pixels the long side of an image is scaled to
+            before it is cut into patches, unless a call asks for another.
+            Each side is rounded to a whole number of patches.
 
     Returns:
         An extractor giving one feature vector per ``PATCH_SIZE`` pixel patch
