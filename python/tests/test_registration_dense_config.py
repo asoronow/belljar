@@ -33,7 +33,8 @@ def test_defaults() -> None:
         "label_vote_sigma": 1.5,
         "exact": False,
         "itk_threads": 4,
-        "folding_limit": 0.005,
+        "folding_check": 0.005,
+        "folding_limit": 0.05,
     }
 
 
@@ -108,6 +109,9 @@ def test_sampling_has_one_share_per_polish_level(
         {"field_iterations": 0},
         {"field_learning_rate": 0.0},
         {"folding_limit": 1.5},
+        {"folding_check": -0.1},
+        {"folding_check": 0.06},
+        {"folding_limit": 0.004},
         {"label_vote_sigma": -1.0},
         {"bspline_grid_size": 10},
     ],
@@ -116,6 +120,23 @@ def test_sampling_has_one_share_per_polish_level(
 def test_unusable_settings_are_refused(values: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         DenseRegistrationConfig(**values)
+
+
+def test_check_share_above_the_folding_limit_is_refused() -> None:
+    with pytest.raises(ValidationError, match="folding_check is 0.2, above the folding_limit"):
+        DenseRegistrationConfig(folding_check=0.2, folding_limit=0.1)
+
+
+@pytest.mark.parametrize(
+    ("check", "limit"),
+    [(0.0, 0.0), (0.01, 0.01), (0.0, 0.004), (0.02, 1.0)],
+    ids=["both zero", "equal", "limit below the default check share", "apart"],
+)
+def test_check_share_up_to_the_folding_limit_is_accepted(check: float, limit: float) -> None:
+    settings = DenseRegistrationConfig(folding_check=check, folding_limit=limit)
+
+    assert (settings.folding_check, settings.folding_limit) == (check, limit)
+    assert DenseRegistrationConfig.model_validate(settings.model_dump()) == settings
 
 
 def test_application_config_carries_the_settings_through_a_file(tmp_path: Path) -> None:

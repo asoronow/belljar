@@ -21,7 +21,8 @@ from belljar.registration.dense import (
     prepare,
     prepare_section,
     register_dense,
-    register_section,
+    register_once,
+    transform_before_polish,
 )
 from belljar.registration.labels import (
     dense_map,
@@ -53,7 +54,7 @@ def _settings(**changes: Any) -> DenseRegistrationConfig:
 
 
 def _run(pair: synthetic.SyntheticPair, settings: DenseRegistrationConfig) -> DenseResult:
-    return register_section(
+    return register_once(
         pair.tissue,
         pair.mask,
         pair.atlas,
@@ -91,6 +92,14 @@ def _folding_field(*_: object, **__: object) -> torch.Tensor:
     field = torch.zeros(1, 2, 9, 9)
     field[0, 0, :, ::2] = 0.4
     field[0, 0, :, 1::2] = -0.4
+    return field
+
+
+def _field_folding_in_a_patch(*_: object, **__: object) -> torch.Tensor:
+    """A control grid still everywhere but at two neighbours in the middle, pulled together."""
+    field = torch.zeros(1, 2, 9, 9)
+    field[0, 0, 4, 4] = 0.2
+    field[0, 0, 4, 5] = -0.2
     return field
 
 
@@ -192,7 +201,7 @@ class TestResult:
         np.testing.assert_array_equal(full.atlas_labels, pair.atlas_labels)
 
     def test_smooth_transform_is_kept(self, full: DenseResult) -> None:
-        assert full.folding <= DenseRegistrationConfig().folding_limit
+        assert full.folding <= DenseRegistrationConfig().folding_check
         assert not full.used_affine_fallback
 
     def test_one_call_registers_a_section_as_the_three_steps_do(
@@ -527,6 +536,22 @@ class TestStageSwitches:
             register_dense(without, _settings())
 
 
+class TestTransformBeforePolish:
+    def test_it_is_the_affine_and_the_feature_field_of_the_full_registration(
+        self, prepared: Prepared, full: DenseResult
+    ) -> None:
+        before = transform_before_polish(prepared, _settings())
+
+        assert _stages(before) == [AFFINE, FIELD]
+        assert _stage_parameters(before) == _stage_parameters(full.transform)[:2]
+
+    def test_without_the_feature_field_it_is_the_affine(self, prepared: Prepared) -> None:
+        before = transform_before_polish(prepared, _settings(feature_field=False))
+
+        assert _stages(before) == [AFFINE]
+        assert _stage_parameters(before) == [prepared.affine.GetParameters()]
+
+
 class TestSettingsReachTheStages:
     @pytest.fixture
     def calls(self, monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
@@ -657,6 +682,53 @@ class TestFoldingGuard:
         assert result.folding > 0.3
         assert not result.used_affine_fallback
         assert _stages(result.transform) == [AFFINE, FIELD]
+
+    def test_fold_in_a_patch_is_kept_and_named_in_a_warning(
+        self,
+        prepared: Prepared,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(dense, "optimise_field", _field_folding_in_a_patch)
+        settings = _settings(polish=False)
+
+        with caplog.at_level(logging.WARNING, logger="belljar.registration.dense"):
+            result = register_dense(prepared, settings)
+
+        assert settings.folding_check < result.folding < settings.folding_limit
+        assert not result.used_affine_fallback
+        assert _stages(result.transform) == [AFFINE, FIELD]
+        assert [record.levelname for record in caplog.records] == ["WARNING"]
+        message = caplog.records[0].getMessage()
+        assert f"folds on {100 * result.folding:.2f}% of the section" in message
+        assert "the section should be checked" in message
+        assert "falling back" not in message
+
+    def test_fold_in_a_patch_above_the_limit_of_the_settings_falls_back(
+        self, prepared: Prepared, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(dense, "optimise_field", _field_folding_in_a_patch)
+
+        result = register_dense(prepared, _settings(polish=False, folding_limit=0.01))
+
+        assert result.folding > 0.01
+        assert result.used_affine_fallback
+        assert _stages(result.transform) == [AFFINE]
+
+    def test_fold_within_the_check_share_logs_nothing(
+        self,
+        prepared: Prepared,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        monkeypatch.setattr(dense, "optimise_field", _field_folding_in_a_patch)
+
+        with caplog.at_level(logging.WARNING, logger="belljar.registration.dense"):
+            result = register_dense(prepared, _settings(polish=False, folding_check=0.03))
+
+        assert 0.0 < result.folding <= 0.03
+        assert not result.used_affine_fallback
+        assert not caplog.records
 
     def test_smooth_fit_logs_nothing(
         self, prepared: Prepared, caplog: pytest.LogCaptureFixture

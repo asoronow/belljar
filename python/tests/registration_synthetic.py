@@ -1,8 +1,11 @@
-"""A synthetic atlas slice, a section cut from it by a known map, and a stand-in for the model.
+"""A synthetic atlas slice, a section cut from it by a known map, and stand-ins for the models.
 
 The section is the atlas slice seen through a map chosen here: an affine
 transform followed by a smooth bend. A registration of the pair can therefore
 be compared with the map that made it, landmark by landmark.
+
+The same section also comes on a slide: with empty slide around it, the grain
+of stained tissue on it, and a tear through it if asked for.
 """
 
 from __future__ import annotations
@@ -36,6 +39,11 @@ BEND_PX = (9.0, 7.0)
 FEATURE_CELL = 2
 FEATURE_SIGMAS = (1.0, 2.0, 4.0)
 
+SLIDE_MARGIN = 30
+TISSUE_GRAIN = 12.0
+# Slide columns emptied by the tear. They cross the ventricle.
+TEAR_COLUMNS = (70, 90)
+
 
 @dataclass(frozen=True, eq=False)
 class SyntheticPair:
@@ -55,6 +63,49 @@ class SyntheticPair:
     atlas: GreyImage
     atlas_labels: NDArray[np.uint32]
     atlas_positions: NDArray[np.float32]
+
+
+@dataclass(frozen=True, eq=False)
+class SyntheticSlide:
+    """The synthetic section on a slide.
+
+    Attributes:
+        tissue: The slide image.
+        section: The section as a segmentation model outlines it: whole, with
+            any tear inside the outline.
+        tear: The pixels of the section emptied by the tear.
+        atlas: The atlas reference slice.
+        atlas_labels: The atlas label slice.
+        atlas_positions: The atlas x and y each slide pixel was taken from, of
+            shape (height, width, 2); meaningful inside ``section``.
+    """
+
+    tissue: GreyImage
+    section: BoolImage
+    tear: BoolImage
+    atlas: GreyImage
+    atlas_labels: NDArray[np.uint32]
+    atlas_positions: NDArray[np.float32]
+
+
+class ScriptedPredictor:
+    """Answers every click with the same candidate masks."""
+
+    def __init__(self, masks: list[BoolImage], scores: list[float] | None = None) -> None:
+        self.masks = np.stack(masks)
+        self.scores = np.array(scores or [0.9] * len(masks), np.float32)
+
+    def set_image(self, image: NDArray[np.uint8]) -> None:
+        assert image.shape == (*self.masks.shape[1:], 3)
+
+    def predict(
+        self,
+        *,
+        point_coords: NDArray[np.float32],
+        point_labels: NDArray[np.integer],
+        multimask_output: bool,
+    ) -> tuple[NDArray[np.bool_], NDArray[np.float32], NDArray[np.float32]]:
+        return self.masks, self.scores, np.zeros((len(self.masks), 256, 256), np.float32)
 
 
 def _ellipse(
@@ -119,6 +170,33 @@ def synthetic_pair(*, bend: bool = True) -> SyntheticPair:
         atlas=atlas,
         atlas_labels=labels,
         atlas_positions=positions,
+    )
+
+
+def synthetic_slide(*, torn: bool) -> SyntheticSlide:
+    """Lay the synthetic section on a slide, intact or torn in two.
+
+    The section gets ``SLIDE_MARGIN`` pixels of empty slide on every side and
+    grain of ``TISSUE_GRAIN`` grey levels, which is what tells tissue from
+    slide. The tear empties ``TEAR_COLUMNS`` from one edge of the section to
+    the other.
+    """
+    pair = synthetic_pair()
+    section = np.pad(pair.mask, SLIDE_MARGIN)
+    tear = np.zeros(section.shape, bool)
+    if torn:
+        tear[:, slice(*TEAR_COLUMNS)] = section[:, slice(*TEAR_COLUMNS)]
+    grain = np.random.default_rng(5).normal(0.0, TISSUE_GRAIN, section.shape)
+    stained = np.pad(pair.tissue, SLIDE_MARGIN) + grain
+    stained[~section | tear] = 0
+    margins = ((SLIDE_MARGIN, SLIDE_MARGIN), (SLIDE_MARGIN, SLIDE_MARGIN), (0, 0))
+    return SyntheticSlide(
+        tissue=np.clip(np.rint(stained), 0, 255).astype(np.uint8),
+        section=section,
+        tear=tear,
+        atlas=pair.atlas,
+        atlas_labels=pair.atlas_labels,
+        atlas_positions=np.pad(pair.atlas_positions, margins, mode="edge"),
     )
 
 

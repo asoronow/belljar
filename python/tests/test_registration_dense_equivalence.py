@@ -29,28 +29,17 @@ import SimpleITK as sitk
 import torch
 
 from belljar.config import DenseRegistrationConfig
-from belljar.registration.dense import (
-    Prepared,
-    load_feature_extractor,
-    prepare,
-    prepare_section,
-    register_dense,
-)
-from belljar.registration.features import DINOV2_MODEL
+from belljar.registration.dense import Prepared, prepare, prepare_section, register_dense
 from tests import registration_fixtures as fixtures
+from tests import registration_recorded as recorded_runs
+from tests.registration_recorded import EXACT_STEMS
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
 
 pytestmark = pytest.mark.slow
-
-EXACT_STEMS = ("281", "R219_s010", "R309_s004")
-WEIGHTS_REPOSITORY = f"timm/{DINOV2_MODEL}"
-WEIGHTS_FILE = "model.safetensors"
 
 # Builds of torch round the model's features differently in their last bits, and the field's
 # optimiser turns that into region boundaries a few pixels apart; the polish then starts from
@@ -74,28 +63,18 @@ class Case:
 
 @pytest.fixture(scope="module")
 def manifest() -> fixtures.RegistrationManifest:
-    try:
-        return fixtures.load_manifest()
-    except FileNotFoundError as missing:
-        pytest.skip(str(missing))
+    return recorded_runs.manifest()
 
 
 @pytest.fixture(scope="module")
 def extractor() -> FeatureExtractor:
-    pytest.importorskip("timm", exc_type=ImportError)
-    hub = pytest.importorskip("huggingface_hub", exc_type=ImportError)
-    if not isinstance(hub.try_to_load_from_cache(WEIGHTS_REPOSITORY, WEIGHTS_FILE), str):
-        pytest.skip(f"{WEIGHTS_REPOSITORY} is not in the Hugging Face cache")
-    with pytest.MonkeyPatch.context() as patch:
-        # Offline, the hub library serves the cached file and cannot fetch a newer revision.
-        patch.setattr(hub.constants, "HF_HUB_OFFLINE", True)
-        return load_feature_extractor(DenseRegistrationConfig(exact=True))
+    return recorded_runs.feature_extractor(DenseRegistrationConfig(exact=True))
 
 
 @pytest.fixture(scope="module", params=EXACT_STEMS)
 def case(request: pytest.FixtureRequest, manifest: fixtures.RegistrationManifest) -> Case:
     stem = request.param
-    with np.load(_recorded_file(stem, "stages")) as stages:
+    with np.load(recorded_runs.recorded_file(stem, "stages.npz")) as stages:
         mask = stages["outline"]
         labels = {True: stages["first_pass"], False: stages["first_pass_no_polish"]}
     section = fixtures.load_section(manifest.exact[stem].section, manifest)
@@ -105,7 +84,7 @@ def case(request: pytest.FixtureRequest, manifest: fixtures.RegistrationManifest
 @pytest.fixture(scope="module")
 def from_recorded_features(case: Case) -> Prepared:
     """The preparation the recorded labels were fitted on, with no model involved."""
-    with np.load(_recorded_file(case.stem, "features")) as recorded:
+    with np.load(recorded_runs.recorded_file(case.stem, "features.npz")) as recorded:
         affine = sitk.AffineTransform(2)
         affine.SetParameters(recorded["affine"].tolist())
         tissue_features = torch.from_numpy(recorded["tissue_features"])
@@ -129,13 +108,6 @@ def with_the_model(case: Case, extractor: FeatureExtractor) -> Prepared:
     settings = DenseRegistrationConfig(exact=True)
     section = prepare_section(case.section.tissue, case.mask, extractor, settings)
     return prepare(section, case.section.atlas, case.section.labels, extractor, settings)
-
-
-def _recorded_file(stem: str, kind: str) -> Path:
-    path = fixtures.registration_fixtures_dir() / "exact" / f"{stem}_{kind}.npz"
-    if not path.is_file():
-        pytest.skip(f"registration fixture file not found: {path}")
-    return path
 
 
 def _distance_to_a_boundary(labels: NDArray[np.uint32]) -> NDArray[np.float32]:

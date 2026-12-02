@@ -146,12 +146,22 @@ class DenseRegistrationConfig(StrictModel):
         ge=1,
         description="Threads for the ITK fits when 'exact' is off; leave it alone when on.",
     )
-    folding_limit: float = Field(
+    folding_check: float = Field(
         default=0.005,
         ge=0.0,
         le=1.0,
         description=(
-            "Largest share of tissue pixels at which the transform may fold; above it the "
+            "Largest share of the section mask at which the transform may fold unremarked; "
+            "above it the result is kept and the section is marked for checking. No larger "
+            "than 'folding_limit'."
+        ),
+    )
+    folding_limit: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Largest share of the section mask at which the transform may fold; above it the "
             "result falls back to the outline affine."
         ),
     )
@@ -162,6 +172,16 @@ class DenseRegistrationConfig(StrictModel):
         if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
             raise ValueError(f"control_grids must be strictly increasing, got {grids}")
         return grids
+
+    @model_validator(mode="after")
+    def _check_share_is_within_the_limit(self) -> DenseRegistrationConfig:
+        if self.folding_check > self.folding_limit:
+            raise ValueError(
+                f"folding_check is {self.folding_check}, above the folding_limit of "
+                f"{self.folding_limit}; a transform that folds on more than the limit is dropped, "
+                "so the check share cannot exceed it"
+            )
+        return self
 
     @model_validator(mode="after")
     def _exact_runs_on_one_thread(self) -> DenseRegistrationConfig:
@@ -184,6 +204,42 @@ class DenseRegistrationConfig(StrictModel):
         if self.exact:
             return ItkExecution(1, (*coarser_levels, _EXACT_FINEST_SAMPLING_SHARE))
         return ItkExecution(self.itk_threads, (*coarser_levels, _POLISH_SAMPLING_SHARE))
+
+
+class AtlasCutConfig(StrictModel):
+    """Configuration for the atlas cut.
+
+    A section with tears and missing pieces is registered to an atlas slice
+    that has none, and the atlas tissue with nowhere to go is spread over the
+    empty slide. The cut erases the atlas along the tear, so that the atlas
+    slice can come apart where the section did.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Search a damaged section for the cut. A cut handed in by the caller is used "
+            "whether this is on or off."
+        ),
+    )
+    min_damage: float = Field(
+        default=0.02,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Smallest share of the tissue area that atlas tissue must cover on empty slide, "
+            "ventricles aside, for a section to count as damaged."
+        ),
+    )
+    fit_margin: float = Field(
+        default=0.005,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "How far the fit of a registration to the cut atlas may fall below the fit of the "
+            "registration to the whole atlas and still replace it."
+        ),
+    )
 
 
 class DetectionConfig(StrictModel):
@@ -357,6 +413,7 @@ class BelljarConfig(StrictModel):
 
     registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
+    atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)

@@ -1,0 +1,149 @@
+"""Alignment of a whole section must reproduce what the fixtures recorded for it.
+
+The fixtures hold, for three sections, the labels recorded without refinement
+and off the gaps, and beside them what was measured and decided on the way:
+the share of gaps, whether the outline was rebuilt, the damage, the size of
+the cut, the fit of every registration and the registration the labels were
+taken from. One of the sections is intact and two are damaged.
+
+Both models run as this machine's libraries compute them, so the alignment is
+held to bounds. These tests need the fixture folder, the weights of both
+models and their libraries, are skipped without any of them, and never
+download.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+
+from belljar.config import DenseRegistrationConfig
+from belljar.evaluation.structures import StructureGroups
+from belljar.registration.atlas_cut import Candidate
+from belljar.registration.section import CutOrigin, SectionAlignment, align_section
+from tests import registration_fixtures as fixtures
+from tests import registration_recorded as recorded_runs
+from tests.registration_recorded import EXACT_STEMS
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
+    from belljar.registration.features import FeatureExtractor
+    from belljar.registration.section_mask import PointPromptPredictor
+
+pytestmark = pytest.mark.slow
+
+SETTINGS = DenseRegistrationConfig(exact=True)
+
+# Builds of torch round the features of the model in their last bits, and every fit after
+# them moves a little with that. The damage and the fits are shares of the tissue area.
+MAX_SHARE_DIFFERENCE = 0.005
+# The cut follows the first pass, so its line lies a few pixels aside under other features.
+MAX_CUT_PX_DIFFERENCE = 0.05
+# A section that keeps its first pass differs as one dense registration does. On a cut
+# section the cut moves as well, and the registrations to the cut atlas start from it. The
+# refitted affine of R309_s004 lies far from the affine of its first pass and turns with a
+# cut line a few pixels aside; its bound tells that registration from the other two of the
+# section, which differ from it on nine labelled pixels in ten, and no more than that.
+MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.12, "R309_s004": 0.35}
+
+
+@dataclass(frozen=True, eq=False)
+class Case:
+    """One section of the fixtures, aligned, with what was recorded for it."""
+
+    stem: str
+    alignment: SectionAlignment
+    labels: NDArray[np.uint32]
+    info: dict[str, Any]
+
+    @property
+    def candidate(self) -> Candidate:
+        """The registration the recorded labels were taken from."""
+        used = self.info["cut_used"]
+        return Candidate(used) if used else Candidate.FIRST
+
+
+@pytest.fixture(scope="module")
+def manifest() -> fixtures.RegistrationManifest:
+    return recorded_runs.manifest()
+
+
+@pytest.fixture(scope="module")
+def predictor() -> PointPromptPredictor:
+    return recorded_runs.sam_predictor()
+
+
+@pytest.fixture(scope="module")
+def extractor() -> FeatureExtractor:
+    return recorded_runs.feature_extractor(SETTINGS)
+
+
+@pytest.fixture(scope="module")
+def ventricle_ids() -> NDArray[np.int64]:
+    try:
+        structure_map = fixtures.load_structure_map()
+    except FileNotFoundError as missing:
+        pytest.skip(str(missing))
+    return StructureGroups.from_structure_map(structure_map).ventricles
+
+
+@pytest.fixture(scope="module", params=EXACT_STEMS)
+def case(
+    request: pytest.FixtureRequest,
+    manifest: fixtures.RegistrationManifest,
+    predictor: PointPromptPredictor,
+    extractor: FeatureExtractor,
+    ventricle_ids: NDArray[np.int64],
+) -> Case:
+    stem = request.param
+    with np.load(recorded_runs.recorded_file(stem, "stages.npz")) as stages:
+        labels = stages["after_cut"]
+    info = json.loads(recorded_runs.recorded_file(stem, "info.json").read_text(encoding="utf-8"))
+    section = fixtures.load_section(manifest.exact[stem].section, manifest)
+    alignment = align_section(
+        section.tissue,
+        section.atlas,
+        section.labels,
+        predictor=predictor,
+        extractor=extractor,
+        ventricle_ids=ventricle_ids,
+        settings=SETTINGS,
+    )
+    return Case(stem=stem, alignment=alignment, labels=labels, info=info)
+
+
+def test_labels_are_taken_from_the_recorded_registration(case: Case) -> None:
+    report = case.alignment.report
+
+    assert report.candidate is case.candidate
+    assert report.outline_rebuilt is case.info["outline_rebuilt"]
+    assert report.cut_origin is (CutOrigin.AUTOMATIC if case.info["cut_px"] else CutOrigin.NONE)
+    assert not report.used_affine_fallback
+
+
+def test_recorded_measures_are_reproduced(case: Case) -> None:
+    report, info = case.alignment.report, case.info
+
+    assert report.gap_share == pytest.approx(info["gap_frac"], abs=MAX_SHARE_DIFFERENCE)
+    assert report.damage == pytest.approx(info["damage"], abs=MAX_SHARE_DIFFERENCE)
+    assert report.fit_first == pytest.approx(info["fit_first"], abs=MAX_SHARE_DIFFERENCE)
+    for name in ("fit_cut", "fit_cut_refit"):
+        if name in info:
+            assert getattr(report, name) == pytest.approx(info[name], abs=MAX_SHARE_DIFFERENCE)
+        else:
+            assert getattr(report, name) is None
+    assert abs(report.cut_px - info["cut_px"]) <= MAX_CUT_PX_DIFFERENCE * info["cut_px"]
+
+
+def test_recorded_labels_are_reproduced(case: Case) -> None:
+    labels = case.alignment.labels
+    assert case.labels.any()
+
+    differing = labels != case.labels
+    labelled = (labels > 0) | (case.labels > 0)
+    assert differing.sum() <= MAX_DIFFERING_SHARE_OF_LABELLED[case.stem] * labelled.sum()

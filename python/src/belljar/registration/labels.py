@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 __all__ = [
     "OUTSIDE_ATLAS",
     "dense_map",
+    "displacement_field",
     "folding_share",
     "resample_labels",
     "sample_labels",
@@ -116,11 +117,38 @@ def dense_map(transform: sitk.Transform, shape: tuple[int, int]) -> NDArray[np.f
         Array of shape (height, width, 2) holding the atlas x and y of each
         section pixel.
     """
-    displacement = _displacement(transform, shape)
+    displacement = displacement_field(transform, shape)
     y, x = np.mgrid[0 : shape[0], 0 : shape[1]]
     return np.stack([x + displacement[..., 0], y + displacement[..., 1]], axis=-1).astype(
         np.float32
     )
+
+
+def displacement_field(transform: sitk.Transform, shape: tuple[int, int]) -> NDArray[np.float64]:
+    """Tabulate a transform as shifts: atlas position minus section position, per section pixel.
+
+    The shifts are in double precision, as the transform computes them;
+    :func:`dense_map` holds the positions themselves, rounded to single
+    precision for an image remap.
+
+    Args:
+        transform: Section point -> atlas point.
+        shape: Shape of the section image.
+
+    Returns:
+        Array of shape (height, width, 2) holding the x and y shift of each
+        section pixel, in pixels.
+    """
+    grid = _grid(shape)
+    field = sitk.TransformToDisplacementField(
+        transform,
+        sitk.sitkVectorFloat64,
+        grid.GetSize(),
+        grid.GetOrigin(),
+        grid.GetSpacing(),
+        grid.GetDirection(),
+    )
+    return sitk.GetArrayFromImage(field)
 
 
 def sample_labels(
@@ -177,7 +205,7 @@ def folding_share(
     Raises:
         ValueError: If ``mask`` is given and is empty.
     """
-    field = sitk.GetImageFromArray(_displacement(transform, shape), isVector=True)
+    field = sitk.GetImageFromArray(displacement_field(transform, shape), isVector=True)
     determinant = sitk.GetArrayFromImage(sitk.DisplacementFieldJacobianDeterminant(field))
     # Written as a negation so that a determinant that is not a number counts as folded.
     folded = ~(determinant > 0)
@@ -192,17 +220,3 @@ def folding_share(
 def _grid(shape: tuple[int, int]) -> sitk.Image:
     """An image with the section's pixel grid, for filters that take their geometry from one."""
     return sitk.Image(int(shape[1]), int(shape[0]), sitk.sitkUInt8)
-
-
-def _displacement(transform: sitk.Transform, shape: tuple[int, int]) -> NDArray[np.float64]:
-    """Atlas position minus section position, per section pixel, of shape (height, width, 2)."""
-    grid = _grid(shape)
-    field = sitk.TransformToDisplacementField(
-        transform,
-        sitk.sitkVectorFloat64,
-        grid.GetSize(),
-        grid.GetOrigin(),
-        grid.GetSpacing(),
-        grid.GetDirection(),
-    )
-    return sitk.GetArrayFromImage(field)

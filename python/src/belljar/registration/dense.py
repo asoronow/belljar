@@ -27,7 +27,7 @@ several atlas inputs repeats none of it.
                         together.
     register_dense      The feature field, the polish and the labels.
 
-:func:`register_section` runs the three in a row for a section that is
+:func:`register_once` runs the three in a row for a section that is
 registered once. A section registered again, to a changed atlas slice, under
 another mask and from the affine already found, shares the rest::
 
@@ -75,7 +75,8 @@ __all__ = [
     "prepare",
     "prepare_section",
     "register_dense",
-    "register_section",
+    "register_once",
+    "transform_before_polish",
 ]
 
 logger = logging.getLogger(__name__)
@@ -153,8 +154,9 @@ class DenseResult:
         atlas_labels: Atlas label slice that ``transform`` maps into.
         folding: Share of the section mask at which the fitted transform folds,
             measured before any fallback.
-        used_affine_fallback: Whether the fitted transform folded too much and
-            ``transform`` is the affine alone.
+        used_affine_fallback: Whether the fitted transform folded on more than
+            the ``folding_limit`` of the settings and ``transform`` is the
+            affine alone.
     """
 
     labels: NDArray[np.uint32]
@@ -341,13 +343,17 @@ def register_dense(
     A fitted transform may fold the section over itself where the images gave
     it nothing to hold on to. When it folds on more than
     ``settings.folding_limit`` of the section mask, it is dropped and the
-    labels are carried over by the affine alone.
+    labels are carried over by the affine alone. A transform that folds on
+    less is kept: small folds beside an open ventricle or the midline leave
+    the rest of a registration good, and the affine alone fits such a section
+    far worse. Above ``settings.folding_check`` a warning names the folded
+    share, which the result carries either way.
 
     Args:
         prepared: What :func:`prepare` returned.
         settings: Registration settings; the defaults when omitted. The
-            settings of the feature field, the polish, the vote and the
-            folding limit are read here.
+            settings of the feature field, the polish, the vote and the two
+            folding shares are read here.
 
     Returns:
         The labels on the section grid with the transform they came through.
@@ -362,10 +368,7 @@ def register_dense(
     section = prepared.section
     shape = _shape(section.tissue)
 
-    transform = sitk.CompositeTransform(2)
-    transform.AddTransform(prepared.affine)
-    if settings.feature_field:
-        transform.AddTransform(_feature_field_transform(prepared, settings))
+    transform = transform_before_polish(prepared, settings)
     if settings.polish:
         correction = polish_transform(
             section.contrast_tissue,
@@ -392,6 +395,13 @@ def register_dense(
         )
         transform = sitk.CompositeTransform(2)
         transform.AddTransform(prepared.affine)
+    elif folding > settings.folding_check:
+        logger.warning(
+            "the registration folds on %.2f%% of the section, more than the %.2f%% that passes "
+            "unremarked; the result is kept and the section should be checked",
+            100 * folding,
+            100 * settings.folding_check,
+        )
 
     labels = resample_labels(prepared.atlas_labels, transform, shape)
     return DenseResult(
@@ -404,7 +414,38 @@ def register_dense(
     )
 
 
-def register_section(
+def transform_before_polish(
+    prepared: Prepared, settings: DenseRegistrationConfig | None = None
+) -> sitk.CompositeTransform:
+    """Fit the transform a dense registration hands to its polish.
+
+    The affine of the preparation, followed by the feature field when
+    ``settings.feature_field`` is on. The fit is a plain function of the
+    preparation and the settings, so it gives the transform that
+    :func:`register_dense` polished for the same two.
+
+    Args:
+        prepared: What :func:`prepare` returned.
+        settings: Registration settings; the defaults when omitted. The
+            settings of the feature field are read here.
+
+    Returns:
+        Section point -> atlas point, without the polish.
+
+    Raises:
+        ValueError: If the feature field is on and ``prepared`` holds no
+            features.
+    """
+    if settings is None:
+        settings = DenseRegistrationConfig()
+    transform = sitk.CompositeTransform(2)
+    transform.AddTransform(prepared.affine)
+    if settings.feature_field:
+        transform.AddTransform(_feature_field_transform(prepared, settings))
+    return transform
+
+
+def register_once(
     tissue: GreyImage,
     mask: BoolImage,
     atlas: GreyImage,
