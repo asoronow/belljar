@@ -1,0 +1,107 @@
+"""A web server on a loopback port that weight files are downloaded from in tests."""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from belljar.registration.weights import WeightFile
+
+
+@dataclass(frozen=True)
+class _Served:
+    body: bytes
+    cut_after: int | None
+
+
+class LocalSource:
+    """Serves the bodies it is given and records the requests it receives.
+
+    Attributes:
+        requests: One entry per request received: its path, then its headers
+            with their names in lower case.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, dict[str, str]]] = []
+        self._served: dict[str, _Served] = {}
+        source = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                headers = {name.lower(): value for name, value in self.headers.items()}
+                source.requests.append((self.path, headers))
+                served = source._served.get(self.path)
+                if served is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(served.body)))
+                self.end_headers()
+                # A client that has read enough hangs up before the body is out.
+                try:
+                    self.wfile.write(served.body[: served.cut_after])
+                except OSError:
+                    return
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        # Shutting down waits for the next poll, and every test shuts a server down.
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+
+    def __enter__(self) -> LocalSource:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+    @property
+    def paths(self) -> list[str]:
+        """The paths requested so far, in order."""
+        return [path for path, _ in self.requests]
+
+    def url(self, file_name: str) -> str:
+        return f"http://127.0.0.1:{self._server.server_port}/{file_name}"
+
+    def weight(
+        self,
+        body: bytes,
+        file_name: str = "small.bin",
+        *,
+        sends: bytes | None = None,
+        cut_after: int | None = None,
+    ) -> WeightFile:
+        """Register a weight file whose content is ``body`` and serve it.
+
+        Args:
+            body: Content the registered hash and size are taken from.
+            file_name: Name of the file in the models directory and on the
+                server.
+            sends: What the server sends in place of ``body``.
+            cut_after: Number of bytes after which the server hangs up, having
+                announced the whole length.
+        """
+        self._served[f"/{file_name}"] = _Served(body if sends is None else sends, cut_after)
+        return self.unserved_weight(body, file_name)
+
+    def unserved_weight(self, body: bytes, file_name: str = "small.bin") -> WeightFile:
+        """Register a weight file the server answers with 404."""
+        return WeightFile(
+            name=file_name.partition(".")[0],
+            title=f"Test weights {file_name}",
+            file_name=file_name,
+            url=self.url(file_name),
+            sha256=hashlib.sha256(body).hexdigest(),
+            size=len(body),
+            licence="Apache-2.0",
+        )

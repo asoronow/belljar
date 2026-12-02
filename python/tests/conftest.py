@@ -1,7 +1,12 @@
 """Shared test fixtures for belljar tests."""
 
+from collections.abc import Iterator
+
 import numpy as np
 import pytest
+
+from belljar.registration import weights
+from tests.weights_source import LocalSource
 
 
 @pytest.fixture
@@ -96,3 +101,24 @@ def structured_provider():
     provider = AtlasProvider("test_atlas")
     provider._atlas = atlas
     return provider
+
+
+@pytest.fixture
+def weights_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalSource]:
+    """A web server on a loopback port that serves weight files, reached without a proxy."""
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with LocalSource() as source:
+        yield source
+
+
+@pytest.fixture
+def small_registry(
+    weights_source: LocalSource, monkeypatch: pytest.MonkeyPatch
+) -> tuple[weights.WeightFile, weights.WeightFile]:
+    """The registration's weight files replaced by two small ones the local server serves."""
+    sam = weights_source.weight(b"segmentation weights\n" * 40, "sam_small.pth")
+    dinov2 = weights_source.weight(b"feature weights\n" * 30, "dinov2_small.safetensors")
+    monkeypatch.setattr(weights, "SAM_VIT_B", sam)
+    monkeypatch.setattr(weights, "DINOV2_VIT_S14", dinov2)
+    monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (sam, dinov2))
+    return sam, dinov2
