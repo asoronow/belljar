@@ -27,12 +27,19 @@ class LocalSource:
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict[str, str]]] = []
         self._served: dict[str, _Served] = {}
+        self._redirects: dict[str, str] = {}
         source = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 headers = {name.lower(): value for name, value in self.headers.items()}
                 source.requests.append((self.path, headers))
+                if self.path in source._redirects:
+                    self.send_response(302)
+                    self.send_header("Location", source._redirects[self.path])
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 served = source._served.get(self.path)
                 if served is None:
                     self.send_error(404)
@@ -72,6 +79,11 @@ class LocalSource:
 
     def url(self, file_name: str) -> str:
         return f"http://127.0.0.1:{self._server.server_port}/{file_name}"
+
+    def redirect(self, file_name: str, to: str) -> str:
+        """Answer requests for a file name with a redirect to ``to``; return the URL that does."""
+        self._redirects[f"/{file_name}"] = to
+        return self.url(file_name)
 
     def weight(
         self,

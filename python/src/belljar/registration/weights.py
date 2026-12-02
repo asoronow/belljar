@@ -9,7 +9,9 @@
                record is not hashed again.
     fetching   A missing file is downloaded beside its place under a name
                ending in ``.part``, hashed as it arrives, and moved into place
-               only when its size and hash are the registered ones.
+               only when its size and hash are the registered ones. A
+               download that starts on https stays on https through every
+               redirect.
 """
 
 from __future__ import annotations
@@ -21,13 +23,16 @@ import json
 import logging
 import os
 import secrets
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import IO, TYPE_CHECKING, Any, BinaryIO, Literal
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
+    from http.client import HTTPMessage
     from pathlib import Path
 
     from belljar.config import BelljarConfig
@@ -367,6 +372,29 @@ def _download(
             part_path.unlink()
 
 
+class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follows redirects as urllib does, except from https to any other scheme.
+
+    Each hop is checked against the request it answers, so a chain that
+    starts on https cannot leave it. The host may change.
+    """
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if urlsplit(req.full_url).scheme == "https" and urlsplit(newurl).scheme != "https":
+            raise urllib.error.URLError(
+                f"the redirect from {req.full_url} to {newurl} leaves https and was not followed"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _receive(
     weight: WeightFile,
     part: BinaryIO,
@@ -386,7 +414,8 @@ def _receive(
     received = 0
     if progress is not None:
         progress(weight, 0, weight.size)
-    with urllib.request.urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
+    opener = urllib.request.build_opener(_HttpsRedirectHandler)
+    with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
         announced = response.headers.get("Content-Length")
         while chunk := response.read(_CHUNK_BYTES):
             part.write(chunk)

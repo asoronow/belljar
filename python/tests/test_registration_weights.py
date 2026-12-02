@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
+import io
 import json
 import logging
 import os
 import socket
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
+from email.message import Message
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -319,6 +324,71 @@ class TestDownload:
         assert str(models_dir) in str(raised.value)
         assert _names(models_dir) == []
         assert weights_source.requests == []
+
+
+class TestRedirects:
+    @staticmethod
+    def _redirected(origin: str, target: str) -> urllib.request.Request | None:
+        return weights._HttpsRedirectHandler().redirect_request(
+            urllib.request.Request(origin), io.BytesIO(), 302, "Found", Message(), target
+        )
+
+    @pytest.mark.parametrize(
+        "target",
+        ["http://weights.example/file", "http://elsewhere.example/file", "ftp://weights.example/"],
+    )
+    def test_redirect_from_https_to_another_scheme_is_refused(self, target: str) -> None:
+        with pytest.raises(urllib.error.URLError, match="leaves https and was not followed"):
+            self._redirected("https://weights.example/file", target)
+
+    @pytest.mark.parametrize(
+        ("origin", "target"),
+        [
+            ("https://weights.example/file", "https://weights.example/moved"),
+            ("https://weights.example/file", "HTTPS://cdn.example/blob?signature=1"),
+            ("http://127.0.0.1:8000/file", "http://127.0.0.1:8000/moved"),
+            ("http://weights.example/file", "https://weights.example/file"),
+        ],
+    )
+    def test_other_redirects_are_followed(self, origin: str, target: str) -> None:
+        followed = self._redirected(origin, target)
+
+        assert followed is not None
+        assert followed.full_url == target
+
+    def test_downloads_go_through_the_handler_and_no_other_redirect_handler(
+        self, weights_source: LocalSource, models_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        handlers: list[type] = []
+        build_opener = urllib.request.build_opener
+
+        def recording(*given: type) -> urllib.request.OpenerDirector:
+            opener = build_opener(*given)
+            handlers.extend(
+                type(handler)
+                for handler in opener.handlers
+                if isinstance(handler, urllib.request.HTTPRedirectHandler)
+            )
+            return opener
+
+        monkeypatch.setattr(urllib.request, "build_opener", recording)
+
+        ensure_weight(weights_source.weight(BODY), models_dir)
+
+        assert handlers == [weights._HttpsRedirectHandler]
+
+    def test_redirect_on_the_same_scheme_is_followed_and_the_file_verified(
+        self, weights_source: LocalSource, models_dir: Path
+    ) -> None:
+        served = weights_source.weight(BODY, "served.bin")
+        weight = dataclasses.replace(served, url=weights_source.redirect("moved.bin", served.url))
+
+        path = ensure_weight(weight, models_dir)
+
+        assert weights_source.paths == ["/moved.bin", "/served.bin"]
+        assert path.read_bytes() == BODY
+        assert _records(models_dir)["served.bin"]["url"] == weight.url
+        assert weight_status(weight, models_dir).state == "verified"
 
 
 class TestFileAlreadyThere:
