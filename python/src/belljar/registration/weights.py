@@ -235,6 +235,10 @@ def ensure_weight(
     check of a file of its size and modification time. A missing file is
     downloaded when ``fetch`` allows it.
 
+    The record is trusted on size and modification time alone: a file
+    swapped by someone who can write the models directory and set both is
+    not noticed.
+
     Args:
         weight: The file wanted.
         models_dir: Directory the file is kept in; created for a download.
