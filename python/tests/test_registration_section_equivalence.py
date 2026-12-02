@@ -7,15 +7,15 @@ the model library, and are skipped without any of them.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
-from belljar.registration.sam import load_sam_predictor
 from belljar.registration.section_mask import isolate_section
 from tests import registration_fixtures as fixtures
+from tests import registration_recorded as recorded_runs
+from tests.registration_recorded import EXACT_STEMS
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -24,9 +24,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.slow
 
-EXACT_STEMS = ("281", "R219_s010", "R309_s004")
-SAM_WEIGHTS = Path.home() / ".belljar" / "models" / "sam_vit_b.pth"
-
 EXACT_MASK_NAMES = ("hull", "tissue", "gaps")
 # Torch builds round the model's output differently, so the outline may differ by a few pixels.
 MAX_OUTLINE_DIFFERENCE_PX = 8
@@ -34,27 +31,16 @@ MAX_OUTLINE_DIFFERENCE_PX = 8
 
 @pytest.fixture(scope="module")
 def manifest() -> fixtures.RegistrationManifest:
-    try:
-        return fixtures.load_manifest()
-    except FileNotFoundError as missing:
-        pytest.skip(str(missing))
+    return recorded_runs.manifest()
 
 
 @pytest.fixture(scope="module")
 def predictor() -> PointPromptPredictor:
-    pytest.importorskip("torch", exc_type=ImportError)
-    pytest.importorskip("segment_anything", exc_type=ImportError)
-    try:
-        return load_sam_predictor(SAM_WEIGHTS)
-    except FileNotFoundError as missing:
-        pytest.skip(str(missing))
+    return recorded_runs.sam_predictor()
 
 
 def _recorded_stages(stem: str) -> dict[str, NDArray]:
-    path = fixtures.registration_fixtures_dir() / "exact" / f"{stem}_stages.npz"
-    if not path.is_file():
-        pytest.skip(f"registration fixture file not found: {path}")
-    with np.load(path) as arrays:
+    with np.load(recorded_runs.recorded_file(stem, "stages.npz")) as arrays:
         return {name: arrays[name] for name in ("outline", *EXACT_MASK_NAMES, "rebuilt")}
 
 
