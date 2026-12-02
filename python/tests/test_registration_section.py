@@ -675,7 +675,7 @@ class TestRefine:
 class TestAcceptance:
     """The choice among registrations whose labels are scripted, so their fits are known."""
 
-    FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.003}
+    FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.06}
 
     @pytest.fixture
     def masks(self, intact_slide: synthetic.SyntheticSlide) -> SectionMasks:
@@ -703,7 +703,7 @@ class TestAcceptance:
                     atlas=prepared.atlas,
                     atlas_labels=prepared.atlas_labels,
                     folding=folding,
-                    used_affine_fallback=folding == self.FOLDING["refit"],
+                    used_affine_fallback=folding > settings.folding_limit,
                 )
 
             monkeypatch.setattr(section_module, "register_dense", register)
@@ -763,7 +763,7 @@ class TestAcceptance:
         assert report.fit_first - AtlasCutConfig().fit_margin < report.fit_cut_refit < 1.0
         assert report.candidate is Candidate.CUT_REFIT
         assert report.folding == self.FOLDING["refit"]
-        assert report.check_folding is False
+        assert report.check_folding is True
         assert report.used_affine_fallback is True
         np.testing.assert_array_equal(result.registration.labels > 0, close)
 
