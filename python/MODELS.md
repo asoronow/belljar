@@ -64,7 +64,7 @@ Code that needs both files calls `belljar.registration.weights.ensure_registrati
 
 ## How a file is checked
 
-A download is written beside its final place under a name ending in `.part` and hashed while it arrives. It is moved into place only when its size and its SHA-256 are the registered ones. Otherwise the `.part` file is deleted and an error names the file, the expected hash and the hash received. A download that stops early is deleted in the same way.
+A download is written beside its final place under a name ending in `.part` and hashed while it arrives. It is moved into place only when its size and its SHA-256 are the registered ones. Otherwise the `.part` file is deleted. A download that brings fewer bytes than registered is reported as unavailable, because trying again may succeed. A download of the registered size with another hash, or of more bytes than registered, is reported as a mismatch, and the error names the file, the expected hash and the hash received.
 
 The request for a download carries the user agent `Mozilla/5.0` and nothing that identifies the user, the machine or Belljar.
 

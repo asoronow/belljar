@@ -135,9 +135,10 @@ class WeightsUnavailableError(WeightsError):
     """A weight file is not in the models directory and was not obtained.
 
     Raised when no download was asked for, when the download failed or
-    stopped early, and when the models directory cannot be read or written.
-    Nothing is wrong with the files that are there, so a caller may go on
-    without the model the file belongs to.
+    brought fewer bytes than registered, and when the models directory cannot
+    be read or written. Nothing is wrong with the files that are there, and
+    trying again may succeed, so a caller may go on without the model the
+    file belongs to.
     """
 
 
@@ -145,7 +146,8 @@ class WeightsMismatchError(WeightsError):
     """A file is not the registered one: its size or its hash differs.
 
     Raised for a file found in the models directory, which is left as it is,
-    and for a finished download, of which nothing is kept.
+    and for a download that brought the registered number of bytes with
+    another hash, or more bytes than registered, of which nothing is kept.
 
     Attributes:
         actual_sha256: SHA-256 of the bytes that were read; None when a
@@ -243,11 +245,12 @@ def ensure_weight(
 
     Raises:
         WeightsUnavailableError: If the file is missing and ``fetch`` is off,
-            if its download fails or stops early, or if the models directory
-            cannot be read or written.
-        WeightsMismatchError: If the file in the models directory, or the one
-            downloaded, does not have the registered size and hash. A file in
-            the models directory is left untouched.
+            if its download fails or brings fewer bytes than registered, or
+            if the models directory cannot be read or written.
+        WeightsMismatchError: If the file in the models directory does not
+            have the registered size and hash, or if a download brings the
+            registered number of bytes with another hash, or more bytes. A
+            file in the models directory is left untouched.
     """
     path = models_dir / weight.file_name
     try:
@@ -343,19 +346,19 @@ def _download(
     try:
         models_dir.mkdir(parents=True, exist_ok=True)
         with open(part_path, "xb") as part:
-            sha256, received = _receive(weight, part, progress)
+            sha256 = _receive(weight, part, progress)
             # The bytes are on disk before the file takes its name, so that a crash cannot
             # leave the name on a file the manifest vouches for and the disk does not hold.
             part.flush()
             os.fsync(part.fileno())
-        if received != weight.size or sha256 != weight.sha256:
+        if sha256 != weight.sha256:
             raise WeightsMismatchError(
                 f"The download of {weight.file_name} from {weight.url} is not the registered "
-                f"file: expected sha256 {weight.sha256} ({weight.size} bytes), received sha256 "
-                f"{sha256} ({received} bytes). Nothing was kept.",
+                f"file: expected sha256 {weight.sha256}, received sha256 {sha256} in the "
+                f"{weight.size} bytes expected. Nothing was kept.",
                 weight,
                 sha256,
-                received,
+                weight.size,
             )
         os.replace(part_path, models_dir / weight.file_name)
     except (OSError, http.client.HTTPException) as error:
@@ -399,15 +402,15 @@ def _receive(
     weight: WeightFile,
     part: BinaryIO,
     progress: WeightProgress | None,
-) -> tuple[str, int]:
-    """Write what the URL sends to ``part`` and return its SHA-256 and its length.
+) -> str:
+    """Write the registered number of bytes from the URL to ``part`` and return their SHA-256.
 
     Raises:
         WeightsMismatchError: Once more bytes than registered have arrived;
             the rest is not read, so that a source that never ends cannot
             fill the disk.
-        WeightsUnavailableError: If the stream ends before the length the
-            server announced.
+        WeightsUnavailableError: If the stream ends with fewer bytes than
+            registered.
     """
     request = urllib.request.Request(weight.url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
@@ -416,7 +419,6 @@ def _receive(
         progress(weight, 0, weight.size)
     opener = urllib.request.build_opener(_HttpsRedirectHandler)
     with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
-        announced = response.headers.get("Content-Length")
         while chunk := response.read(_CHUNK_BYTES):
             part.write(chunk)
             digest.update(chunk)
@@ -432,15 +434,15 @@ def _receive(
                     None,
                     received,
                 )
-    # A response read in chunks ends quietly when the connection drops, so the count is
-    # compared with the announced length.
-    if announced is not None and announced.isdigit() and received < int(announced):
+    # A response read in chunks ends quietly when the connection drops, and a page sent in
+    # place of the file is short as well: either way another attempt may bring the file.
+    if received < weight.size:
         raise WeightsUnavailableError(
-            f"The download of {weight.file_name} from {weight.url} stopped after {received} "
-            f"of {announced} bytes. Nothing was kept; run `belljar models fetch` to try again.",
+            f"The download of {weight.file_name} from {weight.url} ended after {received} of "
+            f"{weight.size} bytes. Nothing was kept; run `belljar models fetch` to try again.",
             weight,
         )
-    return digest.hexdigest(), received
+    return digest.hexdigest()
 
 
 def _sha256(path: Path) -> str:

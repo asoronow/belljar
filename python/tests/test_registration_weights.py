@@ -193,6 +193,7 @@ class TestDownload:
         assert f"received sha256 {_sha256(OTHER_BODY)}" in message
         assert raised.value.weight is weight
         assert raised.value.actual_sha256 == _sha256(OTHER_BODY)
+        assert raised.value.actual_size == len(BODY)
         assert _names(models_dir) == []
 
     def test_rejected_download_leaves_the_manifest_as_it_was(
@@ -209,17 +210,17 @@ class TestDownload:
         assert (models_dir / MANIFEST_NAME).read_bytes() == manifest_before
         assert _names(models_dir) == ["kept.bin", MANIFEST_NAME]
 
-    def test_shorter_file_than_registered_is_rejected(
+    def test_fewer_bytes_than_registered_are_unavailable_though_the_server_announced_them(
         self, weights_source: LocalSource, models_dir: Path
     ) -> None:
         weight = weights_source.weight(BODY, sends=BODY[:100])
 
-        with pytest.raises(WeightsMismatchError) as raised:
+        with pytest.raises(WeightsUnavailableError) as raised:
             ensure_weight(weight, models_dir)
 
-        assert f"({len(BODY)} bytes)" in str(raised.value)
-        assert f"received sha256 {_sha256(BODY[:100])} (100 bytes)" in str(raised.value)
-        assert raised.value.actual_size == 100
+        assert "small.bin" in str(raised.value)
+        assert "ended after 100 of 5120 bytes" in str(raised.value)
+        assert raised.value.weight is weight
         assert _names(models_dir) == []
 
     def test_longer_file_than_registered_is_cut_off_and_rejected(
@@ -243,7 +244,7 @@ class TestDownload:
     ) -> None:
         weight = weights_source.weight(BODY, cut_after=1000)
 
-        with pytest.raises(WeightsUnavailableError, match="stopped after 1000 of 5120 bytes"):
+        with pytest.raises(WeightsUnavailableError, match="ended after 1000 of 5120 bytes"):
             ensure_weight(weight, models_dir)
 
         assert _names(models_dir) == []
