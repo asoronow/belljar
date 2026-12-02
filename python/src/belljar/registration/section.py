@@ -182,7 +182,8 @@ class SectionAlignment:
             own labels as they were before refinement and with gaps covered.
         cut: Atlas pixels erased for the registrations to the cut atlas, on
             the atlas grid; None when the atlas was not cut. It is reported
-            whether or not a registration to the cut atlas was chosen.
+            whether or not a registration to the cut atlas was chosen. A cut
+            handed in by the caller is held as a copy.
         report: What was measured and decided on the way.
     """
 
@@ -332,7 +333,7 @@ def _checked_cut(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> BoolImage
         )
     if cut.any() and not _leaves_labelled_atlas(cut, atlas_labels):
         raise ValueError("the cut leaves no labelled atlas pixels")
-    return cut
+    return cut.copy()
 
 
 def _leaves_labelled_atlas(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> bool:

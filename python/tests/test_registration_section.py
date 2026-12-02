@@ -572,6 +572,20 @@ class TestSuppliedCut:
         assert result.cut is not None
         np.testing.assert_array_equal(result.cut, drawn)
 
+    def test_supplied_cut_changed_afterwards_leaves_the_result_as_it_was(
+        self, intact_slide: synthetic.SyntheticSlide
+    ) -> None:
+        drawn = np.zeros(intact_slide.atlas.shape, bool)
+        drawn[20:120, 66:69] = True
+        as_supplied = drawn.copy()
+
+        result = _align(intact_slide, settings=_settings(**BARE), extractor=None, cut=drawn)
+        drawn[:] = False
+
+        assert result.cut is not None
+        np.testing.assert_array_equal(result.cut, as_supplied)
+        assert result.report.cut_px == as_supplied.sum()
+
     def test_empty_supplied_cut_asks_for_none_on_a_damaged_section(
         self,
         torn_slide: synthetic.SyntheticSlide,
