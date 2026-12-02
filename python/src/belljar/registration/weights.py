@@ -150,9 +150,11 @@ class WeightsMismatchError(WeightsError):
     another hash, or more bytes than registered, of which nothing is kept.
 
     Attributes:
-        actual_sha256: SHA-256 of the bytes that were read; None when a
-            download was cut off for sending more bytes than registered.
-        actual_size: Number of bytes that were read.
+        actual_sha256: SHA-256 of the file or of the download; None when the
+            size alone told it apart: a file of another size is not hashed,
+            and a download is cut off once it exceeds the registered size.
+        actual_size: Size in bytes of the file, or the bytes read of the
+            download.
     """
 
     def __init__(
@@ -228,9 +230,10 @@ def ensure_weight(
 ) -> Path:
     """Return the path of a weight file that is known to be the registered one.
 
-    A file already in the models directory is hashed, unless the manifest
-    records a check of a file of its size and modification time. A missing
-    file is downloaded when ``fetch`` allows it.
+    A file already in the models directory is refused when its size is not
+    the registered one, and otherwise hashed, unless the manifest records a
+    check of a file of its size and modification time. A missing file is
+    downloaded when ``fetch`` allows it.
 
     Args:
         weight: The file wanted.
@@ -275,6 +278,18 @@ def ensure_weight(
         logger.info("Downloaded and verified %s", path)
         return path
 
+    left_as_it_is = (
+        "The file was left as it is. Move it away or delete it and run `belljar models fetch`, "
+        f"or replace it with {weight.url}."
+    )
+    if found.st_size != weight.size:
+        raise WeightsMismatchError(
+            f"{path} is not the registered {weight.title} weights: expected {weight.size} "
+            f"bytes, found {found.st_size} bytes. {left_as_it_is}",
+            weight,
+            None,
+            found.st_size,
+        )
     if _is_recorded(_read_manifest(models_dir).get(weight.file_name), weight, found):
         return path
     try:
@@ -283,12 +298,10 @@ def ensure_weight(
         raise WeightsUnavailableError(
             f"{path} cannot be read ({type(error).__name__}: {error})", weight
         ) from error
-    if found.st_size != weight.size or sha256 != weight.sha256:
+    if sha256 != weight.sha256:
         raise WeightsMismatchError(
             f"{path} is not the registered {weight.title} weights: expected sha256 "
-            f"{weight.sha256} ({weight.size} bytes), found sha256 {sha256} "
-            f"({found.st_size} bytes). The file was left as it is. Move it away or delete it "
-            f"and run `belljar models fetch`, or replace it with {weight.url}.",
+            f"{weight.sha256}, found sha256 {sha256}. {left_as_it_is}",
             weight,
             sha256,
             found.st_size,

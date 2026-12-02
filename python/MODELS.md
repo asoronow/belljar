@@ -68,7 +68,7 @@ A download is written beside its final place under a name ending in `.part` and 
 
 The request for a download carries the user agent `Mozilla/5.0` and nothing that identifies the user, the machine or Belljar.
 
-A file that is already in the models directory is hashed before its first use. If its size or hash is not the registered one, Belljar does not use it and does not delete it. The error names the file and both hashes. To resolve it, move the file away or delete it and run `belljar models fetch`, or replace it with the file from the source address.
+A file that is already in the models directory is checked before its first use. A file whose size is not the registered one is refused without being hashed, and the error names the file and both sizes. A file of the registered size is hashed, and if the hash is not the registered one the error names the file and both hashes. In either case Belljar does not use the file and does not delete it. To resolve it, move the file away or delete it and run `belljar models fetch`, or replace it with the file from the source address.
 
 ## Placing the files by hand
 

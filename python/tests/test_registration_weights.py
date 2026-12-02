@@ -498,17 +498,24 @@ class TestFileAlreadyThere:
         assert _names(models_dir) == ["small.bin"]
         assert weights_source.requests == []
 
-    def test_file_with_a_wrong_size_is_refused_and_left_as_it_is(
-        self, weights_source: LocalSource, models_dir: Path
+    def test_file_with_a_wrong_size_is_refused_without_being_hashed(
+        self, weights_source: LocalSource, models_dir: Path, hashed: list[Path]
     ) -> None:
         weight = weights_source.weight(BODY)
         path = _place(models_dir, weight, BODY[:-1])
 
-        with pytest.raises(WeightsMismatchError, match=r"\(5119 bytes\)") as raised:
+        with pytest.raises(WeightsMismatchError) as raised:
             ensure_weight(weight, models_dir)
 
+        message = str(raised.value)
+        assert str(path) in message
+        assert "expected 5120 bytes, found 5119 bytes" in message
+        assert "Move it away or delete it and run `belljar models fetch`" in message
         assert raised.value.actual_size == len(BODY) - 1
+        assert raised.value.actual_sha256 is None
+        assert hashed == []
         assert path.read_bytes() == BODY[:-1]
+        assert _names(models_dir) == ["small.bin"]
         assert weights_source.requests == []
 
     def test_manifest_that_cannot_be_parsed_is_replaced_after_hashing(
