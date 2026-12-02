@@ -58,6 +58,8 @@ def weights_file(weight: WeightFile) -> Path:
 
     The file is looked for in the models directory under the Belljar home
     directory, and the feature model's also in the local Hugging Face cache.
+    Each file is hashed once per test run, the first time it is asked for:
+    the 375 MB of the segmentation model's take a second or two.
     """
     try:
         return ensure_weight(weight, _models_dir(), fetch=False)

@@ -106,7 +106,8 @@ def structured_provider():
 @pytest.fixture
 def weights_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalSource]:
     """A web server on a loopback port that serves weight files, reached without a proxy."""
-    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "127.0.0.1")
     with LocalSource() as source:
         yield source
 
