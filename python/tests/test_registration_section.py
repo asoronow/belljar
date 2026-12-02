@@ -483,6 +483,23 @@ class TestSwitchedOff:
         np.testing.assert_array_equal(result.labels, torn.labels)
 
 
+class TestSearchWithoutACut:
+    def test_search_that_finds_nothing_to_cut_keeps_the_first_pass(
+        self, intact_slide: synthetic.SyntheticSlide, intact_first: FirstPass
+    ) -> None:
+        result = _align(intact_slide, cut_settings=AtlasCutConfig(min_damage=0.0))
+
+        report = result.report
+        assert 0.0 < report.damage < MIN_DAMAGE
+        assert report.cut_origin is CutOrigin.AUTOMATIC
+        assert report.candidate is Candidate.FIRST
+        assert report.cut_px == 0
+        assert report.fit_cut is None and report.fit_cut_refit is None
+        assert result.cut is None
+        np.testing.assert_array_equal(result.registration.labels, intact_first.result.labels)
+        np.testing.assert_array_equal(result.labels, intact_first.labels_off_the_gaps)
+
+
 class TestSuppliedCut:
     @staticmethod
     def _no_search(monkeypatch: pytest.MonkeyPatch) -> None:
