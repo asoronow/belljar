@@ -47,9 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CUT_CLOSING_PX",
     "CUT_WIDTH_PX",
-    "FIT_MARGIN",
     "MIN_BAND_PX",
-    "MIN_DAMAGE",
     "MIN_SKELETON_PX",
     "VENTRICLE_MARGIN_PX",
     "Candidate",
@@ -66,8 +64,6 @@ __all__ = [
     "torn_tissue",
 ]
 
-MIN_DAMAGE = 0.02
-FIT_MARGIN = 0.005
 VENTRICLE_MARGIN_PX = 19
 CUT_CLOSING_PX = 7
 CUT_WIDTH_PX = 5
@@ -301,7 +297,7 @@ def tissue_fit(labels: NDArray[np.integer], tissue: BoolImage) -> float:
 
 
 def pick_candidate(
-    fit_first: float, fit_cut: float, fit_cut_refit: float, margin: float = FIT_MARGIN
+    fit_first: float, fit_cut: float, fit_cut_refit: float, margin: float
 ) -> Candidate:
     """Choose the registration a section's labels are taken from, by fit.
 

@@ -8,7 +8,6 @@ import pytest
 from pydantic import ValidationError
 
 from belljar.config import AtlasCutConfig, BelljarConfig
-from belljar.registration import atlas_cut
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,13 +19,6 @@ def test_defaults() -> None:
         "min_damage": 0.02,
         "fit_margin": 0.005,
     }
-
-
-def test_defaults_are_the_defaults_of_the_functions_they_configure() -> None:
-    settings = AtlasCutConfig()
-
-    assert settings.min_damage == atlas_cut.MIN_DAMAGE
-    assert settings.fit_margin == atlas_cut.FIT_MARGIN
 
 
 @pytest.mark.parametrize(

@@ -14,7 +14,6 @@ import SimpleITK as sitk
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
 from belljar.registration import section as section_module
 from belljar.registration.atlas_cut import (
-    MIN_DAMAGE,
     Candidate,
     clear_gaps,
     near_ventricles,
@@ -41,6 +40,7 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 VENTRICLE_IDS = np.array([synthetic.VENTRICLE])
+MIN_DAMAGE = AtlasCutConfig().min_damage
 
 # Enough steps for the fits to settle on a synthetic section.
 SETTINGS = {
