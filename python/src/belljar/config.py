@@ -21,6 +21,12 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _strictly_increasing(name: str, grids: tuple[int, ...]) -> tuple[int, ...]:
+    if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
+        raise ValueError(f"{name} must be strictly increasing, got {grids}")
+    return grids
+
+
 class RegistrationConfig(StrictModel):
     """Configuration for atlas-to-tissue registration."""
 
@@ -169,9 +175,7 @@ class DenseRegistrationConfig(StrictModel):
     @field_validator("control_grids")
     @classmethod
     def _each_grid_is_finer(cls, grids: tuple[int, ...]) -> tuple[int, ...]:
-        if any(finer <= coarser for coarser, finer in zip(grids, grids[1:], strict=False)):
-            raise ValueError(f"control_grids must be strictly increasing, got {grids}")
-        return grids
+        return _strictly_increasing("control_grids", grids)
 
     @model_validator(mode="after")
     def _check_share_is_within_the_limit(self) -> DenseRegistrationConfig:
@@ -240,6 +244,150 @@ class AtlasCutConfig(StrictModel):
             "below the fit of the registration to the whole atlas and still replace it."
         ),
     )
+
+
+class RefinementConfig(StrictModel):
+    """Configuration for the refinement of a registration.
+
+    A registration places the large structures of a section and leaves small
+    ones a little off. The refinement corrects the map of the registration in
+    two steps: a residual displacement fitted tile by tile on magnified
+    features, everywhere but over the cortex, and a shift along cortical
+    depth fitted on brightness, inside the cortex only.
+    """
+
+    enabled: bool = Field(default=True, description="Refine the registration chosen for a section.")
+    tile_side_share: float = Field(
+        default=0.34,
+        gt=0.0,
+        le=1.0,
+        description="Side of a tile as a share of the long side of the section image.",
+    )
+    tile_overlap: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=0.9,
+        description=(
+            "Share of its side by which a tile overlaps the next one. No more than 0.9: the "
+            "number of tiles, each fitted on its own, grows with the square of how closely "
+            "they are packed."
+        ),
+    )
+    tile_min_tissue_share: float = Field(
+        default=0.05,
+        ge=0.0,
+        le=1.0,
+        description="Smallest share of a tile that must be tissue for the tile to be fitted.",
+    )
+    tile_long_side: int = Field(
+        default=840,
+        ge=14,
+        description="Pixels the long side of a tile is magnified to before features are taken.",
+    )
+    tile_feature_components: int = Field(
+        default=24, ge=1, description="Principal components the features of a tile are reduced to."
+    )
+    tile_control_grids: tuple[Annotated[int, Field(ge=2)], ...] = Field(
+        default=(5, 9),
+        min_length=1,
+        description=(
+            "Control points per side of each grid of a tile's displacement, coarsest first; "
+            "every grid finer than the one before."
+        ),
+    )
+    tile_iterations: int = Field(
+        default=100, ge=1, description="Optimiser steps per control grid of a tile."
+    )
+    tile_learning_rate: float = Field(
+        default=0.01, gt=0.0, description="Adam step size of a tile's displacement."
+    )
+    tile_bending_weight: float = Field(
+        default=0.2, ge=0.0, description="Weight of the stiffness penalty on a tile's displacement."
+    )
+    tile_outline_weight: float = Field(
+        default=4.0,
+        ge=0.0,
+        description="Weight of the term holding the atlas outline on the tissue outline in a tile.",
+    )
+    tile_smoothing_sigma: float = Field(
+        default=8.0,
+        ge=0.0,
+        description="Width in pixels of the blur over the blended tile displacement (0 = off).",
+    )
+    cortex_growth_px: int = Field(
+        default=25,
+        ge=1,
+        description=(
+            "Diameter in pixels of the ellipse the cortex is grown by before the tile "
+            "displacement is faded out over it."
+        ),
+    )
+    cortex_fade_sigma: float = Field(
+        default=6.0,
+        gt=0.0,
+        description="Width in pixels of the fade of the tile displacement at the grown cortex.",
+    )
+    laminar_working_side: int = Field(
+        default=512,
+        ge=16,
+        description=(
+            "Pixels the long side of the section is reduced to for the laminar fit; a smaller "
+            "section is fitted as it is."
+        ),
+    )
+    laminar_depth_knots: int = Field(
+        default=10,
+        ge=2,
+        description=(
+            "Depth knots of the laminar shift, one every 1/knots of the cortical depth; the "
+            "shift is fitted at the knots inside the cortex and is zero at its two ends."
+        ),
+    )
+    laminar_grid: int = Field(
+        default=13,
+        ge=2,
+        description="Control points per side of the field that carries each depth knot's shift.",
+    )
+    laminar_iterations: int = Field(
+        default=100, ge=1, description="Optimiser steps of the laminar fit."
+    )
+    laminar_learning_rate: float = Field(
+        default=0.05, gt=0.0, description="Adam step size of the laminar fit."
+    )
+    laminar_max_shift: float = Field(
+        default=0.15,
+        gt=0.0,
+        le=1.0,
+        description="Largest shift of a depth knot, as a share of the cortical depth.",
+    )
+    laminar_window_share: float = Field(
+        default=0.5,
+        gt=0.0,
+        description=(
+            "Side of the window brightness is correlated over, as a share of the median "
+            "cortical thickness."
+        ),
+    )
+    laminar_along_cortex_weight: float = Field(
+        default=3.0,
+        ge=0.0,
+        description="Weight of the penalty on the laminar shift changing along the cortex.",
+    )
+    laminar_along_depth_weight: float = Field(
+        default=1.0,
+        ge=0.0,
+        description="Weight of the penalty on the laminar shift bending along cortical depth.",
+    )
+    laminar_inversion_weight: float = Field(
+        default=100.0,
+        ge=0.0,
+        description="Weight of the penalty on a layer thinning towards inversion.",
+    )
+
+    @field_validator("tile_control_grids")
+    @classmethod
+    def _each_grid_is_finer(cls, grids: tuple[int, ...]) -> tuple[int, ...]:
+        return _strictly_increasing("tile_control_grids", grids)
 
 
 class DetectionConfig(StrictModel):
@@ -414,6 +562,7 @@ class BelljarConfig(StrictModel):
     registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
+    refinement: RefinementConfig = Field(default_factory=RefinementConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)
