@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import pickle
 import subprocess
 import sys
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
+import torch
 
 from belljar.registration.sam import load_sam_predictor
 
@@ -17,13 +19,22 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-class StandInModel:
-    """Records the devices it is moved to and refuses the ones it is told to."""
+STATE = {"weight": torch.arange(6.0).reshape(2, 3), "bias": torch.tensor([1.0, -1.0])}
 
-    def __init__(self, checkpoint: str, refuses: tuple[str, ...]) -> None:
+
+class StandInModel:
+    """Records how it is built, filled and moved, and refuses the devices it is told to."""
+
+    def __init__(self, checkpoint: str | None, refuses: tuple[str, ...]) -> None:
         self.checkpoint = checkpoint
         self.refuses = refuses
         self.moves: list[str] = []
+        self.loads: list[tuple[dict[str, torch.Tensor], bool]] = []
+
+    def load_state_dict(self, state: dict[str, torch.Tensor], strict: bool) -> None:
+        self.loads.append((state, strict))
+        if state.keys() != STATE.keys():
+            raise RuntimeError(f"Unexpected key(s) in state_dict: {sorted(state)}")
 
     def to(self, device: str) -> StandInModel:
         self.moves.append(str(device))
@@ -37,10 +48,20 @@ class StandInPredictor:
         self.model = model
 
 
+class RunsCodeWhenUnpickled:
+    """Unpickling an instance makes the directory it names."""
+
+    def __init__(self, flag: Path) -> None:
+        self.flag = flag
+
+    def __reduce__(self) -> tuple[Any, tuple[str]]:
+        return os.mkdir, (str(self.flag),)
+
+
 @pytest.fixture
 def weights(tmp_path: Path) -> Path:
     path = tmp_path / "sam_vit_b.pth"
-    path.write_bytes(b"")
+    torch.save(STATE, path)
     return path
 
 
@@ -51,8 +72,6 @@ def _install_stand_in(
     cuda: bool,
     refuses: tuple[str, ...] = (),
 ) -> None:
-    import torch
-
     library = types.ModuleType("segment_anything")
     vars(library).update(
         SamPredictor=StandInPredictor,
@@ -85,12 +104,42 @@ def test_importing_the_loader_does_not_import_the_model_library() -> None:
     subprocess.run([sys.executable, "-c", check], check=True)
 
 
-def test_checkpoint_is_read_from_the_given_path(
+def test_model_is_built_empty_and_filled_strictly_from_the_given_path(
     monkeypatch: pytest.MonkeyPatch, weights: Path
 ) -> None:
     _install_stand_in(monkeypatch, mps=False, cuda=False)
 
-    assert _model(load_sam_predictor(str(weights))).checkpoint == str(weights)
+    model = _model(load_sam_predictor(str(weights)))
+
+    assert model.checkpoint is None
+    ((state, strict),) = model.loads
+    assert strict is True
+    assert state.keys() == STATE.keys()
+    assert all(torch.equal(state[name], STATE[name]) for name in STATE)
+
+
+@pytest.mark.parametrize("written_by", ["torch", "pickle"])
+def test_checkpoint_that_would_run_code_is_refused_without_running_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, written_by: str
+) -> None:
+    _install_stand_in(monkeypatch, mps=False, cuda=False)
+    flag = tmp_path / "code_ran"
+    checkpoint = tmp_path / "sam_vit_b.pth"
+    payload = {**STATE, "extra": RunsCodeWhenUnpickled(flag)}
+    if written_by == "torch":
+        torch.save(payload, checkpoint)
+        torch.load(checkpoint, weights_only=False)
+    else:
+        checkpoint.write_bytes(pickle.dumps(payload, protocol=2))
+        pickle.loads(checkpoint.read_bytes())
+    assert flag.is_dir()
+    flag.rmdir()
+
+    with pytest.raises(RuntimeError, match=f"could not be loaded from {checkpoint}") as raised:
+        load_sam_predictor(checkpoint)
+
+    assert not flag.exists()
+    assert isinstance(raised.value.__cause__, pickle.UnpicklingError)
 
 
 @pytest.mark.parametrize(
@@ -132,20 +181,16 @@ def test_accepted_accelerator_logs_nothing(
     assert not caplog.records
 
 
-def test_weights_the_stand_in_cannot_unpickle_name_the_file(
-    monkeypatch: pytest.MonkeyPatch, weights: Path
+def test_state_the_model_does_not_take_names_the_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _install_stand_in(monkeypatch, mps=False, cuda=False)
+    other = tmp_path / "sam_vit_b.pth"
+    torch.save({"another": torch.zeros(2)}, other)
 
-    def unreadable(checkpoint: str) -> StandInModel:
-        raise pickle.UnpicklingError("invalid load key, 'x'")
-
-    monkeypatch.setitem(sys.modules["segment_anything"].sam_model_registry, "vit_b", unreadable)
-
-    with pytest.raises(RuntimeError, match=f"could not be loaded from {weights}") as raised:
-        load_sam_predictor(weights)
-    assert "UnpicklingError: invalid load key" in str(raised.value)
-    assert isinstance(raised.value.__cause__, pickle.UnpicklingError)
+    with pytest.raises(RuntimeError, match=f"could not be loaded from {other}") as raised:
+        load_sam_predictor(other)
+    assert "RuntimeError: Unexpected key(s) in state_dict: ['another']" in str(raised.value)
 
 
 def test_file_that_is_not_a_checkpoint_names_the_file(tmp_path: Path) -> None:
