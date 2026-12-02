@@ -578,6 +578,12 @@ class TestRegistrationWeights:
         assert ensure_registration_weights(config, fetch=False) == fetched
         assert len(weights_source.requests) == requests
 
+    def test_progress_and_fetch_are_taken_by_keyword_only(self, tmp_path: Path) -> None:
+        config = BelljarConfig(home_dir=tmp_path / "home")
+
+        with pytest.raises(TypeError, match="positional"):
+            ensure_registration_weights(config, None, False)
+
     def test_one_missing_file_is_named_when_the_other_is_there(
         self, small_registry: tuple[WeightFile, WeightFile], tmp_path: Path
     ) -> None:

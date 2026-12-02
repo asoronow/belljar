@@ -294,6 +294,7 @@ def ensure_weight(
 
 def ensure_registration_weights(
     config: BelljarConfig,
+    *,
     progress: WeightProgress | None = None,
     fetch: bool = True,
 ) -> RegistrationWeights:
