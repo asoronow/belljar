@@ -27,7 +27,6 @@ from belljar.registration.weights import (
     MANIFEST_NAME,
     REGISTRATION_WEIGHTS,
     SAM_VIT_B,
-    USER_AGENT,
     RegistrationWeights,
     WeightFile,
     WeightsMismatchError,
@@ -167,13 +166,14 @@ class TestDownload:
 
         assert _names(models_dir) == []
 
-    def test_request_carries_a_generic_user_agent_and_nothing_else_of_the_sender(
+    def test_request_carries_the_user_agent_of_urllib_and_nothing_else_of_the_sender(
         self, weights_source: LocalSource, models_dir: Path
     ) -> None:
         ensure_weight(weights_source.weight(BODY), models_dir)
 
         ((_, headers),) = weights_source.requests
-        assert headers["user-agent"] == USER_AGENT == "Mozilla/5.0"
+        python = f"{sys.version_info.major}.{sys.version_info.minor}"
+        assert headers["user-agent"] == f"Python-urllib/{python}"
         assert set(headers) == {"host", "user-agent", "accept-encoding", "connection"}
 
     def test_progress_counts_the_bytes_received_of_the_bytes_expected(

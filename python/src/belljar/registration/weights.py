@@ -42,7 +42,6 @@ __all__ = [
     "MANIFEST_NAME",
     "REGISTRATION_WEIGHTS",
     "SAM_VIT_B",
-    "USER_AGENT",
     "RegistrationWeights",
     "WeightFile",
     "WeightProgress",
@@ -59,7 +58,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 MANIFEST_NAME = "manifest.json"
-USER_AGENT = "Mozilla/5.0"
 
 _CHUNK_BYTES = 1 << 20
 _TIMEOUT_SECONDS = 60.0
@@ -440,13 +438,14 @@ def _receive(
         WeightsUnavailableError: If the stream ends with fewer bytes than
             registered.
     """
-    request = urllib.request.Request(weight.url, headers={"User-Agent": USER_AGENT})
     digest = hashlib.sha256()
     received = 0
     if progress is not None:
         progress(weight, 0, weight.size)
+    # No header is added: the request goes out under urllib's own user agent, which names the
+    # version of Python and nothing of the user, the machine or the application.
     opener = urllib.request.build_opener(_HttpsRedirectHandler)
-    with opener.open(request, timeout=_TIMEOUT_SECONDS) as response:
+    with opener.open(weight.url, timeout=_TIMEOUT_SECONDS) as response:
         while chunk := response.read(_CHUNK_BYTES):
             part.write(chunk)
             digest.update(chunk)

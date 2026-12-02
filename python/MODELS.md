@@ -66,7 +66,7 @@ Code that needs both files calls `belljar.registration.weights.ensure_registrati
 
 A download is written beside its final place under a name ending in `.part` and hashed while it arrives. It is moved into place only when its size and its SHA-256 are the registered ones. Otherwise the `.part` file is deleted. A download that brings fewer bytes than registered is reported as unavailable, because trying again may succeed. A download of the registered size with another hash, or of more bytes than registered, is reported as a mismatch, and the error names the file, the expected hash and the hash received.
 
-The request for a download carries the user agent `Mozilla/5.0` and nothing that identifies the user, the machine or Belljar.
+The request for a download carries the default user agent of Python's `urllib`, which is `Python-urllib/` followed by the version of Python, for example `Python-urllib/3.12`. It carries nothing that identifies the user, the machine or Belljar. Both source addresses are https, and a redirect is followed only to another https address.
 
 A file that is already in the models directory is checked before its first use. A file whose size is not the registered one is refused without being hashed, and the error names the file and both sizes. A file of the registered size is hashed, and if the hash is not the registered one the error names the file and both hashes. In either case Belljar does not use the file and does not delete it. To resolve it, move the file away or delete it and run `belljar models fetch`, or replace it with the file from the source address.
 
