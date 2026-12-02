@@ -472,26 +472,26 @@ class TestPreparation:
 
 
 class TestFeatureExtractorFromSettings:
-    def test_long_side_of_the_settings_reaches_the_loader(
+    def test_weights_and_long_side_of_the_settings_reach_the_loader(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         loaded: list[dict[str, Any]] = []
 
-        def loader(**arguments: Any) -> FeatureExtractor:
-            loaded.append(arguments)
+        def loader(weights_path: str, **arguments: Any) -> FeatureExtractor:
+            loaded.append({"weights_path": weights_path, **arguments})
             return synthetic.derivative_features
 
         monkeypatch.setattr(dense, "load_dinov2_extractor", loader)
 
         extractor = load_feature_extractor(
-            DenseRegistrationConfig(feature_long_side=700), device="cpu"
+            "one.safetensors", DenseRegistrationConfig(feature_long_side=700), device="cpu"
         )
-        load_feature_extractor()
+        load_feature_extractor("other.safetensors")
 
         assert extractor is synthetic.derivative_features
         assert loaded == [
-            {"device": "cpu", "long_side": 700},
-            {"device": None, "long_side": 1260},
+            {"weights_path": "one.safetensors", "device": "cpu", "long_side": 700},
+            {"weights_path": "other.safetensors", "device": None, "long_side": 1260},
         ]
 
 

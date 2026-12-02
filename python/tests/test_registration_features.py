@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import socket
 import subprocess
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 import torch
 
+from belljar.registration import features
 from belljar.registration.features import (
     DINOV2_MODEL,
     PATCH_SIZE,
     load_dinov2_extractor,
     reduce_pair,
 )
+from belljar.registration.weights import DINOV2_VIT_S14
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 PREFIX_TOKENS = 3
 STAND_IN_CHANNELS = 5
@@ -54,9 +61,14 @@ class StandInModel:
 
 
 class StandInLibrary:
-    """Stands in for the model library; records the models it creates and their arguments."""
+    """Stands in for the model library; records the models it creates and their arguments.
 
-    def __init__(self) -> None:
+    Attributes:
+        weights: An empty file named as weights are, for the loader to be given.
+    """
+
+    def __init__(self, weights: Path) -> None:
+        self.weights = weights
         self.calls: list[dict[str, Any]] = []
         self.refuses: tuple[str, ...] = ()
 
@@ -72,8 +84,10 @@ class StandInLibrary:
 
 
 @pytest.fixture
-def library(monkeypatch: pytest.MonkeyPatch) -> StandInLibrary:
-    stand_in = StandInLibrary()
+def library(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StandInLibrary:
+    weights = tmp_path / "dinov2_vit_s14.safetensors"
+    weights.write_bytes(b"")
+    stand_in = StandInLibrary(weights)
     module = types.ModuleType("timm")
     vars(module).update(create_model=stand_in.create_model)
     monkeypatch.setitem(sys.modules, "timm", module)
@@ -112,20 +126,144 @@ def test_importing_the_module_does_not_import_torch_or_the_model_library() -> No
     subprocess.run([sys.executable, "-c", check], check=True)
 
 
-def test_model_is_created_pretrained_for_images_of_any_size(
+def test_model_is_created_from_the_weights_file_for_images_of_any_size(
     monkeypatch: pytest.MonkeyPatch, library: StandInLibrary
 ) -> None:
     _accelerators(monkeypatch, mps=False, cuda=False)
 
-    load_dinov2_extractor()
+    load_dinov2_extractor(str(library.weights))
 
     assert len(library.calls) == 1
     call = library.calls[0]
     assert call["name"] == DINOV2_MODEL == "vit_small_patch14_dinov2.lvd142m"
     assert call["pretrained"] is True
+    assert call["pretrained_cfg_overlay"] == {"file": str(library.weights)}
     assert call["dynamic_img_size"] is True
     assert call["num_classes"] == 0
     assert call["model"].in_eval_mode
+
+
+def test_missing_weights_raise_before_the_model_library_is_needed(
+    library: StandInLibrary, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing.safetensors"
+
+    with pytest.raises(FileNotFoundError, match=str(missing)):
+        load_dinov2_extractor(missing)
+    assert not library.calls
+
+
+def test_weights_file_of_another_format_is_refused(
+    library: StandInLibrary, tmp_path: Path
+) -> None:
+    pickled = tmp_path / "dinov2_vit_s14.pth"
+    pickled.write_bytes(b"")
+
+    with pytest.raises(ValueError, match=r"must be a \.safetensors file"):
+        load_dinov2_extractor(pickled)
+    assert not library.calls
+
+
+def test_registered_weights_are_stored_under_a_name_the_loader_takes() -> None:
+    assert DINOV2_VIT_S14.file_name.endswith(features.WEIGHTS_SUFFIX)
+
+
+def test_file_that_is_not_weights_names_the_file(tmp_path: Path) -> None:
+    pytest.importorskip("timm", exc_type=ImportError)
+    not_weights = tmp_path / "dinov2_vit_s14.safetensors"
+    not_weights.write_bytes(b"these are not model weights\n" * 50)
+
+    with pytest.raises(RuntimeError, match=f"could not be loaded from {not_weights}"):
+        load_dinov2_extractor(not_weights, device="cpu")
+
+
+@pytest.fixture
+def asked_of_the_hub(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Refuses every call to the hub client and every connection, and lists the ones made."""
+    hub = pytest.importorskip("huggingface_hub", exc_type=ImportError)
+    timm_hub = pytest.importorskip("timm.models._hub", exc_type=ImportError)
+    asked: list[str] = []
+
+    def refusal(name: str) -> Any:
+        def refuse(*args: Any, **arguments: Any) -> Any:
+            asked.append(name)
+            raise AssertionError(f"{name} was asked for")
+
+        return refuse
+
+    monkeypatch.setattr(socket.socket, "connect", refusal("a connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", refusal("an address"))
+    # timm binds the download function when it is imported, so it is replaced there as well.
+    for module in (hub, timm_hub):
+        for name in ("hf_hub_download", "try_to_load_from_cache", "model_info"):
+            monkeypatch.setattr(module, name, refusal(f"{name} of the hub"), raising=False)
+    return asked
+
+
+def _random_model() -> torch.nn.Module:
+    import timm
+
+    return timm.create_model(
+        DINOV2_MODEL, pretrained=False, dynamic_img_size=True, num_classes=0
+    ).eval()
+
+
+def test_weights_resolved_through_the_hub_are_caught_asking_for_it(
+    asked_of_the_hub: list[str],
+) -> None:
+    import timm
+
+    with pytest.raises(AssertionError, match="was asked for"):
+        timm.create_model(DINOV2_MODEL, pretrained=True, dynamic_img_size=True, num_classes=0)
+    assert asked_of_the_hub
+
+
+def test_model_is_filled_from_the_file_without_the_hub_or_a_connection(
+    asked_of_the_hub: list[str], tmp_path: Path
+) -> None:
+    save_file = pytest.importorskip("safetensors.torch", exc_type=ImportError).save_file
+    long_side = 5 * PATCH_SIZE
+    image = np.random.default_rng(0).integers(0, 256, (60, 44), dtype=np.uint8)
+    source = _random_model()
+    weights = tmp_path / "dinov2_vit_s14.safetensors"
+    save_file(source.state_dict(), str(weights))
+
+    extractor = load_dinov2_extractor(weights, device="cpu", long_side=long_side)
+
+    assert asked_of_the_hub == []
+    expected = features._extractor(source, "cpu", long_side)(image)
+    another = features._extractor(_random_model(), "cpu", long_side)(image)
+    assert not torch.equal(another, expected)
+    assert torch.equal(extractor(image), expected)
+
+
+@pytest.mark.slow
+def test_features_are_bit_identical_to_those_of_the_weights_the_hub_resolves() -> None:
+    timm = pytest.importorskip("timm", exc_type=ImportError)
+    hub = pytest.importorskip("huggingface_hub", exc_type=ImportError)
+    cached = hub.try_to_load_from_cache(f"timm/{DINOV2_MODEL}", "model.safetensors")
+    if not isinstance(cached, str):
+        pytest.skip(f"timm/{DINOV2_MODEL} is not in the Hugging Face cache")
+    with open(cached, "rb") as file:
+        assert hashlib.sha256(file.read()).hexdigest() == DINOV2_VIT_S14.sha256
+    with pytest.MonkeyPatch.context() as patch:
+        # Offline, the hub library serves the cached file and cannot fetch a newer revision.
+        patch.setattr(hub.constants, "HF_HUB_OFFLINE", True)
+        resolved = timm.create_model(
+            DINOV2_MODEL, pretrained=True, dynamic_img_size=True, num_classes=0
+        ).eval()
+    rng = np.random.default_rng(0)
+    images = [
+        rng.integers(0, 256, (300, 420), dtype=np.uint8),
+        rng.integers(0, 256, (97, 61), dtype=np.uint8),
+    ]
+
+    extractor = load_dinov2_extractor(cached, device="cpu", long_side=518)
+
+    reference = features._extractor(resolved, "cpu", 518)
+    for image in images:
+        assert torch.equal(extractor(image), reference(image))
+        assert torch.equal(extractor(image, long_side=1260), reference(image, long_side=1260))
 
 
 @pytest.mark.parametrize(
@@ -141,7 +279,7 @@ def test_apple_gpu_is_preferred_then_cuda_then_cpu(
 ) -> None:
     _accelerators(monkeypatch, mps=mps, cuda=cuda)
 
-    load_dinov2_extractor()
+    load_dinov2_extractor(library.weights)
 
     assert library.model.moves == [expected]
 
@@ -155,7 +293,7 @@ def test_model_the_accelerator_refuses_runs_on_the_cpu_with_a_warning(
     library.refuses = ("mps",)
 
     with caplog.at_level(logging.WARNING, logger="belljar.registration.features"):
-        extractor = load_dinov2_extractor(long_side=28)
+        extractor = load_dinov2_extractor(library.weights, long_side=28)
 
     assert library.model.moves == ["mps", "cpu"]
     assert [record.levelname for record in caplog.records] == ["WARNING"]
@@ -173,7 +311,7 @@ def test_accepted_accelerator_logs_nothing(
     _accelerators(monkeypatch, mps=False, cuda=False)
 
     with caplog.at_level(logging.WARNING, logger="belljar.registration.features"):
-        load_dinov2_extractor()
+        load_dinov2_extractor(library.weights)
 
     assert not caplog.records
 
@@ -184,16 +322,16 @@ def test_explicit_device_is_used_without_a_fallback(
     _accelerators(monkeypatch, mps=True, cuda=True)
     library.refuses = ("cuda",)
 
-    load_dinov2_extractor(device="cpu")
+    load_dinov2_extractor(library.weights, device="cpu")
     assert library.model.moves == ["cpu"]
     with pytest.raises(TypeError, match="cannot run on cuda"):
-        load_dinov2_extractor(device="cuda")
+        load_dinov2_extractor(library.weights, device="cuda")
 
 
 def test_image_is_scaled_to_whole_patches_with_the_long_side_as_asked(
     library: StandInLibrary,
 ) -> None:
-    extractor = load_dinov2_extractor(device="cpu", long_side=140)
+    extractor = load_dinov2_extractor(library.weights, device="cpu", long_side=140)
 
     features = extractor(np.zeros((300, 200), np.uint8))
 
@@ -207,7 +345,7 @@ def test_image_is_scaled_to_whole_patches_with_the_long_side_as_asked(
 def test_long_side_asked_for_in_a_call_holds_for_that_call_alone(
     library: StandInLibrary,
 ) -> None:
-    extractor = load_dinov2_extractor(device="cpu", long_side=140)
+    extractor = load_dinov2_extractor(library.weights, device="cpu", long_side=140)
     image = np.zeros((300, 200), np.uint8)
 
     magnified = extractor(image, long_side=280)
@@ -223,7 +361,7 @@ def test_long_side_asked_for_in_a_call_holds_for_that_call_alone(
 def test_grey_image_is_repeated_over_three_channels_and_normalised_as_imagenet(
     library: StandInLibrary,
 ) -> None:
-    extractor = load_dinov2_extractor(device="cpu", long_side=2 * PATCH_SIZE)
+    extractor = load_dinov2_extractor(library.weights, device="cpu", long_side=2 * PATCH_SIZE)
     image = np.full((2 * PATCH_SIZE, 2 * PATCH_SIZE), 255, np.uint8)
     image[:, :PATCH_SIZE] = 0
 
@@ -239,7 +377,7 @@ def test_grey_image_is_repeated_over_three_channels_and_normalised_as_imagenet(
 def test_tokens_come_back_as_a_map_without_the_prefix_tokens(
     library: StandInLibrary,
 ) -> None:
-    extractor = load_dinov2_extractor(device="cpu", long_side=3 * PATCH_SIZE)
+    extractor = load_dinov2_extractor(library.weights, device="cpu", long_side=3 * PATCH_SIZE)
     image = np.zeros((2 * PATCH_SIZE, 3 * PATCH_SIZE), np.uint8)
     image[PATCH_SIZE:, 2 * PATCH_SIZE :] = 255
 
@@ -257,7 +395,7 @@ def test_tokens_come_back_as_a_map_without_the_prefix_tokens(
     ids=["colour", "float"],
 )
 def test_extractor_takes_only_8_bit_grey_images(library: StandInLibrary, image: np.ndarray) -> None:
-    extractor = load_dinov2_extractor(device="cpu")
+    extractor = load_dinov2_extractor(library.weights, device="cpu")
 
     with pytest.raises(ValueError, match="8-bit grayscale"):
         extractor(image)
@@ -265,7 +403,7 @@ def test_extractor_takes_only_8_bit_grey_images(library: StandInLibrary, image: 
 
 @pytest.mark.parametrize("shape", [(0, 20), (20, 0)], ids=["no rows", "no columns"])
 def test_image_without_pixels_is_refused(library: StandInLibrary, shape: tuple[int, int]) -> None:
-    extractor = load_dinov2_extractor(device="cpu")
+    extractor = load_dinov2_extractor(library.weights, device="cpu")
 
     with pytest.raises(ValueError, match="image without pixels"):
         extractor(np.zeros(shape, np.uint8))
