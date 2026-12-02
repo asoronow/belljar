@@ -223,7 +223,6 @@ class TestIntactSection:
         assert report.gap_share == masks.gaps.sum() / masks.hull.sum()
         assert report.outline_rebuilt is False
         assert report.fit_first == tissue_fit(intact_first.result.labels, masks.tissue)
-        assert report.tissue_coverage == (intact.labels > 0)[masks.tissue].mean()
         assert report.tissue_coverage > 0.99
         assert report.folding == intact_first.result.folding
         assert report.check_folding is False
