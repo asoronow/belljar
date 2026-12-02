@@ -74,6 +74,8 @@ __all__ = [
     "align_section",
 ]
 
+_LARGEST_LABEL = int(np.iinfo(np.uint32).max)
+
 
 class LabelRefiner(Protocol):
     """Turns the registration chosen for a section into the section's final labels."""
@@ -100,8 +102,9 @@ class LabelRefiner(Protocol):
                 resampled labels.
 
         Returns:
-            Labels on the section grid. They may lie on gaps: the caller
-            takes them off.
+            Labels on the section grid, none negative and none above the
+            largest 32-bit label. They may lie on gaps: the caller takes them
+            off.
         """
         ...
 
@@ -237,9 +240,9 @@ def align_section(
         SectionNotFoundError: If section isolation finds no section.
         ValueError: If ``cut`` is not a boolean image of the shape of
             ``atlas`` or leaves no labelled atlas pixel, ``refine`` returns
-            something other than an integer image of the shape of ``tissue``,
-            or section isolation or the dense registration refuse their
-            inputs.
+            something other than an integer image of the shape of ``tissue``
+            or a label that 32 unsigned bits cannot hold, or section
+            isolation or the dense registration refuse their inputs.
     """
     if settings is None:
         settings = DenseRegistrationConfig()
@@ -346,11 +349,13 @@ def _checked_refined(refined: object, tissue: GreyImage) -> NDArray[np.uint32]:
         returned = type(refined).__name__
     elif refined.shape != tissue.shape or not np.issubdtype(refined.dtype, np.integer):
         returned = f"{refined.dtype} with shape {refined.shape}"
+    elif refined.min() < 0 or refined.max() > _LARGEST_LABEL:
+        returned = f"{refined.dtype} labels from {refined.min()} to {refined.max()}"
     else:
         return refined.astype(np.uint32)
     raise ValueError(
-        f"the label refiner must return an integer image of the section's shape {tissue.shape}; "
-        f"it returned {returned}"
+        f"the label refiner must return an integer image of the section's shape {tissue.shape} "
+        f"with labels from 0 to {_LARGEST_LABEL}; it returned {returned}"
     )
 
 

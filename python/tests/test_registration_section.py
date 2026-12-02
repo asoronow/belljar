@@ -656,8 +656,13 @@ class TestRefine:
             (lambda _: np.zeros((4, 4), np.uint32), r"uint32 with shape \(4, 4\)"),
             (lambda shape: np.zeros(shape, np.float32), "float32"),
             (lambda _: None, "NoneType"),
+            (lambda shape: np.full(shape, -1, np.int64), "int64 labels from -1 to -1"),
+            (
+                lambda shape: np.full(shape, 2**32, np.uint64),
+                "uint64 labels from 4294967296 to 4294967296",
+            ),
         ],
-        ids=["another shape", "not integers", "nothing"],
+        ids=["another shape", "not integers", "nothing", "a negative label", "a label too large"],
     )
     def test_refiner_that_breaks_its_contract_is_named(
         self,
