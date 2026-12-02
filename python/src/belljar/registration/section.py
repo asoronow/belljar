@@ -14,10 +14,14 @@
     candidates  The solid tissue is registered to the cut atlas twice: once
                 from the affine of the first pass, once with the affine
                 fitted again, because pieces that moved far apart need
-                another pose and a section that did not move does not. The
-                better fitting of the two replaces the first pass unless it
-                fits the tissue worse than the first pass by more than a
-                margin.
+                another pose and a section that did not move does not. Of
+                the two, the one whose labels explain more of the tissue's
+                brightness is taken, the one that kept the affine when they
+                explain alike: how well the labelled area fits the tissue
+                cannot tell them apart, because a wrong pose can cover the
+                tissue as well as the right one. The one taken replaces the
+                first pass unless it fits the tissue worse than the first
+                pass by more than a margin.
     labels      The labels of the chosen registration, refined if a refiner
                 is given, come off the gaps. Ventricle labels stay: a
                 ventricle is empty in the section and labelled in the atlas,
@@ -37,6 +41,7 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
+from belljar.evaluation.measures import variance_explained
 from belljar.registration.atlas_cut import (
     Candidate,
     apply_cut,
@@ -143,6 +148,14 @@ class AlignmentReport:
             pass's affine; None when the atlas was not cut.
         fit_cut_refit: Fit of the registration to the cut atlas with the
             affine fitted again; None when the atlas was not cut.
+        explained_cut: Share of the tissue's brightness variance explained by
+            the labels of the registration to the cut atlas that kept the
+            first pass's affine, as registered. The two registrations to the
+            cut atlas are chosen between on this share. None when the atlas
+            was not cut, or when the section has no tissue or tissue of one
+            brightness, which leaves the choice to the fits.
+        explained_cut_refit: The same share for the registration to the cut
+            atlas with the affine fitted again.
         tissue_coverage: Share of the tissue that carries a label in the
             final labels.
         folding: Share of its section mask at which the transform of the
@@ -164,6 +177,8 @@ class AlignmentReport:
     fit_first: float
     fit_cut: float | None
     fit_cut_refit: float | None
+    explained_cut: float | None
+    explained_cut_refit: float | None
     tissue_coverage: float
     folding: float
     check_folding: bool
@@ -281,6 +296,7 @@ def align_section(
 
     chosen, candidate = first, Candidate.FIRST
     fit_cut = fit_cut_refit = None
+    explained_cut = explained_cut_refit = None
     if cut is not None:
         cut_atlas, cut_labels = apply_cut(atlas, whole.atlas_labels, cut)
         solid = section.with_mask(masks.tissue)
@@ -291,7 +307,16 @@ def align_section(
         refit = register_dense(prepare(solid, cut_atlas, cut_labels, extractor, settings), settings)
         fit_cut = tissue_fit(kept.labels, masks.tissue)
         fit_cut_refit = tissue_fit(refit.labels, masks.tissue)
-        candidate = pick_candidate(fit_first, fit_cut, fit_cut_refit, cut_settings.fit_margin)
+        explained_cut = variance_explained(tissue, kept.labels, masks.tissue)
+        explained_cut_refit = variance_explained(tissue, refit.labels, masks.tissue)
+        candidate = pick_candidate(
+            fit_first=fit_first,
+            fit_cut=fit_cut,
+            fit_cut_refit=fit_cut_refit,
+            explained_cut=explained_cut,
+            explained_cut_refit=explained_cut_refit,
+            margin=cut_settings.fit_margin,
+        )
         chosen = {Candidate.FIRST: first, Candidate.CUT: kept, Candidate.CUT_REFIT: refit}[
             candidate
         ]
@@ -319,6 +344,8 @@ def align_section(
         fit_first=fit_first,
         fit_cut=fit_cut,
         fit_cut_refit=fit_cut_refit,
+        explained_cut=explained_cut,
+        explained_cut_refit=explained_cut_refit,
         tissue_coverage=float((labels > 0)[masks.tissue].mean()),
         folding=chosen.folding,
         check_folding=chosen.folding > settings.folding_check,
