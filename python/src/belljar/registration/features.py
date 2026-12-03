@@ -20,6 +20,7 @@ anatomy.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
 import cv2
@@ -36,6 +37,7 @@ __all__ = [
     "FEATURE_COMPONENTS",
     "FEATURE_LONG_SIDE",
     "PATCH_SIZE",
+    "WEIGHTS_SUFFIX",
     "FeatureExtractor",
     "load_dinov2_extractor",
     "reduce_pair",
@@ -44,6 +46,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DINOV2_MODEL = "vit_small_patch14_dinov2.lvd142m"
+WEIGHTS_SUFFIX = ".safetensors"
 PATCH_SIZE = 14
 FEATURE_LONG_SIDE = 1260
 FEATURE_COMPONENTS = 24
@@ -125,12 +128,15 @@ class _Dinov2Extractor:
 
 
 def load_dinov2_extractor(
-    device: str | torch.device | None = None, long_side: int = FEATURE_LONG_SIDE
+    weights_path: Path | str,
+    device: str | torch.device | None = None,
+    long_side: int = FEATURE_LONG_SIDE,
 ) -> FeatureExtractor:
-    """Load the DINOv2 ViT-S/14 model ``DINOV2_MODEL`` as a feature extractor.
+    """Load the DINOv2 ViT-S/14 model ``DINOV2_MODEL`` from local weights.
 
-    The weights are the pretrained ones the ``timm`` library resolves for that
-    name, read from its local cache when they are there.
+    The ``timm`` library builds the model and fills it from the file alone:
+    nothing is asked of the Hugging Face hub and nothing is read from its
+    cache, so loading works the same with and without a network.
 
     A registration normally gets its extractor from
     :func:`belljar.registration.dense.load_feature_extractor`, which takes the
@@ -143,6 +149,9 @@ def load_dinov2_extractor(
     once the extractor is loaded.
 
     Args:
+        weights_path: The weights of ``DINOV2_MODEL`` as a safetensors file,
+            the one :data:`belljar.registration.weights.DINOV2_VIT_S14`
+            describes.
         device: Device to run the model on. When omitted, the Apple GPU is
             preferred, then CUDA, then the CPU, and a model that cannot be
             moved to the chosen accelerator runs on the CPU instead, with a
@@ -155,13 +164,40 @@ def load_dinov2_extractor(
     Returns:
         An extractor giving one feature vector per ``PATCH_SIZE`` pixel patch
         of the scaled image.
+
+    Raises:
+        FileNotFoundError: If the weights file does not exist.
+        ValueError: If the file is not named as a safetensors file.
+        RuntimeError: If the file is there but is not weights this model can
+            be filled from.
     """
+    path = Path(weights_path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"DINOv2 weights not found: {path}")
+    # timm picks the reader by the file name, and reads any other name with the unpickler,
+    # which runs code the file carries.
+    if path.suffix != WEIGHTS_SUFFIX:
+        raise ValueError(f"DINOv2 weights must be a {WEIGHTS_SUFFIX} file, got {path}")
+
     import timm
     import torch
 
-    model = timm.create_model(
-        DINOV2_MODEL, pretrained=True, dynamic_img_size=True, num_classes=0
-    ).eval()
+    # A file named in the pretrained settings takes precedence over the hub as the source of
+    # the weights, and they go through the same conversion as the ones the hub serves.
+    try:
+        model = timm.create_model(
+            DINOV2_MODEL,
+            pretrained=True,
+            pretrained_cfg_overlay={"file": str(path)},
+            dynamic_img_size=True,
+            num_classes=0,
+        ).eval()
+    # A file that is not these weights fails in the safetensors reader or in the state-dict
+    # check, each with its own error type and neither naming the file.
+    except Exception as error:
+        raise RuntimeError(
+            f"DINOv2 weights could not be loaded from {path} ({type(error).__name__}: {error})"
+        ) from error
     if device is not None:
         return _extractor(model.to(device), device, long_side)
 

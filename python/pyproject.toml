@@ -21,7 +21,7 @@ dependencies = [
     "imagecodecs",
     "scikit-image",
     "tifffile",
-    "torch",
+    "torch>=1.13",
     "torchvision",
     "ultralytics",
     "sahi>=0.11.0",

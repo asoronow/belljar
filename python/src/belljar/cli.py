@@ -13,6 +13,8 @@ Usage:
     belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
         --detection-model yolo.pt
     belljar server
+    belljar models status
+    belljar models fetch
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from belljar.pipeline.params import (
     SharpenParams,
     StepParams,
 )
+from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -291,6 +294,49 @@ def _run_server(args: argparse.Namespace) -> int:
     return 0
 
 
+def _megabytes(size: int) -> str:
+    return f"{size / 1e6:.1f} MB"
+
+
+def _download_progress(
+    weight: registration_weights.WeightFile, received: int, expected: int
+) -> None:
+    _progress(
+        received, expected, f"{weight.file_name} {_megabytes(received)} of {_megabytes(expected)}"
+    )
+
+
+def _print_models_status(config: BelljarConfig) -> None:
+    """Write one line per weight file to stdout: file, state, size, what it is."""
+    lines = [f"Models directory: {config.models_dir}"]
+    for weight in registration_weights.REGISTRATION_WEIGHTS:
+        status = registration_weights.weight_status(weight, config.models_dir)
+        state = status.state.replace("_", " ")
+        if status.state == "wrong_size" and status.size_on_disk is not None:
+            state += f" ({_megabytes(status.size_on_disk)} on disk)"
+        lines.append(
+            f"{weight.file_name:<28} {state:<12} {_megabytes(weight.size):>9}  "
+            f"{weight.title} ({weight.licence})"
+        )
+    sys.stdout.write("\n".join(lines) + "\n")
+
+
+def _run_models(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Show the registration's weight files, after fetching and checking them when asked to."""
+    failed = False
+    if args.models_command == "fetch":
+        for weight in registration_weights.REGISTRATION_WEIGHTS:
+            try:
+                registration_weights.ensure_weight(
+                    weight, config.models_dir, progress=_download_progress
+                )
+            except registration_weights.WeightsError as e:
+                logger.error("%s", e)
+                failed = True
+    _print_models_status(config)
+    return 1 if failed else 0
+
+
 def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: str) -> None:
     parser.add_argument("--input-dir", type=Path, required=True, help=input_help)
     parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
@@ -407,6 +453,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("server", help="Start the JSON-RPC server (for Electron frontend).")
 
+    models = subparsers.add_parser("models", help="Show or download the registration's weights.")
+    models_commands = models.add_subparsers(dest="models_command", required=True)
+    models_commands.add_parser(
+        "status", help="List the weight files and whether each is present and verified."
+    )
+    models_commands.add_parser(
+        "fetch", help="Download the missing weight files and verify the ones that are there."
+    )
+
     return parser
 
 
@@ -445,6 +500,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run":
         return _run_full_pipeline(args, config)
+
+    if args.command == "models":
+        return _run_models(args, config)
 
     return _run_step(args, config)
 

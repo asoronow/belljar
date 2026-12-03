@@ -23,6 +23,9 @@ def load_sam_predictor(
 ) -> PointPromptPredictor:
     """Load the ViT-B Segment Anything model from local weights.
 
+    The checkpoint is a pickle, and it is read as tensors only: a file that
+    carries anything else, code to run included, is refused whoever passes it.
+
     Args:
         weights_path: The ``sam_vit_b`` checkpoint file.
         device: Device to run the model on. When omitted, the Apple GPU is
@@ -46,10 +49,14 @@ def load_sam_predictor(
     import torch
     from segment_anything import SamPredictor, sam_model_registry
 
-    # A file that is not a checkpoint fails in the unpickler, in the archive reader or in the
-    # state-dict check, each with its own error type and none of them naming the file.
+    # The library's own reading of a checkpoint unpickles whatever the file holds, so the
+    # model is built empty and filled here. A file that is not a checkpoint fails in the
+    # unpickler, in the archive reader or in the state-dict check, each with its own error
+    # type and none of them naming the file.
     try:
-        model = sam_model_registry[SAM_MODEL_TYPE](checkpoint=str(path))
+        state = torch.load(path, map_location="cpu", weights_only=True)
+        model = sam_model_registry[SAM_MODEL_TYPE](checkpoint=None)
+        model.load_state_dict(state, strict=True)
     except Exception as error:
         raise RuntimeError(
             f"Segment Anything weights could not be loaded from {path} "

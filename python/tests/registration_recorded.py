@@ -6,25 +6,35 @@ none of them downloads anything.
 
 from __future__ import annotations
 
+import atexit
+import functools
+import shutil
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pytest
 
+from belljar.config import BelljarConfig
 from belljar.registration.dense import load_feature_extractor
-from belljar.registration.features import DINOV2_MODEL
 from belljar.registration.sam import load_sam_predictor
+from belljar.registration.weights import (
+    DINOV2_VIT_S14,
+    REGISTRATION_WEIGHTS,
+    SAM_VIT_B,
+    WeightsUnavailableError,
+    ensure_weight,
+)
 from tests import registration_fixtures as fixtures
 
 if TYPE_CHECKING:
     from belljar.config import DenseRegistrationConfig
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.section_mask import PointPromptPredictor
+    from belljar.registration.weights import WeightFile
 
 EXACT_STEMS = ("281", "R219_s010", "R309_s004")
-SAM_WEIGHTS = Path.home() / ".belljar" / "models" / "sam_vit_b.pth"
-WEIGHTS_REPOSITORY = f"timm/{DINOV2_MODEL}"
-WEIGHTS_FILE = "model.safetensors"
 
 
 def manifest() -> fixtures.RegistrationManifest:
@@ -43,23 +53,61 @@ def recorded_file(stem: str, kind: str) -> Path:
     return path
 
 
+def weights_file(weight: WeightFile) -> Path:
+    """A weight file of the registration, verified, from where it is on this machine.
+
+    The file is looked for in the models directory under the Belljar home
+    directory, and the feature model's also in the local Hugging Face cache.
+    Each file is hashed once per test run, the first time it is asked for:
+    the 375 MB of the segmentation model's take a second or two.
+    """
+    try:
+        return ensure_weight(weight, _models_dir(), fetch=False)
+    except WeightsUnavailableError:
+        pytest.skip(f"{weight.title} weights not found: {_home_models_dir() / weight.file_name}")
+
+
 def sam_predictor() -> PointPromptPredictor:
-    """The segmentation model, from its weights under the Belljar home directory."""
+    """The segmentation model."""
     pytest.importorskip("torch", exc_type=ImportError)
     pytest.importorskip("segment_anything", exc_type=ImportError)
-    try:
-        return load_sam_predictor(SAM_WEIGHTS)
-    except FileNotFoundError as missing:
-        pytest.skip(str(missing))
+    return load_sam_predictor(weights_file(SAM_VIT_B))
 
 
 def feature_extractor(settings: DenseRegistrationConfig) -> FeatureExtractor:
-    """The feature model, from its weights in the local Hugging Face cache."""
+    """The feature model."""
     pytest.importorskip("timm", exc_type=ImportError)
-    hub = pytest.importorskip("huggingface_hub", exc_type=ImportError)
-    if not isinstance(hub.try_to_load_from_cache(WEIGHTS_REPOSITORY, WEIGHTS_FILE), str):
-        pytest.skip(f"{WEIGHTS_REPOSITORY} is not in the Hugging Face cache")
-    with pytest.MonkeyPatch.context() as patch:
-        # Offline, the hub library serves the cached file and cannot fetch a newer revision.
-        patch.setattr(hub.constants, "HF_HUB_OFFLINE", True)
-        return load_feature_extractor(settings)
+    return load_feature_extractor(weights_file(DINOV2_VIT_S14), settings)
+
+
+def _home_models_dir() -> Path:
+    return BelljarConfig().models_dir
+
+
+@functools.cache
+def _models_dir() -> Path:
+    """A models directory of this test run, linking to the weight files found on this machine.
+
+    The files are verified through the links, so the manifest of the checks is
+    written here and the directory the files are in is left as it is.
+    """
+    models_dir = Path(tempfile.mkdtemp(prefix="belljar-weights-"))
+    atexit.register(shutil.rmtree, models_dir, ignore_errors=True)
+    for weight in REGISTRATION_WEIGHTS:
+        found = _home_models_dir() / weight.file_name
+        if not found.is_file() and weight is DINOV2_VIT_S14:
+            found = _in_hub_cache(weight)
+        if found is not None and found.is_file():
+            (models_dir / weight.file_name).symlink_to(found)
+    return models_dir
+
+
+def _in_hub_cache(weight: WeightFile) -> Path | None:
+    """The file of the revision the weight's URL names, when the Hugging Face cache holds it."""
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return None
+    _, owner, repository, _, revision, file_name = urlsplit(weight.url).path.split("/")
+    cached = try_to_load_from_cache(f"{owner}/{repository}", file_name, revision=revision)
+    return Path(cached) if isinstance(cached, str) else None

@@ -1,10 +1,14 @@
 """Tests for JSON-RPC request handling in the server."""
 
 import json
+from pathlib import Path
 
 import pytest
 
+from belljar.config import BelljarConfig
+from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
+from tests.weights_source import LocalSource
 
 
 def _request(method: str, params=None, request_id: int = 1) -> dict:
@@ -197,3 +201,115 @@ class TestInternalValidationError:
         response = server._handle_request(_request("pipeline.broken", {}))
         assert response is not None
         assert response["error"]["code"] == -32000
+
+
+class TestModels:
+    @pytest.fixture
+    def models_dir(self, tmp_path: Path) -> Path:
+        return tmp_path / "home" / "models"
+
+    @pytest.fixture
+    def server(self, tmp_path: Path) -> BelljarServer:
+        return BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))
+
+    def test_status_describes_every_weight_file(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        weights_source: LocalSource,
+        server: BelljarServer,
+        models_dir: Path,
+    ) -> None:
+        sam, dinov2 = small_registry
+
+        response = server._handle_request(_request("models.status"))
+
+        assert response is not None
+        assert response["result"]["models_dir"] == str(models_dir)
+        assert response["result"]["files"][0] == {
+            "name": "sam_small",
+            "title": "Test weights sam_small.pth",
+            "file_name": "sam_small.pth",
+            "path": str(models_dir / "sam_small.pth"),
+            "state": "missing",
+            "size": sam.size,
+            "size_on_disk": None,
+            "sha256": sam.sha256,
+            "url": sam.url,
+            "licence": "Apache-2.0",
+        }
+        assert [file["name"] for file in response["result"]["files"]] == [
+            "sam_small",
+            "dinov2_small",
+        ]
+        assert weights_source.requests == []
+        json.dumps(response)
+
+    def test_fetch_downloads_the_files_and_reports_their_status(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        server: BelljarServer,
+        models_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        sam, dinov2 = small_registry
+
+        response = server._handle_request(_request("models.fetch"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["success"] is True
+        assert result["errors"] == []
+        assert result["models_dir"] == str(models_dir)
+        assert [file["state"] for file in result["files"]] == ["verified", "verified"]
+        assert [file["size_on_disk"] for file in result["files"]] == [sam.size, dinov2.size]
+        assert (models_dir / dinov2.file_name).stat().st_size == dinov2.size
+        json.dumps(response)
+
+    def test_fetch_sends_progress_notifications_counting_bytes(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        server: BelljarServer,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        sam, dinov2 = small_registry
+
+        server._handle_request(_request("models.fetch"))
+
+        notifications = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert all(sent["method"] == "progress" and "id" not in sent for sent in notifications)
+        assert [sent["params"] for sent in notifications] == [
+            {"current": 0, "total": sam.size, "message": "Downloading sam_small.pth"},
+            {"current": sam.size, "total": sam.size, "message": "Downloading sam_small.pth"},
+            {
+                "current": 0,
+                "total": dinov2.size,
+                "message": "Downloading dinov2_small.safetensors",
+            },
+            {
+                "current": dinov2.size,
+                "total": dinov2.size,
+                "message": "Downloading dinov2_small.safetensors",
+            },
+        ]
+
+    def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
+        self,
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        server: BelljarServer,
+    ) -> None:
+        from belljar.registration import weights
+
+        absent = weights_source.unserved_weight(b"not served", "absent.pth")
+        served = weights_source.weight(b"served", "served.safetensors")
+        monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (absent, served))
+
+        response = server._handle_request(_request("models.fetch"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["success"] is False
+        assert len(result["errors"]) == 1
+        assert "absent.pth could not be downloaded" in result["errors"][0]
+        assert [file["state"] for file in result["files"]] == ["missing", "verified"]
+        json.dumps(response)

@@ -58,6 +58,8 @@ from belljar.registration.outline import outline_affine
 from belljar.registration.polish import polish_transform
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
@@ -168,11 +170,16 @@ class DenseResult:
 
 
 def load_feature_extractor(
-    settings: DenseRegistrationConfig | None = None, device: str | torch.device | None = None
+    weights_path: Path | str,
+    settings: DenseRegistrationConfig | None = None,
+    device: str | torch.device | None = None,
 ) -> FeatureExtractor:
     """Load the feature model as the settings ask for it.
 
     Args:
+        weights_path: The weights file of the feature model, the ``dinov2``
+            path of
+            :func:`belljar.registration.weights.ensure_registration_weights`.
         settings: Registration settings; the defaults when omitted.
             ``feature_long_side`` is read here.
         device: Device to run the model on, as
@@ -184,7 +191,7 @@ def load_feature_extractor(
     """
     if settings is None:
         settings = DenseRegistrationConfig()
-    return load_dinov2_extractor(device=device, long_side=settings.feature_long_side)
+    return load_dinov2_extractor(weights_path, device=device, long_side=settings.feature_long_side)
 
 
 def prepare_section(

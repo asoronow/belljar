@@ -12,7 +12,9 @@ import torch
 from belljar.cli import build_step_params, main, parse_args
 from belljar.config import BelljarConfig
 from belljar.pipeline.params import CountParams, DetectParams
+from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult
+from tests.weights_source import LocalSource
 
 CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
 STEMS = ["sec_a", "sec_b"]
@@ -196,3 +198,120 @@ class TestRunPipeline:
         total = sum(int(line.split(",")[-1]) for line in collated[1:])
         assert total == 2 * len(STEMS)
 
+
+class TestModels:
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        return tmp_path / "home"
+
+    @pytest.fixture
+    def config(self, tmp_path: Path, home: Path) -> str:
+        path = tmp_path / "config.json"
+        BelljarConfig(home_dir=home).save(path)
+        return str(path)
+
+    def test_status_lists_missing_files_without_fetching_them(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "models", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == f"Models directory: {home / 'models'}"
+        assert lines[1].split(maxsplit=4) == [
+            "sam_small.pth",
+            "missing",
+            "0.0",
+            "MB",
+            "Test weights sam_small.pth (Apache-2.0)",
+        ]
+        assert lines[2].split()[:2] == ["dinov2_small.safetensors", "missing"]
+        assert len(lines) == 3
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_status_tells_a_file_that_was_checked_from_one_that_was_not(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        sam, dinov2 = small_registry
+        (home / "models").mkdir(parents=True)
+        (home / "models" / sam.file_name).write_bytes(bytes(sam.size))
+        (home / "models" / dinov2.file_name).write_bytes(bytes(3_400_000))
+
+        assert main(["--config", config, "models", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[1].split()[:2] == ["sam_small.pth", "unverified"]
+        assert lines[2].startswith("dinov2_small.safetensors     wrong size (3.4 MB on disk)")
+        assert not (home / "models" / MANIFEST_NAME).exists()
+
+    def test_fetch_downloads_what_is_missing_and_shows_progress(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        sam, dinov2 = small_registry
+
+        assert main(["--config", config, "models", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        assert (home / "models" / sam.file_name).stat().st_size == sam.size
+        assert (home / "models" / dinov2.file_name).stat().st_size == dinov2.size
+        assert weights_source.paths == ["/sam_small.pth", "/dinov2_small.safetensors"]
+        assert [line.split()[1] for line in captured.out.splitlines()[1:]] == ["verified"] * 2
+        assert "[  0.0%] sam_small.pth 0.0 MB of 0.0 MB" in captured.err
+        assert "[100.0%] dinov2_small.safetensors 0.0 MB of 0.0 MB\n" in captured.err
+
+    def test_fetch_leaves_verified_files_alone(
+        self,
+        small_registry: tuple[WeightFile, WeightFile],
+        weights_source: LocalSource,
+        config: str,
+    ) -> None:
+        main(["--config", config, "models", "fetch"])
+        requests = len(weights_source.requests)
+
+        assert main(["--config", config, "models", "fetch"]) == 0
+        assert len(weights_source.requests) == requests
+
+    def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
+        self,
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from belljar.registration import weights
+
+        absent = weights_source.unserved_weight(b"not served", "absent.pth")
+        served = weights_source.weight(b"served", "served.safetensors")
+        monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (absent, served))
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "models", "fetch"])
+
+        assert code == 1
+        assert "absent.pth could not be downloaded" in caplog.text
+        assert (home / "models" / "served.safetensors").read_bytes() == b"served"
+        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]]
+        assert states == ["missing", "verified"]
+
+    def test_models_needs_a_subcommand(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with pytest.raises(SystemExit) as exit_info:
+            main(["models"])
+
+        assert exit_info.value.code == 2
