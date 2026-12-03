@@ -1,0 +1,357 @@
+"""The align step with the real atlas and the real models, against the registration fixtures.
+
+    slices  Every section of the fixtures names the plane its atlas slice was
+            cut along. The slice the step cuts for it from the atlas files
+            must carry the fixture's labels exactly and its reference within
+            the rounding of the file.
+    step    Two sections, one intact and one damaged, go through the whole
+            step from an image file to the files in the output directory, and
+            come out close to what was recorded for them.
+
+These tests need the fixture folder, the atlas files in ``~/.belljar/nrrd``,
+and for the step the weights of both models and their libraries. They are
+skipped without any of them, never download, and write only under the
+temporary directories of the test run.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
+import pytest
+import torch
+
+from belljar.atlas.file_provider import FileAtlasProvider
+from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
+from belljar.atlas.section_slice import slice_for_alignment
+from belljar.config import (
+    AlignConfig,
+    AtlasCutConfig,
+    BelljarConfig,
+    DenseRegistrationConfig,
+)
+from belljar.evaluation.measures import section_measures, tissue_reference_mask
+from belljar.evaluation.structures import StructureGroups
+from belljar.pipeline.align import AlignStep
+from belljar.pipeline.params import AlignParams
+from belljar.pipeline.section_alignment import section_summary
+from belljar.registration.weights import REGISTRATION_WEIGHTS
+from belljar.types import SliceAlignment, StepResult
+from tests import registration_fixtures as fixtures
+from tests import registration_recorded as recorded_runs
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.slow
+
+# The file holds the averaged Nissl in 8 bits and the fixture slices were stretched from the
+# 16-bit volume, so a stretched slice differs from its fixture by the rounding of the file and
+# no more: by 1.5 grey levels on average at most, and by 4 at most on any pixel.
+MAX_MEAN_GREY_DIFFERENCE = 2.0
+MAX_GREY_DIFFERENCE = 5
+
+# An intact section and a damaged one, both among those whose exact labels were recorded.
+INTACT, DAMAGED = "281", "R219_s010"
+STEMS = (INTACT, DAMAGED)
+SETTINGS = DenseRegistrationConfig(exact=True)
+SETTINGS_OF_THE_CUT = AtlasCutConfig()
+
+# The step registers against the slice it cuts from the 8-bit file, a few grey levels off the
+# slice the labels were recorded with, and builds of torch round the features of the model in
+# their last bits. Every fit moves a little with both, as it does in the tests that align the
+# same sections from the recorded slices, which hold them to these shares. Measured here:
+# 0.024 of the labelled pixels of the intact section and 0.058 of those of the damaged one.
+MAX_DIFFERING_SHARE_OF_LABELLED = {INTACT: 0.03, DAMAGED: 0.07}
+
+# The measures of the step's labels over the tissue the recorded ones were scored on, against
+# the recorded ones. They are not equal because the labels are not. The widest gaps measured
+# are 0.0003 for the outline, 0.0004 for the coverage, 0.050 for the step, 0.003 for the layer
+# 4 band, none for its offset, which moves in whole percents, 0.001 for the granule layer,
+# 0.006 for the pooled layer contrast, 0.010 for the variance explained and 0.002 for the edge
+# alignment.
+MAX_MEASURE_DIFFERENCE = {
+    "outline": 0.005,
+    "coverage": 0.005,
+    "step": 0.1,
+    "l4_band": 0.02,
+    "l4_offset": 1.0,
+    "granule": 0.05,
+    "l23_l1": 0.03,
+    "variance_explained": 0.03,
+    "edge_alignment": 0.02,
+}
+
+
+def _alignment(name: str, row: dict[str, Any]) -> SliceAlignment:
+    """The alignment a manifest row states; the offset it names is already in the Nissl file."""
+    stated = row["slice"]
+    return SliceAlignment(
+        section_name=name,
+        ap_position=stated["ap"],
+        x_angle=stated["x_angle"],
+        y_angle=stated["y_angle"],
+        region=stated["region"],
+        hemisphere=stated["hemisphere"],
+        tilt_model=stated["tilt"],
+    )
+
+
+@pytest.fixture(scope="module")
+def manifest() -> fixtures.RegistrationManifest:
+    return recorded_runs.manifest()
+
+
+class TestSlices:
+    @pytest.fixture(scope="class")
+    def differences(
+        self, real_atlas_home: Path, manifest: fixtures.RegistrationManifest
+    ) -> dict[str, dict[str, Any]]:
+        """Per section: whether its labels are the fixture's, and how far its reference is off."""
+        config = BelljarConfig(home_dir=real_atlas_home)
+        atlas = FileAtlasProvider(config)
+        measured: dict[str, dict[str, Any]] = {}
+        for key, row in manifest.sections.items():
+            section = fixtures.load_section(key, manifest)
+            cut = slice_for_alignment(atlas, _alignment(key, row), config.atlas.cerebrum_parent_ids)
+            same_grid = cut.labels.shape == section.labels.shape
+            grey = np.abs(cut.reference.astype(int) - section.atlas.astype(int))
+            measured[key] = {
+                "stated": row["slice"],
+                "labels_identical": same_grid and np.array_equal(cut.labels, section.labels),
+                "mean_grey_difference": float(grey.mean()),
+                "max_grey_difference": int(grey.max()),
+            }
+        return measured
+
+    def test_fixtures_hold_tilted_sections_and_sections_restricted_to_a_region(
+        self, differences: dict[str, dict[str, Any]]
+    ) -> None:
+        stated = [row["stated"] for row in differences.values()]
+
+        assert len(stated) > 80
+        assert {row["tilt"] for row in stated} == {"linear"}
+        assert sum(row["x_angle"] != 0 or row["y_angle"] != 0 for row in stated) > 40
+        assert sum(row["y_angle"] != 0 for row in stated) > 10
+        assert {row["region"] for row in stated} == {"A", "C"}
+
+    def test_label_slice_of_every_section_is_the_one_of_its_fixture(
+        self, differences: dict[str, dict[str, Any]]
+    ) -> None:
+        assert [key for key, row in differences.items() if not row["labels_identical"]] == []
+
+    def test_reference_slice_of_every_section_is_within_a_few_grey_levels_of_its_fixture(
+        self, differences: dict[str, dict[str, Any]]
+    ) -> None:
+        too_far = {
+            key: (row["mean_grey_difference"], row["max_grey_difference"])
+            for key, row in differences.items()
+            if row["mean_grey_difference"] >= MAX_MEAN_GREY_DIFFERENCE
+            or row["max_grey_difference"] > MAX_GREY_DIFFERENCE
+        }
+
+        assert too_far == {}
+
+
+@dataclass(frozen=True, eq=False)
+class Run:
+    """The step run over the two sections."""
+
+    result: StepResult
+    output_dir: Path
+    sections: dict[str, fixtures.FixtureSection]
+    threads_before: int
+    threads_after: int
+
+    def report(self, stem: str) -> dict[str, Any]:
+        text = (self.output_dir / f"Report_{stem}.json").read_text(encoding="utf-8")
+        return json.loads(text)
+
+    def labels(self, stem: str) -> np.ndarray:
+        return np.load(self.output_dir / f"Annotation_{stem}.npy")
+
+
+class TestStep:
+    @pytest.fixture(scope="class")
+    def run(
+        self,
+        real_atlas_home: Path,
+        manifest: fixtures.RegistrationManifest,
+        tmp_path_factory: pytest.TempPathFactory,
+    ) -> Run:
+        pytest.importorskip("segment_anything", exc_type=ImportError)
+        pytest.importorskip("timm", exc_type=ImportError)
+        models_dir = real_atlas_home / "models"
+        models_dir.mkdir(exist_ok=True)
+        for weight in REGISTRATION_WEIGHTS:
+            link = models_dir / weight.file_name
+            if not link.is_symlink():
+                link.symlink_to(recorded_runs.weights_file(weight).resolve())
+
+        folder = tmp_path_factory.mktemp("step")
+        (folder / "sections").mkdir()
+        sections = {
+            stem: fixtures.load_section(manifest.exact[stem].section, manifest) for stem in STEMS
+        }
+        for stem, section in sections.items():
+            assert cv2.imwrite(str(folder / "sections" / f"{stem}.png"), section.tissue)
+        params = AlignParams(
+            input_dir=folder / "sections",
+            output_dir=folder / "aligned",
+            alignments=[
+                _alignment(stem, section.manifest_row) for stem, section in sections.items()
+            ],
+        )
+        config = BelljarConfig(
+            home_dir=real_atlas_home,
+            dense_registration=SETTINGS,
+            align=AlignConfig(fetch_weights=False),
+        )
+
+        threads_before = torch.get_num_threads()
+        result = AlignStep(config).run(lambda current, total, message: None, params)
+        return Run(result, folder / "aligned", sections, threads_before, torch.get_num_threads())
+
+    @pytest.fixture(scope="class")
+    def groups(self) -> StructureGroups:
+        return StructureGroups.from_structure_map(fixtures.load_structure_map())
+
+    def test_both_sections_are_aligned_by_the_dense_registration(self, run: Run) -> None:
+        result = run.result
+
+        assert result.success and result.errors == []
+        assert result.warnings == []
+        assert result.metrics["sections_processed"] == result.metrics["sections_total"] == 2
+        assert result.metrics["method"] == "dense"
+        assert [row["section"] for row in result.metrics["per_section"]] == list(STEMS)
+        assert run.threads_after == run.threads_before
+
+    def test_every_file_of_both_sections_is_written(self, run: Run) -> None:
+        assert sorted(path.name for path in run.output_dir.iterdir()) == sorted(
+            f"{kind}_{stem}.{extension}"
+            for stem in STEMS
+            for kind, extension in [
+                ("Annotation", "npy"),
+                ("Atlas", "png"),
+                ("Label", "png"),
+                ("Composite", "png"),
+                ("Masks", "npz"),
+                ("Report", "json"),
+            ]
+        )
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_recorded_labels_are_reproduced(self, run: Run, stem: str) -> None:
+        labels, recorded = run.labels(stem), fixtures.load_exact_labels(stem)
+        assert labels.dtype == np.uint32 and recorded.any()
+
+        differing = labels != recorded
+        labelled = (labels > 0) | (recorded > 0)
+        assert differing.sum() <= MAX_DIFFERING_SHARE_OF_LABELLED[stem] * labelled.sum()
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_labels_are_taken_from_the_recorded_registration_and_refined(
+        self, run: Run, stem: str
+    ) -> None:
+        info = json.loads(recorded_runs.recorded_file(stem, "info.json").read_text("utf-8"))
+        alignment = run.report(stem)["alignment"]
+
+        assert alignment["candidate"] == (info["cut_used"] or "first")
+        assert (alignment["cut_px"] > 0) == bool(info["cut_px"])
+        assert alignment["refined"] is True
+        assert alignment["used_affine_fallback"] is False
+        assert alignment["final_folding"] < SETTINGS.folding_check
+
+    def test_atlas_was_cut_for_the_damaged_section_alone(self, run: Run) -> None:
+        with np.load(run.output_dir / f"Masks_{INTACT}.npz") as masks:
+            assert sorted(masks.files) == ["gaps", "outline", "tissue"]
+        with np.load(run.output_dir / f"Masks_{DAMAGED}.npz") as masks:
+            assert sorted(masks.files) == ["cut", "gaps", "outline", "tissue"]
+            assert masks["cut"].shape == run.sections[DAMAGED].labels.shape
+            assert masks["cut"].sum() == run.report(DAMAGED)["alignment"]["cut_px"]
+            assert masks["tissue"].shape == run.sections[DAMAGED].tissue.shape
+            assert masks["gaps"].sum() > 0.05 * masks["tissue"].sum()
+        damage = {stem: run.report(stem)["alignment"]["damage"] for stem in STEMS}
+        assert damage[INTACT] < SETTINGS_OF_THE_CUT.min_damage <= damage[DAMAGED]
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_measures_of_the_report_are_those_of_the_labels_in_the_tissue_written_beside_them(
+        self, run: Run, groups: StructureGroups, stem: str
+    ) -> None:
+        report = run.report(stem)
+        with np.load(run.output_dir / f"Masks_{stem}.npz") as masks:
+            tissue_mask = masks["tissue"]
+
+        # The image is a fluorescence image of 8 bits, so it is registered as it is stored.
+        assert report["polarity"]["polarity"] == "fluorescence"
+        assert report["measures"] == section_measures(
+            run.sections[stem].tissue, run.labels(stem), tissue_mask, groups
+        ).to_dict()
+        assert report["check_folding"] is False and report["check_position"] is False
+        assert section_summary(report) in run.result.metrics["per_section"]
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_recorded_measures_are_reproduced_over_the_tissue_they_were_scored_on(
+        self,
+        run: Run,
+        manifest: fixtures.RegistrationManifest,
+        groups: StructureGroups,
+        stem: str,
+    ) -> None:
+        section, recorded = run.sections[stem], manifest.exact[stem].scores
+        # A plate of the Allen set has no tissue mask of its own and was scored on the tissue
+        # its brightness shows.
+        scored_on = section.tissue_mask
+        if scored_on is None:
+            scored_on = tissue_reference_mask(section.tissue)
+
+        measures = section_measures(section.tissue, run.labels(stem), scored_on, groups).to_dict()
+
+        for name, bound in MAX_MEASURE_DIFFERENCE.items():
+            assert measures[name] == pytest.approx(recorded[name], abs=bound), name
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_atlas_image_covers_the_labelled_tissue(self, run: Run, stem: str) -> None:
+        labels = run.labels(stem)
+        atlas_on_section = cv2.imread(
+            str(run.output_dir / f"Atlas_{stem}.png"), cv2.IMREAD_UNCHANGED
+        )
+
+        assert atlas_on_section.dtype == np.uint8 and atlas_on_section.shape == labels.shape
+        assert (atlas_on_section[labels > 0] > 0).mean() > 0.99
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_report_names_what_the_section_was_aligned_with(
+        self, run: Run, manifest: fixtures.RegistrationManifest, stem: str
+    ) -> None:
+        report = run.report(stem)
+        stated = run.sections[stem].manifest_row["slice"]
+
+        assert report["method"] == {"name": "dense", "fallback_reason": None}
+        assert report["slice"] == {
+            "ap_position": float(stated["ap"]),
+            "x_angle": stated["x_angle"],
+            "y_angle": stated["y_angle"],
+            "z_angle": 0.0,
+            "tilt_model": "linear",
+            "hemisphere": "L",
+            "region": "A",
+        }
+        assert report["atlas"] == {
+            "name": "allen_ccfv3_2022_10um",
+            "reference": "averaged_nissl",
+            "files": [
+                {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+                for file in (ANNOTATION_2022, AVERAGED_NISSL)
+            ],
+            "missing_structure_groups": [],
+        }
+        assert report["weights"] == [
+            {"name": weight.name, "file_name": weight.file_name, "sha256": weight.sha256}
+            for weight in REGISTRATION_WEIGHTS
+        ]
+        assert report["seconds"] > 1
