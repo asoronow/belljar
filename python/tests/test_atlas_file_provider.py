@@ -438,3 +438,25 @@ class TestFactory:
         step = CountStep(_config(tmp_path))
 
         assert step.atlas_provider is step.atlas_provider
+        assert step.open_atlas() is step.atlas_provider
+
+    def test_pipeline_step_opens_its_atlas_with_the_progress_of_the_first_call(
+        self, home: Path
+    ) -> None:
+        first: list[str] = []
+        second: list[str] = []
+        step = CountStep(_config(home))
+
+        provider = step.open_atlas(lambda done, needed, message: first.append(message))
+        again = step.open_atlas(lambda done, needed, message: second.append(message))
+        _ = provider.reference
+
+        assert again is provider is step.atlas_provider
+        assert first == ["Decoding averaged_small.nrrd into the cache"] * 2
+        assert second == []
+
+    def test_pipeline_step_handed_a_provider_opens_that_one(self, tmp_path: Path) -> None:
+        handed = AtlasProvider("allen_mouse_10um")
+        step = CountStep(_config(tmp_path), atlas_provider=handed)
+
+        assert step.open_atlas(lambda *_: None) is handed

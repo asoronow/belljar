@@ -14,6 +14,7 @@ from belljar.atlas.factory import create_atlas_provider
 from belljar.pipeline.params import StepParams
 
 if TYPE_CHECKING:
+    from belljar.atlas.nrrd_cache import DecodeProgress
     from belljar.atlas.source import AtlasSource
     from belljar.config import BelljarConfig
     from belljar.types import StepResult
@@ -51,8 +52,18 @@ class PipelineStep(ABC, Generic[P]):
     @property
     def atlas_provider(self) -> AtlasSource:
         """Atlas configured in ``config.atlas``, created on first use."""
+        return self.open_atlas()
+
+    def open_atlas(self, progress: DecodeProgress | None = None) -> AtlasSource:
+        """Return the atlas configured in ``config.atlas``, creating it on first use.
+
+        Args:
+            progress: Called while a volume of the atlas kept as files is
+                decoded into the cache. It is taken up by the call that
+                creates the provider and by none after it.
+        """
         if self._atlas_provider is None:
-            self._atlas_provider = create_atlas_provider(self.config)
+            self._atlas_provider = create_atlas_provider(self.config, progress=progress)
         return self._atlas_provider
 
     def validate_inputs(self, params: P) -> list[str]:
