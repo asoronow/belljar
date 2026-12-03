@@ -2,16 +2,19 @@
 
 import pickle
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 import pytest
 
+from belljar.atlas.intensity import rescale_slice
 from belljar.config import BelljarConfig
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
+from belljar.registration.classical import register_to_atlas
 from belljar.types import DetectionResult
 
 STEMS = ["sec_a", "sec_b"]
@@ -98,6 +101,36 @@ class TestAlignThenCount:
         assert count.success, count.errors
         assert count.metrics["sections_counted"] == len(STEMS)
         assert count.metrics["total_detections_assigned"] == 2 * len(STEMS)
+
+    def test_align_registers_against_the_atlas_slice_stretched_by_its_own_range(
+        self, tmp_path, sections, fast_config, structured_provider
+    ) -> None:
+        registered_against: list[np.ndarray] = []
+
+        def recording(tissue, atlas_slice, annotation_slice, structure_map, config):
+            registered_against.append(atlas_slice)
+            return register_to_atlas(tissue, atlas_slice, annotation_slice, structure_map, config)
+
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": [
+                    {"section_name": STEMS[0], "ap_position": 50.0, "x_angle": 0.0, "y_angle": 0.0}
+                ],
+            }
+        )
+        with patch("belljar.pipeline.align.register_to_atlas", side_effect=recording):
+            result = AlignStep(fast_config, atlas_provider=structured_provider).run(
+                _noop_progress, params
+            )
+
+        assert result.success, result.errors
+        (atlas_slice,) = registered_against
+        plane = structured_provider.reference[50]
+        assert atlas_slice.dtype == np.uint8
+        np.testing.assert_array_equal(atlas_slice, rescale_slice(plane))
+        assert not np.array_equal(atlas_slice, plane)
 
     def test_legacy_pickle_annotations_still_count(
         self, tmp_path, detections, fast_config, structured_provider

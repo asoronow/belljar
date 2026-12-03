@@ -16,6 +16,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.slicer import slice_atlas_and_annotation
 from belljar.io.formats import list_images, read_image
 from belljar.pipeline.base import PipelineStep, ProgressCallback
@@ -87,6 +88,9 @@ class AlignStep(PipelineStep[AlignParams]):
                     alignment.y_angle,
                     alignment.z_angle,
                 )
+                # The registration compares grey levels, and a slice far from the middle of
+                # the brain uses only part of the range the whole volume was scaled to.
+                atlas_slice = rescale_slice(atlas_slice)
 
                 # Register tissue to atlas slice
                 warped_labels, warped_atlas, color_label, reg_metrics = register_to_atlas(

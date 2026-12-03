@@ -62,9 +62,10 @@ def rescale_slice(plane: NDArray) -> NDArray[np.uint8]:
     stretch follows the tissue in view and not the empty background. A slice
     without a nonzero pixel is returned as zeros.
 
-    The arithmetic is in float32, ``clip((plane - low) / (high - low + 1e-6) * 255, 0, 255)``
-    cast to uint8, the stretch the registration was measured with; a slice
-    stretched in float64 differs from it by a grey level here and there.
+    The result is ``clip((plane - low) / (high - low + 1e-6) * 255, 0, 255)``
+    cast to uint8, computed in float32. The precision is part of the
+    result: the same stretch in float64 gives a grey level more or less on
+    some pixels.
 
     Args:
         plane: One slice of a reference image, of any integer or float dtype.
