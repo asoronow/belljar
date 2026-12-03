@@ -9,6 +9,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
+    from belljar.io.verified_files import RegisteredFile
+
 LOST_IN_WARP_ID = 0
 
 
@@ -66,6 +68,14 @@ class AtlasSource(ABC):
     @abstractmethod
     def resolution(self) -> tuple[float, ...]:
         """Size of a voxel along each axis, in micrometres."""
+
+    @property
+    def files(self) -> tuple[RegisteredFile, ...]:
+        """The registered files the volumes are read from, the annotation first.
+
+        None for an atlas that is not kept as registered files.
+        """
+        return ()
 
     @property
     def ap_range(self) -> tuple[int, int]:

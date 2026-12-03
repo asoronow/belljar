@@ -96,6 +96,19 @@ class TestVolumes:
         assert provider.atlas_name == "allen_ccfv3_2022_10um"
         assert provider.reference_name == "averaged_nissl"
 
+    def test_provider_names_the_files_it_reads_without_reading_them(
+        self, small_atlas_files: SmallFiles, tmp_path: Path
+    ) -> None:
+        annotation, averaged, single = small_atlas_files
+
+        assert FileAtlasProvider(_config(tmp_path)).files == (annotation, averaged)
+        assert FileAtlasProvider(_config(tmp_path, "single_brain_nissl")).files == (
+            annotation,
+            single,
+        )
+        assert AtlasProvider("allen_mouse_10um").files == ()
+        assert not (tmp_path / "nrrd").exists()
+
     def test_shape_and_range_come_from_the_header_without_decoding(
         self, home: Path, decodes: list[str]
     ) -> None:
