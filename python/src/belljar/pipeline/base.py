@@ -10,10 +10,11 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Generic, Protocol, TypeVar
 
-from belljar.atlas.provider import AtlasProvider
+from belljar.atlas.factory import create_atlas_provider
 from belljar.pipeline.params import StepParams
 
 if TYPE_CHECKING:
+    from belljar.atlas.source import AtlasSource
     from belljar.config import BelljarConfig
     from belljar.types import StepResult
 
@@ -36,7 +37,7 @@ class PipelineStep(ABC, Generic[P]):
     params_class: ClassVar[type[StepParams]]
 
     def __init__(
-        self, config: BelljarConfig, atlas_provider: AtlasProvider | None = None
+        self, config: BelljarConfig, atlas_provider: AtlasSource | None = None
     ) -> None:
         self.config = config
         self._atlas_provider = atlas_provider
@@ -48,13 +49,10 @@ class PipelineStep(ABC, Generic[P]):
         ...
 
     @property
-    def atlas_provider(self) -> AtlasProvider:
+    def atlas_provider(self) -> AtlasSource:
         """Atlas configured in ``config.atlas``, created on first use."""
         if self._atlas_provider is None:
-            self._atlas_provider = AtlasProvider(
-                self.config.atlas.atlas_name,
-                reference_name=self.config.atlas.reference_name,
-            )
+            self._atlas_provider = create_atlas_provider(self.config)
         return self._atlas_provider
 
     def validate_inputs(self, params: P) -> list[str]:

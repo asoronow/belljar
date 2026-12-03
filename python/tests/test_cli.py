@@ -173,7 +173,9 @@ class TestRunPipeline:
         self, tmp_path, sections, detections, constant_model, fast_config, structured_provider
     ) -> None:
         output_dir = tmp_path / "run_out"
-        with patch("belljar.pipeline.base.AtlasProvider", return_value=structured_provider):
+        with patch(
+            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
+        ):
             code = main(
                 [
                     "--config", str(fast_config),

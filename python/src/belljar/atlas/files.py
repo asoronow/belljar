@@ -46,6 +46,7 @@ __all__ = [
     "ensure_atlas_files",
     "is_file_atlas",
     "reference_file",
+    "reference_name",
     "required_atlas_files",
 ]
 
@@ -144,8 +145,8 @@ def is_file_atlas(atlas: AtlasConfig) -> bool:
     return atlas.atlas_name == ALLEN_CCFV3_2022_ATLAS
 
 
-def reference_file(atlas: AtlasConfig) -> AtlasFile:
-    """The reference image file the configuration selects.
+def reference_name(atlas: AtlasConfig) -> str:
+    """The name of the reference image the configuration selects, with the default resolved.
 
     Raises:
         ValueError: If the configured atlas is one of BrainGlobe's, which
@@ -164,7 +165,16 @@ def reference_file(atlas: AtlasConfig) -> AtlasFile:
             f"the atlas {ALLEN_CCFV3_2022_ATLAS} has no reference {name!r}; it has "
             f"{', '.join(REFERENCE_FILES)}"
         )
-    return REFERENCE_FILES[name]
+    return name
+
+
+def reference_file(atlas: AtlasConfig) -> AtlasFile:
+    """The reference image file the configuration selects.
+
+    Raises:
+        ValueError: As :func:`reference_name` raises it.
+    """
+    return REFERENCE_FILES[reference_name(atlas)]
 
 
 def required_atlas_files(atlas: AtlasConfig) -> tuple[AtlasFile, ...]:
