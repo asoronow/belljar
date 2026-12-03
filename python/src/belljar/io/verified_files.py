@@ -34,7 +34,7 @@ from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Generic, Literal,
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from http.client import HTTPMessage
     from pathlib import Path
 
@@ -47,6 +47,7 @@ __all__ = [
     "RegisteredFile",
     "RegisteredFileError",
     "ensure_file",
+    "ensure_files",
     "file_status",
 ]
 
@@ -277,6 +278,28 @@ def ensure_file(
     _record(directory, file, found, fetched=False)
     logger.info("Verified %s", path)
     return path
+
+
+def ensure_files(
+    files: Iterable[F],
+    directory: Path,
+    *,
+    progress: Callable[[F, int, int], None] | None = None,
+    fetch: bool = True,
+) -> list[RegisteredFileError]:
+    """Make each file ready as :func:`ensure_file` does, going on past one that fails.
+
+    Returns:
+        The errors of the files that could not be made ready, in the order of
+        the files; none when every file is ready.
+    """
+    errors: list[RegisteredFileError] = []
+    for file in files:
+        try:
+            ensure_file(file, directory, progress=progress, fetch=fetch)
+        except RegisteredFileError as error:
+            errors.append(error)
+    return errors
 
 
 def _download(

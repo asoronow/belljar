@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
-from belljar.io.verified_files import RegisteredFileError, ensure_file, file_status
+from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
@@ -247,13 +247,8 @@ class BelljarServer:
 
     def _fetch_files(self, files: Sequence[RegisteredFile], directory: Path) -> list[str]:
         """Fetch the missing files and check the ones that are there; the messages of failures."""
-        errors: list[str] = []
-        for file in files:
-            try:
-                ensure_file(file, directory, progress=self._send_download_progress)
-            except RegisteredFileError as e:
-                errors.append(str(e))
-        return errors
+        errors = ensure_files(files, directory, progress=self._send_download_progress)
+        return [str(error) for error in errors]
 
     def _send_download_progress(self, file: RegisteredFile, received: int, expected: int) -> None:
         self.send_progress(received, expected, f"Downloading {file.file_name}")

@@ -686,3 +686,26 @@ class TestRegistrationWeights:
             ensure_registration_weights(config, fetch=False)
 
         assert raised.value.weight is dinov2
+
+
+class TestEnsureFiles:
+    def test_file_that_fails_does_not_stop_the_ones_after_it(
+        self, weights_source: LocalSource, models_dir: Path
+    ) -> None:
+        absent = weights_source.unserved_weight(BODY, "absent.bin")
+        served = weights_source.weight(OTHER_BODY, "served.bin")
+
+        errors = verified_files.ensure_files((absent, served), models_dir)
+
+        assert [type(error) for error in errors] == [WeightsUnavailableError]
+        assert errors[0].file is absent
+        assert (models_dir / "served.bin").read_bytes() == OTHER_BODY
+        assert weight_status(served, models_dir).state == "verified"
+
+    def test_no_errors_when_every_file_is_ready(
+        self, weights_source: LocalSource, models_dir: Path
+    ) -> None:
+        files = (weights_source.weight(BODY, "one.bin"), weights_source.weight(BODY, "two.bin"))
+
+        assert verified_files.ensure_files(files, models_dir) == []
+        assert weights_source.paths == ["/one.bin", "/two.bin"]

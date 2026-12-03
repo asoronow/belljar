@@ -32,7 +32,7 @@ from pydantic import ValidationError
 
 from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
-from belljar.io.verified_files import RegisteredFileError, ensure_file, file_status
+from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
     AlignParams,
     CollateParams,
@@ -326,14 +326,10 @@ def _print_files_status(heading: str, directory: Path, files: Sequence[Registere
 
 def _fetch_files(files: Sequence[RegisteredFile], directory: Path) -> bool:
     """Fetch the missing files and check the ones that are there; whether all are ready."""
-    ready = True
-    for file in files:
-        try:
-            ensure_file(file, directory, progress=_download_progress)
-        except RegisteredFileError as e:
-            logger.error("%s", e)
-            ready = False
-    return ready
+    errors = ensure_files(files, directory, progress=_download_progress)
+    for error in errors:
+        logger.error("%s", error)
+    return not errors
 
 
 def _run_models(args: argparse.Namespace, config: BelljarConfig) -> int:
