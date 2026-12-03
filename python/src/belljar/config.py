@@ -10,6 +10,13 @@ from typing import Annotated, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+ALLEN_CCFV3_2022_ATLAS = "allen_ccfv3_2022_10um"
+"""Name of the atlas Belljar keeps as files of its own; every other name is BrainGlobe's."""
+
+DEFAULT_REFERENCE = "default"
+ALLEN_CCFV3_2022_REFERENCES = ("averaged_nissl", "single_brain_nissl")
+"""Reference images of the atlas Belljar keeps as files; the first is its default."""
+
 _POLISH_SAMPLING_SHARE = 0.3
 _EXACT_FINEST_SAMPLING_SHARE = 0.1
 _DEFAULT_ITK_THREADS = 4
@@ -414,13 +421,21 @@ class AtlasConfig(StrictModel):
 
     atlas_name: str = Field(
         default="allen_mouse_10um",
-        description="BrainGlobe atlas identifier (e.g. 'allen_mouse_10um', 'waxholm_rat_39um')",
+        description=(
+            f"'{ALLEN_CCFV3_2022_ATLAS}' for the adult mouse atlas Belljar keeps as files of "
+            "its own, or a BrainGlobe atlas identifier (e.g. 'allen_mouse_10um', "
+            "'waxholm_rat_39um')."
+        ),
     )
     reference_name: str = Field(
-        default="default",
+        default=DEFAULT_REFERENCE,
         description=(
-            "Reference modality: 'default' (STP autofluorescence) or an additional "
-            "reference name like 'nissl'. Must be registered in the BrainGlobe atlas."
+            f"Reference image. '{DEFAULT_REFERENCE}' is the atlas's own: for "
+            f"'{ALLEN_CCFV3_2022_ATLAS}' the averaged Nissl, for a BrainGlobe atlas its primary "
+            f"reference. '{ALLEN_CCFV3_2022_ATLAS}' also takes "
+            + " or ".join(f"'{name}'" for name in ALLEN_CCFV3_2022_REFERENCES)
+            + "; a BrainGlobe atlas takes an additional reference registered with it, like "
+            "'nissl'."
         ),
     )
     cerebrum_parent_ids: list[str] = Field(
@@ -428,6 +443,16 @@ class AtlasConfig(StrictModel):
         description="Structure IDs whose descendants define the cerebrum.",
     )
     use_legacy: bool = False
+
+    @model_validator(mode="after")
+    def _reference_belongs_to_the_atlas(self) -> AtlasConfig:
+        known = (DEFAULT_REFERENCE, *ALLEN_CCFV3_2022_REFERENCES)
+        if self.atlas_name == ALLEN_CCFV3_2022_ATLAS and self.reference_name not in known:
+            raise ValueError(
+                f"reference_name is {self.reference_name!r}, which the atlas "
+                f"{ALLEN_CCFV3_2022_ATLAS} does not have; it has {', '.join(known)}"
+            )
+        return self
 
 
 class DataGenerationConfig(StrictModel):
@@ -575,6 +600,20 @@ class BelljarConfig(StrictModel):
     @property
     def models_dir(self) -> Path:
         return self.home_dir / "models"
+
+    @property
+    def atlas_files_dir(self) -> Path:
+        """Where the atlas files are kept: the folder the desktop app keeps them in."""
+        return self.home_dir / "nrrd"
+
+    @property
+    def atlas_cache_dir(self) -> Path:
+        """Where the decoded atlas volumes are kept.
+
+        Outside ``atlas_files_dir``, which the desktop app deletes and creates
+        again when it updates.
+        """
+        return self.home_dir / "atlas_cache"
 
     @property
     def log_path(self) -> Path:

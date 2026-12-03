@@ -1,4 +1,4 @@
-"""A web server on a loopback port that weight files are downloaded from in tests."""
+"""A web server on a loopback port that registered files are downloaded from in tests."""
 
 from __future__ import annotations
 
@@ -85,6 +85,24 @@ class LocalSource:
         self._redirects[f"/{file_name}"] = to
         return self.url(file_name)
 
+    def serve(
+        self,
+        body: bytes,
+        file_name: str,
+        *,
+        cut_after: int | None = None,
+    ) -> str:
+        """Serve ``body`` under a file name; return the URL it is served at.
+
+        Args:
+            body: What the server sends.
+            file_name: Name of the file on the server.
+            cut_after: Number of bytes after which the server hangs up, having
+                announced the whole length.
+        """
+        self._served[f"/{file_name}"] = _Served(body, cut_after)
+        return self.url(file_name)
+
     def weight(
         self,
         body: bytes,
@@ -103,7 +121,7 @@ class LocalSource:
             cut_after: Number of bytes after which the server hangs up, having
                 announced the whole length.
         """
-        self._served[f"/{file_name}"] = _Served(body if sends is None else sends, cut_after)
+        self.serve(body if sends is None else sends, file_name, cut_after=cut_after)
         return self.unserved_weight(body, file_name)
 
     def unserved_weight(self, body: bytes, file_name: str = "small.bin") -> WeightFile:
