@@ -731,6 +731,35 @@ class TestRefine:
         assert result.report.refined is True
         assert result.report.final_folding == map_folding_share(refined_map, result.masks.tissue)
 
+    def test_registration_that_fell_back_to_its_affine_is_not_refined(
+        self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real = section_module.register_dense
+
+        def falling_back(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
+            result = real(prepared, settings)
+            return replace(
+                result, transform=prepared.affine, folding=0.5, used_affine_fallback=True
+            )
+
+        def refine(*_: Any) -> Refinement:
+            raise AssertionError("a registration that fell back to its affine is not refined")
+
+        monkeypatch.setattr(section_module, "register_dense", falling_back)
+
+        result = _align(intact_slide, refine=refine)
+
+        report = result.report
+        assert report.used_affine_fallback is True
+        assert report.refined is False
+        assert report.check_folding is True
+        assert report.final_folding == 0.0
+        np.testing.assert_array_equal(result.positions, _map_of(result))
+        np.testing.assert_array_equal(
+            result.labels,
+            clear_gaps(result.registration.labels, result.masks.gaps, VENTRICLE_IDS),
+        )
+
     @pytest.mark.parametrize(
         ("refined", "returned"),
         [

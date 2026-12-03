@@ -25,7 +25,9 @@
     labels      The labels of the chosen registration, refined if a refiner
                 is given, come off the gaps. Ventricle labels stay: a
                 ventricle is empty in the section and labelled in the atlas,
-                and both are right.
+                and both are right. A registration that fell back to its
+                affine is not refined: its fitted transform was dropped for
+                folding, and the refinement corrects a fitted transform.
     final map   The atlas position of every section pixel, as the labels were
                 looked up: the refiner's map when one ran, otherwise the
                 chosen registration's. Its folding is measured inside the
@@ -188,7 +190,8 @@ class AlignmentReport:
         used_affine_fallback: Whether the chosen registration folded on more
             than the ``folding_limit`` of the settings and its labels came
             through the affine alone.
-        refined: Whether the refiner ran.
+        refined: Whether the refiner ran. False without a refiner, and for a
+            registration that fell back to its affine, which is not refined.
         final_folding: Share of the tissue at which the final map folds: the
             refined map when ``refined``, otherwise the map of the chosen
             registration as its labels came through it, the affine after a
@@ -282,7 +285,8 @@ def align_section(
             ``cut_settings.enabled`` is on. An empty mask asks for no cut.
         refine: Applied to the chosen registration to produce the final
             labels and map, before the labels come off the gaps. Without it
-            the labels and the map are those of the registration.
+            the labels and the map are those of the registration, as they are
+            for a registration that fell back to its affine.
             :func:`belljar.registration.refine.label_refiner` builds the
             refinement of the settings.
 
@@ -361,7 +365,8 @@ def align_section(
             candidate
         ]
 
-    if refine is None:
+    refined = refine is not None and not chosen.used_affine_fallback
+    if refine is None or not refined:
         labels = chosen.labels
         positions = dense_map(chosen.transform, (tissue.shape[0], tissue.shape[1]))
     else:
@@ -395,7 +400,7 @@ def align_section(
         folding=chosen.folding,
         check_folding=max(chosen.folding, final_folding) > settings.folding_check,
         used_affine_fallback=chosen.used_affine_fallback,
-        refined=refine is not None,
+        refined=refined,
         final_folding=final_folding,
     )
     return SectionAlignment(
