@@ -1,5 +1,6 @@
 """Tests for JSON-RPC request handling in the server."""
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -363,6 +364,29 @@ class TestAtlas:
         ]
         assert weights_source.requests == []
         json.dumps(response)
+
+    def test_status_returns_the_credit_of_a_file_that_has_one(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        monkeypatch: pytest.MonkeyPatch,
+        server: BelljarServer,
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+
+        _, averaged, single = small_atlas_files
+        credited = dataclasses.replace(averaged, credit="Made by A and B, CC BY 4.0, cut to size.")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": credited, "single_brain_nissl": single},
+        )
+
+        response = server._handle_request(_request("atlas.status"))
+
+        assert response is not None
+        annotation_file, reference_file = response["result"]["files"]
+        assert "credit" not in annotation_file
+        assert reference_file["credit"] == "Made by A and B, CC BY 4.0, cut to size."
 
     def test_status_follows_a_change_of_reference(
         self,

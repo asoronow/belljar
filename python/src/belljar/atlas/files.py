@@ -93,6 +93,12 @@ ANNOTATION_2022 = AtlasFile(
     sha256="2c0f34a848211bf75bc23fa5a164f2f1dea0b8b6b12c439815e986702e2eba7b",
     size=69514309,
     licence="Allen Institute Terms of Use",
+    credit=(
+        "Annotation of the Allen Mouse Brain Common Coordinate Framework (CCFv3), 2022 "
+        "release, distributed by the Allen Institute. Wang Q, Ding SL, Li Y, et al. (2020). "
+        "Cell, https://doi.org/10.1016/j.cell.2020.04.007. Terms of use: "
+        "https://alleninstitute.org/terms-of-use/"
+    ),
 )
 
 AVERAGED_NISSL = AtlasFile(
@@ -103,6 +109,13 @@ AVERAGED_NISSL = AtlasFile(
     sha256="783bf32089c5a93e60f922e8c7ec0ad15e94e4f37ade0315b1849dcd9380f9a8",
     size=479037095,
     licence="CC-BY-4.0",
+    credit=(
+        "Piluso S, Verasztó C, Carey H, et al. (2024). An extended and improved CCFv3 "
+        "annotation and Nissl atlas of the entire mouse brain. Zenodo, "
+        "https://doi.org/10.5281/zenodo.14034334. Licensed under CC BY 4.0, "
+        "https://creativecommons.org/licenses/by/4.0/. Changed: planes 35 to 1354 kept, "
+        "intensities rescaled linearly to 8 bits with nonzero voxels kept nonzero."
+    ),
 )
 
 SINGLE_BRAIN_NISSL = AtlasFile(

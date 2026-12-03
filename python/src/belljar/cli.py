@@ -310,7 +310,10 @@ def _download_progress(file: RegisteredFile, received: int, expected: int) -> No
 
 
 def _print_files_status(heading: str, directory: Path, files: Sequence[RegisteredFile]) -> None:
-    """Write the directory, then one line per file to stdout: file, state, size, what it is."""
+    """Write the directory, then each file to stdout: file, state, size, what it is.
+
+    A file that has a credit is followed by it, indented, on a line of its own.
+    """
     lines = [f"{heading}: {directory}"]
     for file in files:
         status = file_status(file, directory)
@@ -321,6 +324,8 @@ def _print_files_status(heading: str, directory: Path, files: Sequence[Registere
             f"{file.file_name:<28} {state:<12} {_megabytes(file.size):>9}  "
             f"{file.title} ({file.licence})"
         )
+        if file.credit is not None:
+            lines.append(f"    {file.credit}")
     sys.stdout.write("\n".join(lines) + "\n")
 
 

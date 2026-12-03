@@ -72,8 +72,29 @@ class TestRegistry:
         assert file.title
         assert file.licence
 
-    def test_averaged_nissl_carries_its_licence(self) -> None:
+    def test_averaged_nissl_carries_its_licence_and_the_credit_it_requires(self) -> None:
+        credit = AVERAGED_NISSL.credit
+
         assert AVERAGED_NISSL.licence == "CC-BY-4.0"
+        assert credit is not None
+        assert credit.startswith("Piluso S, Verasztó C, Carey H, et al. (2024).")
+        assert "An extended and improved CCFv3 annotation and Nissl atlas" in credit
+        assert "https://doi.org/10.5281/zenodo.14034334" in credit
+        assert "https://creativecommons.org/licenses/by/4.0/" in credit
+        assert "planes 35 to 1354 kept" in credit
+        assert "rescaled linearly to 8 bits" in credit
+
+    def test_annotation_is_credited_to_the_allen_institute(self) -> None:
+        credit = ANNOTATION_2022.credit
+
+        assert credit is not None
+        assert "2022 release" in credit
+        assert "https://doi.org/10.1016/j.cell.2020.04.007" in credit
+        assert "https://alleninstitute.org/terms-of-use/" in credit
+
+    def test_file_of_unknown_source_has_no_credit(self) -> None:
+        assert SINGLE_BRAIN_NISSL.credit is None
+        assert SINGLE_BRAIN_NISSL.licence == "not recorded"
 
     def test_file_names_are_distinct_and_spare_the_manifest(self) -> None:
         file_names = [file.file_name for file in ATLAS_FILES]

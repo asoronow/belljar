@@ -116,6 +116,8 @@ class RegisteredFile:
         sha256: SHA-256 of the file, in lowercase hexadecimal.
         size: Size of the file in bytes.
         licence: Licence the file is published under.
+        credit: The credit to show with the file, where its licence asks for
+            one: who made it, where it is published, and what was changed.
         noun: What a file of this kind is called after its title in messages.
         fetch_command: The command that fetches files of this kind, as typed.
         unavailable_error: Raised for a file of this kind that was not obtained.
@@ -130,6 +132,7 @@ class RegisteredFile:
     sha256: str
     size: int
     licence: str
+    credit: str | None = None
 
     noun: ClassVar[str] = "file"
     fetch_command: ClassVar[str]

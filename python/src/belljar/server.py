@@ -87,8 +87,9 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
 
 
 def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
+    """Describe a file and how it stands; ``credit`` is there for a file that has one."""
     file = status.file
-    return {
+    described = {
         "name": file.name,
         "title": file.title,
         "file_name": file.file_name,
@@ -100,6 +101,9 @@ def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
         "url": file.url,
         "licence": file.licence,
     }
+    if file.credit is not None:
+        described["credit"] = file.credit
+    return described
 
 
 def _files_status(files: Sequence[RegisteredFile], directory: Path) -> list[dict[str, Any]]:

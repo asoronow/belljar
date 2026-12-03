@@ -1,5 +1,6 @@
 """Tests for the belljar command-line interface."""
 
+import dataclasses
 import json
 import pickle
 from pathlib import Path
@@ -358,6 +359,32 @@ class TestAtlas:
         assert len(lines) == 3
         assert weights_source.requests == []
         assert not home.exists()
+
+    def test_status_prints_the_credit_of_a_file_that_has_one(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+
+        _, averaged, single = small_atlas_files
+        credited = dataclasses.replace(averaged, credit="Made by A and B, CC BY 4.0, cut to size.")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": credited, "single_brain_nissl": single},
+        )
+
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[0] for line in lines[1:3]] == [
+            "annotation_small.nrrd",
+            "averaged_small.nrrd",
+        ]
+        assert lines[3] == "    Made by A and B, CC BY 4.0, cut to size."
 
     def test_status_follows_the_reference_of_the_settings(
         self,

@@ -55,7 +55,12 @@ def nrrd_bytes(volume: NDArray, tmp_path: Path, **header: object) -> bytes:
     return body
 
 
-def atlas_file(body: bytes, file_name: str, url: str = "http://127.0.0.1:9/unserved") -> AtlasFile:
+def atlas_file(
+    body: bytes,
+    file_name: str,
+    url: str = "http://127.0.0.1:9/unserved",
+    credit: str | None = None,
+) -> AtlasFile:
     """Register an atlas file whose content is ``body``."""
     return AtlasFile(
         name=file_name.partition(".")[0],
@@ -65,6 +70,7 @@ def atlas_file(body: bytes, file_name: str, url: str = "http://127.0.0.1:9/unser
         sha256=hashlib.sha256(body).hexdigest(),
         size=len(body),
         licence="CC-BY-4.0",
+        credit=credit,
     )
 
 
