@@ -20,6 +20,7 @@ ALLEN_CCFV3_2022_REFERENCES = ("averaged_nissl", "single_brain_nissl")
 _POLISH_SAMPLING_SHARE = 0.3
 _EXACT_FINEST_SAMPLING_SHARE = 0.1
 _DEFAULT_ITK_THREADS = 4
+_DEFAULT_TORCH_THREADS = 4
 
 
 class StrictModel(BaseModel):
@@ -397,6 +398,32 @@ class RefinementConfig(StrictModel):
         return _strictly_increasing("tile_control_grids", grids)
 
 
+class AlignConfig(StrictModel):
+    """Configuration for how the align step runs.
+
+    What the registration computes is set in ``dense_registration``,
+    ``atlas_cut`` and ``refinement``.
+    """
+
+    fetch_weights: bool = Field(
+        default=True,
+        description=(
+            "Download the weight files of the registration when they are missing. When off, "
+            "or when a download fails, the sections are registered by the classical "
+            "registration, which needs none."
+        ),
+    )
+    torch_threads: int = Field(
+        default=_DEFAULT_TORCH_THREADS,
+        ge=1,
+        description=(
+            "Threads torch computes on while the step runs. torch splits a sum among its "
+            "threads, so their number decides the last bits of a fit and with them where "
+            "label boundaries fall; a fixed number makes a run repeatable on one machine."
+        ),
+    )
+
+
 class DetectionConfig(StrictModel):
     """Configuration for cell/neuron detection."""
 
@@ -599,6 +626,7 @@ class BelljarConfig(StrictModel):
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
     refinement: RefinementConfig = Field(default_factory=RefinementConfig)
+    align: AlignConfig = Field(default_factory=AlignConfig)
     detection: DetectionConfig = Field(default_factory=DetectionConfig)
     atlas: AtlasConfig = Field(default_factory=AtlasConfig)
     estimation: EstimationConfig = Field(default_factory=EstimationConfig)
