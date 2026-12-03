@@ -243,7 +243,14 @@ def _build(
             # leave the name on a file that is not whole.
             part.flush()
             os.fsync(part.fileno())
-        os.replace(part_path, path)
+        try:
+            os.replace(part_path, path)
+        except OSError:
+            # Another process may have decoded the same source meanwhile, and where a mapped
+            # file cannot be replaced its cache stands in the way. That cache serves as well.
+            if _map(path, header) is None:
+                raise
+            logger.info("The cache %s was put in place by another process and is used", path)
     finally:
         with contextlib.suppress(OSError):
             part_path.unlink()

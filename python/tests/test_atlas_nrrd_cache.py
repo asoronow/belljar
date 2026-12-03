@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
@@ -218,6 +219,44 @@ class TestCache:
 
         assert list(cache_dir.iterdir()) == []
         np.testing.assert_array_equal(_open(source, cache_dir), volume)
+
+    def test_cache_another_process_put_in_place_is_used_when_it_cannot_be_replaced(
+        self, tmp_path: Path, cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        volume = atlas_source.annotation_volume()
+        source = _write(tmp_path, volume)
+        replace = os.replace
+
+        def placed_meanwhile(part: Path, target: Path) -> None:
+            if target.suffix != ".npy":
+                replace(part, target)
+                return
+            shutil.copyfile(part, target)
+            raise PermissionError(13, "The file is mapped by another process", str(target))
+
+        monkeypatch.setattr(os, "replace", placed_meanwhile)
+
+        cached = _open(source, cache_dir)
+
+        np.testing.assert_array_equal(cached, volume)
+        assert [path.name for path in cache_dir.iterdir()] == [
+            cache_path(source, _sha256(source), cache_dir).name
+        ]
+
+    def test_cache_that_cannot_be_put_in_place_is_an_error_when_none_is_there(
+        self, tmp_path: Path, cache_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _write(tmp_path, atlas_source.annotation_volume())
+
+        def refuse(part: Path, target: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(target))
+
+        monkeypatch.setattr(os, "replace", refuse)
+
+        with pytest.raises(PermissionError):
+            _open(source, cache_dir)
+
+        assert list(cache_dir.iterdir()) == []
 
     def test_cache_that_was_cut_short_is_written_again(
         self, tmp_path: Path, cache_dir: Path, decodes: list[Path]
