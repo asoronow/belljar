@@ -16,8 +16,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from belljar.atlas.intensity import rescale_slice
-from belljar.atlas.slicer import slice_atlas_and_annotation
+from belljar.atlas.section_slice import slice_for_alignment
 from belljar.io.formats import list_images, read_image
 from belljar.pipeline.base import PipelineStep, ProgressCallback
 from belljar.pipeline.params import AlignParams
@@ -79,24 +78,15 @@ class AlignStep(PipelineStep[AlignParams]):
             try:
                 tissue = read_image(matched_file, grayscale=True)
 
-                # Slice atlas at estimated position and angles
-                atlas_slice, annotation_slice = slice_atlas_and_annotation(
-                    atlas_provider.reference,
-                    atlas_provider.annotation,
-                    int(round(alignment.ap_position)),
-                    alignment.x_angle,
-                    alignment.y_angle,
-                    alignment.z_angle,
+                atlas_slice = slice_for_alignment(
+                    atlas_provider, alignment, self.config.atlas.cerebrum_parent_ids
                 )
-                # The registration compares grey levels, and a slice far from the middle of
-                # the brain uses only part of the range the whole volume was scaled to.
-                atlas_slice = rescale_slice(atlas_slice)
 
                 # Register tissue to atlas slice
                 warped_labels, warped_atlas, color_label, reg_metrics = register_to_atlas(
                     tissue,
-                    atlas_slice,
-                    annotation_slice,
+                    atlas_slice.reference,
+                    atlas_slice.labels,
                     atlas_provider.structure_map,
                     self.config.registration,
                 )
