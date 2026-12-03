@@ -14,9 +14,15 @@ from belljar.config import DenseRegistrationConfig, RefinementConfig
 from belljar.evaluation.structures import StructureGroups
 from belljar.registration import refine as refine_module
 from belljar.registration.atlas_cut import Candidate, clear_gaps
-from belljar.registration.labels import dense_map, resample_labels, sample_labels, smooth_labels
+from belljar.registration.labels import (
+    dense_map,
+    map_folding_share,
+    resample_labels,
+    sample_labels,
+    smooth_labels,
+)
 from belljar.registration.refine import SectionRefiner, label_refiner, sample_image, shift_map
-from belljar.registration.section import align_section
+from belljar.registration.section import Refinement, SectionAlignment, align_section
 from tests import registration_synthetic as synthetic
 
 if TYPE_CHECKING:
@@ -321,7 +327,8 @@ class TestRefineMap:
             tissue, tissue, labels, sitk.Transform(2, sitk.sitkIdentity), np.ones(shape, bool), 0.0
         )
 
-        np.testing.assert_array_equal(refined, labels)
+        np.testing.assert_array_equal(refined.labels, labels)
+        np.testing.assert_array_equal(refined.positions, _identity_map(shape))
 
     @pytest.mark.parametrize(
         "tissue",
@@ -401,7 +408,7 @@ class TestRefinerInAnAlignment:
         assert refiner is not None
         return refiner
 
-    def _align(self, slide: synthetic.SyntheticSlide, refine: Any) -> Any:
+    def _align(self, slide: synthetic.SyntheticSlide, refine: Any) -> SectionAlignment:
         return align_section(
             slide.tissue,
             slide.atlas,
@@ -418,7 +425,7 @@ class TestRefinerInAnAlignment:
     ) -> None:
         received: list[tuple[Any, ...]] = []
 
-        def recording(*arguments: Any) -> NDArray[np.uint32]:
+        def recording(*arguments: Any) -> Refinement:
             received.append(arguments)
             return refiner(*arguments)
 
@@ -426,7 +433,7 @@ class TestRefinerInAnAlignment:
         plain = self._align(slide, None)
 
         ((tissue, atlas, atlas_labels, transform, tissue_mask, sigma),) = received
-        refined = refiner(tissue, atlas, atlas_labels, transform, tissue_mask, sigma)
+        refined = refiner(tissue, atlas, atlas_labels, transform, tissue_mask, sigma).labels
         assert refined.shape == slide.tissue.shape
         assert refined.dtype == np.uint32
         assert set(np.unique(refined)) <= set(np.unique(slide.atlas_labels))
@@ -438,13 +445,43 @@ class TestRefinerInAnAlignment:
         changed = (result.labels != plain.labels).mean()
         assert 0 < changed < 0.05
 
+    def test_map_of_the_alignment_is_the_refined_one_the_labels_were_looked_up_through(
+        self, slide: synthetic.SyntheticSlide, refiner: SectionRefiner
+    ) -> None:
+        result = self._align(slide, refiner)
+        plain = self._align(slide, None)
+
+        chosen, shape = result.registration, slide.tissue.shape
+        before = dense_map(chosen.transform, (shape[0], shape[1]))
+        expected = refiner.refine_map(
+            slide.tissue, chosen.atlas, chosen.atlas_labels, before, result.masks.tissue
+        )
+        np.testing.assert_array_equal(result.positions, expected)
+        np.testing.assert_array_equal(plain.positions, before)
+        assert (result.positions != before).any()
+        np.testing.assert_array_equal(
+            result.labels,
+            clear_gaps(
+                smooth_labels(
+                    sample_labels(chosen.atlas_labels, result.positions),
+                    self.SETTINGS.label_vote_sigma,
+                ),
+                result.masks.gaps,
+                self.VENTRICLE_IDS,
+            ),
+        )
+        assert result.report.refined is True and plain.report.refined is False
+        assert result.report.final_folding == map_folding_share(
+            result.positions, result.masks.tissue
+        )
+
     def test_refiner_of_a_cut_section_is_handed_the_cut_atlas_and_its_labels(
         self, refiner: SectionRefiner
     ) -> None:
         slide = synthetic.synthetic_slide(torn=True)
         received: list[tuple[Any, ...]] = []
 
-        def recording(*arguments: Any) -> NDArray[np.uint32]:
+        def recording(*arguments: Any) -> Refinement:
             received.append(arguments)
             return refiner(*arguments)
 
@@ -465,11 +502,12 @@ class TestRefinerInAnAlignment:
         np.testing.assert_array_equal(tissue_mask, result.masks.tissue)
         refined = refiner(tissue, atlas, atlas_labels, transform, tissue_mask, sigma)
         np.testing.assert_array_equal(
-            result.labels, clear_gaps(refined, result.masks.gaps, self.VENTRICLE_IDS)
+            result.labels, clear_gaps(refined.labels, result.masks.gaps, self.VENTRICLE_IDS)
         )
+        np.testing.assert_array_equal(result.positions, refined.positions)
         # Through the whole atlas the same map reads the labels the cut took away.
         whole = refiner(tissue, slide.atlas, slide.atlas_labels, transform, tissue_mask, sigma)
-        assert (whole != refined).any()
+        assert (whole.labels != refined.labels).any()
 
     def test_large_structure_ids_come_through_exactly(
         self, slide: synthetic.SyntheticSlide, refiner: SectionRefiner
@@ -500,9 +538,10 @@ class TestRefinerInAnAlignment:
 
         # Both look the labels up at the nearest atlas pixel; one rounds a position held in
         # single precision, the other the position as the transform computes it.
-        assert (refined != plain.labels).mean() < 0.001
-        through_the_map = sample_labels(plain.atlas_labels, dense_map(plain.transform, shape))
-        np.testing.assert_array_equal(refined, smooth_labels(through_the_map, sigma))
+        assert (refined.labels != plain.labels).mean() < 0.001
+        np.testing.assert_array_equal(refined.positions, dense_map(plain.transform, shape))
+        through_the_map = sample_labels(plain.atlas_labels, refined.positions)
+        np.testing.assert_array_equal(refined.labels, smooth_labels(through_the_map, sigma))
         resampled = resample_labels(plain.atlas_labels, plain.transform, shape)
         assert (through_the_map != resampled).mean() < 0.001
 
@@ -525,5 +564,6 @@ class TestRefinerInAnAlignment:
         unvoted = refiner(*arguments, 0.0)
         voted = refiner(*arguments, 3.0)
 
-        assert (unvoted != voted).any()
-        np.testing.assert_array_equal(voted, smooth_labels(unvoted, 3.0))
+        assert (unvoted.labels != voted.labels).any()
+        np.testing.assert_array_equal(voted.labels, smooth_labels(unvoted.labels, 3.0))
+        np.testing.assert_array_equal(voted.positions, unvoted.positions)
