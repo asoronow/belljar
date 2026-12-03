@@ -8,8 +8,11 @@ import pytest
 
 from belljar.atlas.files import AtlasFile
 from belljar.config import AtlasConfig, BelljarConfig
+from belljar.pipeline.align import AlignStep
+from belljar.pipeline.params import AlignParams
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
+from belljar.types import StepResult
 from tests.weights_source import LocalSource
 
 
@@ -144,6 +147,85 @@ class TestConfig:
         assert response is not None
         assert response["error"]["code"] == -32602
         assert "rigid_learning_rate" in response["error"]["message"]
+
+
+class TestAlign:
+    """What ``pipeline.align`` takes beside its directories and alignments."""
+
+    ROW = {"section_name": "s0", "ap_position": 10, "x_angle": 0.0, "y_angle": 0.0}
+
+    @pytest.fixture
+    def runs(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[BelljarConfig, AlignParams]]:
+        """The settings and the params of every run of the align step, which does nothing."""
+        seen: list[tuple[BelljarConfig, AlignParams]] = []
+
+        def run(step: AlignStep, progress: object, params: AlignParams) -> StepResult:
+            seen.append((step.config, params))
+            return StepResult(success=True)
+
+        monkeypatch.setattr(AlignStep, "run", run)
+        return seen
+
+    def _align(self, server: BelljarServer, **more: object) -> dict:
+        params = {"input_dir": "/i", "output_dir": "/o", "alignments": [self.ROW], **more}
+        response = server._handle_request(_request("pipeline.align", params))
+        assert response is not None
+        return response
+
+    def test_align_with_its_former_params_leaves_the_polarity_to_each_image(
+        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        response = self._align(server)
+
+        assert response["result"]["success"] is True
+        ((config, params),) = runs
+        assert params.polarity == "auto"
+        assert params.alignments[0].tilt_model == "rotation"
+        assert config.align.fetch_weights is True
+
+    def test_align_takes_the_polarity_of_the_project_and_the_tilt_model_of_an_alignment(
+        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        response = server._handle_request(
+            _request(
+                "pipeline.align",
+                {
+                    "input_dir": "/i",
+                    "output_dir": "/o",
+                    "alignments": [{**self.ROW, "tilt_model": "linear", "hemisphere": "L"}],
+                    "polarity": "brightfield",
+                },
+            )
+        )
+
+        assert response is not None and response["result"]["success"] is True
+        ((_, params),) = runs
+        assert params.polarity == "brightfield"
+        assert params.alignments[0].tilt_model == "linear"
+
+    def test_polarity_that_does_not_exist_is_invalid_params(
+        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        response = self._align(server, polarity="darkfield")
+
+        assert response["error"]["code"] == -32602
+        assert "polarity" in response["error"]["message"]
+        assert runs == []
+
+    def test_fetching_of_the_weights_is_switched_off_through_the_settings(
+        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        changed = server._handle_request(
+            _request("config.set", {"align": {"fetch_weights": False}})
+        )
+        self._align(server)
+
+        assert changed is not None and changed["result"]["align"] == {
+            "fetch_weights": False,
+            "torch_threads": 4,
+        }
+        ((config, _),) = runs
+        assert config.align.fetch_weights is False
 
 
 class TestInvalidRequest:

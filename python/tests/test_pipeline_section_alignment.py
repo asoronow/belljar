@@ -1,0 +1,1014 @@
+"""One section through the align step, on the synthetic slide and without a run around it."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import cv2
+import numpy as np
+import pytest
+import tifffile
+
+import belljar
+from belljar.atlas.section_slice import slice_for_alignment
+from belljar.atlas.structures import colorize_annotation
+from belljar.evaluation.measures import (
+    LAYER4_SHIFTS_PERCENT,
+    SectionMeasures,
+    section_measures,
+    tissue_reference_mask,
+)
+from belljar.evaluation.structures import StructureGroups
+from belljar.imaging.polarity import Polarity, decide, to_bright_tissue
+from belljar.pipeline import section_alignment
+from belljar.pipeline.section_alignment import (
+    MIN_OUTLINE_DICE,
+    REPORT_SCHEMA,
+    AlignedSection,
+    ClassicalRegistrar,
+    DenseRegistrar,
+    Method,
+    PreparedTissue,
+    Registered,
+    SectionAligner,
+    check_warning,
+    position_wants_checking,
+    prepare_tissue,
+    section_summary,
+)
+from belljar.registration.atlas_cut import Candidate
+from belljar.registration.classical import register_to_atlas
+from belljar.registration.refine import label_refiner, sample_image
+from belljar.registration.section import align_section
+from belljar.registration.section_mask import SectionNotFoundError
+from belljar.types import RegistrationMetrics, SliceAlignment
+from tests import alignment_synthetic as world
+from tests import registration_synthetic as synthetic
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+    from belljar.atlas.section_slice import AtlasSlice
+    from belljar.config import BelljarConfig
+    from tests.atlas_source import ArrayAtlas
+
+REPORT_KEYS = [
+    "schema",
+    "section",
+    "belljar_version",
+    "seconds",
+    "method",
+    "slice",
+    "polarity",
+    "alignment",
+    "classical",
+    "measures",
+    "check_folding",
+    "check_position",
+    "atlas",
+    "weights",
+]
+OFFSET_LIMITS = (min(LAYER4_SHIFTS_PERCENT), max(LAYER4_SHIFTS_PERCENT))
+
+
+def _alignment(name: str = "s0", **changes: Any) -> SliceAlignment:
+    return SliceAlignment(**{"section_name": name, **world.SLICE, **changes})
+
+
+def _measures(**changes: Any) -> SectionMeasures:
+    values: dict[str, Any] = {
+        "outline": 0.97,
+        "coverage": 0.98,
+        "step": 1.0,
+        "l4_band": 0.4,
+        "l4_offset": -3.0,
+        "granule": 3.5,
+        "l23_l1": 1.0,
+        "variance_explained": 0.4,
+        "edge_alignment": 1.2,
+        **changes,
+    }
+    return SectionMeasures(**values)
+
+
+def _assert_strict_json(report: dict[str, Any]) -> None:
+    """Every value is one strict JSON holds as it is, so the file reads back as the report."""
+
+    def plain(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                assert type(key) is str
+                plain(item)
+        elif isinstance(value, list):
+            for item in value:
+                plain(item)
+        else:
+            assert value is None or type(value) in (str, bool, int, float), type(value)
+
+    plain(report)
+    assert json.loads(json.dumps(report, allow_nan=False)) == report
+
+
+class RecordingRegistrar:
+    """Labels every section with the labels it is scripted to, and notes the slices it is handed."""
+
+    method = Method.DENSE
+    fallback_reason = None
+    weights = ()
+
+    def __init__(self, labels: NDArray[np.uint32], tissue_mask: NDArray[np.bool_]) -> None:
+        self.labels = labels
+        self.tissue_mask = tissue_mask
+        self.slices: list[AtlasSlice] = []
+
+    def register(self, tissue: NDArray[np.uint8], atlas_slice: AtlasSlice) -> Registered:
+        self.slices.append(atlas_slice)
+        return Registered(
+            labels=self.labels,
+            atlas_on_section=np.zeros(tissue.shape, np.uint8),
+            tissue_mask=self.tissue_mask,
+        )
+
+
+@pytest.fixture(scope="module")
+def atlas() -> ArrayAtlas:
+    return world.atlas()
+
+
+@pytest.fixture(scope="module")
+def groups(atlas: ArrayAtlas) -> StructureGroups:
+    return StructureGroups.from_structure_map(atlas.structure_map)
+
+
+@pytest.fixture(scope="module")
+def config(tmp_path_factory: pytest.TempPathFactory) -> BelljarConfig:
+    return world.config(tmp_path_factory.mktemp("home"))
+
+
+@pytest.fixture(scope="module")
+def slides(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The synthetic slide as image files: intact, torn, and intact as a brightfield image."""
+    folder = tmp_path_factory.mktemp("slides")
+    intact = synthetic.synthetic_slide(torn=False).tissue
+    images = {
+        "intact": intact,
+        "torn": synthetic.synthetic_slide(torn=True).tissue,
+        "brightfield": 255 - intact,
+    }
+    for name, image in images.items():
+        assert cv2.imwrite(str(folder / f"{name}.png"), image)
+    return {name: folder / f"{name}.png" for name in images}
+
+
+@pytest.fixture(scope="module")
+def registrar(groups: StructureGroups, config: BelljarConfig) -> DenseRegistrar:
+    slide = synthetic.synthetic_slide(torn=False)
+    return DenseRegistrar(
+        synthetic.ScriptedPredictor([slide.section]),
+        synthetic.derivative_features,
+        groups,
+        config,
+    )
+
+
+@pytest.fixture(scope="module")
+def aligner(
+    atlas: ArrayAtlas, groups: StructureGroups, registrar: DenseRegistrar, config: BelljarConfig
+) -> SectionAligner:
+    return SectionAligner(atlas, groups, registrar, config)
+
+
+@pytest.fixture(scope="module")
+def intact(aligner: SectionAligner, slides: dict[str, Path]) -> AlignedSection:
+    return aligner.align(prepare_tissue(slides["intact"]), _alignment("intact"))
+
+
+@pytest.fixture(scope="module")
+def torn(aligner: SectionAligner, slides: dict[str, Path]) -> AlignedSection:
+    return aligner.align(prepare_tissue(slides["torn"]), _alignment("torn"))
+
+
+@pytest.fixture(scope="module")
+def classical_registrar(atlas: ArrayAtlas, config: BelljarConfig) -> ClassicalRegistrar:
+    return ClassicalRegistrar(atlas.structure_map, config.registration, "no weights at hand")
+
+
+@pytest.fixture(scope="module")
+def classical(
+    atlas: ArrayAtlas,
+    groups: StructureGroups,
+    classical_registrar: ClassicalRegistrar,
+    config: BelljarConfig,
+    slides: dict[str, Path],
+) -> AlignedSection:
+    aligner = SectionAligner(atlas, groups, classical_registrar, config)
+    return aligner.align(prepare_tissue(slides["intact"]), _alignment("intact"))
+
+
+class TestPrepareTissue:
+    def test_fluorescence_image_is_taken_as_it_is(self, slides: dict[str, Path]) -> None:
+        prepared = prepare_tissue(slides["intact"])
+
+        np.testing.assert_array_equal(prepared.image, synthetic.synthetic_slide(torn=False).tissue)
+        assert prepared.image.dtype == np.uint8
+        assert prepared.polarity.polarity is Polarity.FLUORESCENCE
+        assert prepared.polarity.source == "pixels"
+
+    def test_brightfield_image_is_inverted_so_that_its_tissue_is_bright(
+        self, slides: dict[str, Path]
+    ) -> None:
+        prepared = prepare_tissue(slides["brightfield"])
+
+        assert prepared.polarity.polarity is Polarity.BRIGHTFIELD
+        assert prepared.polarity.source == "pixels"
+        # The slide of the synthetic image is black, so inverting its inverse gives it back.
+        np.testing.assert_array_equal(prepared.image, synthetic.synthetic_slide(torn=False).tissue)
+
+    def test_polarity_set_by_the_user_overrides_what_the_image_shows(
+        self, slides: dict[str, Path]
+    ) -> None:
+        stored = cv2.imread(str(slides["intact"]), cv2.IMREAD_UNCHANGED)
+
+        prepared = prepare_tissue(slides["intact"], "brightfield")
+
+        assert prepared.polarity.polarity is Polarity.BRIGHTFIELD
+        assert prepared.polarity.source == "user"
+        assert prepared.polarity.pixels is Polarity.FLUORESCENCE
+        np.testing.assert_array_equal(prepared.image, to_bright_tissue(stored, "brightfield"))
+        assert prepared.polarity == decide(slides["intact"], stored, user="brightfield")
+
+    def test_deeper_image_is_reduced_to_8_bits(self, tmp_path: Path) -> None:
+        tissue = synthetic.synthetic_slide(torn=False).tissue
+        tifffile.imwrite(tmp_path / "deep.tif", tissue.astype(np.uint16) * 200)
+
+        prepared = prepare_tissue(tmp_path / "deep.tif")
+
+        assert prepared.image.dtype == np.uint8 and prepared.image.shape == tissue.shape
+        assert prepared.image.max() == 255 and prepared.image.min() == 0
+        assert np.corrcoef(prepared.image.ravel(), tissue.ravel())[0, 1] > 0.99
+
+    def test_colour_image_is_reduced_to_grey(self, tmp_path: Path) -> None:
+        tissue = synthetic.synthetic_slide(torn=False).tissue
+        assert cv2.imwrite(str(tmp_path / "colour.png"), cv2.cvtColor(tissue, cv2.COLOR_GRAY2BGR))
+
+        np.testing.assert_array_equal(prepare_tissue(tmp_path / "colour.png").image, tissue)
+
+    def test_unknown_polarity_is_refused(self, slides: dict[str, Path]) -> None:
+        with pytest.raises(ValueError, match="unknown polarity 'darkfield'"):
+            prepare_tissue(slides["intact"], "darkfield")
+
+    def test_missing_image_is_named(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="absent.png"):
+            prepare_tissue(tmp_path / "absent.png")
+
+
+class TestDenseRegistrar:
+    def test_labels_are_those_of_the_alignment_with_the_refinement_of_the_settings(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        intact: AlignedSection,
+    ) -> None:
+        slide = synthetic.synthetic_slide(torn=False)
+        atlas_slice = slice_for_alignment(atlas, _alignment())
+
+        expected = align_section(
+            slide.tissue,
+            atlas_slice.reference,
+            atlas_slice.labels,
+            predictor=synthetic.ScriptedPredictor([slide.section]),
+            extractor=synthetic.derivative_features,
+            ventricle_ids=groups.ventricles,
+            settings=config.dense_registration,
+            cut_settings=config.atlas_cut,
+            refine=label_refiner(synthetic.derivative_features, groups, config.refinement),
+        )
+
+        registered = intact.registered
+        assert registered.dense is not None and registered.classical is None
+        np.testing.assert_array_equal(registered.labels, expected.labels)
+        np.testing.assert_array_equal(registered.dense.positions, expected.positions)
+        assert registered.dense.report == expected.report
+        assert registered.dense.report.refined is True
+        assert registered.labels.dtype == np.uint32
+        assert (registered.labels == synthetic.STRIATUM).sum() > 1000
+
+    def test_atlas_is_laid_on_the_section_through_the_final_map(
+        self, atlas: ArrayAtlas, intact: AlignedSection
+    ) -> None:
+        dense = intact.registered.dense
+        assert dense is not None
+        atlas_slice = slice_for_alignment(atlas, _alignment())
+
+        on_section = intact.registered.atlas_on_section
+
+        np.testing.assert_array_equal(
+            on_section, sample_image(atlas_slice.reference, dense.positions)
+        )
+        assert on_section.dtype == np.uint8 and on_section.shape == intact.tissue.image.shape
+        # It shows the section: the tissue correlates with it far better than with the slice
+        # laid on the image without the map.
+        tissue, inside = intact.tissue.image, dense.masks.tissue
+        unmapped = np.zeros_like(tissue)
+        height, width = atlas_slice.reference.shape
+        unmapped[:height, :width] = atlas_slice.reference
+        assert np.corrcoef(tissue[inside], on_section[inside])[0, 1] > 0.9
+        assert np.corrcoef(tissue[inside], unmapped[inside])[0, 1] < 0.5
+
+    def test_atlas_of_a_cut_section_is_the_cut_one_the_labels_were_looked_up_in(
+        self, torn: AlignedSection
+    ) -> None:
+        dense = torn.registered.dense
+        assert dense is not None and dense.cut is not None
+        assert dense.report.candidate is not Candidate.FIRST
+
+        np.testing.assert_array_equal(
+            torn.registered.atlas_on_section,
+            sample_image(dense.registration.atlas, dense.positions),
+        )
+        assert not dense.registration.atlas[dense.cut].any()
+
+    def test_measures_are_taken_inside_the_solid_tissue(self, intact: AlignedSection) -> None:
+        dense = intact.registered.dense
+        assert dense is not None
+
+        np.testing.assert_array_equal(intact.registered.tissue_mask, dense.masks.tissue)
+
+    def test_refinement_switched_off_leaves_the_registration_unrefined(
+        self, groups: StructureGroups, config: BelljarConfig, atlas: ArrayAtlas
+    ) -> None:
+        slide = synthetic.synthetic_slide(torn=False)
+        unrefined = config.model_copy(
+            update={"refinement": config.refinement.model_copy(update={"enabled": False})}
+        )
+        registrar = DenseRegistrar(
+            synthetic.ScriptedPredictor([slide.section]),
+            synthetic.derivative_features,
+            groups,
+            unrefined,
+        )
+
+        registered = registrar.register(slide.tissue, slice_for_alignment(atlas, _alignment()))
+
+        assert registered.dense is not None
+        assert registered.dense.report.refined is False
+
+    def test_registrar_says_what_it_runs_on(
+        self, groups: StructureGroups, config: BelljarConfig
+    ) -> None:
+        files = world.stand_in_weights()
+
+        registrar = DenseRegistrar(
+            synthetic.ScriptedPredictor([np.ones((4, 4), bool)]),
+            synthetic.derivative_features,
+            groups,
+            config,
+            files,
+        )
+
+        assert registrar.method is Method.DENSE
+        assert registrar.fallback_reason is None
+        assert registrar.weights == files
+
+
+class TestClassicalRegistrar:
+    def test_labels_and_atlas_are_those_of_the_classical_registration(
+        self,
+        atlas: ArrayAtlas,
+        config: BelljarConfig,
+        classical_registrar: ClassicalRegistrar,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        tissue = synthetic.synthetic_slide(torn=False).tissue
+        atlas_slice = slice_for_alignment(atlas, _alignment())
+        calls: list[tuple[tuple[Any, ...], tuple[Any, ...]]] = []
+
+        def recording(*arguments: Any) -> tuple[Any, ...]:
+            calls.append((arguments, register_to_atlas(*arguments)))
+            return calls[-1][1]
+
+        monkeypatch.setattr(section_alignment, "register_to_atlas", recording)
+
+        registered = classical_registrar.register(tissue, atlas_slice)
+
+        ((arguments, (labels, on_section, _, metrics)),) = calls
+        assert arguments[0] is tissue
+        assert arguments[1] is atlas_slice.reference and arguments[2] is atlas_slice.labels
+        assert arguments[3] is atlas.structure_map and arguments[4] is config.registration
+        np.testing.assert_array_equal(registered.labels, labels)
+        np.testing.assert_array_equal(registered.atlas_on_section, on_section)
+        assert registered.labels.dtype == np.uint32
+        assert registered.labels.shape == tissue.shape
+        assert registered.atlas_on_section.dtype == np.uint8
+        assert registered.classical is metrics
+        assert registered.dense is None
+
+    def test_measures_are_taken_inside_the_tissue_found_by_its_brightness(
+        self, classical: AlignedSection
+    ) -> None:
+        tissue = synthetic.synthetic_slide(torn=False).tissue
+
+        np.testing.assert_array_equal(
+            classical.registered.tissue_mask, tissue_reference_mask(tissue)
+        )
+
+    def test_registrar_says_why_it_runs(self, classical_registrar: ClassicalRegistrar) -> None:
+        assert classical_registrar.method is Method.CLASSICAL
+        assert classical_registrar.fallback_reason == "no weights at hand"
+        assert classical_registrar.weights == ()
+
+    def test_folding_is_not_judged(self, classical: AlignedSection) -> None:
+        assert classical.check_folding is None
+
+
+class TestAlign:
+    @pytest.fixture
+    def scripted(
+        self, atlas: ArrayAtlas, groups: StructureGroups, config: BelljarConfig
+    ) -> tuple[SectionAligner, RecordingRegistrar, PreparedTissue]:
+        slide = synthetic.synthetic_slide(torn=False)
+        labels = np.where(slide.section, synthetic.CORTEX, 0).astype(np.uint32)
+        registrar = RecordingRegistrar(labels, slide.section)
+        cerebrum = config.model_copy(
+            update={
+                "atlas": config.atlas.model_copy(
+                    update={"cerebrum_parent_ids": [str(synthetic.CORTEX)]}
+                )
+            }
+        )
+        tissue = PreparedTissue(slide.tissue, decide("slide.png", slide.tissue))
+        return SectionAligner(atlas, groups, registrar, cerebrum), registrar, tissue
+
+    @pytest.mark.parametrize(
+        ("stated", "shape", "ids"),
+        [
+            ({}, (160, 140), None),
+            ({"hemisphere": "W"}, (160, 280), None),
+            ({"region": "C"}, (160, 140), {0, synthetic.CORTEX}),
+            ({"region": "NC"}, (160, 140), None),
+            ({"tilt_model": "linear"}, (160, 140), None),
+            ({"tilt_model": "linear", "x_angle": 1.0, "y_angle": -0.5}, (160, 140), None),
+            ({"x_angle": 1.0, "y_angle": -0.5, "z_angle": 2.0}, (160, 140), None),
+        ],
+        ids=[
+            "left hemisphere",
+            "whole brain",
+            "cerebrum",
+            "all but the cerebrum",
+            "linear model",
+            "linear model, tilted",
+            "rotation model, tilted",
+        ],
+    )
+    def test_section_is_registered_to_the_slice_its_alignment_states(
+        self,
+        atlas: ArrayAtlas,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+        stated: dict[str, Any],
+        shape: tuple[int, int],
+        ids: set[int] | None,
+    ) -> None:
+        aligner, registrar, tissue = scripted
+        alignment = _alignment(**stated)
+
+        aligned = aligner.align(tissue, alignment)
+
+        (handed,) = registrar.slices
+        expected = slice_for_alignment(atlas, alignment, [str(synthetic.CORTEX)])
+        np.testing.assert_array_equal(handed.reference, expected.reference)
+        np.testing.assert_array_equal(handed.labels, expected.labels)
+        assert handed.labels.shape == shape
+        if ids is not None:
+            assert set(np.unique(handed.labels)) == ids
+        assert aligned.alignment is alignment
+
+    def test_measures_are_those_of_the_labels_on_the_prepared_tissue(
+        self,
+        groups: StructureGroups,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+    ) -> None:
+        aligner, registrar, tissue = scripted
+
+        aligned = aligner.align(tissue, _alignment())
+
+        assert aligned.measures == section_measures(
+            tissue.image, registrar.labels, registrar.tissue_mask, groups
+        )
+        assert aligned.measures.outline == 1.0
+        assert aligned.check_position is False
+        assert aligned.check_folding is None
+
+    def test_labels_that_miss_the_tissue_ask_for_the_position_to_be_checked(
+        self, scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue]
+    ) -> None:
+        aligner, registrar, tissue = scripted
+        registrar.labels = registrar.labels.copy()
+        registrar.labels[:, : registrar.labels.shape[1] // 2] = 0
+
+        aligned = aligner.align(tissue, _alignment())
+
+        assert aligned.measures.outline < MIN_OUTLINE_DICE
+        assert aligned.check_position is True
+
+    def test_folding_flag_is_the_one_of_the_dense_registration(
+        self,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+        intact: AlignedSection,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        aligner, registrar, tissue = scripted
+        dense = intact.registered.dense
+        assert dense is not None and dense.report.check_folding is False
+        folded = replace(dense, report=replace(dense.report, check_folding=True))
+
+        def register(tissue: NDArray[np.uint8], atlas_slice: AtlasSlice) -> Registered:
+            return replace(intact.registered, dense=folded)
+
+        monkeypatch.setattr(registrar, "register", register)
+
+        assert aligner.align(tissue, _alignment()).check_folding is True
+        assert intact.check_folding is False
+
+    def test_slice_that_cannot_be_cut_is_refused_before_anything_is_registered(
+        self, scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue]
+    ) -> None:
+        aligner, registrar, tissue = scripted
+
+        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
+            aligner.align(tissue, _alignment(hemisphere="R"))
+        assert registrar.slices == []
+
+    def test_image_without_a_section_is_not_aligned(
+        self, aligner: SectionAligner, tmp_path: Path
+    ) -> None:
+        shape = synthetic.synthetic_slide(torn=False).tissue.shape
+        assert cv2.imwrite(str(tmp_path / "blank.png"), np.zeros(shape, np.uint8))
+
+        with pytest.raises(SectionNotFoundError):
+            aligner.align(prepare_tissue(tmp_path / "blank.png"), _alignment("blank"))
+
+
+class TestPositionCheck:
+    @pytest.mark.parametrize("offset", OFFSET_LIMITS)
+    def test_layer_4_offset_at_either_end_of_its_search_range_asks_for_a_check(
+        self, offset: float
+    ) -> None:
+        assert position_wants_checking(_measures(l4_offset=offset)) is True
+
+    @pytest.mark.parametrize("offset", [OFFSET_LIMITS[0] + 1, 0.0, OFFSET_LIMITS[1] - 1, None])
+    def test_layer_4_offset_inside_its_search_range_or_unknown_asks_for_none(
+        self, offset: float | None
+    ) -> None:
+        assert position_wants_checking(_measures(l4_offset=offset)) is False
+
+    def test_search_range_is_the_one_the_offset_is_measured_over(self) -> None:
+        assert (LAYER4_SHIFTS_PERCENT[0], LAYER4_SHIFTS_PERCENT[-1]) == OFFSET_LIMITS
+        assert OFFSET_LIMITS[0] < 0 < OFFSET_LIMITS[1]
+
+    def test_outline_dice_under_the_limit_asks_for_a_check(self) -> None:
+        assert MIN_OUTLINE_DICE == 0.9
+        assert position_wants_checking(_measures(outline=0.8999)) is True
+        assert position_wants_checking(_measures(outline=0.9)) is False
+
+
+class TestReport:
+    @pytest.fixture(scope="class")
+    def report(self, aligner: SectionAligner, intact: AlignedSection) -> dict[str, Any]:
+        return aligner.report(intact, 12.3456789)
+
+    def test_report_has_the_documented_keys_in_their_order(self, report: dict[str, Any]) -> None:
+        assert list(report) == REPORT_KEYS
+        assert report["schema"] == REPORT_SCHEMA == 1
+        for key in REPORT_KEYS:
+            assert f"``{key}``" in (section_alignment.__doc__ or "")
+
+    def test_report_is_strict_json(
+        self, report: dict[str, Any], aligner: SectionAligner, torn: AlignedSection
+    ) -> None:
+        _assert_strict_json(report)
+        _assert_strict_json(aligner.report(torn, 1.0))
+
+    def test_report_names_the_section_the_version_and_the_time(
+        self, report: dict[str, Any]
+    ) -> None:
+        assert report["section"] == "intact"
+        assert report["belljar_version"] == belljar.__version__
+        assert report["seconds"] == 12.346
+
+    def test_report_states_the_method(self, report: dict[str, Any]) -> None:
+        assert report["method"] == {"name": "dense", "fallback_reason": None}
+        assert report["classical"] is None
+
+    def test_report_states_the_slice(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        stated = _alignment(
+            "tilted",
+            ap_position=3.5,
+            x_angle=1.25,
+            y_angle=-0.5,
+            z_angle=0.75,
+            region="NC",
+            hemisphere="W",
+            tilt_model="linear",
+        )
+
+        report = aligner.report(replace(intact, alignment=stated), 1.0)
+
+        assert report["section"] == "tilted"
+        assert report["slice"] == {
+            "ap_position": 3.5,
+            "x_angle": 1.25,
+            "y_angle": -0.5,
+            "z_angle": 0.75,
+            "tilt_model": "linear",
+            "hemisphere": "W",
+            "region": "NC",
+        }
+
+    def test_report_states_the_polarity_and_what_decided_it(
+        self, report: dict[str, Any], intact: AlignedSection
+    ) -> None:
+        assert report["polarity"] == intact.tissue.polarity.to_dict()
+        assert report["polarity"]["polarity"] == "fluorescence"
+        assert report["polarity"]["source"] == "pixels"
+
+    def test_report_holds_what_the_alignment_measured_and_decided(
+        self, report: dict[str, Any], intact: AlignedSection
+    ) -> None:
+        dense = intact.registered.dense
+        assert dense is not None
+
+        assert report["alignment"] == dense.report.to_dict()
+        assert report["alignment"]["candidate"] == "first"
+        assert report["alignment"]["refined"] is True
+
+    def test_report_holds_the_measures_and_the_flags(
+        self, report: dict[str, Any], intact: AlignedSection
+    ) -> None:
+        assert report["measures"] == intact.measures.to_dict()
+        assert report["measures"]["outline"] > 0.95
+        # The synthetic atlas has no cortical layers, so nothing can be said of them.
+        assert report["measures"]["l4_offset"] is None
+        assert report["check_folding"] is False
+        assert report["check_position"] is False
+
+    def test_flags_of_the_report_are_those_of_the_section(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        flagged = replace(intact, check_folding=True, check_position=True)
+
+        report = aligner.report(flagged, 1.0)
+
+        assert report["check_folding"] is True and report["check_position"] is True
+
+    def test_report_names_the_atlas_and_the_groups_it_lacks(
+        self, report: dict[str, Any], groups: StructureGroups
+    ) -> None:
+        assert report["atlas"] == {
+            "name": "array_atlas",
+            "reference": "array_reference",
+            "files": [],
+            "missing_structure_groups": groups.missing(),
+        }
+        assert "layer_4" in report["atlas"]["missing_structure_groups"]
+
+    def test_report_names_the_files_of_an_atlas_kept_as_files(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        registrar: DenseRegistrar,
+        config: BelljarConfig,
+        intact: AlignedSection,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        annotation, reference = world.stand_in_weights()
+        monkeypatch.setattr(type(atlas), "files", (annotation, reference))
+
+        report = SectionAligner(atlas, groups, registrar, config).report(intact, 1.0)
+
+        assert report["atlas"]["files"] == [
+            {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+            for file in (annotation, reference)
+        ]
+
+    def test_report_names_the_weights_the_registration_ran_on(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        intact: AlignedSection,
+        report: dict[str, Any],
+    ) -> None:
+        sam, dinov2 = world.stand_in_weights()
+        registrar = DenseRegistrar(
+            synthetic.ScriptedPredictor([np.ones((4, 4), bool)]),
+            synthetic.derivative_features,
+            groups,
+            config,
+            (sam, dinov2),
+        )
+
+        with_weights = SectionAligner(atlas, groups, registrar, config).report(intact, 1.0)
+
+        assert with_weights["weights"] == [
+            {"name": "sam_stand_in", "file_name": world.SAM_FILE, "sha256": sam.sha256},
+            {"name": "dinov2_stand_in", "file_name": world.DINOV2_FILE, "sha256": dinov2.sha256},
+        ]
+        assert report["weights"] == []
+
+    def test_report_of_the_classical_registration_says_why_it_ran(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        classical_registrar: ClassicalRegistrar,
+        config: BelljarConfig,
+        classical: AlignedSection,
+    ) -> None:
+        aligner = SectionAligner(atlas, groups, classical_registrar, config)
+
+        report = aligner.report(classical, 2.0)
+
+        _assert_strict_json(report)
+        assert list(report) == REPORT_KEYS
+        assert report["method"] == {"name": "classical", "fallback_reason": "no weights at hand"}
+        assert report["alignment"] is None
+        assert set(report["classical"]) == {"mutual_information", "normalized_cross_correlation"}
+        assert report["measures"] == classical.measures.to_dict()
+        assert report["check_folding"] is None
+        assert report["check_position"] is classical.check_position
+        assert report["weights"] == []
+
+    def test_number_json_cannot_hold_becomes_null(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        classical_registrar: ClassicalRegistrar,
+        config: BelljarConfig,
+        classical: AlignedSection,
+    ) -> None:
+        not_a_number = replace(
+            classical,
+            registered=replace(
+                classical.registered,
+                classical=RegistrationMetrics(float("nan"), np.float32(0.5)),  # type: ignore[arg-type]
+            ),
+        )
+
+        aligner = SectionAligner(atlas, groups, classical_registrar, config)
+
+        report = aligner.report(not_a_number, 1.0)
+
+        _assert_strict_json(report)
+        assert report["classical"] == {
+            "mutual_information": None,
+            "normalized_cross_correlation": 0.5,
+        }
+
+
+class TestFiles:
+    @pytest.fixture(scope="class")
+    def written(
+        self,
+        aligner: SectionAligner,
+        slides: dict[str, Path],
+        tmp_path_factory: pytest.TempPathFactory,
+    ) -> tuple[Path, dict[str, Any]]:
+        folder = tmp_path_factory.mktemp("aligned")
+        report = aligner.align_file(slides["torn"], _alignment("torn"), folder)
+        return folder, report
+
+    def test_every_file_of_the_section_is_written(
+        self, written: tuple[Path, dict[str, Any]]
+    ) -> None:
+        folder, _ = written
+
+        assert sorted(path.name for path in folder.iterdir()) == [
+            "Annotation_torn.npy",
+            "Atlas_torn.png",
+            "Composite_torn.png",
+            "Label_torn.png",
+            "Masks_torn.npz",
+            "Report_torn.json",
+        ]
+
+    def test_files_hold_what_the_section_came_out_as(
+        self, written: tuple[Path, dict[str, Any]], torn: AlignedSection, atlas: ArrayAtlas
+    ) -> None:
+        folder, _ = written
+        registered = torn.registered
+
+        labels = np.load(folder / "Annotation_torn.npy")
+        assert labels.dtype == np.uint32
+        np.testing.assert_array_equal(labels, registered.labels)
+        np.testing.assert_array_equal(
+            cv2.imread(str(folder / "Atlas_torn.png"), cv2.IMREAD_UNCHANGED),
+            registered.atlas_on_section,
+        )
+        colours = colorize_annotation(labels, atlas.structure_map)
+        np.testing.assert_array_equal(
+            cv2.imread(str(folder / "Label_torn.png"))[..., ::-1], colours
+        )
+        composite = cv2.imread(str(folder / "Composite_torn.png"))[..., ::-1]
+        expected = cv2.addWeighted(
+            cv2.cvtColor(torn.tissue.image, cv2.COLOR_GRAY2RGB), 0.8, colours, 0.2, 0
+        )
+        np.testing.assert_array_equal(composite, expected)
+
+    def test_label_image_shows_each_structure_in_the_colour_of_the_atlas(
+        self, written: tuple[Path, dict[str, Any]]
+    ) -> None:
+        folder, _ = written
+        labels = np.load(folder / "Annotation_torn.npy")
+        red_green_blue = cv2.imread(str(folder / "Label_torn.png"))[..., ::-1]
+
+        for structure_id in (synthetic.CORTEX, synthetic.STRIATUM, synthetic.THALAMUS):
+            colour = synthetic.STRUCTURES[structure_id]["color"]
+            assert (labels == structure_id).any()
+            assert (red_green_blue[labels == structure_id] == colour).all()
+        assert not red_green_blue[labels == 0].any()
+
+    def test_masks_are_those_of_the_section_with_the_cut_of_the_atlas(
+        self, written: tuple[Path, dict[str, Any]], torn: AlignedSection, atlas: ArrayAtlas
+    ) -> None:
+        folder, _ = written
+        dense = torn.registered.dense
+        assert dense is not None and dense.cut is not None
+
+        with np.load(folder / "Masks_torn.npz") as masks:
+            assert sorted(masks.files) == ["cut", "gaps", "outline", "tissue"]
+            for name in ("outline", "tissue", "gaps"):
+                assert masks[name].dtype == np.bool_
+                np.testing.assert_array_equal(masks[name], getattr(dense.masks, name))
+            np.testing.assert_array_equal(masks["cut"], dense.cut)
+            assert masks["cut"].shape == slice_for_alignment(atlas, _alignment()).labels.shape
+            assert masks["tissue"].shape == torn.tissue.image.shape
+
+    def test_section_whose_atlas_was_not_cut_has_no_cut_among_its_masks(
+        self, aligner: SectionAligner, intact: AlignedSection, tmp_path: Path
+    ) -> None:
+        aligner.write_images(intact, tmp_path)
+
+        with np.load(tmp_path / "Masks_intact.npz") as masks:
+            assert sorted(masks.files) == ["gaps", "outline", "tissue"]
+
+    def test_report_file_is_strict_json_and_is_what_the_alignment_returned(
+        self, written: tuple[Path, dict[str, Any]]
+    ) -> None:
+        folder, report = written
+        text = (folder / "Report_torn.json").read_text(encoding="utf-8")
+
+        def refuse(constant: str) -> None:
+            raise AssertionError(f"the report holds {constant}")
+
+        assert json.loads(text, parse_constant=refuse) == report
+        _assert_strict_json(report)
+        assert report["section"] == "torn"
+        assert report["alignment"]["cut_px"] > 0
+        assert 0 < report["seconds"] < 60
+
+    def test_classical_registration_writes_no_masks(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        classical_registrar: ClassicalRegistrar,
+        config: BelljarConfig,
+        slides: dict[str, Path],
+        tmp_path: Path,
+    ) -> None:
+        aligner = SectionAligner(atlas, groups, classical_registrar, config)
+
+        report = aligner.align_file(slides["intact"], _alignment("intact"), tmp_path)
+
+        assert sorted(path.name for path in tmp_path.iterdir()) == [
+            "Annotation_intact.npy",
+            "Atlas_intact.png",
+            "Composite_intact.png",
+            "Label_intact.png",
+            "Report_intact.json",
+        ]
+        assert report["method"]["name"] == "classical"
+        assert np.load(tmp_path / "Annotation_intact.npy").dtype == np.uint32
+
+    def test_polarity_set_by_the_user_reaches_the_report(
+        self, aligner: SectionAligner, slides: dict[str, Path], tmp_path: Path
+    ) -> None:
+        report = aligner.align_file(
+            slides["brightfield"], _alignment("brightfield"), tmp_path, "brightfield"
+        )
+        decided = aligner.align_file(slides["brightfield"], _alignment("decided"), tmp_path)
+
+        assert report["polarity"]["polarity"] == decided["polarity"]["polarity"] == "brightfield"
+        assert report["polarity"]["source"] == "user"
+        assert decided["polarity"]["source"] == "pixels"
+        np.testing.assert_array_equal(
+            np.load(tmp_path / "Annotation_brightfield.npy"),
+            np.load(tmp_path / "Annotation_decided.npy"),
+        )
+
+
+class TestSummaryAndWarning:
+    @pytest.fixture(scope="class")
+    def report(self, aligner: SectionAligner, intact: AlignedSection) -> dict[str, Any]:
+        return aligner.report(intact, 1.5)
+
+    @staticmethod
+    def _changed(report: dict[str, Any], **changes: dict[str, Any]) -> dict[str, Any]:
+        changed = json.loads(json.dumps(report))
+        for key, values in changes.items():
+            if isinstance(changed[key], dict):
+                changed[key].update(values)
+            else:
+                changed[key] = values
+        return changed
+
+    def test_summary_is_the_row_of_a_table_of_sections(self, report: dict[str, Any]) -> None:
+        assert section_summary(report) == {
+            "section": "intact",
+            "method": "dense",
+            "candidate": "first",
+            "check_folding": False,
+            "check_position": False,
+            "outline_dice": report["measures"]["outline"],
+            "seconds": 1.5,
+        }
+
+    def test_summary_of_the_classical_registration_has_no_candidate(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        classical_registrar: ClassicalRegistrar,
+        config: BelljarConfig,
+        classical: AlignedSection,
+    ) -> None:
+        report = SectionAligner(atlas, groups, classical_registrar, config).report(classical, 2.0)
+
+        summary = section_summary(report)
+
+        assert summary["method"] == "classical"
+        assert summary["candidate"] is None and summary["check_folding"] is None
+        assert summary["outline_dice"] == classical.measures.outline
+
+    def test_section_that_asks_for_nothing_gets_no_warning(self, report: dict[str, Any]) -> None:
+        assert check_warning(report) is None
+
+    def test_folding_is_named_with_the_larger_of_its_two_shares(
+        self, report: dict[str, Any]
+    ) -> None:
+        folded = self._changed(
+            report,
+            check_folding=True,  # type: ignore[arg-type]
+            alignment={"folding": 0.004, "final_folding": 0.0123},
+        )
+
+        assert check_warning(folded) == (
+            "Check intact: its registration folds on 1.2% of the section"
+        )
+
+    def test_fall_back_to_the_affine_is_named(self, report: dict[str, Any]) -> None:
+        fallen_back = self._changed(
+            report,
+            check_folding=True,  # type: ignore[arg-type]
+            alignment={"folding": 0.081, "final_folding": 0.0, "used_affine_fallback": True},
+        )
+
+        assert check_warning(fallen_back) == (
+            "Check intact: its registration folded on 8.1% of the section and the labels came "
+            "through the affine alone"
+        )
+
+    @pytest.mark.parametrize("offset", OFFSET_LIMITS)
+    def test_layer_4_at_the_end_of_its_search_range_is_named(
+        self, report: dict[str, Any], offset: float
+    ) -> None:
+        off = self._changed(
+            report,
+            check_position=True,  # type: ignore[arg-type]
+            measures={"l4_offset": offset},
+        )
+
+        assert check_warning(off) == (
+            f"Check intact: its layer 4 label lies {abs(offset):.0f}% of the cortical thickness "
+            "or more off the bright band, the end of the range searched"
+        )
+
+    def test_poor_overlap_with_the_tissue_is_named_beside_the_folding(
+        self, report: dict[str, Any]
+    ) -> None:
+        poor = self._changed(
+            report,
+            check_folding=True,  # type: ignore[arg-type]
+            check_position=True,  # type: ignore[arg-type]
+            alignment={"folding": 0.02, "final_folding": 0.01},
+            measures={"outline": 0.8712},
+        )
+
+        assert check_warning(poor) == (
+            "Check intact: its registration folds on 2.0% of the section; its labels and its "
+            "tissue overlap with a Dice of 0.87, under 0.9"
+        )

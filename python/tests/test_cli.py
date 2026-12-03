@@ -12,7 +12,7 @@ import torch
 
 from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
-from belljar.config import AtlasConfig, BelljarConfig
+from belljar.config import AlignConfig, AtlasConfig, BelljarConfig
 from belljar.pipeline.params import CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult
@@ -62,7 +62,7 @@ def detections(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def fast_config(tmp_path: Path) -> Path:
-    config = BelljarConfig()
+    config = BelljarConfig(home_dir=tmp_path / "home", align=AlignConfig(fetch_weights=False))
     config.registration.processing_resolution = 128
     config.registration.rigid_iterations = 5
     config.registration.affine_iterations = 5
@@ -191,6 +191,11 @@ class TestRunPipeline:
 
         estimates = json.loads((output_dir / "estimates" / "estimates.json").read_text())
         assert {a["section_name"] for a in estimates["alignments"]} == set(STEMS)
+        for stem in STEMS:
+            report = json.loads((output_dir / "aligned" / f"Report_{stem}.json").read_text())
+            assert report["method"]["name"] == "classical"
+            assert "no download was asked for" in report["method"]["fallback_reason"]
+        assert not (tmp_path / "home").exists()
 
         counts = (output_dir / "counts" / "count_results.csv").read_text()
         for stem in STEMS:

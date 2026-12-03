@@ -1,4 +1,8 @@
-"""Align writes the flat per-section files that count pairs by stem."""
+"""Align writes the flat per-section files that count pairs by stem.
+
+The step runs here without the weights of the dense registration, so every
+section goes through the classical one.
+"""
 
 import pickle
 from pathlib import Path
@@ -10,7 +14,7 @@ import pytest
 
 from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.section_slice import slice_for_alignment
-from belljar.config import BelljarConfig
+from belljar.config import AlignConfig, BelljarConfig
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
@@ -22,8 +26,8 @@ STEMS = ["sec_a", "sec_b"]
 
 
 @pytest.fixture
-def fast_config() -> BelljarConfig:
-    config = BelljarConfig()
+def fast_config(tmp_path: Path) -> BelljarConfig:
+    config = BelljarConfig(home_dir=tmp_path / "home", align=AlignConfig(fetch_weights=False))
     config.registration.processing_resolution = 128
     config.registration.rigid_iterations = 5
     config.registration.affine_iterations = 5
@@ -90,6 +94,7 @@ class TestAlignThenCount:
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
+                ("Report", "json"),
             ]
         )
         labels = np.load(aligned / "Annotation_sec_a.npy")
@@ -150,7 +155,9 @@ class TestAlignThenCount:
                 ],
             }
         )
-        with patch("belljar.pipeline.align.register_to_atlas", side_effect=recording):
+        with patch(
+            "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
+        ):
             result = AlignStep(fast_config, atlas_provider=structured_provider).run(
                 _noop_progress, params
             )
@@ -192,7 +199,9 @@ class TestAlignThenCount:
         params = AlignParams.model_validate(
             {"input_dir": sections, "output_dir": tmp_path / "aligned", "alignments": [row]}
         )
-        with patch("belljar.pipeline.align.register_to_atlas", side_effect=recording):
+        with patch(
+            "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
+        ):
             result = AlignStep(fast_config, atlas_provider=structured_provider).run(
                 _noop_progress, params
             )

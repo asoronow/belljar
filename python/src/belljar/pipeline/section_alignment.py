@@ -1,0 +1,641 @@
+"""One section through the align step: prepared, registered, measured and written out.
+
+    tissue    The image is read as it is stored, its polarity is decided, and
+              it is reduced to 8-bit grayscale with bright tissue.
+    slice     The atlas is cut along the plane the alignment states.
+    register  By the registrar of the run: the dense registration, or the
+              classical one when the weights of the dense one could not be
+              had.
+    measure   The label-free measures of the labels on the prepared tissue,
+              and from them whether the section wants looking at.
+    write     The files below, each named by its section.
+
+Files
+-----
+``Annotation_<section>.npy``
+    The labels: one atlas structure id per pixel of the image, uint32.
+``Atlas_<section>.png``
+    The atlas reference slice laid on the image as the labels were: for the
+    dense registration through its final map, so that the two match pixel
+    for pixel.
+``Label_<section>.png``
+    The labels in the colours of the atlas.
+``Composite_<section>.png``
+    The prepared tissue with the coloured labels laid over it.
+``Masks_<section>.npz``
+    Boolean images on the grid of the image: ``outline``, the section as it
+    was found on the slide; ``tissue``, its solid tissue; ``gaps``, its tears
+    and holes. With ``cut``, on the grid of the atlas slice, when the atlas
+    was cut. Written for the dense registration only.
+``Report_<section>.json``
+    What was done to the section and how it came out, as strict JSON.
+
+Report
+------
+A report is one JSON object. A value that could not be computed is null, and
+no number is NaN or infinite. Keys may be added; ``schema`` is raised when
+one changes its meaning or goes away.
+
+``schema``
+    Version of this layout, ``REPORT_SCHEMA``.
+``section``
+    Name of the section.
+``belljar_version``
+    Version of the package that wrote the report.
+``seconds``
+    Time the section took, from reading its image to writing its images, to
+    the millisecond.
+``method``
+    ``name`` is ``"dense"`` or ``"classical"``. ``fallback_reason`` says why
+    the classical registration ran in place of the dense one, and is null
+    when the dense one ran.
+``slice``
+    The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
+    ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
+``polarity``
+    The polarity the image was read in and what decided it, as
+    :meth:`belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
+``alignment``
+    What the dense registration measured and decided, as
+    :meth:`belljar.registration.section.AlignmentReport.to_dict` gives it;
+    null for the classical registration.
+``classical``
+    ``mutual_information`` and ``normalized_cross_correlation`` of the
+    classical registration; null for the dense one.
+``measures``
+    The label-free measures of the final labels, as
+    :meth:`belljar.evaluation.measures.SectionMeasures.to_dict` gives them.
+    They are taken on the prepared tissue inside the solid tissue of the
+    section; for the classical registration, which finds no section, inside
+    :func:`belljar.evaluation.measures.tissue_reference_mask`.
+``check_folding``
+    Whether the registration, or the map the labels came through, folds on
+    more of the section than passes unremarked. Null for the classical
+    registration, whose folding is not measured.
+``check_position``
+    Whether the labels may sit in the wrong place: the layer 4 label lies at
+    either end of the depth range its offset is searched over, or the
+    labelled area and the tissue overlap with a Dice under
+    ``MIN_OUTLINE_DICE``.
+``atlas``
+    ``name`` and ``reference`` of the atlas, its ``files`` (``name``,
+    ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
+    as registered files), and ``missing_structure_groups``, the structure
+    groups the atlas has no structure for: the measures that read one of
+    them are null.
+``weights``
+    ``name``, ``file_name`` and ``sha256`` of each weight file the
+    registration ran on; none for the classical registration.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import asdict, dataclass
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Protocol
+
+import cv2
+import numpy as np
+
+import belljar
+from belljar.atlas.section_slice import slice_for_alignment
+from belljar.atlas.structures import colorize_annotation
+from belljar.evaluation.measures import (
+    LAYER4_SHIFTS_PERCENT,
+    section_measures,
+    tissue_reference_mask,
+)
+from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
+from belljar.registration.classical import register_to_atlas
+from belljar.registration.refine import label_refiner, sample_image
+from belljar.registration.section import align_section
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+    from belljar.atlas.section_slice import AtlasSlice
+    from belljar.atlas.source import AtlasSource
+    from belljar.config import BelljarConfig, RegistrationConfig
+    from belljar.evaluation.measures import SectionMeasures
+    from belljar.evaluation.structures import StructureGroups
+    from belljar.imaging.polarity import Polarity, PolarityDecision
+    from belljar.io.verified_files import RegisteredFile
+    from belljar.registration.features import FeatureExtractor
+    from belljar.registration.section import SectionAlignment
+    from belljar.registration.section_mask import PointPromptPredictor
+    from belljar.types import RegistrationMetrics, SliceAlignment
+
+    BoolImage = NDArray[np.bool_]
+    GreyImage = NDArray[np.uint8]
+
+__all__ = [
+    "MIN_OUTLINE_DICE",
+    "REPORT_SCHEMA",
+    "AlignedSection",
+    "ClassicalRegistrar",
+    "DenseRegistrar",
+    "Method",
+    "PreparedTissue",
+    "Registered",
+    "Registrar",
+    "SectionAligner",
+    "check_warning",
+    "position_wants_checking",
+    "prepare_tissue",
+    "section_summary",
+]
+
+REPORT_SCHEMA = 1
+MIN_OUTLINE_DICE = 0.9
+
+_TISSUE_WEIGHT = 0.8
+_LABEL_WEIGHT = 0.2
+
+
+class Method(str, Enum):
+    """The registration a section's labels came from."""
+
+    DENSE = "dense"
+    CLASSICAL = "classical"
+
+
+@dataclass(frozen=True, eq=False)
+class PreparedTissue:
+    """A section image as the registration takes it.
+
+    Attributes:
+        image: 8-bit grayscale, bright where there is tissue.
+        polarity: The polarity the image was read in, with what decided it.
+    """
+
+    image: GreyImage
+    polarity: PolarityDecision
+
+
+@dataclass(frozen=True, eq=False)
+class Registered:
+    """A section registered to its atlas slice, by either method.
+
+    Attributes:
+        labels: Atlas labels on the grid of the section image.
+        atlas_on_section: The atlas reference slice on the same grid.
+        tissue_mask: The tissue of the section, which the measures are taken
+            inside.
+        dense: The outcome of the dense registration; None for the classical
+            one.
+        classical: The quality measures of the classical registration; None
+            for the dense one.
+    """
+
+    labels: NDArray[np.uint32]
+    atlas_on_section: GreyImage
+    tissue_mask: BoolImage
+    dense: SectionAlignment | None = None
+    classical: RegistrationMetrics | None = None
+
+
+class Registrar(Protocol):
+    """Registers the sections of one run to their atlas slices."""
+
+    @property
+    def method(self) -> Method:
+        """The registration it runs."""
+        ...
+
+    @property
+    def fallback_reason(self) -> str | None:
+        """Why it runs in place of the dense registration; None for the dense one itself."""
+        ...
+
+    @property
+    def weights(self) -> Sequence[RegisteredFile]:
+        """The weight files it runs on."""
+        ...
+
+    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
+        """Carry the labels of an atlas slice onto a section image.
+
+        Args:
+            tissue: 8-bit grayscale section image, bright where there is
+                tissue.
+            atlas_slice: The atlas along the plane of the section.
+        """
+        ...
+
+
+class DenseRegistrar:
+    """The dense registration, with its models and its refinement set up once."""
+
+    method = Method.DENSE
+    fallback_reason = None
+
+    def __init__(
+        self,
+        predictor: PointPromptPredictor,
+        extractor: FeatureExtractor,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        weights: Sequence[RegisteredFile] = (),
+    ) -> None:
+        """Set the registration up.
+
+        Args:
+            predictor: Segmentation model that finds the section on its slide.
+            extractor: Feature extractor of the registration and of its
+                refinement.
+            groups: Structure id groups of the atlas the sections are
+                registered to.
+            config: Application settings; ``dense_registration``,
+                ``atlas_cut`` and ``refinement`` are read here.
+            weights: The weight files the two models were loaded from.
+        """
+        self.weights = tuple(weights)
+        self._predictor = predictor
+        self._extractor = extractor
+        self._ventricle_ids = groups.ventricles
+        self._settings = config.dense_registration
+        self._cut_settings = config.atlas_cut
+        self._refine = label_refiner(extractor, groups, config.refinement)
+
+    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
+        """Align the section and lay the atlas slice on it through the final map.
+
+        Raises:
+            SectionNotFoundError: If no section is found on the image.
+            ValueError: If the alignment refuses its inputs.
+        """
+        alignment = align_section(
+            tissue,
+            atlas_slice.reference,
+            atlas_slice.labels,
+            predictor=self._predictor,
+            extractor=self._extractor,
+            ventricle_ids=self._ventricle_ids,
+            settings=self._settings,
+            cut_settings=self._cut_settings,
+            refine=self._refine,
+        )
+        return Registered(
+            labels=alignment.labels,
+            # The map points into the atlas slice of the chosen registration, the cut one when
+            # the atlas was cut, which is the slice the labels were looked up in.
+            atlas_on_section=sample_image(alignment.registration.atlas, alignment.positions),
+            tissue_mask=alignment.masks.tissue,
+            dense=alignment,
+        )
+
+
+class ClassicalRegistrar:
+    """The classical registration, which runs when the dense one cannot."""
+
+    method = Method.CLASSICAL
+    weights = ()
+
+    def __init__(
+        self,
+        structure_map: dict[int, dict[str, Any]],
+        settings: RegistrationConfig,
+        fallback_reason: str,
+    ) -> None:
+        """Set the registration up.
+
+        Args:
+            structure_map: Structure id -> entry of the atlas.
+            settings: Settings of the classical registration.
+            fallback_reason: Why the dense registration does not run.
+        """
+        self.fallback_reason = fallback_reason
+        self._structure_map = structure_map
+        self._settings = settings
+
+    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
+        """Register the whole image to the atlas slice by its grey values."""
+        labels, atlas_on_section, _, metrics = register_to_atlas(
+            tissue, atlas_slice.reference, atlas_slice.labels, self._structure_map, self._settings
+        )
+        return Registered(
+            labels=np.asarray(labels, dtype=np.uint32),
+            atlas_on_section=np.asarray(atlas_on_section, dtype=np.uint8),
+            tissue_mask=tissue_reference_mask(tissue),
+            classical=metrics,
+        )
+
+
+@dataclass(frozen=True, eq=False)
+class AlignedSection:
+    """One section with everything the align step makes of it.
+
+    Attributes:
+        alignment: The alignment the atlas slice was cut by.
+        tissue: The prepared section image.
+        registered: The labels and what came with them.
+        measures: The label-free measures of the labels.
+        check_folding: Whether the registration folds on more of the section
+            than passes unremarked; None when its folding is not measured.
+        check_position: Whether the labels may sit in the wrong place.
+    """
+
+    alignment: SliceAlignment
+    tissue: PreparedTissue
+    registered: Registered
+    measures: SectionMeasures
+    check_folding: bool | None
+    check_position: bool
+
+
+def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> PreparedTissue:
+    """Read a section image as the registration takes it.
+
+    Args:
+        path: Image file.
+        polarity: Polarity set by the user; decided from the file's metadata
+            and its pixels when omitted.
+
+    Returns:
+        The image as 8-bit grayscale with bright tissue, and the polarity it
+        was read in.
+
+    Raises:
+        FileNotFoundError: If there is no file at ``path``.
+        ImageDecodeError: If the file cannot be decoded.
+        ValueError: If the image is not a grayscale or colour image with its
+            channels last, or ``polarity`` is not a known polarity.
+    """
+    stored = load_image(path)
+    decision = decide(path, stored, user=polarity)
+    return PreparedTissue(
+        image=to_bright_tissue(to_grey_uint8(stored), decision.polarity), polarity=decision
+    )
+
+
+def position_wants_checking(measures: SectionMeasures) -> bool:
+    """Tell whether the measures of a section say its labels may sit in the wrong place.
+
+    They do when the depth shift that would put the layer 4 label on its
+    bright band is at either end of the range it is searched over, so that
+    the band may lie further off still, or when the labelled area and the
+    tissue overlap with a Dice under ``MIN_OUTLINE_DICE``.
+    """
+    offset_limits = (min(LAYER4_SHIFTS_PERCENT), max(LAYER4_SHIFTS_PERCENT))
+    return measures.l4_offset in offset_limits or measures.outline < MIN_OUTLINE_DICE
+
+
+class SectionAligner:
+    """Takes the sections of one run through the align step, one at a time."""
+
+    def __init__(
+        self,
+        atlas: AtlasSource,
+        groups: StructureGroups,
+        registrar: Registrar,
+        config: BelljarConfig,
+    ) -> None:
+        """Set the run up.
+
+        Args:
+            atlas: The atlas the sections are aligned to.
+            groups: Structure id groups of ``atlas``.
+            registrar: The registration of the run.
+            config: Application settings; ``atlas.cerebrum_parent_ids`` is
+                read here.
+        """
+        self._atlas = atlas
+        self._groups = groups
+        self._registrar = registrar
+        self._cerebrum_parent_ids = config.atlas.cerebrum_parent_ids
+
+    def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
+        """Cut the atlas slice of a section, register the section to it and measure the labels.
+
+        Args:
+            tissue: The prepared section image.
+            alignment: Where the section lies in the atlas.
+
+        Raises:
+            SectionNotFoundError: If the dense registration finds no section
+                on the image.
+            ValueError: If the alignment states a slice that cannot be cut,
+                or the registration refuses its inputs.
+        """
+        atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
+        registered = self._registrar.register(tissue.image, atlas_slice)
+        measures = section_measures(
+            tissue.image, registered.labels, registered.tissue_mask, self._groups
+        )
+        dense = registered.dense
+        return AlignedSection(
+            alignment=alignment,
+            tissue=tissue,
+            registered=registered,
+            measures=measures,
+            check_folding=None if dense is None else dense.report.check_folding,
+            check_position=position_wants_checking(measures),
+        )
+
+    def report(self, aligned: AlignedSection, seconds: float) -> dict[str, Any]:
+        """Describe an aligned section as its report file holds it.
+
+        Args:
+            aligned: The section.
+            seconds: Time the section took.
+
+        Returns:
+            The report, laid out as the module describes, of values strict
+            JSON can hold.
+        """
+        alignment, registered = aligned.alignment, aligned.registered
+        dense, classical = registered.dense, registered.classical
+        return _strict(
+            {
+                "schema": REPORT_SCHEMA,
+                "section": alignment.section_name,
+                "belljar_version": belljar.__version__,
+                "seconds": round(seconds, 3),
+                "method": {
+                    "name": self._registrar.method.value,
+                    "fallback_reason": self._registrar.fallback_reason,
+                },
+                "slice": {
+                    "ap_position": alignment.ap_position,
+                    "x_angle": alignment.x_angle,
+                    "y_angle": alignment.y_angle,
+                    "z_angle": alignment.z_angle,
+                    "tilt_model": alignment.tilt_model,
+                    "hemisphere": alignment.hemisphere,
+                    "region": alignment.region,
+                },
+                "polarity": aligned.tissue.polarity.to_dict(),
+                "alignment": None if dense is None else dense.report.to_dict(),
+                "classical": None if classical is None else asdict(classical),
+                "measures": aligned.measures.to_dict(),
+                "check_folding": aligned.check_folding,
+                "check_position": aligned.check_position,
+                "atlas": {
+                    "name": self._atlas.atlas_name,
+                    "reference": self._atlas.reference_name,
+                    "files": [_file_identity(file) for file in self._atlas.files],
+                    "missing_structure_groups": self._groups.missing(),
+                },
+                "weights": [_file_identity(file) for file in self._registrar.weights],
+            }
+        )
+
+    def write_images(self, aligned: AlignedSection, output_dir: Path) -> None:
+        """Write every file of a section but its report.
+
+        Args:
+            aligned: The section.
+            output_dir: Directory the files are written into; it exists.
+        """
+        name = aligned.alignment.section_name
+        registered = aligned.registered
+        np.save(output_dir / f"Annotation_{name}.npy", registered.labels)
+        _write_image(output_dir / f"Atlas_{name}.png", registered.atlas_on_section)
+        # The colours of the structure map are red first, and an image is written blue first.
+        colours = cv2.cvtColor(
+            colorize_annotation(registered.labels, self._atlas.structure_map), cv2.COLOR_RGB2BGR
+        )
+        _write_image(output_dir / f"Label_{name}.png", colours)
+        composite = cv2.addWeighted(
+            cv2.cvtColor(aligned.tissue.image, cv2.COLOR_GRAY2BGR),
+            _TISSUE_WEIGHT,
+            colours,
+            _LABEL_WEIGHT,
+            0,
+        )
+        _write_image(output_dir / f"Composite_{name}.png", composite)
+        dense = registered.dense
+        if dense is not None:
+            masks: dict[str, BoolImage] = {
+                "outline": dense.masks.outline,
+                "tissue": dense.masks.tissue,
+                "gaps": dense.masks.gaps,
+            }
+            if dense.cut is not None:
+                masks["cut"] = dense.cut
+            np.savez_compressed(output_dir / f"Masks_{name}.npz", **masks)
+
+    def align_file(
+        self,
+        image_path: Path,
+        alignment: SliceAlignment,
+        output_dir: Path,
+        polarity: Polarity | str | None = None,
+    ) -> dict[str, Any]:
+        """Take one section from its image file to its files in the output directory.
+
+        Args:
+            image_path: The section image.
+            alignment: Where the section lies in the atlas; its
+                ``section_name`` names the files written.
+            output_dir: Directory the files are written into; it exists.
+            polarity: Polarity set by the user; decided from the image when
+                omitted.
+
+        Returns:
+            The report of the section, as written.
+
+        Raises:
+            FileNotFoundError: If there is no file at ``image_path``.
+            ImageDecodeError: If the image cannot be decoded.
+            SectionNotFoundError: If the dense registration finds no section
+                on the image.
+            ValueError: If the image, the polarity or the alignment cannot be
+                used.
+            OSError: If a file cannot be written.
+        """
+        started = time.perf_counter()
+        aligned = self.align(prepare_tissue(image_path, polarity), alignment)
+        self.write_images(aligned, output_dir)
+        report = self.report(aligned, time.perf_counter() - started)
+        report_path = output_dir / f"Report_{alignment.section_name}.json"
+        report_path.write_text(
+            json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        return report
+
+
+def section_summary(report: dict[str, Any]) -> dict[str, Any]:
+    """Pick from a report what a table of the sections of a run shows.
+
+    Returns:
+        ``section``, ``method``, ``candidate`` (the registration the labels
+        were taken from; None for the classical registration),
+        ``check_folding``, ``check_position``, ``outline_dice`` and
+        ``seconds``.
+    """
+    dense = report["alignment"]
+    return {
+        "section": report["section"],
+        "method": report["method"]["name"],
+        "candidate": None if dense is None else dense["candidate"],
+        "check_folding": report["check_folding"],
+        "check_position": report["check_position"],
+        "outline_dice": report["measures"]["outline"],
+        "seconds": report["seconds"],
+    }
+
+
+def check_warning(report: dict[str, Any]) -> str | None:
+    """Say why a section wants looking at, from its report; None when nothing asks for it."""
+    reasons: list[str] = []
+    dense, measures = report["alignment"], report["measures"]
+    if report["check_folding"] and dense is not None:
+        if dense["used_affine_fallback"]:
+            reasons.append(
+                f"its registration folded on {dense['folding']:.1%} of the section and the "
+                "labels came through the affine alone"
+            )
+        else:
+            folding = max(dense["folding"], dense["final_folding"])
+            reasons.append(f"its registration folds on {folding:.1%} of the section")
+    if report["check_position"]:
+        offset, outline = measures["l4_offset"], measures["outline"]
+        if offset in (min(LAYER4_SHIFTS_PERCENT), max(LAYER4_SHIFTS_PERCENT)):
+            reasons.append(
+                f"its layer 4 label lies {abs(offset):.0f}% of the cortical thickness or more "
+                "off the bright band, the end of the range searched"
+            )
+        if outline < MIN_OUTLINE_DICE:
+            reasons.append(
+                f"its labels and its tissue overlap with a Dice of {outline:.2f}, under "
+                f"{MIN_OUTLINE_DICE}"
+            )
+    if not reasons:
+        return None
+    return f"Check {report['section']}: " + "; ".join(reasons)
+
+
+def _file_identity(file: RegisteredFile) -> dict[str, str]:
+    return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+
+
+def _write_image(path: Path, image: NDArray) -> None:
+    if not cv2.imwrite(str(path), image):
+        raise OSError(f"the image {path} could not be written")
+
+
+def _strict(value: Any) -> Any:
+    """A report value as strict JSON can hold it: plain types, and None for a number it cannot."""
+    if isinstance(value, dict):
+        return {str(key): _strict(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_strict(item) for item in value]
+    if isinstance(value, Enum):
+        return _strict(value.value)
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool | np.bool_):
+        return bool(value)
+    if isinstance(value, int | np.integer):
+        return int(value)
+    if isinstance(value, float | np.floating):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    raise TypeError(f"no JSON form for a report value of type {type(value).__name__}")
