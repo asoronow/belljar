@@ -8,8 +8,10 @@ writes its files and its report; that module describes both.
 When the weight files of the dense registration are not in the models
 directory and cannot be fetched, the whole run is registered by the classical
 registration, which needs none, and every report says so. A weight file that
-is not the registered one stops the run. A section that cannot be aligned is
-reported in a warning and the run goes on with the next.
+is not the registered one stops the run, and so does a model that cannot be
+loaded from its verified file, or whose library is missing: neither is a
+reason to register by other means without being asked. A section that cannot
+be aligned is reported in a warning and the run goes on with the next.
 
 Every alignment of a run answers for the files of its section: what an
 earlier run left of them is removed before the section is aligned, so a
@@ -24,7 +26,7 @@ section stem.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import torch
 
@@ -48,6 +50,7 @@ from belljar.registration.sam import load_sam_predictor
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from belljar.atlas.source import AtlasSource
@@ -55,7 +58,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_Model = TypeVar("_Model")
+
 _MOST_FAILURES_AS_ERRORS = 5
+
+
+class _CannotRun(Exception):
+    """The run cannot start; the message is the error the step returns."""
 
 
 class AlignStep(PipelineStep[AlignParams]):
@@ -104,16 +113,11 @@ class AlignStep(PipelineStep[AlignParams]):
     def _align(
         self, progress: ProgressCallback, params: AlignParams, images: list[Path]
     ) -> StepResult:
-        # A file that is missing or is not the registered one, and a volume that cannot be
-        # decoded, would fail every section in turn.
         try:
             atlas = self._ready_atlas(progress)
-        except (RegisteredFileError, ValueError, OSError) as error:
-            return StepResult(success=False, errors=[str(error)])
-        groups = StructureGroups.from_structure_map(atlas.structure_map)
-        try:
+            groups = StructureGroups.from_structure_map(atlas.structure_map)
             registrar = self._registrar(atlas, groups, progress)
-        except registration_weights.WeightsMismatchError as error:
+        except _CannotRun as error:
             return StepResult(success=False, errors=[str(error)])
         aligner = SectionAligner(atlas, groups, registrar, self.config)
 
@@ -182,14 +186,16 @@ class AlignStep(PipelineStep[AlignParams]):
         """The atlas of the run, with the volumes of the one kept as files checked and decoded.
 
         Raises:
-            RegisteredFileError: If an atlas file is missing or is not the
-                registered one.
-            ValueError: If a file is not a volume the atlas can be read from.
-            OSError: If a file cannot be read or the cache cannot be written.
+            _CannotRun: If an atlas file is missing or is not the registered
+                one, or a volume cannot be decoded: each would fail every
+                section in turn.
         """
-        atlas = self.open_atlas(progress)
-        if isinstance(atlas, FileAtlasProvider):
-            atlas.prepare()
+        try:
+            atlas = self.open_atlas(progress)
+            if isinstance(atlas, FileAtlasProvider):
+                atlas.prepare()
+        except (RegisteredFileError, ValueError, OSError) as error:
+            raise _CannotRun(str(error)) from error
         return atlas
 
     def _registrar(
@@ -198,7 +204,8 @@ class AlignStep(PipelineStep[AlignParams]):
         """The registration of the run: the dense one, or the classical one without the weights.
 
         Raises:
-            WeightsMismatchError: If a weight file is not the registered one.
+            _CannotRun: If a weight file is not the registered one, or a
+                model cannot be loaded from its verified file.
         """
 
         def downloading(file: registration_weights.WeightFile, received: int, size: int) -> None:
@@ -215,13 +222,50 @@ class AlignStep(PipelineStep[AlignParams]):
                 error,
             )
             return ClassicalRegistrar(atlas.structure_map, self.config.registration, str(error))
+        except registration_weights.WeightsMismatchError as error:
+            raise _CannotRun(str(error)) from error
+        settings = self.config.dense_registration
         return DenseRegistrar(
-            load_sam_predictor(weights.sam),
-            load_feature_extractor(weights.dinov2, self.config.dense_registration),
+            _loaded("segmentation model", weights.sam, lambda: load_sam_predictor(weights.sam)),
+            _loaded(
+                "feature model",
+                weights.dinov2,
+                lambda: load_feature_extractor(weights.dinov2, settings),
+            ),
             groups,
             self.config,
             registration_weights.REGISTRATION_WEIGHTS,
         )
+
+
+def _loaded(what: str, weights_path: Path, load: Callable[[], _Model]) -> _Model:
+    """Load a model of the dense registration from its verified weight file.
+
+    Args:
+        what: What the model is, for the message.
+        weights_path: The weight file.
+        load: Loads the model.
+
+    Raises:
+        _CannotRun: If a library the model needs cannot be imported, or the
+            file cannot be read as the weights of the model. The message
+            names the library or the file.
+    """
+    try:
+        return load()
+    except ImportError as error:
+        library = error.name or "a library it needs"
+        raise _CannotRun(
+            f"The {what} of the dense registration needs {library}, which could not be "
+            f"imported ({error}). Install the dependencies of belljar."
+        ) from error
+    except (RuntimeError, OSError, ValueError) as error:
+        reason = str(error)
+        if str(weights_path) not in reason:
+            reason = f"{weights_path}: {reason}"
+        raise _CannotRun(
+            f"The {what} of the dense registration could not be loaded. {reason}"
+        ) from error
 
 
 def _no_section_aligned(failures: list[str]) -> list[str]:

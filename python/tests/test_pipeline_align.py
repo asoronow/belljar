@@ -547,6 +547,133 @@ class TestWeights:
         assert changed.read_bytes() == world.DINOV2_BODY.upper()
 
 
+class TestModels:
+    """A model that cannot be loaded from its verified weight file ends the step."""
+
+    @pytest.fixture
+    def nothing_is_registered(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def refuse(*_: Any, **__: Any) -> None:
+            raise AssertionError("nothing is registered once a model could not be loaded")
+
+        monkeypatch.setattr(section_alignment, "register_to_atlas", refuse)
+        monkeypatch.setattr(section_alignment, "align_section", refuse)
+
+    def _run(self, home: Path, sections: Path, output_dir: Path) -> StepResult:
+        return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, _params(sections, output_dir, ["intact", "brightfield"])
+        )
+
+    @pytest.mark.parametrize(
+        ("loader", "what", "weights_file"),
+        [
+            ("load_sam_predictor", "segmentation model", world.SAM_FILE),
+            ("load_feature_extractor", "feature model", world.DINOV2_FILE),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "failure",
+        [RuntimeError("not a checkpoint"), OSError("cannot be read"), ValueError("not weights")],
+        ids=type,
+    )
+    def test_weights_that_verify_and_cannot_be_loaded_end_the_step_with_the_file_named(
+        self,
+        stand_ins: world.StandInModels,
+        nothing_is_registered: None,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        loader: str,
+        what: str,
+        weights_file: str,
+        failure: Exception,
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+
+        def broken(*_: Any) -> None:
+            raise failure
+
+        monkeypatch.setattr(f"belljar.pipeline.align.{loader}", broken)
+
+        result = self._run(home, sections, tmp_path / "aligned")
+
+        assert result.success is False
+        assert result.errors == [
+            f"The {what} of the dense registration could not be loaded. "
+            f"{home / 'models' / weights_file}: {failure}"
+        ]
+        assert result.warnings == [] and result.metrics == {}
+        assert list((tmp_path / "aligned").iterdir()) == []
+
+    def test_message_of_a_loader_that_names_the_file_is_not_given_the_file_twice(
+        self,
+        stand_ins: world.StandInModels,
+        nothing_is_registered: None,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+
+        def broken(weights_path: Path) -> None:
+            raise RuntimeError(f"Segment Anything weights could not be loaded from {weights_path}")
+
+        monkeypatch.setattr("belljar.pipeline.align.load_sam_predictor", broken)
+
+        result = self._run(home, sections, tmp_path / "aligned")
+
+        assert result.errors == [
+            "The segmentation model of the dense registration could not be loaded. Segment "
+            f"Anything weights could not be loaded from {home / 'models' / world.SAM_FILE}"
+        ]
+
+    def test_library_that_is_missing_ends_the_step_with_the_library_named(
+        self,
+        stand_ins: world.StandInModels,
+        nothing_is_registered: None,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+
+        def without_its_library(*_: Any) -> None:
+            raise ModuleNotFoundError("No module named 'timm'", name="timm")
+
+        monkeypatch.setattr("belljar.pipeline.align.load_feature_extractor", without_its_library)
+
+        result = self._run(home, sections, tmp_path / "aligned")
+
+        assert result.success is False
+        (error,) = result.errors
+        assert error.startswith("The feature model of the dense registration needs timm, which")
+        assert "No module named 'timm'" in error
+        assert list((tmp_path / "aligned").iterdir()) == []
+
+    def test_file_that_is_no_checkpoint_ends_the_step_through_the_loaders_themselves(
+        self,
+        nothing_is_registered: None,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The stand-in weight files verify against their registration and hold no model.
+        world.register_stand_in_weights(monkeypatch)
+        home = tmp_path / "home"
+        world.place_weights(home)
+
+        result = self._run(home, sections, tmp_path / "aligned")
+
+        assert result.success is False
+        (error,) = result.errors
+        assert error.startswith("The segmentation model of the dense registration")
+        # Without the library of the model the import fails before the file is read.
+        assert world.SAM_FILE in error or "could not be imported" in error
+        assert list((tmp_path / "aligned").iterdir()) == []
+
+
 class TestAtlas:
     def test_atlas_file_that_is_missing_stops_the_step_with_the_command_that_fetches_it(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
@@ -623,8 +750,15 @@ class TestAtlas:
 
 
 class TestThreads:
+    @pytest.mark.parametrize(
+        "failure", [RuntimeError("not a checkpoint"), KeyError("an error nobody expects")], ids=type
+    )
     def test_threads_of_torch_are_given_back_when_the_step_fails(
-        self, sections: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        failure: Exception,
     ) -> None:
         world.register_stand_in_weights(monkeypatch)
         home = tmp_path / "home"
@@ -633,19 +767,22 @@ class TestThreads:
 
         def broken(weights_path: Path) -> None:
             threads_inside.append(torch.get_num_threads())
-            raise RuntimeError("not a checkpoint")
+            raise failure
 
         monkeypatch.setattr("belljar.pipeline.align.load_sam_predictor", broken)
         config = world.config(
             home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
         )
+        step = AlignStep(config, atlas_provider=world.atlas())
+        params = _params(sections, tmp_path / "aligned", ["intact"])
         threads_of_the_session = torch.get_num_threads()
         torch.set_num_threads(THREADS_BEFORE)
         try:
-            with pytest.raises(RuntimeError, match="not a checkpoint"):
-                AlignStep(config, atlas_provider=world.atlas()).run(
-                    _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
-                )
+            if isinstance(failure, RuntimeError):
+                assert step.run(_noop_progress, params).success is False
+            else:
+                with pytest.raises(KeyError, match="nobody expects"):
+                    step.run(_noop_progress, params)
             threads_after = torch.get_num_threads()
         finally:
             torch.set_num_threads(threads_of_the_session)
