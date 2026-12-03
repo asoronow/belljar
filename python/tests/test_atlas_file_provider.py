@@ -245,12 +245,13 @@ class TestFilesThatAreNotReady:
         assert len(weights_source.requests) == requests
         assert (home / "nrrd" / MANIFEST_NAME).exists()
 
-    def test_reference_on_another_grid_than_the_annotation_is_refused(
+    def test_reference_on_another_grid_than_the_annotation_is_refused_before_it_is_decoded(
         self,
         home: Path,
         small_atlas_files: SmallFiles,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        decodes: list[str],
     ) -> None:
         _, averaged, single = small_atlas_files
         body = atlas_source.nrrd_bytes(atlas_source.reference_volume((7, 6, 5)), tmp_path)
@@ -262,8 +263,13 @@ class TestFilesThatAreNotReady:
             {"averaged_nissl": other_grid, "single_brain_nissl": single},
         )
 
-        with pytest.raises(UnsupportedNrrdError, match="are on one grid"):
+        with pytest.raises(UnsupportedNrrdError, match="are on one grid") as raised:
             _ = FileAtlasProvider(_config(home)).reference
+
+        assert "averaged_small.nrrd has the sizes (7, 6, 5)" in str(raised.value)
+        assert "annotation_small.nrrd the sizes (7, 5, 6)" in str(raised.value)
+        assert decodes == []
+        assert not (home / "atlas_cache").exists()
 
     def test_reference_that_is_not_8_bit_is_refused_before_it_is_decoded(
         self,

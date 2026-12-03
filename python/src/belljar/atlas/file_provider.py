@@ -96,14 +96,7 @@ class FileAtlasProvider(AtlasSource):
     @cached_property
     def reference(self) -> NDArray[np.uint8]:
         """3D reference image (uint8), memory-mapped from the atlas cache."""
-        volume = self._volume(self._reference_file, np.dtype(np.uint8))
-        if volume.shape != self.shape:
-            raise UnsupportedNrrdError(
-                f"{self._reference_file.file_name} has the sizes {volume.shape} and "
-                f"{self._annotation_file.file_name} the sizes {self.shape}; the reference and "
-                "the annotation of an atlas are on one grid"
-            )
-        return volume
+        return self._volume(self._reference_file, np.dtype(np.uint8))
 
     @cached_property
     def annotation(self) -> NDArray[np.uint32]:
@@ -132,8 +125,17 @@ class FileAtlasProvider(AtlasSource):
         )
 
     def _volume(self, file: atlas_files.AtlasFile, dtype: np.dtype[Any]) -> NDArray[Any]:
+        """Map a volume of the atlas, having checked its header before anything is decoded."""
         path = ensure_file(file, self._files_dir, fetch=False)
-        found = read_volume_header(path).dtype
-        if found != dtype:
-            raise UnsupportedNrrdError(f"{path} holds {found} voxels where {dtype} is expected")
+        header = read_volume_header(path)
+        if header.dtype != dtype:
+            raise UnsupportedNrrdError(
+                f"{path} holds {header.dtype} voxels where {dtype} is expected"
+            )
+        if header.sizes != self.shape:
+            raise UnsupportedNrrdError(
+                f"{file.file_name} has the sizes {header.sizes} and "
+                f"{self._annotation_file.file_name} the sizes {self.shape}; the reference and "
+                "the annotation of an atlas are on one grid"
+            )
         return open_volume(path, file.sha256, self._cache_dir, progress=self._progress)
