@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -29,6 +29,26 @@ SECTION_SHAPE = (210, 190)
 
 CORTEX, WHITE_MATTER, STRIATUM = 315, 2**24 + 9, 484682520
 THALAMUS, VENTRICLE = 549, 73
+
+# The structures of the synthetic slice as the structure map of an atlas holds them. The atlas
+# has a cortex and no layers in it.
+STRUCTURES: dict[int, dict[str, Any]] = {
+    CORTEX: {"name": "Isocortex", "acronym": "CTX", "color": (0, 200, 0), "id_path": "997/315"},
+    STRIATUM: {"name": "Striatum", "acronym": "STR", "color": (0, 0, 200), "id_path": "997/477"},
+    THALAMUS: {"name": "Thalamus", "acronym": "TH", "color": (200, 0, 0), "id_path": "997/549"},
+    VENTRICLE: {
+        "name": "ventricular systems",
+        "acronym": "VS",
+        "color": (170, 170, 170),
+        "id_path": "997/73",
+    },
+    WHITE_MATTER: {
+        "name": "fiber tracts",
+        "acronym": "FT",
+        "color": (200, 200, 0),
+        "id_path": "997/1009",
+    },
+}
 
 # Section point -> atlas point: a stretch, a small rotation and a shift, then a bend.
 STRETCH = (0.74, 0.76)

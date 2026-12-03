@@ -31,16 +31,7 @@ if TYPE_CHECKING:
 
 SHAPE = (160, 200)
 ELSEWHERE = 7
-# The synthetic atlas has a cortex and no layers in it.
-GROUPS = StructureGroups.from_structure_map(
-    {
-        synthetic.CORTEX: {"name": "Isocortex", "id_path": "997/315"},
-        synthetic.STRIATUM: {"name": "Striatum", "id_path": "997/477"},
-        synthetic.THALAMUS: {"name": "Thalamus", "id_path": "997/549"},
-        synthetic.VENTRICLE: {"name": "ventricular systems", "id_path": "997/73"},
-        synthetic.WHITE_MATTER: {"name": "fiber tracts", "id_path": "997/1009"},
-    }
-)
+GROUPS = StructureGroups.from_structure_map(synthetic.STRUCTURES)
 NO_CORTEX = StructureGroups.from_structure_map({ELSEWHERE: {"name": "root", "id_path": "997"}})
 QUICK = RefinementConfig(
     tile_iterations=30, tile_long_side=160, tile_feature_components=6, laminar_iterations=5
