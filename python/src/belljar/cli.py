@@ -15,6 +15,8 @@ Usage:
     belljar server
     belljar models status
     belljar models fetch
+    belljar atlas status
+    belljar atlas fetch
 """
 
 from __future__ import annotations
@@ -28,7 +30,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
+from belljar.io.verified_files import RegisteredFileError, ensure_file, file_status
 from belljar.pipeline.params import (
     AlignParams,
     CollateParams,
@@ -44,6 +48,7 @@ from belljar.registration import weights as registration_weights
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from belljar.io.verified_files import RegisteredFile
     from belljar.pipeline.base import PipelineStep
     from belljar.server import BelljarServer
 
@@ -298,42 +303,57 @@ def _megabytes(size: int) -> str:
     return f"{size / 1e6:.1f} MB"
 
 
-def _download_progress(
-    weight: registration_weights.WeightFile, received: int, expected: int
-) -> None:
+def _download_progress(file: RegisteredFile, received: int, expected: int) -> None:
     _progress(
-        received, expected, f"{weight.file_name} {_megabytes(received)} of {_megabytes(expected)}"
+        received, expected, f"{file.file_name} {_megabytes(received)} of {_megabytes(expected)}"
     )
 
 
-def _print_models_status(config: BelljarConfig) -> None:
-    """Write one line per weight file to stdout: file, state, size, what it is."""
-    lines = [f"Models directory: {config.models_dir}"]
-    for weight in registration_weights.REGISTRATION_WEIGHTS:
-        status = registration_weights.weight_status(weight, config.models_dir)
+def _print_files_status(heading: str, directory: Path, files: Sequence[RegisteredFile]) -> None:
+    """Write the directory, then one line per file to stdout: file, state, size, what it is."""
+    lines = [f"{heading}: {directory}"]
+    for file in files:
+        status = file_status(file, directory)
         state = status.state.replace("_", " ")
         if status.state == "wrong_size" and status.size_on_disk is not None:
             state += f" ({_megabytes(status.size_on_disk)} on disk)"
         lines.append(
-            f"{weight.file_name:<28} {state:<12} {_megabytes(weight.size):>9}  "
-            f"{weight.title} ({weight.licence})"
+            f"{file.file_name:<28} {state:<12} {_megabytes(file.size):>9}  "
+            f"{file.title} ({file.licence})"
         )
     sys.stdout.write("\n".join(lines) + "\n")
 
 
+def _fetch_files(files: Sequence[RegisteredFile], directory: Path) -> bool:
+    """Fetch the missing files and check the ones that are there; whether all are ready."""
+    ready = True
+    for file in files:
+        try:
+            ensure_file(file, directory, progress=_download_progress)
+        except RegisteredFileError as e:
+            logger.error("%s", e)
+            ready = False
+    return ready
+
+
 def _run_models(args: argparse.Namespace, config: BelljarConfig) -> int:
     """Show the registration's weight files, after fetching and checking them when asked to."""
-    failed = False
-    if args.models_command == "fetch":
-        for weight in registration_weights.REGISTRATION_WEIGHTS:
-            try:
-                registration_weights.ensure_weight(
-                    weight, config.models_dir, progress=_download_progress
-                )
-            except registration_weights.WeightsError as e:
-                logger.error("%s", e)
-                failed = True
-    _print_models_status(config)
+    files = registration_weights.REGISTRATION_WEIGHTS
+    failed = args.models_command == "fetch" and not _fetch_files(files, config.models_dir)
+    _print_files_status("Models directory", config.models_dir, files)
+    return 1 if failed else 0
+
+
+def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Show the configured atlas's files, after fetching and checking them when asked to."""
+    files = atlas_files.required_atlas_files(config.atlas)
+    failed = args.atlas_command == "fetch" and not _fetch_files(files, config.atlas_files_dir)
+    _print_files_status("Atlas files directory", config.atlas_files_dir, files)
+    if not files:
+        sys.stdout.write(
+            f"The atlas {config.atlas.atlas_name} is served by BrainGlobe, which fetches and "
+            "keeps its own files.\n"
+        )
     return 1 if failed else 0
 
 
@@ -462,6 +482,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "fetch", help="Download the missing weight files and verify the ones that are there."
     )
 
+    atlas = subparsers.add_parser("atlas", help="Show or download the configured atlas's files.")
+    atlas_commands = atlas.add_subparsers(dest="atlas_command", required=True)
+    atlas_commands.add_parser(
+        "status", help="List the atlas files and whether each is present and verified."
+    )
+    atlas_commands.add_parser(
+        "fetch", help="Download the missing atlas files and verify the ones that are there."
+    )
+
     return parser
 
 
@@ -503,6 +532,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "models":
         return _run_models(args, config)
+
+    if args.command == "atlas":
+        return _run_atlas(args, config)
 
     return _run_step(args, config)
 

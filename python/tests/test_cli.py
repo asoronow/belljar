@@ -9,8 +9,9 @@ import cv2
 import pytest
 import torch
 
+from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
-from belljar.config import BelljarConfig
+from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.params import CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult
@@ -313,5 +314,154 @@ class TestModels:
     def test_models_needs_a_subcommand(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exit_info:
             main(["models"])
+
+        assert exit_info.value.code == 2
+
+
+class TestAtlas:
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        return tmp_path / "home"
+
+    @staticmethod
+    def _config(tmp_path: Path, home: Path, atlas: AtlasConfig) -> str:
+        path = tmp_path / "config.json"
+        BelljarConfig(home_dir=home, atlas=atlas).save(path)
+        return str(path)
+
+    @pytest.fixture
+    def config(self, tmp_path: Path, home: Path) -> str:
+        return self._config(tmp_path, home, AtlasConfig(atlas_name="allen_ccfv3_2022_10um"))
+
+    def test_status_lists_the_files_of_the_configured_reference_without_fetching(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == f"Atlas files directory: {home / 'nrrd'}"
+        assert lines[1].split(maxsplit=4) == [
+            "annotation_small.nrrd",
+            "missing",
+            "0.0",
+            "MB",
+            "Test atlas annotation_small.nrrd (CC-BY-4.0)",
+        ]
+        assert lines[2].split()[:2] == ["averaged_small.nrrd", "missing"]
+        assert len(lines) == 3
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_status_follows_the_reference_of_the_settings(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        tmp_path: Path,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        config = self._config(
+            tmp_path,
+            home,
+            AtlasConfig(atlas_name="allen_ccfv3_2022_10um", reference_name="single_brain_nissl"),
+        )
+
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[0] for line in lines[1:]] == [
+            "annotation_small.nrrd",
+            "single_small.nrrd",
+        ]
+
+    def test_fetch_downloads_what_is_missing_and_shows_progress(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        annotation, averaged, _ = small_atlas_files
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        assert (home / "nrrd" / annotation.file_name).stat().st_size == annotation.size
+        assert (home / "nrrd" / averaged.file_name).stat().st_size == averaged.size
+        assert weights_source.paths == ["/annotation_small.nrrd", "/averaged_small.nrrd"]
+        assert [line.split()[1] for line in captured.out.splitlines()[1:]] == ["verified"] * 2
+        assert "[  0.0%] annotation_small.nrrd 0.0 MB of 0.0 MB" in captured.err
+        assert "[100.0%] averaged_small.nrrd 0.0 MB of 0.0 MB\n" in captured.err
+
+    def test_fetch_checks_files_that_are_there_and_downloads_nothing(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        main(["--config", config, "atlas", "fetch"])
+        (home / "nrrd" / MANIFEST_NAME).unlink()
+        requests = len(weights_source.requests)
+        capsys.readouterr()
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        assert len(weights_source.requests) == requests
+        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]]
+        assert states == ["verified", "verified"]
+
+    def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import atlas_file
+
+        absent = atlas_file(b"not served", "absent.nrrd", weights_source.url("absent.nrrd"))
+        monkeypatch.setattr(atlas_files, "ANNOTATION_2022", absent)
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch"])
+
+        assert code == 1
+        assert "absent.nrrd could not be downloaded" in caplog.text
+        assert "belljar atlas fetch" in caplog.text
+        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]]
+        assert states == ["missing", "verified"]
+
+    def test_brainglobe_atlas_has_no_files_to_list_or_fetch(
+        self,
+        weights_source: LocalSource,
+        tmp_path: Path,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        config = self._config(tmp_path, home, AtlasConfig(atlas_name="allen_mouse_10um"))
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == f"Atlas files directory: {home / 'nrrd'}"
+        assert "allen_mouse_10um is served by BrainGlobe" in lines[1]
+        assert len(lines) == 2
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_atlas_needs_a_subcommand(self) -> None:
+        with pytest.raises(SystemExit) as exit_info:
+            main(["atlas"])
 
         assert exit_info.value.code == 2

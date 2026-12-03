@@ -19,7 +19,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
+from belljar.io.verified_files import RegisteredFileError, ensure_file, file_status
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
@@ -30,8 +32,10 @@ from belljar.pipeline.sharpen import SharpenStep
 from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
+    from pathlib import Path
 
+    from belljar.io.verified_files import FileStatus, RegisteredFile
     from belljar.pipeline.base import PipelineStep
     from belljar.types import StepResult
 
@@ -82,20 +86,24 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     }
 
 
-def _weight_status_to_dict(status: registration_weights.WeightStatus) -> dict[str, Any]:
-    weight = status.weight
+def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
+    file = status.file
     return {
-        "name": weight.name,
-        "title": weight.title,
-        "file_name": weight.file_name,
+        "name": file.name,
+        "title": file.title,
+        "file_name": file.file_name,
         "path": str(status.path),
         "state": status.state,
-        "size": weight.size,
+        "size": file.size,
         "size_on_disk": status.size_on_disk,
-        "sha256": weight.sha256,
-        "url": weight.url,
-        "licence": weight.licence,
+        "sha256": file.sha256,
+        "url": file.url,
+        "licence": file.licence,
     }
+
+
+def _files_status(files: Sequence[RegisteredFile], directory: Path) -> list[dict[str, Any]]:
+    return [_file_status_to_dict(file_status(file, directory)) for file in files]
 
 
 def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
@@ -126,6 +134,8 @@ class BelljarServer:
         self._handlers["pipeline.validate"] = self._validate_step
         self._handlers["models.status"] = self._models_status
         self._handlers["models.fetch"] = self._models_fetch
+        self._handlers["atlas.status"] = self._atlas_status
+        self._handlers["atlas.fetch"] = self._atlas_fetch
 
         for step_name in STEP_CLASSES:
             self._handlers[f"pipeline.{step_name}"] = self._pipeline_handler(step_name)
@@ -190,10 +200,7 @@ class BelljarServer:
         models_dir = self.config.models_dir
         return {
             "models_dir": str(models_dir),
-            "files": [
-                _weight_status_to_dict(registration_weights.weight_status(weight, models_dir))
-                for weight in registration_weights.REGISTRATION_WEIGHTS
-            ],
+            "files": _files_status(registration_weights.REGISTRATION_WEIGHTS, models_dir),
         }
 
     def _models_fetch(self, params: Any = None) -> dict[str, Any]:
@@ -205,20 +212,51 @@ class BelljarServer:
         stop the others; its message is in ``errors``, and the status of
         every file follows as ``models.status`` gives it.
         """
-        errors: list[str] = []
-        for weight in registration_weights.REGISTRATION_WEIGHTS:
-            try:
-                registration_weights.ensure_weight(
-                    weight, self.config.models_dir, progress=self._send_download_progress
-                )
-            except registration_weights.WeightsError as e:
-                errors.append(str(e))
+        errors = self._fetch_files(
+            registration_weights.REGISTRATION_WEIGHTS, self.config.models_dir
+        )
         return {"success": not errors, "errors": errors, **self._models_status()}
 
-    def _send_download_progress(
-        self, weight: registration_weights.WeightFile, received: int, expected: int
-    ) -> None:
-        self.send_progress(received, expected, f"Downloading {weight.file_name}")
+    def _atlas_status(self, params: Any = None) -> dict[str, Any]:
+        """Report the configured atlas's files as they stand, without hashing any.
+
+        ``files`` lists the annotation and the reference image the
+        configuration selects, each as ``models.status`` describes a weight
+        file. It is empty for a BrainGlobe atlas, which keeps its own files.
+        """
+        atlas_files_dir = self.config.atlas_files_dir
+        return {
+            "atlas_name": self.config.atlas.atlas_name,
+            "reference_name": self.config.atlas.reference_name,
+            "atlas_files_dir": str(atlas_files_dir),
+            "files": _files_status(
+                atlas_files.required_atlas_files(self.config.atlas), atlas_files_dir
+            ),
+        }
+
+    def _atlas_fetch(self, params: Any = None) -> dict[str, Any]:
+        """Download the missing atlas files and verify the ones that are there.
+
+        Runs and reports as ``models.fetch`` does; the status of every file
+        follows as ``atlas.status`` gives it.
+        """
+        errors = self._fetch_files(
+            atlas_files.required_atlas_files(self.config.atlas), self.config.atlas_files_dir
+        )
+        return {"success": not errors, "errors": errors, **self._atlas_status()}
+
+    def _fetch_files(self, files: Sequence[RegisteredFile], directory: Path) -> list[str]:
+        """Fetch the missing files and check the ones that are there; the messages of failures."""
+        errors: list[str] = []
+        for file in files:
+            try:
+                ensure_file(file, directory, progress=self._send_download_progress)
+            except RegisteredFileError as e:
+                errors.append(str(e))
+        return errors
+
+    def _send_download_progress(self, file: RegisteredFile, received: int, expected: int) -> None:
+        self.send_progress(received, expected, f"Downloading {file.file_name}")
 
     def _ping(self, params: Any = None) -> str:
         return "pong"

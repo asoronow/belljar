@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from belljar.config import BelljarConfig
+from belljar.atlas.files import AtlasFile
+from belljar.config import AtlasConfig, BelljarConfig
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
 from tests.weights_source import LocalSource
@@ -313,3 +314,149 @@ class TestModels:
         assert "absent.pth could not be downloaded" in result["errors"][0]
         assert [file["state"] for file in result["files"]] == ["missing", "verified"]
         json.dumps(response)
+
+
+class TestAtlas:
+    @pytest.fixture
+    def atlas_files_dir(self, tmp_path: Path) -> Path:
+        return tmp_path / "home" / "nrrd"
+
+    @pytest.fixture
+    def server(self, tmp_path: Path) -> BelljarServer:
+        return BelljarServer(
+            BelljarConfig(
+                home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_ccfv3_2022_10um")
+            )
+        )
+
+    def test_status_describes_the_files_of_the_configured_reference(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        server: BelljarServer,
+        atlas_files_dir: Path,
+    ) -> None:
+        annotation, _, _ = small_atlas_files
+
+        response = server._handle_request(_request("atlas.status"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["atlas_name"] == "allen_ccfv3_2022_10um"
+        assert result["reference_name"] == "default"
+        assert result["atlas_files_dir"] == str(atlas_files_dir)
+        assert result["files"][0] == {
+            "name": "annotation_small",
+            "title": "Test atlas annotation_small.nrrd",
+            "file_name": "annotation_small.nrrd",
+            "path": str(atlas_files_dir / "annotation_small.nrrd"),
+            "state": "missing",
+            "size": annotation.size,
+            "size_on_disk": None,
+            "sha256": annotation.sha256,
+            "url": annotation.url,
+            "licence": "CC-BY-4.0",
+        }
+        assert [file["name"] for file in result["files"]] == [
+            "annotation_small",
+            "averaged_small",
+        ]
+        assert weights_source.requests == []
+        json.dumps(response)
+
+    def test_status_follows_a_change_of_reference(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        server: BelljarServer,
+    ) -> None:
+        server._handle_request(
+            _request("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
+        )
+
+        response = server._handle_request(_request("atlas.status"))
+
+        assert response is not None
+        assert [file["name"] for file in response["result"]["files"]] == [
+            "annotation_small",
+            "single_small",
+        ]
+
+    def test_fetch_downloads_the_files_and_reports_their_status(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        server: BelljarServer,
+        atlas_files_dir: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        annotation, averaged, _ = small_atlas_files
+
+        response = server._handle_request(_request("atlas.fetch"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["success"] is True
+        assert result["errors"] == []
+        assert result["atlas_files_dir"] == str(atlas_files_dir)
+        assert [file["state"] for file in result["files"]] == ["verified", "verified"]
+        assert [file["size_on_disk"] for file in result["files"]] == [
+            annotation.size,
+            averaged.size,
+        ]
+        notifications = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert [sent["params"] for sent in notifications] == [
+            {
+                "current": 0,
+                "total": annotation.size,
+                "message": "Downloading annotation_small.nrrd",
+            },
+            {
+                "current": annotation.size,
+                "total": annotation.size,
+                "message": "Downloading annotation_small.nrrd",
+            },
+            {"current": 0, "total": averaged.size, "message": "Downloading averaged_small.nrrd"},
+            {
+                "current": averaged.size,
+                "total": averaged.size,
+                "message": "Downloading averaged_small.nrrd",
+            },
+        ]
+        json.dumps(response)
+
+    def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        server: BelljarServer,
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import atlas_file
+
+        absent = atlas_file(b"not served", "absent.nrrd", weights_source.url("absent.nrrd"))
+        monkeypatch.setattr(atlas_files, "ANNOTATION_2022", absent)
+
+        response = server._handle_request(_request("atlas.fetch"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["success"] is False
+        assert len(result["errors"]) == 1
+        assert "absent.nrrd could not be downloaded" in result["errors"][0]
+        assert [file["state"] for file in result["files"]] == ["missing", "verified"]
+
+    def test_brainglobe_atlas_has_no_files(
+        self, weights_source: LocalSource, tmp_path: Path
+    ) -> None:
+        server = BelljarServer(
+            BelljarConfig(
+                home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_mouse_10um")
+            )
+        )
+
+        response = server._handle_request(_request("atlas.fetch"))
+
+        assert response is not None
+        assert response["result"]["success"] is True
+        assert response["result"]["files"] == []
+        assert weights_source.requests == []
