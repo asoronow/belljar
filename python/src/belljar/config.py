@@ -420,11 +420,11 @@ class AtlasConfig(StrictModel):
     """Configuration for brain atlas."""
 
     atlas_name: str = Field(
-        default="allen_mouse_10um",
+        default=ALLEN_CCFV3_2022_ATLAS,
         description=(
             f"'{ALLEN_CCFV3_2022_ATLAS}' for the adult mouse atlas Belljar keeps as files of "
-            "its own, or a BrainGlobe atlas identifier (e.g. 'allen_mouse_10um', "
-            "'waxholm_rat_39um')."
+            "its own, with the 2022 Allen CCFv3 annotation, or a BrainGlobe atlas identifier "
+            "(e.g. 'allen_mouse_10um', which has the 2017 annotation, or 'waxholm_rat_39um')."
         ),
     )
     reference_name: str = Field(

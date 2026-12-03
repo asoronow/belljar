@@ -365,6 +365,16 @@ class TestFactory:
         assert isinstance(provider, AtlasSource)
         assert provider.reference_name == "single_brain_nissl"
 
+    def test_default_settings_get_the_file_provider_with_the_averaged_nissl(
+        self, tmp_path: Path
+    ) -> None:
+        provider = create_atlas_provider(BelljarConfig(home_dir=tmp_path))
+
+        assert isinstance(provider, FileAtlasProvider)
+        assert provider.reference_name == "averaged_nissl"
+        step = CountStep(BelljarConfig(home_dir=tmp_path))
+        assert isinstance(step.atlas_provider, FileAtlasProvider)
+
     def test_progress_reaches_the_file_provider(self, home: Path) -> None:
         calls: list[tuple[int, int, str]] = []
 

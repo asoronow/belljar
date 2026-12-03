@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ConfigDict
 
+from belljar.config import ALLEN_CCFV3_2022_ATLAS
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -87,7 +89,7 @@ class BelljarProject:
     name: str = ""
     input_path: str = ""
     output_path: str = ""
-    atlas_name: str = "allen_mouse_10um"
+    atlas_name: str = ALLEN_CCFV3_2022_ATLAS
     config_overrides: dict[str, Any] = field(default_factory=dict)
     alignments: dict[str, dict[str, Any]] = field(default_factory=dict)
 

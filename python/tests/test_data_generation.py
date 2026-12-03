@@ -364,7 +364,7 @@ class TestAtlasReferenceSelection:
 
     def test_nissl_config(self) -> None:
         """AtlasConfig accepts 'nissl' reference."""
-        config = AtlasConfig(reference_name="nissl")
+        config = AtlasConfig(atlas_name="allen_mouse_10um", reference_name="nissl")
         assert config.reference_name == "nissl"
 
     def test_provider_stores_reference_name(self) -> None:

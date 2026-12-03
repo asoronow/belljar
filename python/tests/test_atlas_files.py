@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -104,6 +105,33 @@ class TestFilesOfAConfiguration:
 
         assert reference_file(atlas) == expected
         assert required_atlas_files(atlas) == (ANNOTATION_2022, expected)
+
+    def test_default_settings_ask_for_the_annotation_and_the_averaged_nissl(self) -> None:
+        atlas = BelljarConfig().atlas
+
+        assert (atlas.atlas_name, atlas.reference_name) == ("allen_ccfv3_2022_10um", "default")
+        assert required_atlas_files(atlas) == (ANNOTATION_2022, AVERAGED_NISSL)
+
+    def test_settings_saved_with_a_brainglobe_atlas_still_load(self, tmp_path: Path) -> None:
+        saved = tmp_path / "config.json"
+        saved.write_text(
+            json.dumps(
+                {
+                    "atlas": {
+                        "atlas_name": "allen_mouse_10um",
+                        "reference_name": "nissl",
+                        "cerebrum_parent_ids": ["567"],
+                        "use_legacy": False,
+                    }
+                }
+            )
+        )
+
+        atlas = BelljarConfig.load(saved).atlas
+
+        assert (atlas.atlas_name, atlas.reference_name) == ("allen_mouse_10um", "nissl")
+        assert atlas.cerebrum_parent_ids == ["567"]
+        assert required_atlas_files(atlas) == ()
 
     def test_reference_the_atlas_does_not_have_is_refused_by_the_settings(self) -> None:
         with pytest.raises(ValidationError, match="averaged_nissl, single_brain_nissl"):
