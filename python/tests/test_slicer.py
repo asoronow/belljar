@@ -283,3 +283,47 @@ class TestLinearTilt:
         np.testing.assert_array_equal(
             annotation_slice, slice_3d_volume_linear(annotation, 9.4, 6.0, 5.0)
         )
+
+
+class TestLargeStructureIds:
+    """Ids above 2**24, which a 32-bit float cannot tell apart, through both tilt models."""
+
+    IDS = (2**24 + 1, 2**24 + 2, 2**24 + 3, 484682520, 2**32 - 1)
+
+    def _annotation(self) -> np.ndarray:
+        """Bands of the ids along the rows, the same in every plane but turned by one band."""
+        annotation = np.zeros(VOLUME_SHAPE, np.uint32)
+        band = np.arange(VOLUME_SHAPE[1]) * len(self.IDS) // VOLUME_SHAPE[1]
+        for plane in range(VOLUME_SHAPE[0]):
+            ids = np.roll(np.array(self.IDS, dtype=np.uint32), plane)
+            annotation[plane] = ids[band][:, np.newaxis]
+        return annotation
+
+    @pytest.mark.parametrize(("x_angle", "y_angle"), [(0.0, 0.0), (6.0, -4.0)])
+    def test_rotation_model_carries_them_exactly(self, x_angle: float, y_angle: float) -> None:
+        annotation = self._annotation()
+        atlas = np.full(VOLUME_SHAPE, 100, np.uint8)
+
+        _, sliced = slice_atlas_and_annotation(atlas, annotation, 20, x_angle, y_angle, 2.0)
+
+        assert sliced.dtype == np.uint32
+        assert set(np.unique(sliced)) == set(self.IDS)
+        if x_angle == 0.0 and y_angle == 0.0:
+            np.testing.assert_array_equal(
+                slice_3d_volume(annotation, 20, order=0), annotation[20]
+            )
+
+    @pytest.mark.parametrize(("x_angle", "y_angle"), [(0.0, 0.0), (6.0, -4.0)])
+    def test_linear_model_carries_them_exactly(self, x_angle: float, y_angle: float) -> None:
+        annotation = self._annotation()
+        atlas = np.full(VOLUME_SHAPE, 100, np.uint8)
+
+        _, sliced = slice_atlas_and_annotation_linear(atlas, annotation, 20, x_angle, y_angle)
+
+        assert sliced.dtype == np.uint32
+        assert set(np.unique(sliced)) == set(self.IDS)
+        np.testing.assert_array_equal(
+            sliced, _as_the_desktop_app_samples(annotation, 20, x_angle, y_angle)
+        )
+        if x_angle == 0.0 and y_angle == 0.0:
+            np.testing.assert_array_equal(sliced, annotation[20])
