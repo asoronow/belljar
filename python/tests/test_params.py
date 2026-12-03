@@ -1,6 +1,8 @@
 """Tests for typed pipeline step parameters."""
 
 import json
+import pickle
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,6 +12,7 @@ from pydantic import ValidationError
 
 from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig, RegistrationConfig
+from belljar.io.project import migrate_pickle_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.collate import CollateStep
@@ -27,6 +30,19 @@ from belljar.pipeline.params import (
     SharpenParams,
 )
 from belljar.pipeline.sharpen import SharpenStep
+from belljar.types import SliceAlignment
+
+
+@dataclass
+class DesktopAppSlice:
+    """What the desktop app pickles for one section of an alignment."""
+
+    section_name: str
+    ap_position: int
+    x_angle: float
+    y_angle: float
+    region: str = "A"
+    hemisphere: str = "W"
 
 
 class TestParamsModels:
@@ -208,6 +224,60 @@ class TestSliceAlignmentRows:
         row = params.alignments[0]
         assert row.anchoring_vectors == {"ox": 1.0, "oy": 0.0}
         assert row.uncertainty == [0.1] * 9
+
+    def test_row_without_a_tilt_model_is_stated_in_the_rotation_model(self) -> None:
+        row = {"section_name": "s0", "ap_position": 10, "x_angle": 1.0, "y_angle": 2.0}
+
+        params = AlignParams.model_validate(
+            {"input_dir": "/i", "output_dir": "/o", "alignments": [row]}
+        )
+
+        assert params.alignments[0].tilt_model == "rotation"
+        assert SliceAlignment("s0", 10.0, 1.0, 2.0).tilt_model == "rotation"
+
+    def test_row_can_name_the_linear_tilt_model(self) -> None:
+        row = {
+            "section_name": "s0",
+            "ap_position": 10,
+            "x_angle": 1.0,
+            "y_angle": 2.0,
+            "tilt_model": "linear",
+        }
+
+        params = AlignParams.model_validate(
+            {"input_dir": "/i", "output_dir": "/o", "alignments": [row]}
+        )
+
+        assert params.alignments[0].tilt_model == "linear"
+
+    def test_unknown_tilt_model_is_rejected(self) -> None:
+        row = {
+            "section_name": "s0",
+            "ap_position": 10,
+            "x_angle": 1.0,
+            "y_angle": 2.0,
+            "tilt_model": "sheared",
+        }
+
+        with pytest.raises(ValidationError, match="'rotation' or 'linear'"):
+            AlignParams.model_validate(
+                {"input_dir": "/i", "output_dir": "/o", "alignments": [row]}
+            )
+
+    def test_alignment_migrated_from_the_desktop_app_is_stated_in_the_linear_model(
+        self, tmp_path: Path
+    ) -> None:
+        pickled = tmp_path / "alignment.pkl"
+        with open(pickled, "wb") as file:
+            pickle.dump({"s0.png": DesktopAppSlice("s0.png", 713, -0.05, 0.0, "C", "L")}, file)
+
+        migrated = migrate_pickle_alignment(pickled)
+
+        assert migrated == {
+            "s0.png": SliceAlignment(
+                "s0.png", 713.0, -0.05, 0.0, region="C", hemisphere="L", tilt_model="linear"
+            )
+        }
 
     def test_misspelled_key_is_rejected(self) -> None:
         with pytest.raises(ValidationError) as excinfo:

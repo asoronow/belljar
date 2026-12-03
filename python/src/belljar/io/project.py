@@ -93,6 +93,8 @@ def migrate_pickle_alignment(pickle_path: Path) -> dict[str, SliceAlignment]:
             region=getattr(atlas_slice, "region", "A"),
             hemisphere=getattr(atlas_slice, "hemisphere", "W"),
             linked=getattr(atlas_slice, "linked", True),
+            # The desktop app, which wrote the pickle, states its planes in the linear model.
+            tilt_model="linear",
         )
 
     logger.info("Migrated %d alignments from legacy pickle format", len(alignments))

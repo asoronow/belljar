@@ -8,7 +8,9 @@
               the image, and every pixel is taken from the nearest plane.
               Alignments made in the desktop app are stated in this model.
 
-The same position and angles give another plane under each model.
+The same position and angles give another plane under each model, so an
+alignment says which one its numbers are in:
+:attr:`belljar.types.SliceAlignment.tilt_model`.
 """
 
 from __future__ import annotations

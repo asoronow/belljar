@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ConfigDict
 
@@ -17,6 +17,9 @@ from belljar.config import ALLEN_CCFV3_2022_ATLAS
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+TiltModel = Literal["rotation", "linear"]
+"""The tilt models of :mod:`belljar.atlas.slicer` that an alignment can be stated in."""
 
 
 @dataclass
@@ -32,6 +35,9 @@ class SliceAlignment:
     z_angle: float = 0.0
     region: str = "A"  # "A"=All, "C"=Cerebrum, "NC"=NonCerebrum
     hemisphere: str = "W"  # "W"=Whole, "L"=Left
+    # Which tilt model of belljar.atlas.slicer the position and the angles are stated in. The
+    # estimate step states its estimates in "rotation"; the desktop app aligns in "linear".
+    tilt_model: TiltModel = "rotation"
     linked: bool = True
     mask_path: str | None = None
     # Written by the estimate step: predicted (ox..vz) components and the
