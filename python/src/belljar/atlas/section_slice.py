@@ -13,10 +13,15 @@ shows. The slice is cut in four steps, in this order:
 
 The stretch comes before the region mask: the range is that of the whole
 slice, whichever part of it the section shows.
+
+A slice with no atlas in it is refused, so that nothing is registered against
+an empty image: a position that is not a number or lies outside the atlas, a
+plane that misses the brain, and a region the plane does not cross.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -85,9 +90,24 @@ def slice_for_alignment(
     Raises:
         ValueError: If the alignment names a hemisphere, a region or a tilt
             model that does not exist, or an in-plane rotation under the
-            linear tilt model, which has none.
+            linear tilt model, which has none; if its position or an angle is
+            not a finite number; if its position lies outside
+            ``atlas.ap_range`` under the rotation model; or if the slice
+            holds no labelled pixel,
+            before or after the region is cut out. The message names the
+            position and the range of the atlas.
     """
     name = alignment.section_name
+    first_plane, last_plane = atlas.ap_range
+    position = (
+        f"the position {alignment.ap_position} of {name} in an atlas whose planes run from "
+        f"{first_plane} to {last_plane}"
+    )
+    if not math.isfinite(alignment.ap_position):
+        raise ValueError(f"{position} is not a finite number")
+    angles = (alignment.x_angle, alignment.y_angle, alignment.z_angle)
+    if not all(math.isfinite(angle) for angle in angles):
+        raise ValueError(f"the angles {angles} of the alignment of {name} are not finite numbers")
     if alignment.hemisphere not in HEMISPHERES:
         raise ValueError(
             f"the alignment of {name} names the hemisphere {alignment.hemisphere!r}; "
@@ -101,6 +121,10 @@ def slice_for_alignment(
     reference, annotation = atlas.get_hemisphere(alignment.hemisphere)
 
     if alignment.tilt_model == "rotation":
+        # The rotation slicer reads a position outside the volume at its nearest plane, which
+        # would hand back the end of the brain for a section that is not in it.
+        if not first_plane <= alignment.ap_position <= last_plane:
+            raise ValueError(f"{position} lies outside the atlas")
         reference_slice, labels = slice_atlas_and_annotation(
             reference,
             annotation,
@@ -124,8 +148,14 @@ def slice_for_alignment(
             "the tilt models are rotation, linear"
         )
 
-    reference_slice = rescale_slice(reference_slice)
     labels = np.asarray(labels, dtype=np.uint32)
+    if not labels.any():
+        raise ValueError(
+            f"{position}, with the angles {alignment.x_angle} and {alignment.y_angle} in the "
+            f"{alignment.tilt_model} tilt model, gives a slice that misses the brain: it holds "
+            "no labelled pixel"
+        )
+    reference_slice = rescale_slice(reference_slice)
     if alignment.region != _WHOLE_SLICE:
         reference_slice, labels = mask_slice_by_region(
             reference_slice,
@@ -134,4 +164,9 @@ def slice_for_alignment(
             alignment.region,
             None if cerebrum_parent_ids is None else list(cerebrum_parent_ids),
         )
+        if not labels.any():
+            raise ValueError(
+                f"{position} gives a slice with no structure of the region "
+                f"{alignment.region!r}: it holds no labelled pixel"
+            )
     return AtlasSlice(reference=reference_slice, labels=labels)

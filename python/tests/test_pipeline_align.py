@@ -691,3 +691,61 @@ class TestInputs:
         assert result.metrics["per_section"] == []
         (warning,) = result.warnings
         assert warning.startswith("Failed to register intact: the alignment of intact names the")
+
+    @pytest.mark.parametrize("weights_at_hand", [True, False], ids=["dense", "classical"])
+    @pytest.mark.parametrize(
+        ("stated", "refusal"),
+        [
+            (
+                {"ap_position": 99.0},
+                "the position 99.0 of intact in an atlas whose planes run from 0 to 7 lies "
+                "outside the atlas",
+            ),
+            ({"ap_position": 99.0, "tilt_model": "linear"}, "misses the brain"),
+            ({"ap_position": float("nan")}, "is not a finite number"),
+        ],
+        ids=["outside the atlas", "plane off the brain", "not a number"],
+    )
+    def test_section_whose_slice_has_no_atlas_in_it_is_reported_and_nothing_is_registered(
+        self,
+        stand_ins: world.StandInModels,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        weights_at_hand: bool,
+        stated: dict[str, Any],
+        refusal: str,
+    ) -> None:
+        home = tmp_path / "home"
+        if weights_at_hand:
+            world.place_weights(home)
+        registered: list[str] = []
+        for name in ("align_section", "register_to_atlas"):
+            register = getattr(section_alignment, name)
+
+            def recording(*arguments: Any, _register: Any = register, **keywords: Any) -> Any:
+                registered.append(_register.__name__)
+                return _register(*arguments, **keywords)
+
+            monkeypatch.setattr(section_alignment, name, recording)
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": [*_rows(["intact"], **stated), *_rows(["brightfield"])],
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, params
+        )
+
+        assert result.success
+        assert [row["section"] for row in result.metrics["per_section"]] == ["brightfield"]
+        failures = [warning for warning in result.warnings if warning.startswith("Failed")]
+        assert len(failures) == 1
+        assert failures[0].startswith("Failed to register intact: the position")
+        assert refusal in failures[0]
+        assert registered == ["align_section" if weights_at_hand else "register_to_atlas"]
+        written = sorted(path.name for path in (tmp_path / "aligned").iterdir())
+        assert written and all("_brightfield." in name for name in written)

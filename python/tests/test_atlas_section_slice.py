@@ -169,3 +169,102 @@ class TestRegion:
         assert REGIONS == ("A", "C", "NC")
         with pytest.raises(ValueError, match="s0 names the region 'X'.*A, C, NC"):
             slice_for_alignment(atlas, _alignment(region="X"))
+
+
+class TestSliceWithoutAtlas:
+    """A position, a plane or a region that leaves nothing of the atlas in the slice."""
+
+    @pytest.fixture(scope="class")
+    def short_brain(self) -> ArrayAtlas:
+        """An atlas whose first and last five planes are empty, brain stem alone before plane 10."""
+        _, row, column = np.mgrid[0 : SHAPE[0], 0 : SHAPE[1], 0 : SHAPE[2]]
+        annotation = np.where(row < 12, CEREBRUM, BRAINSTEM).astype(np.uint32)
+        annotation[:10][annotation[:10] == CEREBRUM] = BRAINSTEM
+        annotation[:5] = 0
+        annotation[-5:] = 0
+        reference = np.where(annotation > 0, 60 + 4 * row + column, 0).astype(np.uint8)
+        return ArrayAtlas(reference, annotation, STRUCTURES)
+
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    @pytest.mark.parametrize("position", [float("nan"), float("inf"), float("-inf")])
+    def test_position_that_is_not_a_finite_number_is_refused(
+        self, atlas: ArrayAtlas, tilt_model: str, position: float
+    ) -> None:
+        with pytest.raises(ValueError, match=r"of s0 .* from 0 to 39 is not a finite number"):
+            slice_for_alignment(atlas, _alignment(ap_position=position, tilt_model=tilt_model))
+
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    def test_angle_that_is_not_a_finite_number_is_refused(
+        self, atlas: ArrayAtlas, tilt_model: str
+    ) -> None:
+        with pytest.raises(ValueError, match="angles .* of s0 are not finite numbers"):
+            slice_for_alignment(atlas, _alignment(y_angle=float("nan"), tilt_model=tilt_model))
+
+    @pytest.mark.parametrize("position", [-1.0, -0.4, 39.4, 40.0, 5000.0])
+    def test_position_outside_the_atlas_is_refused_in_the_rotation_model(
+        self, atlas: ArrayAtlas, position: float
+    ) -> None:
+        assert atlas.ap_range == (0, 39)
+        named = rf"the position {position} of s0 in an atlas whose planes run from 0 to 39"
+
+        with pytest.raises(ValueError, match=f"{named} lies outside the atlas"):
+            slice_for_alignment(atlas, _alignment(ap_position=position))
+
+    @pytest.mark.parametrize("position", [0.0, 39.0])
+    def test_first_and_last_plane_of_the_atlas_are_cut(
+        self, atlas: ArrayAtlas, position: float
+    ) -> None:
+        flat = _alignment(ap_position=position, x_angle=0.0, y_angle=0.0)
+
+        cut = slice_for_alignment(atlas, flat)
+
+        np.testing.assert_array_equal(cut.labels, atlas.annotation[int(position)])
+
+    @pytest.mark.parametrize("position", [-3.0, 45.0])
+    def test_plane_outside_the_atlas_is_refused_in_the_linear_model(
+        self, atlas: ArrayAtlas, position: float
+    ) -> None:
+        flat = _alignment(ap_position=position, x_angle=0.0, y_angle=0.0, tilt_model="linear")
+        named = rf"the position {position} of s0 in an atlas whose planes run from 0 to 39"
+
+        with pytest.raises(ValueError, match=f"{named}, .* linear tilt model, .* misses the brain"):
+            slice_for_alignment(atlas, flat)
+
+    def test_position_before_the_atlas_whose_tilt_reaches_into_it_is_cut_in_the_linear_model(
+        self, atlas: ArrayAtlas
+    ) -> None:
+        # The position is that of the first row, and the plane gains half a plane per row.
+        tilted = _alignment(ap_position=-2.0, x_angle=0.0, y_angle=26.565, tilt_model="linear")
+
+        cut = slice_for_alignment(atlas, tilted)
+
+        assert not cut.labels[:4].any() and cut.labels[4:].any()
+
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    def test_plane_that_misses_the_brain_is_refused(
+        self, short_brain: ArrayAtlas, tilt_model: str
+    ) -> None:
+        empty = _alignment(ap_position=2.0, x_angle=0.0, y_angle=0.0, tilt_model=tilt_model)
+        in_the_brain = _alignment(ap_position=20.0, x_angle=0.0, y_angle=0.0, tilt_model=tilt_model)
+
+        with pytest.raises(
+            ValueError,
+            match=rf"position 2.0 of s0 .* from 0 to 39, .* {tilt_model} tilt model, .* misses",
+        ):
+            slice_for_alignment(short_brain, empty)
+        assert slice_for_alignment(short_brain, in_the_brain).labels.any()
+
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    def test_region_the_plane_does_not_cross_is_refused(
+        self, short_brain: ArrayAtlas, tilt_model: str
+    ) -> None:
+        flat = {"ap_position": 7.0, "x_angle": 0.0, "y_angle": 0.0, "tilt_model": tilt_model}
+
+        with pytest.raises(
+            ValueError, match=r"position 7.0 of s0 .* no structure of the region 'C'"
+        ):
+            slice_for_alignment(short_brain, _alignment(**flat, region="C"), CEREBRUM_PARENTS)
+        brain_stem = slice_for_alignment(
+            short_brain, _alignment(**flat, region="NC"), CEREBRUM_PARENTS
+        )
+        assert set(np.unique(brain_stem.labels)) == {BRAINSTEM}
