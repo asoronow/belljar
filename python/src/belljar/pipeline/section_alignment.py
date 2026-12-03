@@ -99,6 +99,7 @@ import json
 import time
 from dataclasses import asdict, dataclass
 from enum import Enum
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Protocol
 
 import cv2
@@ -152,6 +153,7 @@ __all__ = [
     "Registrar",
     "SectionAligner",
     "check_warning",
+    "checked_section_name",
     "position_wants_checking",
     "prepare_tissue",
     "section_summary",
@@ -385,6 +387,38 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
     )
 
 
+def checked_section_name(name: str) -> str:
+    """Return a section name that can stand in the names of its files, or refuse it.
+
+    The files of a section are named after it, so a name that holds a path
+    would put them, and the removal of what an earlier run left of them,
+    outside the output directory.
+
+    Args:
+        name: Name of a section, as its alignment states it.
+
+    Returns:
+        The name.
+
+    Raises:
+        ValueError: If the name is empty or blank, is ``.`` or ``..``, or
+            holds a path separator, a drive or a NUL character.
+    """
+    plain = (
+        name.strip() != ""
+        and name not in (".", "..")
+        and "\0" not in name
+        and PurePosixPath(name).name == name
+        and PureWindowsPath(name).name == name
+    )
+    if not plain:
+        raise ValueError(
+            f"the section name {name!r} cannot name the files of a section: it has to be a "
+            "plain file name, not empty and without a folder in it"
+        )
+    return name
+
+
 def position_wants_checking(measures: SectionMeasures) -> bool:
     """Tell whether the measures of a section say its labels may sit in the wrong place.
 
@@ -559,9 +593,10 @@ class SectionAligner:
             SectionNotFoundError: If the dense registration finds no section
                 on the image.
             ValueError: If the image, the polarity or the alignment cannot be
-                used.
+                used, or the name of the section cannot name its files.
             OSError: If a file cannot be written.
         """
+        checked_section_name(alignment.section_name)
         started = time.perf_counter()
         aligned = self.align(prepare_tissue(image_path, polarity), alignment)
         self.write_images(aligned, output_dir)

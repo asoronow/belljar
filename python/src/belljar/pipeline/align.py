@@ -34,6 +34,7 @@ from belljar.pipeline.section_alignment import (
     DenseRegistrar,
     SectionAligner,
     check_warning,
+    checked_section_name,
     section_summary,
 )
 from belljar.registration import weights as registration_weights
@@ -131,12 +132,12 @@ class AlignStep(PipelineStep[AlignParams]):
         for index, alignment in enumerate(params.alignments):
             name = alignment.section_name
             progress(index, total, f"Registering {name}")
-            image = image_of.get(name)
-            if image is None:
-                warnings.append(f"No image file found for {name}")
-                continue
             # Whatever goes wrong with one section, the others are still aligned.
             try:
+                image = image_of.get(checked_section_name(name))
+                if image is None:
+                    warnings.append(f"No image file found for {name}")
+                    continue
                 report = aligner.align_file(image, alignment, params.output_dir, polarity)
             except Exception as error:
                 warnings.append(f"Failed to register {name}: {error}")

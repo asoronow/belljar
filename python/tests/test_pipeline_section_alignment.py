@@ -35,6 +35,7 @@ from belljar.pipeline.section_alignment import (
     Registered,
     SectionAligner,
     check_warning,
+    checked_section_name,
     position_wants_checking,
     prepare_tissue,
     section_summary,
@@ -558,6 +559,47 @@ class TestAlign:
 
         with pytest.raises(SectionNotFoundError):
             aligner.align(prepare_tissue(tmp_path / "blank.png"), _alignment("blank"))
+
+
+NOT_PLAIN_NAMES = [
+    "",
+    "   ",
+    ".",
+    "..",
+    "../escaped",
+    "sub/section",
+    "/absolute",
+    "trailing/",
+    "sub\\section",
+    "C:section",
+    "nul\0inside",
+]
+
+
+class TestSectionName:
+    @pytest.mark.parametrize(
+        "name", ["s0", "R219_s010", "section 4", "a.b", "a..b", "281", "étage"]
+    )
+    def test_plain_file_name_is_taken(self, name: str) -> None:
+        assert checked_section_name(name) == name
+
+    @pytest.mark.parametrize("name", NOT_PLAIN_NAMES, ids=repr)
+    def test_name_that_is_not_a_plain_file_name_is_refused(self, name: str) -> None:
+        with pytest.raises(ValueError, match="cannot name the files of a section"):
+            checked_section_name(name)
+
+    @pytest.mark.parametrize("name", ["../escaped", "sub/section", ".."], ids=repr)
+    def test_section_with_such_a_name_is_not_aligned_and_nothing_is_written_anywhere(
+        self, aligner: SectionAligner, slides: dict[str, Path], tmp_path: Path, name: str
+    ) -> None:
+        output_dir = tmp_path / "run" / "aligned"
+        (output_dir / "sub").mkdir(parents=True)
+        before = sorted(tmp_path.rglob("*"))
+
+        with pytest.raises(ValueError, match="cannot name the files of a section"):
+            aligner.align_file(slides["intact"], _alignment(name), output_dir)
+
+        assert sorted(tmp_path.rglob("*")) == before
 
 
 class TestPositionCheck:

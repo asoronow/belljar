@@ -752,3 +752,32 @@ class TestInputs:
         assert registered == ["align_section" if weights_at_hand else "register_to_atlas"]
         written = sorted(path.name for path in (tmp_path / "aligned").iterdir())
         assert written and all("_brightfield." in name for name in written)
+
+    def test_section_whose_name_holds_a_path_is_reported_and_writes_nothing(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        output_dir = tmp_path / "run" / "aligned"
+        # An image the name would find if it were followed out of the input directory.
+        _write_slides(tmp_path / "elsewhere", ["intact"])
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": output_dir,
+                "alignments": _rows(["../elsewhere/intact", "..", "intact"]),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, params
+        )
+
+        assert result.success
+        assert [row["section"] for row in result.metrics["per_section"]] == ["intact"]
+        refused = [warning for warning in result.warnings if "cannot name the files" in warning]
+        assert len(refused) == 2
+        assert refused[0].startswith("Failed to register ../elsewhere/intact: the section name")
+        assert all("_intact." in path.name for path in output_dir.iterdir())
+        assert sorted(path.name for path in (tmp_path / "run").iterdir()) == ["aligned"]
+        assert sorted(path.name for path in (tmp_path / "elsewhere").iterdir()) == ["intact.png"]
