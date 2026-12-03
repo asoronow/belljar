@@ -36,9 +36,13 @@ from belljar.config import (
 )
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.structures import StructureGroups
+from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
 from belljar.pipeline.section_alignment import section_summary
+from belljar.registration.atlas_cut import Candidate, clear_gaps
+from belljar.registration.labels import sample_labels, smooth_labels
+from belljar.registration.refine import sample_image
 from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment, StepResult
 from tests import registration_fixtures as fixtures
@@ -46,6 +50,9 @@ from tests import registration_recorded as recorded_runs
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from belljar.atlas.section_slice import AtlasSlice
+    from belljar.registration.section import SectionAlignment
 
 pytestmark = pytest.mark.slow
 
@@ -157,6 +164,17 @@ class TestSlices:
         assert too_far == {}
 
 
+def _cut_of(alignment: SectionAlignment) -> np.ndarray:
+    """The atlas pixels erased from the slice the labels of an alignment were looked up in.
+
+    None when the atlas was not cut, or was and the registration to the whole
+    atlas was kept.
+    """
+    if alignment.cut is None or alignment.report.candidate is Candidate.FIRST:
+        return np.zeros(alignment.registration.atlas.shape, bool)
+    return alignment.cut
+
+
 @dataclass(frozen=True, eq=False)
 class Run:
     """The step run over the two sections."""
@@ -164,6 +182,8 @@ class Run:
     result: StepResult
     output_dir: Path
     sections: dict[str, fixtures.FixtureSection]
+    slices: dict[str, AtlasSlice]
+    alignments: dict[str, SectionAlignment]
     threads_before: int
     threads_after: int
 
@@ -212,9 +232,33 @@ class TestStep:
             align=AlignConfig(fetch_weights=False),
         )
 
+        # The alignments are kept as the step makes them: the files hold the labels and the
+        # atlas image, and not the map both came through.
+        made: list[SectionAlignment] = []
+        align_section = section_alignment.align_section
+
+        def keeping(*arguments: Any, **keywords: Any) -> SectionAlignment:
+            made.append(align_section(*arguments, **keywords))
+            return made[-1]
+
         threads_before = torch.get_num_threads()
-        result = AlignStep(config).run(lambda current, total, message: None, params)
-        return Run(result, folder / "aligned", sections, threads_before, torch.get_num_threads())
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(section_alignment, "align_section", keeping)
+            result = AlignStep(config).run(lambda current, total, message: None, params)
+        atlas = FileAtlasProvider(config)
+        slices = {
+            row.section_name: slice_for_alignment(atlas, row, config.atlas.cerebrum_parent_ids)
+            for row in params.alignments
+        }
+        return Run(
+            result=result,
+            output_dir=folder / "aligned",
+            sections=sections,
+            slices=slices,
+            alignments=dict(zip(STEMS, made, strict=True)),
+            threads_before=threads_before,
+            threads_after=torch.get_num_threads(),
+        )
 
     @pytest.fixture(scope="class")
     def groups(self) -> StructureGroups:
@@ -315,14 +359,44 @@ class TestStep:
             assert measures[name] == pytest.approx(recorded[name], abs=bound), name
 
     @pytest.mark.parametrize("stem", STEMS)
-    def test_atlas_image_covers_the_labelled_tissue(self, run: Run, stem: str) -> None:
-        labels = run.labels(stem)
-        atlas_on_section = cv2.imread(
-            str(run.output_dir / f"Atlas_{stem}.png"), cv2.IMREAD_UNCHANGED
+    def test_atlas_image_is_the_reference_slice_through_the_final_map(
+        self, run: Run, stem: str
+    ) -> None:
+        alignment, cut_slice = run.alignments[stem], run.slices[stem]
+        written = cv2.imread(str(run.output_dir / f"Atlas_{stem}.png"), cv2.IMREAD_UNCHANGED)
+        # The slice the labels were looked up in: the one the step cut, less the atlas cut.
+        reference = np.where(_cut_of(alignment), 0, cut_slice.reference).astype(np.uint8)
+        np.testing.assert_array_equal(alignment.registration.atlas, reference)
+
+        np.testing.assert_array_equal(written, sample_image(reference, alignment.positions))
+
+        # The slice laid on the image without the map, and through a map a few pixels off,
+        # are other images.
+        tissue = alignment.masks.tissue
+        unwarped = cv2.resize(reference, written.shape[::-1], interpolation=cv2.INTER_LINEAR)
+        shifted = sample_image(reference, alignment.positions + np.float32(4.0))
+        assert (written[tissue] != unwarped[tissue]).mean() > 0.9
+        assert (written[tissue] != shifted[tissue]).mean() > 0.9
+
+    @pytest.mark.parametrize("stem", STEMS)
+    def test_labels_were_looked_up_through_the_same_map_as_the_atlas_image(
+        self, run: Run, groups: StructureGroups, stem: str
+    ) -> None:
+        alignment = run.alignments[stem]
+        assert alignment.report.refined is True
+
+        looked_up = sample_labels(alignment.registration.atlas_labels, alignment.positions)
+        labels = clear_gaps(
+            smooth_labels(looked_up, SETTINGS.label_vote_sigma),
+            alignment.masks.gaps,
+            groups.ventricles,
         )
 
-        assert atlas_on_section.dtype == np.uint8 and atlas_on_section.shape == labels.shape
-        assert (atlas_on_section[labels > 0] > 0).mean() > 0.99
+        np.testing.assert_array_equal(run.labels(stem), labels)
+        np.testing.assert_array_equal(
+            alignment.registration.atlas_labels > 0,
+            (run.slices[stem].labels > 0) & ~_cut_of(alignment),
+        )
 
     @pytest.mark.parametrize("stem", STEMS)
     def test_report_names_what_the_section_was_aligned_with(
