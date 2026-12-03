@@ -66,9 +66,9 @@ Code that needs both files calls `belljar.registration.weights.ensure_registrati
 
 The align step asks for both files before its first section. A file that is missing is downloaded then, as `belljar models fetch` does it, with the download shown as the progress of the step. With `fetch_weights` set to `false` under `align` in the configuration, or with `--no-fetch` on `belljar align` and `belljar run`, the step downloads nothing.
 
-When a file is missing and is not fetched, or its download fails, the step does not stop. It registers every section with the classical registration, which needs no weights. It logs a warning, returns the reason among its warnings, and writes it into the report of every section as `fallback_reason` under `method`.
+When a file is missing and is not fetched, or its download fails, the step does not stop. It registers every section with the classical registration, which needs no weights. It logs a warning, returns the reason among its warnings, and writes it into the report of every section as `fallback_reason` under `method`. With `classical_fallback` set to `false` under `align`, or with `--no-fallback` on `belljar align` and `belljar run`, the step fails with the reason instead.
 
-A file that is not the registered one is not a reason to fall back. The step stops before its first section with the message described below, and writes nothing.
+Three things are not a reason to fall back, and stop the step before its first section with nothing written: a file that is not the registered one, with the message described below; a file that verifies and cannot be loaded as the weights of its model; and a library of a model that is not installed. The error names the file or the library.
 
 ## How a file is checked
 

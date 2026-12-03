@@ -107,6 +107,8 @@ The same position and angles are another plane under each tilt model, so an alig
 
 The estimate step writes its estimates in the `rotation` model, which is why an alignment without the field is read in it. The desktop app aligns in the `linear` model, and `belljar.io.project.migrate_pickle_alignment` marks the alignments it reads from a desktop app pickle accordingly.
 
+A slice with no atlas in it is refused, and the section fails with a message that names its position and the planes of the atlas: a position or an angle that is not a finite number, a position outside the atlas under the `rotation` model, a plane that misses the brain, and a region the plane does not cross.
+
 The slice is cut in this order: the hemisphere, the plane, the stretch of the reference slice described above, and the region mask. The code is `belljar.atlas.section_slice.slice_for_alignment`. Only the voxels near the plane are read from the memory-mapped volumes.
 
 ## Where the files are stored
