@@ -62,6 +62,14 @@ The JSON-RPC server offers the same two operations as `models.status` and `model
 
 Code that needs both files calls `belljar.registration.weights.ensure_registration_weights(config)`, which returns their paths once they are verified. It raises `WeightsUnavailableError` when a file is missing and cannot be downloaded, and `WeightsMismatchError` when a file is not the registered one.
 
+## The align step and the weights
+
+The align step asks for both files before its first section. A file that is missing is downloaded then, as `belljar models fetch` does it, with the download shown as the progress of the step. With `fetch_weights` set to `false` under `align` in the configuration, or with `--no-fetch` on `belljar align` and `belljar run`, the step downloads nothing.
+
+When a file is missing and is not fetched, or its download fails, the step does not stop. It registers every section with the classical registration, which needs no weights. It logs a warning, returns the reason among its warnings, and writes it into the report of every section as `fallback_reason` under `method`.
+
+A file that is not the registered one is not a reason to fall back. The step stops before its first section with the message described below, and writes nothing.
+
 ## How a file is checked
 
 A download is written beside its final place under a name ending in `.part` and hashed while it arrives. It is moved into place only when its size and its SHA-256 are the registered ones. Otherwise the `.part` file is deleted. A download that brings fewer bytes than registered is reported as unavailable, because trying again may succeed. A download of the registered size with another hash, or of more bytes than registered, is reported as a mismatch, and the error names the file, the expected hash and the hash received.
