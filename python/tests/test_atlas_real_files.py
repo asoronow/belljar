@@ -2,28 +2,25 @@
 
 These tests need ``annotation_10.nrrd`` and ``averaged_nissl_10.nrrd`` in
 ``~/.belljar/nrrd`` and are skipped without them. The files are only read:
-they are linked into a home directory made for the run, where the manifest
-and the six gigabytes of decoded volumes are written, and the decoded volumes
-are removed when the module is done.
+they are linked into a home directory made for the test run, where the
+manifest and the six gigabytes of decoded volumes are written.
 """
 
 from __future__ import annotations
 
-import shutil
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
 from belljar.atlas.file_provider import FileAtlasProvider
-from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
 from belljar.atlas.intensity import rescale_slice
 from belljar.config import BelljarConfig
 from tests import registration_fixtures as fixtures
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 pytestmark = pytest.mark.slow
 
@@ -49,21 +46,8 @@ KNOWN_VOXELS = [
 
 
 @pytest.fixture(scope="module")
-def provider(tmp_path_factory: pytest.TempPathFactory) -> Iterator[FileAtlasProvider]:
-    source = Path.home() / ".belljar" / "nrrd"
-    files = (ANNOTATION_2022, AVERAGED_NISSL)
-    missing = [file.file_name for file in files if not (source / file.file_name).is_file()]
-    if missing:
-        pytest.skip(f"atlas files not in {source}: {', '.join(missing)}")
-    home = tmp_path_factory.mktemp("atlas_home")
-    (home / "nrrd").mkdir()
-    for file in files:
-        (home / "nrrd" / file.file_name).symlink_to(source / file.file_name)
-    config = BelljarConfig(home_dir=home)
-    try:
-        yield FileAtlasProvider(config)
-    finally:
-        shutil.rmtree(config.atlas_cache_dir, ignore_errors=True)
+def provider(real_atlas_home: Path) -> FileAtlasProvider:
+    return FileAtlasProvider(BelljarConfig(home_dir=real_atlas_home))
 
 
 def _outline_overlap(annotation_plane: np.ndarray, nissl_plane: np.ndarray) -> float:
