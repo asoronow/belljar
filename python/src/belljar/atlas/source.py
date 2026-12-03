@@ -1,0 +1,90 @@
+"""What the pipeline asks of an atlas, whichever provider serves it."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
+
+LOST_IN_WARP_ID = 0
+
+
+def lost_in_warp_entry() -> dict[str, Any]:
+    """The structure map entry of id 0, the label of pixels no structure was warped onto."""
+    return {
+        "name": "Lost in Warp",
+        "acronym": "LIW",
+        "color": (0, 0, 0),
+        "id_path": "0",
+    }
+
+
+class AtlasSource(ABC):
+    """An atlas: a reference image and an annotation on one grid, and the names of its labels.
+
+    The volumes have the axes (anterior-posterior, dorsal-ventral,
+    medial-lateral), so that ``volume[i]`` is a coronal plane. They may be
+    memory-mapped and read-only.
+
+    Attributes:
+        atlas_name: Name the atlas is configured by.
+        reference_name: Name of the reference image served.
+    """
+
+    atlas_name: str
+    reference_name: str
+
+    @property
+    @abstractmethod
+    def reference(self) -> NDArray[np.uint8]:
+        """3D reference image, in grey levels of 0 to 255."""
+
+    @property
+    @abstractmethod
+    def annotation(self) -> NDArray:
+        """3D annotation: the structure id of every voxel."""
+
+    @property
+    @abstractmethod
+    def structure_map(self) -> dict[int, dict[str, Any]]:
+        """Structure id -> ``name``, ``acronym``, ``color`` (RGB) and ``id_path``.
+
+        The ids are plain ints. ``id_path`` holds the ids from the root of
+        the hierarchy down to the structure, joined by ``/``. Id 0 is
+        :func:`lost_in_warp_entry`.
+        """
+
+    @property
+    @abstractmethod
+    def shape(self) -> tuple[int, ...]:
+        """Shape of the volumes."""
+
+    @property
+    @abstractmethod
+    def resolution(self) -> tuple[float, ...]:
+        """Size of a voxel along each axis, in micrometres."""
+
+    @property
+    def ap_range(self) -> tuple[int, int]:
+        """Valid AP position range (0 to the number of coronal planes - 1)."""
+        return (0, self.shape[0] - 1)
+
+    def get_hemisphere(self, hemisphere: str = "W") -> tuple[NDArray, NDArray]:
+        """Get atlas volumes for a specific hemisphere.
+
+        Args:
+            hemisphere: "W" for whole, "L" for left hemisphere only.
+
+        Returns:
+            Tuple of (reference, annotation) volumes.
+        """
+        ref = self.reference
+        ann = self.annotation
+        if hemisphere == "L":
+            mid = ref.shape[2] // 2
+            ref = ref[:, :, :mid]
+            ann = ann[:, :, :mid]
+        return ref, ann

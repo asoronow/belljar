@@ -81,3 +81,7 @@ On a machine without network access the files can be copied into place.
 5. Run `belljar models fetch`. With both files in place it downloads nothing: it hashes them, records the check in the manifest, and lists them as verified.
 
 Step 5 is optional. A file that has not been verified is hashed the first time the registration asks for it.
+
+## Atlas files
+
+The files of the default atlas are fetched and checked in the same way, into another directory. They are described in `ATLASES.md`.

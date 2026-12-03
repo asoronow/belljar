@@ -5,7 +5,9 @@ from collections.abc import Iterator
 import numpy as np
 import pytest
 
+from belljar.atlas import files as atlas_files
 from belljar.registration import weights
+from tests import atlas_source
 from tests.weights_source import LocalSource
 
 
@@ -105,7 +107,7 @@ def structured_provider():
 
 @pytest.fixture
 def weights_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalSource]:
-    """A web server on a loopback port that serves weight files, reached without a proxy."""
+    """A web server on a loopback port that serves registered files, reached without a proxy."""
     for name in ("no_proxy", "NO_PROXY"):
         monkeypatch.setenv(name, "127.0.0.1")
     with LocalSource() as source:
@@ -123,3 +125,37 @@ def small_registry(
     monkeypatch.setattr(weights, "DINOV2_VIT_S14", dinov2)
     monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (sam, dinov2))
     return sam, dinov2
+
+
+@pytest.fixture
+def small_atlas_files(
+    weights_source: LocalSource,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[atlas_files.AtlasFile, atlas_files.AtlasFile, atlas_files.AtlasFile]:
+    """The atlas files replaced by three small gzip NRRD volumes the local server serves.
+
+    Returns the annotation, the averaged Nissl and the single-brain Nissl.
+    """
+    scratch = tmp_path_factory.mktemp("nrrd_source")
+    bodies = {
+        "annotation_small.nrrd": atlas_source.annotation_volume(),
+        "averaged_small.nrrd": atlas_source.reference_volume(seed=1),
+        "single_small.nrrd": atlas_source.reference_volume(seed=2),
+    }
+    annotation, averaged, single = (
+        atlas_source.served_atlas_file(
+            weights_source, atlas_source.nrrd_bytes(volume, scratch), file_name
+        )
+        for file_name, volume in bodies.items()
+    )
+    monkeypatch.setattr(atlas_files, "ANNOTATION_2022", annotation)
+    monkeypatch.setattr(atlas_files, "AVERAGED_NISSL", averaged)
+    monkeypatch.setattr(atlas_files, "SINGLE_BRAIN_NISSL", single)
+    monkeypatch.setattr(atlas_files, "ATLAS_FILES", (annotation, averaged, single))
+    monkeypatch.setattr(
+        atlas_files,
+        "REFERENCE_FILES",
+        {"averaged_nissl": averaged, "single_brain_nissl": single},
+    )
+    return annotation, averaged, single

@@ -1,5 +1,6 @@
 """Tests for the belljar command-line interface."""
 
+import dataclasses
 import json
 import pickle
 from pathlib import Path
@@ -9,8 +10,9 @@ import cv2
 import pytest
 import torch
 
+from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
-from belljar.config import BelljarConfig
+from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.params import CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult
@@ -172,7 +174,9 @@ class TestRunPipeline:
         self, tmp_path, sections, detections, constant_model, fast_config, structured_provider
     ) -> None:
         output_dir = tmp_path / "run_out"
-        with patch("belljar.pipeline.base.AtlasProvider", return_value=structured_provider):
+        with patch(
+            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
+        ):
             code = main(
                 [
                     "--config", str(fast_config),
@@ -313,5 +317,262 @@ class TestModels:
     def test_models_needs_a_subcommand(self, capsys: pytest.CaptureFixture[str]) -> None:
         with pytest.raises(SystemExit) as exit_info:
             main(["models"])
+
+        assert exit_info.value.code == 2
+
+
+class TestAtlas:
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        return tmp_path / "home"
+
+    @staticmethod
+    def _config(tmp_path: Path, home: Path, atlas: AtlasConfig) -> str:
+        path = tmp_path / "config.json"
+        BelljarConfig(home_dir=home, atlas=atlas).save(path)
+        return str(path)
+
+    @pytest.fixture
+    def config(self, tmp_path: Path, home: Path) -> str:
+        return self._config(tmp_path, home, AtlasConfig(atlas_name="allen_ccfv3_2022_10um"))
+
+    def test_status_lists_the_files_of_the_configured_reference_without_fetching(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == f"Atlas files directory: {home / 'nrrd'}"
+        assert lines[1].split(maxsplit=4) == [
+            "annotation_small.nrrd",
+            "missing",
+            "0.0",
+            "MB",
+            "Test atlas annotation_small.nrrd (CC-BY-4.0)",
+        ]
+        assert lines[2].split()[:2] == ["averaged_small.nrrd", "missing"]
+        assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
+        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+            ["annotation_small.nrrd", "not decoded"],
+            ["averaged_small.nrrd", "not decoded"],
+        ]
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_status_prints_the_credit_of_a_file_that_has_one(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+
+        _, averaged, single = small_atlas_files
+        credited = dataclasses.replace(averaged, credit="Made by A and B, CC BY 4.0, cut to size.")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": credited, "single_brain_nissl": single},
+        )
+
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[0] for line in lines[1:3]] == [
+            "annotation_small.nrrd",
+            "averaged_small.nrrd",
+        ]
+        assert lines[3] == "    Made by A and B, CC BY 4.0, cut to size."
+
+    def test_status_follows_the_reference_of_the_settings(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        tmp_path: Path,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        config = self._config(
+            tmp_path,
+            home,
+            AtlasConfig(atlas_name="allen_ccfv3_2022_10um", reference_name="single_brain_nissl"),
+        )
+
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[0] for line in lines[1:3]] == [
+            "annotation_small.nrrd",
+            "single_small.nrrd",
+        ]
+        assert [line.split()[0] for line in lines[4:]] == [
+            "annotation_small.nrrd",
+            "single_small.nrrd",
+        ]
+
+    def test_fetch_downloads_what_is_missing_and_shows_progress(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        annotation, averaged, _ = small_atlas_files
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        assert (home / "nrrd" / annotation.file_name).stat().st_size == annotation.size
+        assert (home / "nrrd" / averaged.file_name).stat().st_size == averaged.size
+        assert weights_source.paths == ["/annotation_small.nrrd", "/averaged_small.nrrd"]
+        lines = captured.out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["verified"] * 2
+        assert "[  0.0%] annotation_small.nrrd 0.0 MB of 0.0 MB" in captured.err
+        assert "[100.0%] averaged_small.nrrd 0.0 MB of 0.0 MB\n" in captured.err
+
+    def test_fetch_decodes_the_volumes_and_says_so(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        lines = captured.out.splitlines()
+        assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
+        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+            ["annotation_small.nrrd", "decoded"],
+            ["averaged_small.nrrd", "decoded"],
+        ]
+        assert "[  0.0%] Decoding annotation_small.nrrd into the cache" in captured.err
+        assert "[100.0%] Decoding averaged_small.nrrd into the cache\n" in captured.err
+        assert len(list((home / "atlas_cache").iterdir())) == 2
+
+    def test_fetch_of_a_ready_atlas_downloads_and_decodes_nothing(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        main(["--config", config, "atlas", "fetch"])
+        requests = len(weights_source.requests)
+        capsys.readouterr()
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        assert len(weights_source.requests) == requests
+        assert "Decoding" not in captured.err
+
+    def test_fetch_reports_a_file_that_verifies_and_cannot_be_decoded(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import numpy as np
+
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import nrrd_bytes, served_atlas_file
+
+        _, _, single = small_atlas_files
+        signed = nrrd_bytes(np.zeros((7, 5, 6), dtype=np.int16), tmp_path)
+        undecodable = served_atlas_file(weights_source, signed, "signed.nrrd")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": undecodable, "single_brain_nissl": single},
+        )
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch"])
+
+        assert code == 1
+        assert "signed.nrrd cannot be decoded: its type is 'int16'" in caplog.text
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["verified", "verified"]
+        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["decoded", "not decoded"]
+
+    def test_fetch_checks_files_that_are_there_and_downloads_nothing(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        main(["--config", config, "atlas", "fetch"])
+        (home / "nrrd" / MANIFEST_NAME).unlink()
+        requests = len(weights_source.requests)
+        capsys.readouterr()
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        assert len(weights_source.requests) == requests
+        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:3]]
+        assert states == ["verified", "verified"]
+
+    def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import atlas_file
+
+        absent = atlas_file(b"not served", "absent.nrrd", weights_source.url("absent.nrrd"))
+        monkeypatch.setattr(atlas_files, "ANNOTATION_2022", absent)
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch"])
+
+        assert code == 1
+        assert "absent.nrrd could not be downloaded" in caplog.text
+        assert "belljar atlas fetch" in caplog.text
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["missing", "verified"]
+        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["not decoded"] * 2
+        assert not (home / "atlas_cache").exists()
+
+    def test_brainglobe_atlas_has_no_files_to_list_or_fetch(
+        self,
+        weights_source: LocalSource,
+        tmp_path: Path,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        config = self._config(tmp_path, home, AtlasConfig(atlas_name="allen_mouse_10um"))
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == f"Atlas files directory: {home / 'nrrd'}"
+        assert "allen_mouse_10um is served by BrainGlobe" in lines[1]
+        assert len(lines) == 2
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_atlas_needs_a_subcommand(self) -> None:
+        with pytest.raises(SystemExit) as exit_info:
+            main(["atlas"])
 
         assert exit_info.value.code == 2

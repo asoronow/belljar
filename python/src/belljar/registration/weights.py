@@ -1,38 +1,31 @@
 """The pretrained weights the registration runs on: what they are and how they are obtained.
 
-    registry   Each weight file is described once: its name, the file it is
-               stored as under the models directory, the URL it is downloaded
-               from, its SHA-256, its size and its licence.
-    checking   A file found in the models directory is hashed before it is
-               used. The check is recorded in a manifest in that directory,
-               and a file whose size and modification time are those of its
-               record is not hashed again.
-    fetching   A missing file is downloaded beside its place under a name
-               ending in ``.part``, hashed as it arrives, and moved into place
-               only when its size and hash are the registered ones. A
-               download that starts on https stays on https through every
-               redirect.
+Each weight file is registered with its name, the file it is stored as under
+the models directory, the URL it is downloaded from, its SHA-256, its size and
+its licence. Checking a file against its registration and fetching a missing
+one are done by :mod:`belljar.io.verified_files`, which keeps a manifest of
+the files it has checked in the models directory.
 """
 
 from __future__ import annotations
 
-import contextlib
-import hashlib
-import http.client
-import json
-import logging
-import os
-import secrets
-import urllib.error
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import IO, TYPE_CHECKING, Any, BinaryIO, Literal
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, ClassVar
+
+from belljar.io.verified_files import (
+    MANIFEST_NAME,
+    FileMismatchError,
+    FileState,
+    FileStatus,
+    FileUnavailableError,
+    RegisteredFile,
+    RegisteredFileError,
+    ensure_file,
+    file_status,
+)
 
 if TYPE_CHECKING:
-    from http.client import HTTPMessage
     from pathlib import Path
 
     from belljar.config import BelljarConfig
@@ -55,16 +48,50 @@ __all__ = [
     "weight_status",
 ]
 
-logger = logging.getLogger(__name__)
 
-MANIFEST_NAME = "manifest.json"
+class WeightsError(RegisteredFileError):
+    """A weight file could not be made ready for use.
 
-_CHUNK_BYTES = 1 << 20
-_TIMEOUT_SECONDS = 60.0
+    Attributes:
+        weight: The file concerned.
+    """
+
+    file: WeightFile
+
+    @property
+    def weight(self) -> WeightFile:
+        return self.file
+
+
+class WeightsUnavailableError(WeightsError, FileUnavailableError):
+    """A weight file is not in the models directory and was not obtained.
+
+    Raised when no download was asked for, when the download failed or
+    brought fewer bytes than registered, and when the models directory cannot
+    be read or written. Nothing is wrong with the files that are there, and
+    trying again may succeed, so a caller may go on without the model the
+    file belongs to.
+    """
+
+
+class WeightsMismatchError(WeightsError, FileMismatchError):
+    """A file is not the registered one: its size or its hash differs.
+
+    Raised for a file found in the models directory, which is left as it is,
+    and for a download that brought the registered number of bytes with
+    another hash, or more bytes than registered, of which nothing is kept.
+
+    Attributes:
+        actual_sha256: SHA-256 of the file or of the download; None when the
+            size alone told it apart: a file of another size is not hashed,
+            and a download is cut off once it exceeds the registered size.
+        actual_size: Size in bytes of the file, or the bytes read of the
+            download.
+    """
 
 
 @dataclass(frozen=True)
-class WeightFile:
+class WeightFile(RegisteredFile):
     """One file of pretrained weights.
 
     Attributes:
@@ -77,13 +104,10 @@ class WeightFile:
         licence: SPDX identifier of the licence the weights are published under.
     """
 
-    name: str
-    title: str
-    file_name: str
-    url: str
-    sha256: str
-    size: int
-    licence: str
+    noun: ClassVar[str] = "weights"
+    fetch_command: ClassVar[str] = "belljar models fetch"
+    unavailable_error: ClassVar[type[FileUnavailableError]] = WeightsUnavailableError
+    mismatch_error: ClassVar[type[FileMismatchError]] = WeightsMismatchError
 
 
 SAM_VIT_B = WeightFile(
@@ -114,57 +138,11 @@ REGISTRATION_WEIGHTS = (SAM_VIT_B, DINOV2_VIT_S14)
 WeightProgress = Callable[[WeightFile, int, int], None]
 """Called while a file downloads, with the file, the bytes received and the bytes expected."""
 
-WeightState = Literal["verified", "unverified", "wrong_size", "missing"]
-
-
-class WeightsError(Exception):
-    """A weight file could not be made ready for use.
-
-    Attributes:
-        weight: The file concerned.
-    """
-
-    def __init__(self, message: str, weight: WeightFile) -> None:
-        super().__init__(message)
-        self.weight = weight
-
-
-class WeightsUnavailableError(WeightsError):
-    """A weight file is not in the models directory and was not obtained.
-
-    Raised when no download was asked for, when the download failed or
-    brought fewer bytes than registered, and when the models directory cannot
-    be read or written. Nothing is wrong with the files that are there, and
-    trying again may succeed, so a caller may go on without the model the
-    file belongs to.
-    """
-
-
-class WeightsMismatchError(WeightsError):
-    """A file is not the registered one: its size or its hash differs.
-
-    Raised for a file found in the models directory, which is left as it is,
-    and for a download that brought the registered number of bytes with
-    another hash, or more bytes than registered, of which nothing is kept.
-
-    Attributes:
-        actual_sha256: SHA-256 of the file or of the download; None when the
-            size alone told it apart: a file of another size is not hashed,
-            and a download is cut off once it exceeds the registered size.
-        actual_size: Size in bytes of the file, or the bytes read of the
-            download.
-    """
-
-    def __init__(
-        self, message: str, weight: WeightFile, actual_sha256: str | None, actual_size: int
-    ) -> None:
-        super().__init__(message, weight)
-        self.actual_sha256 = actual_sha256
-        self.actual_size = actual_size
+WeightState = FileState
 
 
 @dataclass(frozen=True)
-class WeightStatus:
+class WeightStatus(FileStatus[WeightFile]):
     """How a weight file stands in a models directory, as far as can be told without hashing.
 
     Attributes:
@@ -177,10 +155,9 @@ class WeightStatus:
         size_on_disk: Size of the file in bytes; None when it is missing.
     """
 
-    weight: WeightFile
-    path: Path
-    state: WeightState
-    size_on_disk: int | None
+    @property
+    def weight(self) -> WeightFile:
+        return self.file
 
 
 @dataclass(frozen=True)
@@ -204,19 +181,8 @@ def weight_status(weight: WeightFile, models_dir: Path) -> WeightStatus:
     Nothing is written: a file reported as ``"unverified"`` is hashed, and the
     check recorded, by :func:`ensure_weight`.
     """
-    path = models_dir / weight.file_name
-    try:
-        found = path.stat()
-    except OSError:
-        return WeightStatus(weight, path, "missing", None)
-    state: WeightState
-    if found.st_size != weight.size:
-        state = "wrong_size"
-    elif _is_recorded(_read_manifest(models_dir).get(weight.file_name), weight, found):
-        state = "verified"
-    else:
-        state = "unverified"
-    return WeightStatus(weight, path, state, found.st_size)
+    status = file_status(weight, models_dir)
+    return WeightStatus(status.file, status.path, status.state, status.size_on_disk)
 
 
 def ensure_weight(
@@ -257,61 +223,7 @@ def ensure_weight(
             registered number of bytes with another hash, or more bytes. A
             file in the models directory is left untouched.
     """
-    path = models_dir / weight.file_name
-    try:
-        found = path.stat()
-    except FileNotFoundError:
-        found = None
-    except OSError as error:
-        raise WeightsUnavailableError(
-            f"{path} cannot be read ({type(error).__name__}: {error})", weight
-        ) from error
-
-    if found is None:
-        if not fetch:
-            raise WeightsUnavailableError(
-                f"{weight.file_name} is not in {models_dir} and no download was asked for. "
-                f"Run `belljar models fetch`, or save {weight.url} as {path}.",
-                weight,
-            )
-        logger.info("Downloading %s from %s", weight.file_name, weight.url)
-        _record(models_dir, weight, _download(weight, models_dir, progress), fetched=True)
-        logger.info("Downloaded and verified %s", path)
-        return path
-
-    left_as_it_is = (
-        "The file was left as it is. Move it away or delete it and run `belljar models fetch`, "
-        f"or replace it with {weight.url}."
-    )
-    if found.st_size != weight.size:
-        raise WeightsMismatchError(
-            f"{path} is not the registered {weight.title} weights: expected {weight.size} "
-            f"bytes, found {found.st_size} bytes. {left_as_it_is}",
-            weight,
-            None,
-            found.st_size,
-        )
-    if _is_recorded(_read_manifest(models_dir).get(weight.file_name), weight, found):
-        return path
-    try:
-        sha256 = _sha256(path)
-    except OSError as error:
-        raise WeightsUnavailableError(
-            f"{path} cannot be read ({type(error).__name__}: {error})", weight
-        ) from error
-    if sha256 != weight.sha256:
-        raise WeightsMismatchError(
-            f"{path} is not the registered {weight.title} weights: expected sha256 "
-            f"{weight.sha256}, found sha256 {sha256}. {left_as_it_is}",
-            weight,
-            sha256,
-            found.st_size,
-        )
-    # The stat taken before hashing is the one recorded: a file changed while it was being
-    # read then differs from its record and is hashed again.
-    _record(models_dir, weight, found, fetched=False)
-    logger.info("Verified %s", path)
-    return path
+    return ensure_file(weight, models_dir, progress=progress, fetch=fetch)
 
 
 def ensure_registration_weights(
@@ -348,203 +260,3 @@ def ensure_registration_weights(
         sam=ensure_weight(SAM_VIT_B, models_dir, progress=progress, fetch=fetch),
         dinov2=ensure_weight(DINOV2_VIT_S14, models_dir, progress=progress, fetch=fetch),
     )
-
-
-def _download(
-    weight: WeightFile,
-    models_dir: Path,
-    progress: WeightProgress | None,
-) -> os.stat_result:
-    """Download a weight file into its place, keeping nothing unless it is the registered one.
-
-    Returns:
-        The stat of the file that was put in place.
-
-    Raises:
-        WeightsUnavailableError: If the file could not be fetched or written.
-        WeightsMismatchError: If what arrived is not the registered file.
-    """
-    part_path = models_dir / f"{weight.file_name}.{secrets.token_hex(4)}.part"
-    try:
-        models_dir.mkdir(parents=True, exist_ok=True)
-        with open(part_path, "xb") as part:
-            sha256 = _receive(weight, part, progress)
-            # The bytes are on disk before the file takes its name, so that a crash cannot
-            # leave the name on a file the manifest vouches for and the disk does not hold.
-            part.flush()
-            os.fsync(part.fileno())
-        if sha256 != weight.sha256:
-            raise WeightsMismatchError(
-                f"The download of {weight.file_name} from {weight.url} is not the registered "
-                f"file: expected sha256 {weight.sha256}, received sha256 {sha256} in the "
-                f"{weight.size} bytes expected. Nothing was kept.",
-                weight,
-                sha256,
-                weight.size,
-            )
-        # Renaming changes neither the size nor the modification time, so the stat is taken
-        # here, where a failure is reported as the rest of the download is.
-        placed = part_path.stat()
-        os.replace(part_path, models_dir / weight.file_name)
-    except (OSError, http.client.HTTPException) as error:
-        raise WeightsUnavailableError(
-            f"{weight.file_name} could not be downloaded from {weight.url} into {models_dir} "
-            f"({type(error).__name__}: {error}). Run `belljar models fetch` to try again, or "
-            f"save the file as {models_dir / weight.file_name} by hand.",
-            weight,
-        ) from error
-    finally:
-        # Removing the part file fails where creating it did, and that failure must not
-        # replace the error being raised.
-        with contextlib.suppress(OSError):
-            part_path.unlink()
-    return placed
-
-
-class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Follows redirects as urllib does, except from https to any other scheme.
-
-    Each hop is checked against the request it answers, so a chain that
-    starts on https cannot leave it. The host may change.
-    """
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: HTTPMessage,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        if urlsplit(req.full_url).scheme == "https" and urlsplit(newurl).scheme != "https":
-            raise urllib.error.URLError(
-                f"the redirect from {req.full_url} to {newurl} leaves https and was not followed"
-            )
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
-def _receive(
-    weight: WeightFile,
-    part: BinaryIO,
-    progress: WeightProgress | None,
-) -> str:
-    """Write the registered number of bytes from the URL to ``part`` and return their SHA-256.
-
-    Raises:
-        WeightsMismatchError: Once more bytes than registered have arrived;
-            the rest is not read, so that a source that never ends cannot
-            fill the disk.
-        WeightsUnavailableError: If the stream ends with fewer bytes than
-            registered.
-    """
-    digest = hashlib.sha256()
-    received = 0
-    if progress is not None:
-        progress(weight, 0, weight.size)
-    # No header is added: the request goes out under urllib's own user agent, which names the
-    # version of Python and nothing of the user, the machine or the application.
-    opener = urllib.request.build_opener(_HttpsRedirectHandler)
-    with opener.open(weight.url, timeout=_TIMEOUT_SECONDS) as response:
-        while chunk := response.read(_CHUNK_BYTES):
-            part.write(chunk)
-            digest.update(chunk)
-            received += len(chunk)
-            if progress is not None:
-                progress(weight, received, weight.size)
-            if received > weight.size:
-                raise WeightsMismatchError(
-                    f"The download of {weight.file_name} from {weight.url} is not the "
-                    f"registered file: expected {weight.size} bytes with sha256 "
-                    f"{weight.sha256}, and more bytes than that were sent. Nothing was kept.",
-                    weight,
-                    None,
-                    received,
-                )
-    # A response read in chunks ends quietly when the connection drops, and a page sent in
-    # place of the file is short as well: either way another attempt may bring the file.
-    if received < weight.size:
-        raise WeightsUnavailableError(
-            f"The download of {weight.file_name} from {weight.url} ended after {received} of "
-            f"{weight.size} bytes. Nothing was kept; run `belljar models fetch` to try again.",
-            weight,
-        )
-    return digest.hexdigest()
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as file:
-        while chunk := file.read(_CHUNK_BYTES):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _read_manifest(models_dir: Path) -> dict[str, dict[str, Any]]:
-    """The manifest's records by file name; none when there is no manifest that can be read."""
-    path = models_dir / MANIFEST_NAME
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as error:
-        logger.warning(
-            "The manifest %s could not be read (%s: %s); the weight files are hashed again",
-            path,
-            type(error).__name__,
-            error,
-        )
-        return {}
-    files = document.get("files") if isinstance(document, dict) else None
-    if not isinstance(files, dict):
-        return {}
-    return {name: record for name, record in files.items() if isinstance(record, dict)}
-
-
-def _is_recorded(record: dict[str, Any] | None, weight: WeightFile, found: os.stat_result) -> bool:
-    """Whether the record is of a check of the registered file as it is found now."""
-    return (
-        record is not None
-        and record.get("sha256") == weight.sha256
-        and record.get("size") == weight.size == found.st_size
-        and record.get("modified_ns") == found.st_mtime_ns
-    )
-
-
-def _record(models_dir: Path, weight: WeightFile, found: os.stat_result, *, fetched: bool) -> None:
-    """Record in the manifest that the file, as found, is the registered one.
-
-    A file that was already recorded with this hash keeps the times of its
-    first record. A manifest that cannot be written is logged and otherwise
-    ignored: the file is then hashed again the next time it is asked for.
-    """
-    records = _read_manifest(models_dir)
-    previous = records.get(weight.file_name, {})
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    if fetched:
-        fetched_at, verified_at = now, now
-    elif previous.get("sha256") == weight.sha256:
-        fetched_at, verified_at = previous.get("fetched_at"), previous.get("verified_at", now)
-    else:
-        fetched_at, verified_at = None, now
-    records[weight.file_name] = {
-        "name": weight.name,
-        "sha256": weight.sha256,
-        "size": weight.size,
-        "url": weight.url,
-        "fetched_at": fetched_at,
-        "verified_at": verified_at,
-        "modified_ns": found.st_mtime_ns,
-    }
-
-    path = models_dir / MANIFEST_NAME
-    part_path = models_dir / f"{MANIFEST_NAME}.{secrets.token_hex(4)}.part"
-    try:
-        part_path.write_text(json.dumps({"files": records}, indent=2) + "\n", encoding="utf-8")
-        os.replace(part_path, path)
-    except OSError as error:
-        logger.warning(
-            "The manifest %s could not be written (%s: %s)", path, type(error).__name__, error
-        )
-        with contextlib.suppress(OSError):
-            part_path.unlink()
