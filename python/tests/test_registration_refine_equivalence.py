@@ -33,7 +33,7 @@ import torch
 from belljar.config import DenseRegistrationConfig, RefinementConfig
 from belljar.evaluation.structures import StructureGroups
 from belljar.registration.atlas_cut import clear_gaps
-from belljar.registration.labels import sample_labels, smooth_labels
+from belljar.registration.labels import map_folding_share, sample_labels, smooth_labels
 from belljar.registration.refine import SectionRefiner, label_refiner, sample_image, shift_map
 from belljar.registration.refine_laminar import laminar_residual
 from belljar.registration.refine_tiles import tile_residual
@@ -69,6 +69,14 @@ MAX_PX_FROM_A_BOUNDARY = 3.0
 # In a whole alignment the registration that is refined differs as well, as an alignment
 # without refinement does, and on a cut section the cut with it.
 MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.07, "R309_s004": 0.09}
+# The map an alignment hands back lies as far from the recorded one as its registration does,
+# further where the cut moved with it. The mean distance inside the tissue was measured at
+# 0.42, 1.27 and 1.69 px.
+MAX_MEAN_PX_FROM_THE_RECORDED_MAP_OF_AN_ALIGNMENT = {
+    "281": 0.6,
+    "R219_s010": 1.8,
+    "R309_s004": 2.4,
+}
 
 
 @dataclass(frozen=True, eq=False)
@@ -303,3 +311,23 @@ def test_whole_alignment_is_nearer_the_refined_labels_than_the_unrefined_ones(
     from_unrefined = (labels != case.labels_without_refinement).sum()
     assert (case.labels != case.labels_without_refinement).any()
     assert from_refined < from_unrefined
+
+
+def test_whole_alignment_hands_back_the_refined_map_its_labels_came_through(
+    case: Case, alignment: SectionAlignment, groups: StructureGroups
+) -> None:
+    positions, tissue = alignment.positions, alignment.masks.tissue
+    assert alignment.report.refined is True
+    assert positions.dtype == np.float32
+    assert positions.shape == case.map_after.shape
+
+    apart = np.linalg.norm(positions - case.map_after, axis=-1)[tissue]
+    assert apart.mean() <= MAX_MEAN_PX_FROM_THE_RECORDED_MAP_OF_AN_ALIGNMENT[case.stem]
+
+    looked_up = sample_labels(alignment.registration.atlas_labels, positions)
+    labels = smooth_labels(looked_up, SETTINGS.label_vote_sigma)
+    np.testing.assert_array_equal(
+        alignment.labels, clear_gaps(labels, alignment.masks.gaps, groups.ventricles)
+    )
+    assert alignment.report.final_folding == map_folding_share(positions, tissue)
+    assert alignment.report.final_folding < SETTINGS.folding_check
