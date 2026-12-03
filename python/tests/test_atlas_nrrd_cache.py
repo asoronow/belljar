@@ -115,7 +115,9 @@ class TestDecoding:
         assert isinstance(cached, np.memmap)
         assert Path(cached.filename) == cache_path(source, _sha256(source), cache_dir)
         assert not cached.flags.writeable
-        assert [path.name for path in cache_dir.iterdir()] == [f"volume.{_sha256(source)}.npy"]
+        assert [path.name for path in cache_dir.iterdir()] == [
+            f"volume.{_sha256(source)}.c-order.npy"
+        ]
 
     def test_plane_of_the_first_axis_is_one_run_of_the_file(
         self, tmp_path: Path, cache_dir: Path
@@ -189,7 +191,9 @@ class TestCache:
 
         assert decodes == [source, source]
         np.testing.assert_array_equal(cached, changed)
-        assert [path.name for path in cache_dir.iterdir()] == [f"volume.{_sha256(source)}.npy"]
+        assert [path.name for path in cache_dir.iterdir()] == [
+            f"volume.{_sha256(source)}.c-order.npy"
+        ]
 
     def test_caches_of_other_files_are_kept(self, tmp_path: Path, cache_dir: Path) -> None:
         first = _write(tmp_path, atlas_source.reference_volume(seed=1), "first.nrrd")
@@ -200,8 +204,30 @@ class TestCache:
         _open(first, cache_dir)
 
         assert sorted(path.name for path in cache_dir.iterdir()) == sorted(
-            [f"first.{_sha256(first)}.npy", f"first.second.{_sha256(second)}.npy"]
+            [
+                f"first.{_sha256(first)}.c-order.npy",
+                f"first.second.{_sha256(second)}.c-order.npy",
+            ]
         )
+
+    def test_cache_written_in_another_layout_is_not_read_and_is_removed(
+        self, tmp_path: Path, cache_dir: Path, decodes: list[Path]
+    ) -> None:
+        volume = atlas_source.reference_volume()
+        source = _write(tmp_path, volume)
+        cache_dir.mkdir()
+        untagged = cache_dir / f"volume.{_sha256(source)}.npy"
+        stream_order = cache_dir / f"volume.{_sha256(source)}.f-order.npy"
+        np.save(untagged, volume)
+        np.save(stream_order, np.asfortranarray(volume))
+
+        cached = _open(source, cache_dir)
+
+        assert decodes == [source]
+        np.testing.assert_array_equal(cached, volume)
+        assert [path.name for path in cache_dir.iterdir()] == [
+            f"volume.{_sha256(source)}.c-order.npy"
+        ]
 
     def test_interrupted_decode_leaves_nothing_in_the_cache(
         self, tmp_path: Path, cache_dir: Path, monkeypatch: pytest.MonkeyPatch

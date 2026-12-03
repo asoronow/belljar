@@ -14,7 +14,8 @@ an uncompressed ``.npy`` file in a cache directory and mapped from there.
                writing them out in order.
     key        A cache file carries the SHA-256 of its source in its name, so
                a source with another content never finds the cache of the
-               old one.
+               old one, and the layout of its voxels, so a file written in
+               another layout is never read as this one.
     writing    A cache is written under a name ending in ``.part`` and takes
                its name only when it is complete and on disk.
 """
@@ -54,6 +55,9 @@ logger = logging.getLogger(__name__)
 
 DecodeProgress = Callable[[int, int, str], None]
 """Called while a volume is decoded, with the passes done, the passes needed and a message."""
+
+# Voxels in C order: the first axis of the volume slowest, a plane of it contiguous.
+_LAYOUT = "c-order"
 
 _BLOCK_BYTES = 256 << 20
 _READ_BYTES = 1 << 17
@@ -144,7 +148,7 @@ def read_volume_header(path: Path) -> VolumeHeader:
 
 def cache_path(source: Path, sha256: str, cache_dir: Path) -> Path:
     """Where the decoded volume of a source file with this SHA-256 is cached."""
-    return cache_dir / f"{source.stem}.{sha256}.npy"
+    return cache_dir / f"{source.stem}.{sha256}.{_LAYOUT}.npy"
 
 
 def open_volume(
@@ -355,9 +359,11 @@ def _fill(stream: _GzipData, slab: NDArray[Any], source: Path, header: VolumeHea
 
 
 def _family(path: Path) -> re.Pattern[str]:
-    """Matches the caches of every content of the source ``path`` caches, and their part files."""
-    stem = path.name.rsplit(".", 2)[0]
-    return re.compile(rf"{re.escape(stem)}\.[0-9a-f]{{64}}\.npy(\.[0-9a-f]{{8}}\.part)?")
+    """Matches the caches and part files of the source of ``path``, of any content or layout."""
+    stem = path.name.rsplit(".", 3)[0]
+    return re.compile(
+        rf"{re.escape(stem)}\.[0-9a-f]{{64}}(\.[a-z0-9-]+)?\.npy(\.[0-9a-f]{{8}}\.part)?"
+    )
 
 
 def _remove_stale_parts(path: Path) -> None:
@@ -377,7 +383,7 @@ def _remove_stale_parts(path: Path) -> None:
 
 
 def _remove_other_caches(path: Path, source: Path) -> None:
-    """Remove the caches of other contents of the source, which nothing asks for any more."""
+    """Remove the caches of other contents and layouts of the source, which nothing asks for."""
     family = _family(path)
     for other in path.parent.iterdir():
         if other == path or other.suffix != ".npy" or not family.fullmatch(other.name):
