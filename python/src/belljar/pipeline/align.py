@@ -104,9 +104,12 @@ class AlignStep(PipelineStep[AlignParams]):
                 stem = alignment.section_name
                 np.save(str(output_dir / f"Annotation_{stem}.npy"), warped_labels)
                 cv2.imwrite(str(output_dir / f"Atlas_{stem}.png"), warped_atlas)
+                # The colours come in the atlas's channel order, red first, and are written
+                # blue first.
+                color_label = cv2.cvtColor(color_label, cv2.COLOR_RGB2BGR)
                 cv2.imwrite(str(output_dir / f"Label_{stem}.png"), color_label)
                 composite = cv2.addWeighted(
-                    cv2.cvtColor(tissue, cv2.COLOR_GRAY2RGB), 0.8, color_label, 0.2, 0
+                    cv2.cvtColor(tissue, cv2.COLOR_GRAY2BGR), 0.8, color_label, 0.2, 0
                 )
                 cv2.imwrite(str(output_dir / f"Composite_{stem}.png"), composite)
 

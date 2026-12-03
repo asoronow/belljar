@@ -102,6 +102,35 @@ class TestAlignThenCount:
         assert count.metrics["sections_counted"] == len(STEMS)
         assert count.metrics["total_detections_assigned"] == 2 * len(STEMS)
 
+    def test_label_image_shows_each_structure_in_the_colour_the_atlas_gives_it(
+        self, tmp_path, sections, fast_config, structured_provider
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": aligned,
+                "alignments": [
+                    {"section_name": STEMS[0], "ap_position": 50.0, "x_angle": 0.0, "y_angle": 0.0}
+                ],
+            }
+        )
+
+        result = AlignStep(fast_config, atlas_provider=structured_provider).run(
+            _noop_progress, params
+        )
+
+        assert result.success, result.errors
+        labels = np.load(aligned / f"Annotation_{STEMS[0]}.npy")
+        red_green_blue = cv2.imread(str(aligned / f"Label_{STEMS[0]}.png"))[..., ::-1]
+        composite = cv2.imread(str(aligned / f"Composite_{STEMS[0]}.png"))[..., ::-1]
+        for structure_id, colour in ((1, (255, 0, 0)), (2, (0, 255, 0)), (3, (0, 0, 255))):
+            # Away from its boundary, where the colours of two structures blend.
+            inside = cv2.erode((labels == structure_id).astype(np.uint8), np.ones((15, 15)))
+            assert inside.any()
+            assert (red_green_blue[inside > 0] == colour).all()
+            assert (composite[inside > 0].argmax(axis=1) == np.argmax(colour)).all()
+
     def test_align_registers_against_the_atlas_slice_stretched_by_its_own_range(
         self, tmp_path, sections, fast_config, structured_provider
     ) -> None:
