@@ -99,13 +99,15 @@ def colorize_annotation(
         structure_map: Dict mapping region_id -> {name, acronym, color, id_path}.
 
     Returns:
-        RGB color image (uint8, shape HxWx3).
+        RGB color image (uint8, shape HxWx3). A pixel whose id is not in the
+        structure map is black.
     """
-    color_image = np.zeros((*annotation_slice.shape, 3), dtype=np.uint8)
-
-    for region_id, info in structure_map.items():
-        mask = annotation_slice == region_id
-        if np.any(mask):
-            color_image[mask] = info["color"]
-
-    return color_image
+    # The image is looked up in a table of the ids it holds, a few hundred at most, where
+    # comparing it with every id of the structure map would pass over it a thousand times.
+    present, position = np.unique(annotation_slice, return_inverse=True)
+    colors = np.zeros((present.size, 3), dtype=np.uint8)
+    for index, region_id in enumerate(present.tolist()):
+        info = structure_map.get(region_id)
+        if info is not None:
+            colors[index] = info["color"]
+    return colors[position.reshape(annotation_slice.shape)]
