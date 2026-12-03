@@ -21,7 +21,8 @@ Files
 ``Label_<section>.png``
     The labels in the colours of the atlas.
 ``Composite_<section>.png``
-    The prepared tissue with the coloured labels laid over it.
+    The image as it is stored, in grey, with the coloured labels laid over
+    it: a brightfield section keeps its dark tissue on a bright slide.
 ``Masks_<section>.npz``
     Boolean images on the grid of the image: ``outline``, the section as it
     was found on the slide; ``tissue``, its solid tissue; ``gaps``, its tears
@@ -176,10 +177,14 @@ class PreparedTissue:
 
     Attributes:
         image: 8-bit grayscale, bright where there is tissue.
+        as_stored: The image in 8-bit grayscale as its file shows it: dark
+            tissue on a bright slide for a brightfield image. The same as
+            ``image`` for a fluorescence image.
         polarity: The polarity the image was read in, with what decided it.
     """
 
     image: GreyImage
+    as_stored: GreyImage
     polarity: PolarityDecision
 
 
@@ -363,8 +368,8 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
             and its pixels when omitted.
 
     Returns:
-        The image as 8-bit grayscale with bright tissue, and the polarity it
-        was read in.
+        The image as 8-bit grayscale, with bright tissue and as it is stored,
+        and the polarity it was read in.
 
     Raises:
         FileNotFoundError: If there is no file at ``path``.
@@ -374,8 +379,9 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
     """
     stored = load_image(path)
     decision = decide(path, stored, user=polarity)
+    grey = to_grey_uint8(stored)
     return PreparedTissue(
-        image=to_bright_tissue(to_grey_uint8(stored), decision.polarity), polarity=decision
+        image=to_bright_tissue(grey, decision.polarity), as_stored=grey, polarity=decision
     )
 
 
@@ -509,7 +515,7 @@ class SectionAligner:
         )
         _write_image(output_dir / f"Label_{name}.png", colours)
         composite = cv2.addWeighted(
-            cv2.cvtColor(aligned.tissue.image, cv2.COLOR_GRAY2BGR),
+            cv2.cvtColor(aligned.tissue.as_stored, cv2.COLOR_GRAY2BGR),
             _TISSUE_WEIGHT,
             colours,
             _LABEL_WEIGHT,

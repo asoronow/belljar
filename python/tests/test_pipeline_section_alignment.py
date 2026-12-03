@@ -217,6 +217,7 @@ class TestPrepareTissue:
 
         np.testing.assert_array_equal(prepared.image, synthetic.synthetic_slide(torn=False).tissue)
         assert prepared.image.dtype == np.uint8
+        assert prepared.as_stored is prepared.image
         assert prepared.polarity.polarity is Polarity.FLUORESCENCE
         assert prepared.polarity.source == "pixels"
 
@@ -228,7 +229,9 @@ class TestPrepareTissue:
         assert prepared.polarity.polarity is Polarity.BRIGHTFIELD
         assert prepared.polarity.source == "pixels"
         # The slide of the synthetic image is black, so inverting its inverse gives it back.
-        np.testing.assert_array_equal(prepared.image, synthetic.synthetic_slide(torn=False).tissue)
+        tissue = synthetic.synthetic_slide(torn=False).tissue
+        np.testing.assert_array_equal(prepared.image, tissue)
+        np.testing.assert_array_equal(prepared.as_stored, 255 - tissue)
 
     def test_polarity_set_by_the_user_overrides_what_the_image_shows(
         self, slides: dict[str, Path]
@@ -241,6 +244,7 @@ class TestPrepareTissue:
         assert prepared.polarity.source == "user"
         assert prepared.polarity.pixels is Polarity.FLUORESCENCE
         np.testing.assert_array_equal(prepared.image, to_bright_tissue(stored, "brightfield"))
+        np.testing.assert_array_equal(prepared.as_stored, stored)
         assert prepared.polarity == decide(slides["intact"], stored, user="brightfield")
 
     def test_deeper_image_is_reduced_to_8_bits(self, tmp_path: Path) -> None:
@@ -250,6 +254,7 @@ class TestPrepareTissue:
         prepared = prepare_tissue(tmp_path / "deep.tif")
 
         assert prepared.image.dtype == np.uint8 and prepared.image.shape == tissue.shape
+        assert prepared.as_stored.dtype == np.uint8
         assert prepared.image.max() == 255 and prepared.image.min() == 0
         assert np.corrcoef(prepared.image.ravel(), tissue.ravel())[0, 1] > 0.99
 
@@ -443,7 +448,7 @@ class TestAlign:
                 )
             }
         )
-        tissue = PreparedTissue(slide.tissue, decide("slide.png", slide.tissue))
+        tissue = PreparedTissue(slide.tissue, slide.tissue, decide("slide.png", slide.tissue))
         return SectionAligner(atlas, groups, registrar, cerebrum), registrar, tissue
 
     @pytest.mark.parametrize(
@@ -831,7 +836,7 @@ class TestFiles:
         )
         composite = cv2.imread(str(folder / "Composite_torn.png"))[..., ::-1]
         expected = cv2.addWeighted(
-            cv2.cvtColor(torn.tissue.image, cv2.COLOR_GRAY2RGB), 0.8, colours, 0.2, 0
+            cv2.cvtColor(torn.tissue.as_stored, cv2.COLOR_GRAY2RGB), 0.8, colours, 0.2, 0
         )
         np.testing.assert_array_equal(composite, expected)
 
@@ -909,6 +914,35 @@ class TestFiles:
         ]
         assert report["method"]["name"] == "classical"
         assert np.load(tmp_path / "Annotation_intact.npy").dtype == np.uint32
+
+    def test_composite_of_a_brightfield_section_shows_the_image_as_it_is_stored(
+        self,
+        aligner: SectionAligner,
+        atlas: ArrayAtlas,
+        slides: dict[str, Path],
+        tmp_path: Path,
+    ) -> None:
+        stored = cv2.imread(str(slides["brightfield"]), cv2.IMREAD_UNCHANGED)
+
+        aligner.align_file(slides["brightfield"], _alignment("brightfield"), tmp_path)
+
+        labels = np.load(tmp_path / "Annotation_brightfield.npy")
+        colours = colorize_annotation(labels, atlas.structure_map)
+        composite = cv2.imread(str(tmp_path / "Composite_brightfield.png"))[..., ::-1]
+        np.testing.assert_array_equal(
+            composite,
+            cv2.addWeighted(cv2.cvtColor(stored, cv2.COLOR_GRAY2RGB), 0.8, colours, 0.2, 0),
+        )
+        # The slide is bright and the tissue dark, as in the file and not as it was registered.
+        slide, tissue = labels == 0, labels == synthetic.STRIATUM
+        assert composite[slide].mean() > 200 > composite[tissue].mean()
+        # The other images are those of the same section imaged with bright tissue.
+        aligner.align_file(slides["intact"], _alignment("intact"), tmp_path)
+        for kind in ("Atlas", "Label"):
+            np.testing.assert_array_equal(
+                cv2.imread(str(tmp_path / f"{kind}_brightfield.png")),
+                cv2.imread(str(tmp_path / f"{kind}_intact.png")),
+            )
 
     def test_polarity_set_by_the_user_reaches_the_report(
         self, aligner: SectionAligner, slides: dict[str, Path], tmp_path: Path
