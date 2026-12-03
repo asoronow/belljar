@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from belljar.config import BelljarConfig
-from belljar.registration import weights
+from belljar.io import verified_files
 from belljar.registration.weights import (
     DINOV2_VIT_S14,
     MANIFEST_NAME,
@@ -54,13 +54,13 @@ def models_dir(tmp_path: Path) -> Path:
 def hashed(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     """The files hashed on disk, in order."""
     calls: list[Path] = []
-    hash_file = weights._sha256
+    hash_file = verified_files._sha256
 
     def recording(path: Path) -> str:
         calls.append(path)
         return hash_file(path)
 
-    monkeypatch.setattr(weights, "_sha256", recording)
+    monkeypatch.setattr(verified_files, "_sha256", recording)
     return calls
 
 
@@ -179,7 +179,7 @@ class TestDownload:
     def test_progress_counts_the_bytes_received_of_the_bytes_expected(
         self, weights_source: LocalSource, models_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(weights, "_CHUNK_BYTES", 1024)
+        monkeypatch.setattr(verified_files, "_CHUNK_BYTES", 1024)
         weight = weights_source.weight(BODY)
         calls: list[tuple[WeightFile, int, int]] = []
 
@@ -239,7 +239,7 @@ class TestDownload:
     def test_longer_file_than_registered_is_cut_off_and_rejected(
         self, weights_source: LocalSource, models_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(weights, "_CHUNK_BYTES", 64)
+        monkeypatch.setattr(verified_files, "_CHUNK_BYTES", 64)
         weight = weights_source.weight(BODY[:200], sends=BODY)
         received: list[int] = []
 
@@ -265,7 +265,7 @@ class TestDownload:
     def test_download_interrupted_from_the_progress_callback_leaves_no_file(
         self, weights_source: LocalSource, models_dir: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(weights, "_CHUNK_BYTES", 1024)
+        monkeypatch.setattr(verified_files, "_CHUNK_BYTES", 1024)
         weight = weights_source.weight(BODY)
 
         def interrupt(_: WeightFile, received: int, expected: int) -> None:
@@ -343,7 +343,7 @@ class TestDownload:
 class TestRedirects:
     @staticmethod
     def _redirected(origin: str, target: str) -> urllib.request.Request | None:
-        return weights._HttpsRedirectHandler().redirect_request(
+        return verified_files._HttpsRedirectHandler().redirect_request(
             urllib.request.Request(origin), io.BytesIO(), 302, "Found", Message(), target
         )
 
@@ -389,7 +389,7 @@ class TestRedirects:
 
         ensure_weight(weights_source.weight(BODY), models_dir)
 
-        assert handlers == [weights._HttpsRedirectHandler]
+        assert handlers == [verified_files._HttpsRedirectHandler]
 
     def test_redirect_on_the_same_scheme_is_followed_and_the_file_verified(
         self, weights_source: LocalSource, models_dir: Path
@@ -542,7 +542,7 @@ class TestFileAlreadyThere:
         path = _place(models_dir, weight, BODY)
         (models_dir / MANIFEST_NAME).write_text("{not json")
 
-        with caplog.at_level(logging.WARNING, logger="belljar.registration.weights"):
+        with caplog.at_level(logging.WARNING, logger="belljar.io.verified_files"):
             ensure_weight(weight, models_dir)
 
         assert hashed == [path]
@@ -577,7 +577,7 @@ class TestFileAlreadyThere:
         models_dir.chmod(0o555)
 
         try:
-            with caplog.at_level(logging.WARNING, logger="belljar.registration.weights"):
+            with caplog.at_level(logging.WARNING, logger="belljar.io.verified_files"):
                 assert ensure_weight(weight, models_dir) == path
         finally:
             models_dir.chmod(0o755)
