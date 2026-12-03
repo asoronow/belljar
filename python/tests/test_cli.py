@@ -356,7 +356,11 @@ class TestAtlas:
             "Test atlas annotation_small.nrrd (CC-BY-4.0)",
         ]
         assert lines[2].split()[:2] == ["averaged_small.nrrd", "missing"]
-        assert len(lines) == 3
+        assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
+        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+            ["annotation_small.nrrd", "not decoded"],
+            ["averaged_small.nrrd", "not decoded"],
+        ]
         assert weights_source.requests == []
         assert not home.exists()
 
@@ -402,7 +406,11 @@ class TestAtlas:
         assert main(["--config", config, "atlas", "status"]) == 0
 
         lines = capsys.readouterr().out.splitlines()
-        assert [line.split()[0] for line in lines[1:]] == [
+        assert [line.split()[0] for line in lines[1:3]] == [
+            "annotation_small.nrrd",
+            "single_small.nrrd",
+        ]
+        assert [line.split()[0] for line in lines[4:]] == [
             "annotation_small.nrrd",
             "single_small.nrrd",
         ]
@@ -423,9 +431,81 @@ class TestAtlas:
         assert (home / "nrrd" / annotation.file_name).stat().st_size == annotation.size
         assert (home / "nrrd" / averaged.file_name).stat().st_size == averaged.size
         assert weights_source.paths == ["/annotation_small.nrrd", "/averaged_small.nrrd"]
-        assert [line.split()[1] for line in captured.out.splitlines()[1:]] == ["verified"] * 2
+        lines = captured.out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["verified"] * 2
         assert "[  0.0%] annotation_small.nrrd 0.0 MB of 0.0 MB" in captured.err
         assert "[100.0%] averaged_small.nrrd 0.0 MB of 0.0 MB\n" in captured.err
+
+    def test_fetch_decodes_the_volumes_and_says_so(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        lines = captured.out.splitlines()
+        assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
+        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+            ["annotation_small.nrrd", "decoded"],
+            ["averaged_small.nrrd", "decoded"],
+        ]
+        assert "[  0.0%] Decoding annotation_small.nrrd into the cache" in captured.err
+        assert "[100.0%] Decoding averaged_small.nrrd into the cache\n" in captured.err
+        assert len(list((home / "atlas_cache").iterdir())) == 2
+
+    def test_fetch_of_a_ready_atlas_downloads_and_decodes_nothing(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        config: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        main(["--config", config, "atlas", "fetch"])
+        requests = len(weights_source.requests)
+        capsys.readouterr()
+
+        assert main(["--config", config, "atlas", "fetch"]) == 0
+
+        captured = capsys.readouterr()
+        assert len(weights_source.requests) == requests
+        assert "Decoding" not in captured.err
+
+    def test_fetch_reports_a_file_that_verifies_and_cannot_be_decoded(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import numpy as np
+
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import nrrd_bytes, served_atlas_file
+
+        _, _, single = small_atlas_files
+        signed = nrrd_bytes(np.zeros((7, 5, 6), dtype=np.int16), tmp_path)
+        undecodable = served_atlas_file(weights_source, signed, "signed.nrrd")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": undecodable, "single_brain_nissl": single},
+        )
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch"])
+
+        assert code == 1
+        assert "signed.nrrd cannot be decoded: its type is 'int16'" in caplog.text
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["verified", "verified"]
+        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["decoded", "not decoded"]
 
     def test_fetch_checks_files_that_are_there_and_downloads_nothing(
         self,
@@ -443,7 +523,7 @@ class TestAtlas:
         assert main(["--config", config, "atlas", "fetch"]) == 0
 
         assert len(weights_source.requests) == requests
-        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]]
+        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:3]]
         assert states == ["verified", "verified"]
 
     def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
@@ -468,8 +548,10 @@ class TestAtlas:
         assert code == 1
         assert "absent.nrrd could not be downloaded" in caplog.text
         assert "belljar atlas fetch" in caplog.text
-        states = [line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]]
-        assert states == ["missing", "verified"]
+        lines = capsys.readouterr().out.splitlines()
+        assert [line.split()[1] for line in lines[1:3]] == ["missing", "verified"]
+        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["not decoded"] * 2
+        assert not (home / "atlas_cache").exists()
 
     def test_brainglobe_atlas_has_no_files_to_list_or_fetch(
         self,

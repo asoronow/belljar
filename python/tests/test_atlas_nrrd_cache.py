@@ -21,6 +21,7 @@ from belljar.atlas.nrrd_cache import (
     UnsupportedNrrdError,
     VolumeHeader,
     cache_path,
+    is_cached,
     open_volume,
     read_volume_header,
 )
@@ -153,7 +154,8 @@ class TestDecoding:
 
         np.testing.assert_array_equal(cached, volume)
         passes = -(-SIZES[0] // planes_per_pass)
-        assert calls == [(done, passes, "Decoding volume.nrrd") for done in range(passes + 1)]
+        message = "Decoding volume.nrrd into the cache"
+        assert calls == [(done, passes, message) for done in range(passes + 1)]
 
     def test_block_smaller_than_a_plane_still_decodes_plane_by_plane(
         self, tmp_path: Path, cache_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -329,6 +331,46 @@ class TestCache:
         assert sorted(path.name for path in cache_dir.iterdir()) == sorted(
             [name, being_written.name]
         )
+
+
+class TestIsCached:
+    def test_cache_is_there_once_the_volume_was_opened(
+        self, tmp_path: Path, cache_dir: Path
+    ) -> None:
+        source = _write(tmp_path, atlas_source.reference_volume())
+        before = is_cached(source, _sha256(source), cache_dir)
+
+        _open(source, cache_dir)
+
+        assert before is False
+        assert is_cached(source, _sha256(source), cache_dir) is True
+        assert is_cached(source, "0" * 64, cache_dir) is False
+
+    def test_asking_decodes_and_writes_nothing(
+        self, tmp_path: Path, cache_dir: Path, decodes: list[Path]
+    ) -> None:
+        source = _write(tmp_path, atlas_source.reference_volume())
+
+        assert is_cached(source, _sha256(source), cache_dir) is False
+        assert decodes == []
+        assert not cache_dir.exists()
+
+    def test_cache_is_told_without_its_source(self, tmp_path: Path, cache_dir: Path) -> None:
+        source = _write(tmp_path, atlas_source.reference_volume())
+        sha256 = _sha256(source)
+        _open(source, cache_dir)
+        source.unlink()
+
+        assert is_cached(source, sha256, cache_dir) is True
+
+    def test_file_that_is_not_a_volume_is_not_a_cache(
+        self, tmp_path: Path, cache_dir: Path
+    ) -> None:
+        source = _write(tmp_path, atlas_source.reference_volume())
+        cache_dir.mkdir()
+        cache_path(source, _sha256(source), cache_dir).write_bytes(b"cut off")
+
+        assert is_cached(source, _sha256(source), cache_dir) is False
 
 
 class TestRefusals:

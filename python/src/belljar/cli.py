@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
@@ -346,15 +345,37 @@ def _run_models(args: argparse.Namespace, config: BelljarConfig) -> int:
 
 
 def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Show the configured atlas's files, after fetching and checking them when asked to."""
-    files = atlas_files.required_atlas_files(config.atlas)
-    failed = args.atlas_command == "fetch" and not _fetch_files(files, config.atlas_files_dir)
-    _print_files_status("Atlas files directory", config.atlas_files_dir, files)
-    if not files:
+    """Show the configured atlas's files and caches, after making them ready when asked to.
+
+    Fetching downloads and checks the files, then decodes them into the atlas
+    cache, so that the first step to read the atlas does not have to.
+    """
+    from belljar.atlas.prepare import atlas_status, prepare_atlas
+
+    failed = False
+    if args.atlas_command == "fetch":
+        errors = prepare_atlas(config, download=_download_progress, decode=_progress)
+        for error in errors:
+            logger.error("%s", error)
+        failed = bool(errors)
+
+    volumes = atlas_status(config)
+    _print_files_status(
+        "Atlas files directory",
+        config.atlas_files_dir,
+        [volume.file.file for volume in volumes],
+    )
+    if not volumes:
         sys.stdout.write(
             f"The atlas {config.atlas.atlas_name} is served by BrainGlobe, which fetches and "
             "keeps its own files.\n"
         )
+        return 0
+    lines = [f"Atlas cache directory: {config.atlas_cache_dir}"]
+    for volume in volumes:
+        state = "decoded" if volume.cache_built else "not decoded"
+        lines.append(f"{volume.file.file.file_name:<28} {state}")
+    sys.stdout.write("\n".join(lines) + "\n")
     return 1 if failed else 0
 
 
@@ -486,10 +507,15 @@ def _build_parser() -> argparse.ArgumentParser:
     atlas = subparsers.add_parser("atlas", help="Show or download the configured atlas's files.")
     atlas_commands = atlas.add_subparsers(dest="atlas_command", required=True)
     atlas_commands.add_parser(
-        "status", help="List the atlas files and whether each is present and verified."
+        "status",
+        help="List the atlas files and whether each is present, verified and decoded.",
     )
     atlas_commands.add_parser(
-        "fetch", help="Download the missing atlas files and verify the ones that are there."
+        "fetch",
+        help=(
+            "Download the missing atlas files, verify the ones that are there, and decode "
+            "them into the atlas cache."
+        ),
     )
 
     return parser

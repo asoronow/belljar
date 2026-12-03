@@ -323,6 +323,10 @@ class TestAtlas:
         return tmp_path / "home" / "nrrd"
 
     @pytest.fixture
+    def atlas_cache_dir(self, tmp_path: Path) -> Path:
+        return tmp_path / "home" / "atlas_cache"
+
+    @pytest.fixture
     def server(self, tmp_path: Path) -> BelljarServer:
         return BelljarServer(
             BelljarConfig(
@@ -336,6 +340,7 @@ class TestAtlas:
         weights_source: LocalSource,
         server: BelljarServer,
         atlas_files_dir: Path,
+        atlas_cache_dir: Path,
     ) -> None:
         annotation, _, _ = small_atlas_files
 
@@ -346,6 +351,7 @@ class TestAtlas:
         assert result["atlas_name"] == "allen_ccfv3_2022_10um"
         assert result["reference_name"] == "default"
         assert result["atlas_files_dir"] == str(atlas_files_dir)
+        assert result["atlas_cache_dir"] == str(atlas_cache_dir)
         assert result["files"][0] == {
             "name": "annotation_small",
             "title": "Test atlas annotation_small.nrrd",
@@ -357,6 +363,10 @@ class TestAtlas:
             "sha256": annotation.sha256,
             "url": annotation.url,
             "licence": "CC-BY-4.0",
+            "cache_path": str(
+                atlas_cache_dir / f"annotation_small.{annotation.sha256}.c-order.npy"
+            ),
+            "cache_built": False,
         }
         assert [file["name"] for file in result["files"]] == [
             "annotation_small",
@@ -453,11 +463,12 @@ class TestAtlas:
         assert there["result"]["atlas"]["reference_name"] == "nissl"
         assert back["result"]["atlas"]["reference_name"] == "single_brain_nissl"
 
-    def test_fetch_downloads_the_files_and_reports_their_status(
+    def test_fetch_downloads_and_decodes_the_files_and_reports_their_status(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
         server: BelljarServer,
         atlas_files_dir: Path,
+        atlas_cache_dir: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         annotation, averaged, _ = small_atlas_files
@@ -474,7 +485,12 @@ class TestAtlas:
             annotation.size,
             averaged.size,
         ]
+        assert [file["cache_built"] for file in result["files"]] == [True, True]
+        assert sorted(file["cache_path"] for file in result["files"]) == sorted(
+            str(path) for path in atlas_cache_dir.iterdir()
+        )
         notifications = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+        assert all(sent["method"] == "progress" and "id" not in sent for sent in notifications)
         assert [sent["params"] for sent in notifications] == [
             {
                 "current": 0,
@@ -492,7 +508,59 @@ class TestAtlas:
                 "total": averaged.size,
                 "message": "Downloading averaged_small.nrrd",
             },
+            {"current": 0, "total": 1, "message": "Decoding annotation_small.nrrd into the cache"},
+            {"current": 1, "total": 1, "message": "Decoding annotation_small.nrrd into the cache"},
+            {"current": 0, "total": 1, "message": "Decoding averaged_small.nrrd into the cache"},
+            {"current": 1, "total": 1, "message": "Decoding averaged_small.nrrd into the cache"},
         ]
+        json.dumps(response)
+
+    def test_fetch_of_a_ready_atlas_sends_no_progress(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        server: BelljarServer,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        server._handle_request(_request("atlas.fetch"))
+        capsys.readouterr()
+
+        response = server._handle_request(_request("atlas.fetch"))
+
+        assert response is not None
+        assert response["result"]["success"] is True
+        assert capsys.readouterr().out == ""
+
+    def test_fetch_reports_a_file_that_verifies_and_cannot_be_decoded(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        weights_source: LocalSource,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        server: BelljarServer,
+    ) -> None:
+        import numpy as np
+
+        from belljar.atlas import files as atlas_files
+        from tests.atlas_source import nrrd_bytes, served_atlas_file
+
+        _, _, single = small_atlas_files
+        signed = nrrd_bytes(np.zeros((7, 5, 6), dtype=np.int16), tmp_path)
+        undecodable = served_atlas_file(weights_source, signed, "signed.nrrd")
+        monkeypatch.setattr(
+            atlas_files,
+            "REFERENCE_FILES",
+            {"averaged_nissl": undecodable, "single_brain_nissl": single},
+        )
+
+        response = server._handle_request(_request("atlas.fetch"))
+
+        assert response is not None
+        result = response["result"]
+        assert result["success"] is False
+        assert len(result["errors"]) == 1
+        assert "signed.nrrd cannot be decoded: its type is 'int16'" in result["errors"][0]
+        assert [file["state"] for file in result["files"]] == ["verified", "verified"]
+        assert [file["cache_built"] for file in result["files"]] == [True, False]
         json.dumps(response)
 
     def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
@@ -516,6 +584,7 @@ class TestAtlas:
         assert len(result["errors"]) == 1
         assert "absent.nrrd could not be downloaded" in result["errors"][0]
         assert [file["state"] for file in result["files"]] == ["missing", "verified"]
+        assert [file["cache_built"] for file in result["files"]] == [False, False]
 
     def test_brainglobe_atlas_has_no_files(
         self, weights_source: LocalSource, tmp_path: Path

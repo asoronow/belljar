@@ -118,6 +118,15 @@ class FileAtlasProvider(AtlasSource):
         """Structure id -> {name, acronym, color, id_path}; needs none of the atlas files."""
         return load_structure_map()
 
+    def prepare(self) -> None:
+        """Check both files and decode into the atlas cache whichever volume is not there yet.
+
+        Reading ``annotation`` and ``reference`` does the same on first use;
+        this does it ahead of that.
+        """
+        _ = self.annotation
+        _ = self.reference
+
     @cached_property
     def _annotation_header(self) -> VolumeHeader:
         return read_volume_header(

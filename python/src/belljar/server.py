@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from belljar.atlas import files as atlas_files
+from belljar.atlas.prepare import atlas_status, prepare_atlas
 from belljar.config import BelljarConfig
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.align import AlignStep
@@ -222,32 +222,48 @@ class BelljarServer:
         return {"success": not errors, "errors": errors, **self._models_status()}
 
     def _atlas_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the configured atlas's files as they stand, without hashing any.
+        """Report the configured atlas's files and caches as they stand, without hashing any.
 
         ``files`` lists the annotation and the reference image the
         configuration selects, each as ``models.status`` describes a weight
-        file. It is empty for a BrainGlobe atlas, which keeps its own files.
+        file, with ``cache_path`` and ``cache_built`` telling whether the
+        volume has been decoded into the atlas cache, and ``credit`` for a
+        file that has one. It is empty for a BrainGlobe atlas, which keeps its
+        own files.
         """
-        atlas_files_dir = self.config.atlas_files_dir
         return {
             "atlas_name": self.config.atlas.atlas_name,
             "reference_name": self.config.atlas.reference_name,
-            "atlas_files_dir": str(atlas_files_dir),
-            "files": _files_status(
-                atlas_files.required_atlas_files(self.config.atlas), atlas_files_dir
-            ),
+            "atlas_files_dir": str(self.config.atlas_files_dir),
+            "atlas_cache_dir": str(self.config.atlas_cache_dir),
+            "files": [
+                {
+                    **_file_status_to_dict(volume.file),
+                    "cache_path": str(volume.cache_path),
+                    "cache_built": volume.cache_built,
+                }
+                for volume in atlas_status(self.config)
+            ],
         }
 
     def _atlas_fetch(self, params: Any = None) -> dict[str, Any]:
-        """Download the missing atlas files and verify the ones that are there.
+        """Make the configured atlas ready: fetch and verify its files, then decode them.
 
-        Runs and reports as ``models.fetch`` does; the status of every file
-        follows as ``atlas.status`` gives it.
+        Runs and reports as ``models.fetch`` does. Once every file is
+        verified, each volume that is not in the atlas cache yet is decoded
+        into it, which takes longer than the check; meanwhile the progress
+        notifications say which file is being decoded and count the passes
+        over it. The status of every file follows as ``atlas.status`` gives
+        it.
         """
-        errors = self._fetch_files(
-            atlas_files.required_atlas_files(self.config.atlas), self.config.atlas_files_dir
+        errors = prepare_atlas(
+            self.config, download=self._send_download_progress, decode=self.send_progress
         )
-        return {"success": not errors, "errors": errors, **self._atlas_status()}
+        return {
+            "success": not errors,
+            "errors": [str(error) for error in errors],
+            **self._atlas_status(),
+        }
 
     def _fetch_files(self, files: Sequence[RegisteredFile], directory: Path) -> list[str]:
         """Fetch the missing files and check the ones that are there; the messages of failures."""

@@ -47,6 +47,7 @@ __all__ = [
     "UnsupportedNrrdError",
     "VolumeHeader",
     "cache_path",
+    "is_cached",
     "open_volume",
     "read_volume_header",
 ]
@@ -151,6 +152,19 @@ def cache_path(source: Path, sha256: str, cache_dir: Path) -> Path:
     return cache_dir / f"{source.stem}.{sha256}.{_LAYOUT}.npy"
 
 
+def is_cached(source: Path, sha256: str, cache_dir: Path) -> bool:
+    """Whether the decoded volume of a source file with this SHA-256 is in the cache.
+
+    Only the cache file is looked at, so the answer does not need the source
+    to be there. Nothing is decoded or written.
+    """
+    try:
+        np.load(cache_path(source, sha256, cache_dir), mmap_mode="r")
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def open_volume(
     source: Path,
     sha256: str,
@@ -189,11 +203,14 @@ def open_volume(
     volume = _map(path, header)
     if volume is None:
         logger.info(
-            "Decoding %s into %s (%.1f GB); this is done once", source, path, header.nbytes / 1e9
+            "Decoding %s into %s (%.1f GB), which is done once and takes a while",
+            source.name,
+            path,
+            header.nbytes / 1e9,
         )
         started = time.monotonic()
         _build(source, header, path, progress)
-        logger.info("Decoded %s in %.0f s", source.name, time.monotonic() - started)
+        logger.info("Decoded %s in %.1f s", source.name, time.monotonic() - started)
         _remove_other_caches(path, source)
         volume = _map(path, header)
         if volume is None:
@@ -277,7 +294,7 @@ def _decode(
     plane_bytes = middle_size * last_size * header.dtype.itemsize
     planes_per_pass = max(1, _BLOCK_BYTES // plane_bytes)
     starts = range(0, first_size, planes_per_pass)
-    message = f"Decoding {source.name}"
+    message = f"Decoding {source.name} into the cache"
     slab = np.empty((middle_size, first_size), dtype=header.dtype)
     planes = np.empty(
         (last_size, middle_size, min(planes_per_pass, first_size)), dtype=header.dtype

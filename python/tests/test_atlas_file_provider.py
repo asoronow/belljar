@@ -171,8 +171,8 @@ class TestCache:
         _ = provider.annotation
 
         assert calls == [
-            (0, 1, "Decoding annotation_small.nrrd"),
-            (1, 1, "Decoding annotation_small.nrrd"),
+            (0, 1, "Decoding annotation_small.nrrd into the cache"),
+            (1, 1, "Decoding annotation_small.nrrd into the cache"),
         ]
 
     def test_annotation_that_changed_is_decoded_again(
@@ -387,7 +387,7 @@ class TestFactory:
         provider = create_atlas_provider(_config(home), progress=lambda *call: calls.append(call))
         _ = provider.reference
 
-        assert [call[2] for call in calls] == ["Decoding averaged_small.nrrd"] * 2
+        assert [call[2] for call in calls] == ["Decoding averaged_small.nrrd into the cache"] * 2
 
     @pytest.mark.parametrize(
         ("atlas_name", "reference_name"),
