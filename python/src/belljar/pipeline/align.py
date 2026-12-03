@@ -11,6 +11,11 @@ registration, which needs none, and every report says so. A weight file that
 is not the registered one stops the run. A section that cannot be aligned is
 reported in a warning and the run goes on with the next.
 
+Every alignment of a run answers for the files of its section: what an
+earlier run left of them is removed before the section is aligned, so a
+section that fails, or has no image, has no file in the output directory
+afterwards, and one that succeeds has all of its files from this run.
+
 Outputs are flat files named ``<Kind>_<section>.<ext>`` in the output
 directory, the layout the count step and the v1 adjust/count tools pair by
 section stem.
@@ -33,8 +38,8 @@ from belljar.pipeline.section_alignment import (
     ClassicalRegistrar,
     DenseRegistrar,
     SectionAligner,
+    SectionFiles,
     check_warning,
-    checked_section_name,
     section_summary,
 )
 from belljar.registration import weights as registration_weights
@@ -134,7 +139,8 @@ class AlignStep(PipelineStep[AlignParams]):
             progress(index, total, f"Registering {name}")
             # Whatever goes wrong with one section, the others are still aligned.
             try:
-                image = image_of.get(checked_section_name(name))
+                SectionFiles(params.output_dir, name).remove()
+                image = image_of.get(name)
                 if image is None:
                     warnings.append(f"No image file found for {name}")
                     continue

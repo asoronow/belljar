@@ -781,3 +781,168 @@ class TestInputs:
         assert all("_intact." in path.name for path in output_dir.iterdir())
         assert sorted(path.name for path in (tmp_path / "run").iterdir()) == ["aligned"]
         assert sorted(path.name for path in (tmp_path / "elsewhere").iterdir()) == ["intact.png"]
+
+
+KINDS = {
+    "Annotation": "npy",
+    "Atlas": "png",
+    "Composite": "png",
+    "Label": "png",
+    "Masks": "npz",
+    "Report": "json",
+}
+
+
+def _files_of(name: str, masks: bool = True) -> list[str]:
+    return sorted(
+        f"{kind}_{name}.{extension}"
+        for kind, extension in KINDS.items()
+        if masks or kind != "Masks"
+    )
+
+
+def _names(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
+class TestFilesOfARun:
+    """The files of a section are all of the latest run that named it, or are not there."""
+
+    @pytest.fixture
+    def home(self, tmp_path: Path) -> Path:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        return home
+
+    def _run(self, home: Path, sections: Path, output_dir: Path, rows: list[dict]) -> StepResult:
+        params = AlignParams.model_validate(
+            {"input_dir": sections, "output_dir": output_dir, "alignments": rows}
+        )
+        return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, params
+        )
+
+    def test_section_that_fails_in_a_later_run_loses_the_files_of_the_earlier_one(
+        self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        first = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        assert first.success and first.warnings == []
+        assert _names(aligned) == sorted([*_files_of("intact"), *_files_of("brightfield")])
+        earlier = (aligned / "Report_brightfield.json").read_bytes()
+
+        second = self._run(
+            home,
+            sections,
+            aligned,
+            [*_rows(["intact"], hemisphere="R"), *_rows(["brightfield"])],
+        )
+
+        assert second.success
+        assert [row["section"] for row in second.metrics["per_section"]] == ["brightfield"]
+        assert _names(aligned) == _files_of("brightfield")
+        assert (aligned / "Report_brightfield.json").read_bytes() != earlier
+
+    def test_section_whose_image_is_gone_in_a_later_run_loses_its_files(
+        self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        (sections / "intact.png").unlink()
+
+        second = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+
+        assert second.success
+        assert "No image file found for intact" in second.warnings
+        assert _names(aligned) == _files_of("brightfield")
+
+    def test_section_no_alignment_of_a_later_run_names_keeps_its_files(
+        self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        earlier = {name: (aligned / name).read_bytes() for name in _files_of("intact")}
+
+        second = self._run(home, sections, aligned, _rows(["brightfield"]))
+
+        assert second.success
+        assert {name: (aligned / name).read_bytes() for name in _files_of("intact")} == earlier
+
+    def test_failure_after_the_images_of_a_section_are_in_place_leaves_nothing_of_it(
+        self,
+        stand_ins: world.StandInModels,
+        home: Path,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        replace = section_alignment.os.replace
+        in_place_at_the_failure: list[str] = []
+
+        def failing_at_the_report(source: Path, destination: Path) -> None:
+            if destination.name == "Report_brightfield.json":
+                in_place_at_the_failure.extend(_names(aligned))
+                raise OSError("no space left on device")
+            replace(source, destination)
+
+        monkeypatch.setattr(section_alignment.os, "replace", failing_at_the_report)
+
+        result = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+
+        assert result.success
+        assert "Atlas_brightfield.png" in in_place_at_the_failure
+        assert "Annotation_brightfield.npy" not in in_place_at_the_failure
+        assert result.warnings == ["Failed to register brightfield: no space left on device"]
+        assert [row["section"] for row in result.metrics["per_section"]] == ["intact"]
+        # The section aligned before it in the same run keeps every file.
+        assert _names(aligned) == _files_of("intact")
+
+    def test_masks_of_a_dense_run_do_not_outlive_a_classical_run(
+        self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        dense = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        assert dense.metrics["method"] == "dense"
+        assert "Masks_intact.npz" in _names(aligned)
+
+        without_weights = tmp_path / "home_without_weights"
+        classical = self._run(without_weights, sections, aligned, _rows(["intact"]))
+
+        assert classical.success and classical.metrics["method"] == "classical"
+        assert _report(aligned, "intact")["method"]["name"] == "classical"
+        # The section the classical run did not name keeps the files of the dense run.
+        assert _names(aligned) == sorted(
+            [*_files_of("intact", masks=False), *_files_of("brightfield")]
+        )
+
+    def test_count_step_pairs_only_the_sections_that_have_all_their_files(
+        self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        self._run(home, sections, aligned, _rows(["intact"], hemisphere="R"))
+        detections = tmp_path / "detections"
+        detections.mkdir()
+        for name in ("intact", "brightfield"):
+            detection = DetectionResult(
+                boxes=[[100.0, 100.0, 104.0, 104.0]],
+                scores=[0.9],
+                image_width=250,
+                image_height=270,
+            )
+            with open(detections / f"Predictions_{name}.pkl", "wb") as file:
+                pickle.dump([detection], file)
+
+        result = CountStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress,
+            CountParams(
+                predictions_dir=detections,
+                annotations_dir=aligned,
+                output_dir=tmp_path / "counts",
+            ),
+        )
+
+        # The labels of the failed section are gone, so count does not take stale ones for it.
+        assert result.success is False
+        assert "prediction files with no annotation: intact" in result.errors[0]

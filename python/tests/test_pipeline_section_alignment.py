@@ -34,6 +34,7 @@ from belljar.pipeline.section_alignment import (
     PreparedTissue,
     Registered,
     SectionAligner,
+    SectionFiles,
     check_warning,
     checked_section_name,
     position_wants_checking,
@@ -914,8 +915,10 @@ class TestFiles:
     def test_section_whose_atlas_was_not_cut_has_no_cut_among_its_masks(
         self, aligner: SectionAligner, intact: AlignedSection, tmp_path: Path
     ) -> None:
-        aligner.write_images(intact, tmp_path)
+        contents = aligner.contents(intact, 0.0)
+        SectionFiles(tmp_path, "intact").write(contents)
 
+        assert sorted(contents) == ["Annotation", "Atlas", "Composite", "Label", "Masks", "Report"]
         with np.load(tmp_path / "Masks_intact.npz") as masks:
             assert sorted(masks.files) == ["gaps", "outline", "tissue"]
 
@@ -1001,6 +1004,210 @@ class TestFiles:
             np.load(tmp_path / "Annotation_brightfield.npy"),
             np.load(tmp_path / "Annotation_decided.npy"),
         )
+
+
+KINDS = ["Annotation", "Atlas", "Composite", "Label", "Masks", "Report"]
+EXTENSIONS = {
+    "Annotation": "npy",
+    "Atlas": "png",
+    "Composite": "png",
+    "Label": "png",
+    "Masks": "npz",
+    "Report": "json",
+}
+
+
+def _names(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
+def _file_names(section: str, kinds: list[str] = KINDS) -> list[str]:
+    return sorted(f"{kind}_{section}.{EXTENSIONS[kind]}" for kind in kinds)
+
+
+class TestSectionFiles:
+    CONTENTS = {kind: f"{kind} of this run".encode() for kind in KINDS}
+
+    def test_files_are_named_by_kind_and_section(self, tmp_path: Path) -> None:
+        files = SectionFiles(tmp_path, "s1")
+
+        assert sorted(files.paths) == KINDS
+        assert sorted(path.name for path in files.paths.values()) == _file_names("s1")
+        assert {path.parent for path in files.paths.values()} == {tmp_path}
+
+    def test_name_that_is_not_a_plain_file_name_names_no_files(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="cannot name the files of a section"):
+            SectionFiles(tmp_path, "../s1")
+
+    def test_written_files_hold_their_contents_and_no_part_file_is_left(
+        self, tmp_path: Path
+    ) -> None:
+        files = SectionFiles(tmp_path, "s1")
+
+        files.write(self.CONTENTS)
+
+        assert _names(tmp_path) == _file_names("s1")
+        for kind, path in files.paths.items():
+            assert path.read_bytes() == self.CONTENTS[kind]
+
+    def test_section_without_masks_gets_the_files_it_has(self, tmp_path: Path) -> None:
+        without_masks = {kind: data for kind, data in self.CONTENTS.items() if kind != "Masks"}
+
+        SectionFiles(tmp_path, "s1").write(without_masks)
+
+        assert _names(tmp_path) == _file_names("s1", [kind for kind in KINDS if kind != "Masks"])
+
+    def test_labels_are_moved_into_place_after_every_other_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        moved: list[tuple[str, list[str]]] = []
+        replace = section_alignment.os.replace
+
+        def recording(source: Path, destination: Path) -> None:
+            in_place = [name for name in _names(tmp_path) if not name.endswith(".part")]
+            moved.append((destination.name, in_place))
+            replace(source, destination)
+
+        monkeypatch.setattr(section_alignment.os, "replace", recording)
+
+        SectionFiles(tmp_path, "s1").write(self.CONTENTS)
+
+        # Nothing is in place before every file is written, and the labels come last.
+        assert moved[0][1] == []
+        assert moved[-1] == ("Annotation_s1.npy", _file_names("s1", KINDS[1:]))
+        assert sorted(name for name, _ in moved) == _file_names("s1")
+
+    @pytest.mark.parametrize("failing", ["Atlas_s1.png", "Report_s1.json", "Annotation_s1.npy"])
+    def test_failure_while_the_files_are_moved_leaves_none_of_them(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+    ) -> None:
+        replace = section_alignment.os.replace
+
+        def failing_once_there(source: Path, destination: Path) -> None:
+            if destination.name == failing:
+                raise OSError("no space left on device")
+            replace(source, destination)
+
+        monkeypatch.setattr(section_alignment.os, "replace", failing_once_there)
+        SectionFiles(tmp_path, "other").write(self.CONTENTS)
+
+        with pytest.raises(OSError, match="no space left"):
+            SectionFiles(tmp_path, "s1").write(self.CONTENTS)
+
+        assert _names(tmp_path) == _file_names("other")
+
+    def test_failure_while_the_files_are_written_leaves_none_of_them(self, tmp_path: Path) -> None:
+        not_bytes = {**self.CONTENTS, "Report": None}
+
+        with pytest.raises(TypeError):
+            SectionFiles(tmp_path, "s1").write(not_bytes)  # type: ignore[arg-type]
+
+        assert _names(tmp_path) == []
+
+    def test_files_of_an_earlier_run_are_replaced(self, tmp_path: Path) -> None:
+        files = SectionFiles(tmp_path, "s1")
+        files.write({kind: b"of an earlier run" for kind in KINDS})
+
+        files.write(self.CONTENTS)
+
+        assert [path.read_bytes() for path in files.paths.values()] == [
+            self.CONTENTS[kind] for kind in files.paths
+        ]
+
+    def test_removal_takes_every_file_and_part_file_of_the_section_and_no_other(
+        self, tmp_path: Path
+    ) -> None:
+        files = SectionFiles(tmp_path, "s1")
+        files.write(self.CONTENTS)
+        SectionFiles(tmp_path, "s10").write(self.CONTENTS)
+        (tmp_path / "Atlas_s1.png.part").write_bytes(b"left by a run that was killed")
+        (tmp_path / "notes_s1.txt").write_text("kept")
+
+        files.remove()
+        files.remove()
+
+        assert _names(tmp_path) == sorted([*_file_names("s10"), "notes_s1.txt"])
+
+    @pytest.mark.parametrize(
+        "contents",
+        [
+            {kind: b"" for kind in KINDS if kind != "Annotation"},
+            {**{kind: b"" for kind in KINDS}, "Overlay": b""},
+            {},
+        ],
+        ids=["no labels", "a file a section does not have", "nothing"],
+    )
+    def test_contents_that_are_not_the_files_of_a_section_are_refused(
+        self, tmp_path: Path, contents: dict[str, bytes]
+    ) -> None:
+        with pytest.raises(ValueError, match="the files of a section are"):
+            SectionFiles(tmp_path, "s1").write(contents)
+
+        assert _names(tmp_path) == []
+
+
+class TestAllOrNone:
+    """The files of a section through ``align_file``: all of this run, or none."""
+
+    def test_files_left_by_an_earlier_run_are_removed_when_the_section_fails(
+        self, aligner: SectionAligner, slides: dict[str, Path], tmp_path: Path
+    ) -> None:
+        aligner.align_file(slides["intact"], _alignment("s1"), tmp_path)
+        aligner.align_file(slides["intact"], _alignment("s2"), tmp_path)
+        assert _names(tmp_path) == sorted([*_file_names("s1"), *_file_names("s2")])
+
+        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
+            aligner.align_file(slides["intact"], _alignment("s1", hemisphere="R"), tmp_path)
+
+        assert _names(tmp_path) == _file_names("s2")
+
+    def test_failure_after_the_images_are_in_place_leaves_nothing_of_the_section(
+        self,
+        aligner: SectionAligner,
+        slides: dict[str, Path],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        aligner.align_file(slides["intact"], _alignment("s2"), tmp_path)
+        replace = section_alignment.os.replace
+        in_place_at_the_failure: list[str] = []
+
+        def failing_at_the_report(source: Path, destination: Path) -> None:
+            if destination.name == "Report_s1.json":
+                in_place_at_the_failure.extend(_names(tmp_path))
+                raise OSError("no space left on device")
+            replace(source, destination)
+
+        monkeypatch.setattr(section_alignment.os, "replace", failing_at_the_report)
+
+        with pytest.raises(OSError, match="no space left"):
+            aligner.align_file(slides["intact"], _alignment("s1"), tmp_path)
+
+        assert "Atlas_s1.png" in in_place_at_the_failure
+        assert "Masks_s1.npz" in in_place_at_the_failure
+        assert "Annotation_s1.npy" not in in_place_at_the_failure
+        assert _names(tmp_path) == _file_names("s2")
+
+    def test_masks_of_a_dense_run_do_not_outlive_a_classical_run_of_the_section(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        aligner: SectionAligner,
+        classical_registrar: ClassicalRegistrar,
+        config: BelljarConfig,
+        slides: dict[str, Path],
+        tmp_path: Path,
+    ) -> None:
+        aligner.align_file(slides["intact"], _alignment("s1"), tmp_path)
+        assert "Masks_s1.npz" in _names(tmp_path)
+        classical = SectionAligner(atlas, groups, classical_registrar, config)
+
+        report = classical.align_file(slides["intact"], _alignment("s1"), tmp_path)
+
+        assert report["method"]["name"] == "classical"
+        assert _names(tmp_path) == _file_names("s1", [kind for kind in KINDS if kind != "Masks"])
+        written = json.loads((tmp_path / "Report_s1.json").read_text(encoding="utf-8"))
+        assert written == report
 
 
 class TestSummaryAndWarning:

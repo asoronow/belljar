@@ -10,6 +10,13 @@
               and from them whether the section wants looking at.
     write     The files below, each named by its section.
 
+The files of a section are all there and all of one run, or none is there.
+Whatever an earlier run left of a section is removed before the section is
+aligned. Each file is then written under its name followed by ``.part`` and
+moved into place once all are written, the labels last, so that labels in
+the output directory mean the rest of the section is beside them. A section
+that fails at any point leaves no file behind.
+
 Files
 -----
 ``Annotation_<section>.npy``
@@ -44,8 +51,8 @@ one changes its meaning or goes away.
 ``belljar_version``
     Version of the package that wrote the report.
 ``seconds``
-    Time the section took, from reading its image to writing its images, to
-    the millisecond.
+    Time the section took, from reading its image until its files were ready
+    to be written, to the millisecond.
 ``method``
     ``name`` is ``"dense"`` or ``"classical"``. ``fallback_reason`` says why
     the classical registration ran in place of the dense one, and is null
@@ -95,7 +102,9 @@ one changes its meaning or goes away.
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import time
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -152,6 +161,7 @@ __all__ = [
     "Registered",
     "Registrar",
     "SectionAligner",
+    "SectionFiles",
     "check_warning",
     "checked_section_name",
     "position_wants_checking",
@@ -164,6 +174,18 @@ MIN_OUTLINE_DICE = 0.9
 
 _TISSUE_WEIGHT = 0.8
 _LABEL_WEIGHT = 0.2
+
+_LABELS = "Annotation"
+# Kind and extension of every file of a section, in the order they are moved into place.
+_FILE_KINDS = {
+    "Atlas": "png",
+    "Label": "png",
+    "Composite": "png",
+    "Masks": "npz",
+    "Report": "json",
+    _LABELS: "npy",
+}
+_PART_SUFFIX = ".part"
 
 
 class Method(str, Enum):
@@ -431,6 +453,76 @@ def position_wants_checking(measures: SectionMeasures) -> bool:
     return measures.l4_offset in offset_limits or measures.outline < MIN_OUTLINE_DICE
 
 
+class SectionFiles:
+    """The files of one section in an output directory, written all or none.
+
+    Attributes:
+        paths: Where each file of the section goes, by its kind: the word
+            its name starts with.
+    """
+
+    def __init__(self, output_dir: Path, section_name: str) -> None:
+        """Name the files.
+
+        Args:
+            output_dir: Directory the files are in.
+            section_name: Name of the section.
+
+        Raises:
+            ValueError: If the name cannot name files, as
+                :func:`checked_section_name` tells.
+        """
+        name = checked_section_name(section_name)
+        self.paths = {
+            kind: output_dir / f"{kind}_{name}.{extension}"
+            for kind, extension in _FILE_KINDS.items()
+        }
+
+    def remove(self) -> None:
+        """Remove every file of the section, whichever run wrote it, and every part file.
+
+        Raises:
+            OSError: If a file is there and cannot be removed.
+        """
+        for path in self.paths.values():
+            path.unlink(missing_ok=True)
+            _part(path).unlink(missing_ok=True)
+
+    def write(self, contents: dict[str, bytes]) -> None:
+        """Put the files of the section in place, or none of them.
+
+        Every file is written beside its place first. The files are then
+        moved into place, the labels last. If anything fails on the way,
+        every file of the section is removed again.
+
+        Args:
+            contents: What each file holds, by its kind. The kinds a section
+                has no file of are left out, the labels never.
+
+        Raises:
+            ValueError: If ``contents`` names a kind a section has no file
+                of, or holds no labels.
+            OSError: If a file cannot be written or moved.
+        """
+        unknown = sorted(set(contents) - set(self.paths))
+        if unknown or _LABELS not in contents:
+            raise ValueError(
+                f"the files of a section are {', '.join(self.paths)}, the labels among them; "
+                f"got {', '.join(contents)}"
+            )
+        kinds = [kind for kind in self.paths if kind in contents]
+        complete = False
+        try:
+            for kind in kinds:
+                _part(self.paths[kind]).write_bytes(contents[kind])
+            for kind in kinds:
+                os.replace(_part(self.paths[kind]), self.paths[kind])
+            complete = True
+        finally:
+            if not complete:
+                self.remove()
+
+
 class SectionAligner:
     """Takes the sections of one run through the align step, one at a time."""
 
@@ -532,22 +624,24 @@ class SectionAligner:
             }
         )
 
-    def write_images(self, aligned: AlignedSection, output_dir: Path) -> None:
-        """Write every file of a section but its report.
+    def contents(self, aligned: AlignedSection, seconds: float) -> dict[str, bytes]:
+        """Encode every file of an aligned section, its report among them.
 
         Args:
             aligned: The section.
-            output_dir: Directory the files are written into; it exists.
+            seconds: Time the section took before this call; the time the
+                images take to encode is added in the report.
+
+        Returns:
+            What each file holds, by its kind, for :meth:`SectionFiles.write`.
+            There are masks for the dense registration only.
         """
-        name = aligned.alignment.section_name
+        started = time.perf_counter()
         registered = aligned.registered
-        np.save(output_dir / f"Annotation_{name}.npy", registered.labels)
-        _write_image(output_dir / f"Atlas_{name}.png", registered.atlas_on_section)
-        # The colours of the structure map are red first, and an image is written blue first.
+        # The colours of the structure map are red first, and an image is encoded blue first.
         colours = cv2.cvtColor(
             colorize_annotation(registered.labels, self._atlas.structure_map), cv2.COLOR_RGB2BGR
         )
-        _write_image(output_dir / f"Label_{name}.png", colours)
         composite = cv2.addWeighted(
             cv2.cvtColor(aligned.tissue.as_stored, cv2.COLOR_GRAY2BGR),
             _TISSUE_WEIGHT,
@@ -555,7 +649,12 @@ class SectionAligner:
             _LABEL_WEIGHT,
             0,
         )
-        _write_image(output_dir / f"Composite_{name}.png", composite)
+        contents = {
+            _LABELS: _array_file(registered.labels),
+            "Atlas": _png(registered.atlas_on_section),
+            "Label": _png(colours),
+            "Composite": _png(composite),
+        }
         dense = registered.dense
         if dense is not None:
             masks: dict[str, BoolImage] = {
@@ -565,7 +664,12 @@ class SectionAligner:
             }
             if dense.cut is not None:
                 masks["cut"] = dense.cut
-            np.savez_compressed(output_dir / f"Masks_{name}.npz", **masks)
+            packed = io.BytesIO()
+            np.savez_compressed(packed, **masks)
+            contents["Masks"] = packed.getvalue()
+        report = self.report(aligned, seconds + time.perf_counter() - started)
+        contents["Report"] = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
+        return contents
 
     def align_file(
         self,
@@ -575,6 +679,11 @@ class SectionAligner:
         polarity: Polarity | str | None = None,
     ) -> dict[str, Any]:
         """Take one section from its image file to its files in the output directory.
+
+        The files an earlier run left of the section are removed first, and
+        the section's own are written all or none, as
+        :meth:`SectionFiles.write` does it: when this raises, the output
+        directory holds no file of the section.
 
         Args:
             image_path: The section image.
@@ -594,18 +703,15 @@ class SectionAligner:
                 on the image.
             ValueError: If the image, the polarity or the alignment cannot be
                 used, or the name of the section cannot name its files.
-            OSError: If a file cannot be written.
+            OSError: If a file cannot be removed or written.
         """
-        checked_section_name(alignment.section_name)
+        files = SectionFiles(output_dir, alignment.section_name)
+        files.remove()
         started = time.perf_counter()
         aligned = self.align(prepare_tissue(image_path, polarity), alignment)
-        self.write_images(aligned, output_dir)
-        report = self.report(aligned, time.perf_counter() - started)
-        report_path = output_dir / f"Report_{alignment.section_name}.json"
-        report_path.write_text(
-            json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-        )
-        return report
+        contents = self.contents(aligned, time.perf_counter() - started)
+        files.write(contents)
+        return json.loads(contents["Report"])
 
 
 def section_summary(report: dict[str, Any]) -> dict[str, Any]:
@@ -663,6 +769,20 @@ def _file_identity(file: RegisteredFile) -> dict[str, str]:
     return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
 
 
-def _write_image(path: Path, image: NDArray) -> None:
-    if not cv2.imwrite(str(path), image):
-        raise OSError(f"the image {path} could not be written")
+def _part(path: Path) -> Path:
+    """Where a file is written before it is moved into its place."""
+    return path.with_name(path.name + _PART_SUFFIX)
+
+
+def _png(image: NDArray) -> bytes:
+    encoded, data = cv2.imencode(".png", image)
+    if not encoded:
+        raise ValueError(f"an image of {image.dtype} with shape {image.shape} has no PNG form")
+    return data.tobytes()
+
+
+def _array_file(array: NDArray) -> bytes:
+    """An array as the ``.npy`` file ``np.save`` writes for it."""
+    packed = io.BytesIO()
+    np.save(packed, array)
+    return packed.getvalue()
