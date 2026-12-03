@@ -39,7 +39,6 @@ and the dense registration take it.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import TYPE_CHECKING, Protocol
@@ -48,6 +47,7 @@ import numpy as np
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import variance_explained
+from belljar.io.strict_json import strict
 from belljar.registration.atlas_cut import (
     Candidate,
     apply_cut,
@@ -218,7 +218,7 @@ class AlignmentReport:
 
     def to_dict(self) -> dict[str, float | int | bool | str | None]:
         """Return the fields as JSON-safe values keyed by field name."""
-        return {field.name: _plain(getattr(self, field.name)) for field in fields(self)}
+        return {field.name: strict(getattr(self, field.name)) for field in fields(self)}
 
 
 @dataclass(frozen=True, eq=False)
@@ -461,19 +461,3 @@ def _checked_refinement(
             f"{(*tissue.shape, 2)}; it returned {returned}"
         )
     return labels.astype(np.uint32), positions
-
-
-def _plain(value: object) -> float | int | bool | str | None:
-    """A report value as strict JSON can hold it."""
-    if value is None:
-        return None
-    if isinstance(value, Enum):
-        return str(value.value)
-    if isinstance(value, bool | np.bool_):
-        return bool(value)
-    if isinstance(value, int | np.integer):
-        return int(value)
-    if isinstance(value, float | np.floating):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    raise TypeError(f"no JSON form for a report value of type {type(value).__name__}")

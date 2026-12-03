@@ -91,7 +91,6 @@ one changes its meaning or goes away.
 from __future__ import annotations
 
 import json
-import math
 import time
 from dataclasses import asdict, dataclass
 from enum import Enum
@@ -109,6 +108,7 @@ from belljar.evaluation.measures import (
     tissue_reference_mask,
 )
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
+from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
@@ -451,7 +451,7 @@ class SectionAligner:
         """
         alignment, registered = aligned.alignment, aligned.registered
         dense, classical = registered.dense, registered.classical
-        return _strict(
+        return strict(
             {
                 "schema": REPORT_SCHEMA,
                 "section": alignment.section_name,
@@ -619,23 +619,3 @@ def _file_identity(file: RegisteredFile) -> dict[str, str]:
 def _write_image(path: Path, image: NDArray) -> None:
     if not cv2.imwrite(str(path), image):
         raise OSError(f"the image {path} could not be written")
-
-
-def _strict(value: Any) -> Any:
-    """A report value as strict JSON can hold it: plain types, and None for a number it cannot."""
-    if isinstance(value, dict):
-        return {str(key): _strict(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_strict(item) for item in value]
-    if isinstance(value, Enum):
-        return _strict(value.value)
-    if value is None or isinstance(value, str):
-        return value
-    if isinstance(value, bool | np.bool_):
-        return bool(value)
-    if isinstance(value, int | np.integer):
-        return int(value)
-    if isinstance(value, float | np.floating):
-        number = float(value)
-        return number if math.isfinite(number) else None
-    raise TypeError(f"no JSON form for a report value of type {type(value).__name__}")
