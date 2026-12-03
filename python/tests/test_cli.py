@@ -12,10 +12,10 @@ import torch
 
 from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
-from belljar.config import AlignConfig, AtlasConfig, BelljarConfig
-from belljar.pipeline.params import CountParams, DetectParams
+from belljar.config import AtlasConfig, BelljarConfig
+from belljar.pipeline.params import AlignParams, CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
-from belljar.types import DetectionResult
+from belljar.types import DetectionResult, SliceAlignment, StepResult
 from tests.weights_source import LocalSource
 
 CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
@@ -62,7 +62,7 @@ def detections(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def fast_config(tmp_path: Path) -> Path:
-    config = BelljarConfig(home_dir=tmp_path / "home", align=AlignConfig(fetch_weights=False))
+    config = BelljarConfig(home_dir=tmp_path / "home")
     config.registration.processing_resolution = 128
     config.registration.rigid_iterations = 5
     config.registration.affine_iterations = 5
@@ -101,6 +101,85 @@ class TestParamConstruction:
         with pytest.raises(SystemExit):
             parse_args(["detect", "--input-dir", "/i", "--output-dir", "/o"])
         assert "--model-path" in capsys.readouterr().err
+
+    @pytest.fixture
+    def estimates(self, tmp_path: Path) -> Path:
+        path = tmp_path / "estimates.json"
+        row = {"section_name": "s0", "ap_position": 10, "x_angle": 0.0, "y_angle": 0.0}
+        path.write_text(json.dumps({"alignments": [row]}))
+        return path
+
+    def test_align_args_build_align_params_that_leave_the_polarity_to_each_image(
+        self, estimates: Path
+    ) -> None:
+        args = parse_args(
+            ["align", "--input-dir", "/i", "--output-dir", "/o", "--estimates", str(estimates)]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, AlignParams)
+        assert params.polarity == "auto"
+        assert [row.section_name for row in params.alignments] == ["s0"]
+        assert args.no_fetch is False
+
+    @pytest.mark.parametrize("polarity", ["fluorescence", "brightfield"])
+    def test_align_takes_the_polarity_of_the_project(self, estimates: Path, polarity: str) -> None:
+        args = parse_args(
+            [
+                "align",
+                "--input-dir", "/i",
+                "--output-dir", "/o",
+                "--estimates", str(estimates),
+                "--polarity", polarity,
+            ]
+        )
+
+        assert build_step_params(args) == AlignParams(
+            input_dir="/i",
+            output_dir="/o",
+            alignments=[SliceAlignment("s0", 10.0, 0.0, 0.0)],
+            polarity=polarity,
+        )
+
+    def test_align_refuses_a_polarity_that_does_not_exist(self, estimates: Path, capsys) -> None:
+        with pytest.raises(SystemExit):
+            parse_args(
+                [
+                    "align",
+                    "--input-dir", "/i",
+                    "--output-dir", "/o",
+                    "--estimates", str(estimates),
+                    "--polarity", "darkfield",
+                ]
+            )
+        assert "--polarity" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(("flags", "fetches"), [([], True), (["--no-fetch"], False)])
+    def test_align_fetches_missing_weights_unless_told_not_to(
+        self, tmp_path: Path, estimates: Path, flags: list[str], fetches: bool
+    ) -> None:
+        ran_with: list[BelljarConfig] = []
+
+        def run(step, progress, params) -> StepResult:
+            ran_with.append(step.config)
+            return StepResult(success=True)
+
+        (tmp_path / "sections").mkdir()
+        with patch("belljar.pipeline.align.AlignStep.run", autospec=True, side_effect=run):
+            code = main(
+                [
+                    "align",
+                    "--input-dir", str(tmp_path / "sections"),
+                    "--output-dir", str(tmp_path / "out"),
+                    "--estimates", str(estimates),
+                    *flags,
+                ]
+            )
+
+        assert code == 0
+        (config,) = ran_with
+        assert config.align.fetch_weights is fetches
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(
@@ -185,6 +264,7 @@ class TestRunPipeline:
                     "--output-dir", str(output_dir),
                     "--model-path", str(constant_model),
                     "--detections-dir", str(detections),
+                    "--no-fetch",
                 ]
             )
         assert code == 0
