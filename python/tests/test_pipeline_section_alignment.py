@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import pytest
 import tifffile
+import torch
 
 import belljar
 from belljar.atlas.section_slice import slice_for_alignment
@@ -71,6 +72,7 @@ REPORT_KEYS = [
     "check_position",
     "atlas",
     "weights",
+    "torch_threads",
 ]
 OFFSET_LIMITS = (min(LAYER4_SHIFTS_PERCENT), max(LAYER4_SHIFTS_PERCENT))
 
@@ -721,6 +723,19 @@ class TestReport:
             {"name": "dinov2_stand_in", "file_name": world.DINOV2_FILE, "sha256": dinov2.sha256},
         ]
         assert report["weights"] == []
+
+    def test_report_records_the_threads_torch_computed_on(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        threads_of_the_session = torch.get_num_threads()
+        torch.set_num_threads(3)
+        try:
+            report = aligner.report(intact, 1.0)
+        finally:
+            torch.set_num_threads(threads_of_the_session)
+
+        assert report["torch_threads"] == 3
+        assert type(report["torch_threads"]) is int
 
     def test_report_of_the_classical_registration_says_why_it_ran(
         self,

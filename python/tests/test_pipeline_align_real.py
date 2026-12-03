@@ -355,3 +355,4 @@ class TestStep:
             for weight in REGISTRATION_WEIGHTS
         ]
         assert report["seconds"] > 1
+        assert report["torch_threads"] == BelljarConfig().align.torch_threads

@@ -86,6 +86,10 @@ one changes its meaning or goes away.
 ``weights``
     ``name``, ``file_name`` and ``sha256`` of each weight file the
     registration ran on; none for the classical registration.
+``torch_threads``
+    Number of threads torch computed on while the section was aligned. The
+    last bits of every fit depend on it, so two runs agree to the pixel only
+    on the same number.
 """
 
 from __future__ import annotations
@@ -98,6 +102,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import cv2
 import numpy as np
+import torch
 
 import belljar
 from belljar.atlas.section_slice import slice_for_alignment
@@ -483,6 +488,7 @@ class SectionAligner:
                     "missing_structure_groups": self._groups.missing(),
                 },
                 "weights": [_file_identity(file) for file in self._registrar.weights],
+                "torch_threads": torch.get_num_threads(),
             }
         )
 

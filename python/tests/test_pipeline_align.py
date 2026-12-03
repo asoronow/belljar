@@ -212,6 +212,7 @@ class TestRun:
                 "check_position",
                 "atlas",
                 "weights",
+                "torch_threads",
             ]
             assert report["section"] == name
             assert report["method"] == {"name": "dense", "fallback_reason": None}
@@ -277,6 +278,8 @@ class TestRun:
         assert len(run.models.torch_threads) > len(ALIGNED)
         assert set(run.models.torch_threads) == {THREADS_OF_THE_STEP}
         assert run.threads_after == THREADS_BEFORE
+        for name in ALIGNED:
+            assert _report(run.output_dir, name)["torch_threads"] == THREADS_OF_THE_STEP
 
     def test_count_step_reads_the_labels(self, run: Run, tmp_path: Path) -> None:
         tissue = synthetic.synthetic_slide(torn=False).tissue
