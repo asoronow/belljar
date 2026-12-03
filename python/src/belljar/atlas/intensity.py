@@ -53,3 +53,29 @@ def rescale_reference(
         plane = (volume[z].astype(np.float32) - low) * scale
         out[z] = np.clip(plane, 0, 255).astype(np.uint8)
     return out
+
+
+def rescale_slice(plane: NDArray) -> NDArray[np.uint8]:
+    """Stretch one reference slice onto [0, 255] by the 1st/99th percentiles of its own pixels.
+
+    The percentiles are taken over the nonzero pixels of the slice, so the
+    stretch follows the tissue in view and not the empty background. A slice
+    without a nonzero pixel is returned as zeros.
+
+    The arithmetic is in float32, ``clip((plane - low) / (high - low + 1e-6) * 255, 0, 255)``
+    cast to uint8, the stretch the registration was measured with; a slice
+    stretched in float64 differs from it by a grey level here and there.
+
+    Args:
+        plane: One slice of a reference image, of any integer or float dtype.
+
+    Returns:
+        A uint8 image with the same shape as ``plane``.
+    """
+    values = np.asarray(plane, dtype=np.float32)
+    nonzero = values[values != 0]
+    if nonzero.size == 0:
+        return np.zeros(values.shape, dtype=np.uint8)
+    low, high = np.percentile(nonzero, [1, 99])
+    stretched = (values - np.float32(low)) / np.float32(high - low + 1e-6) * np.float32(255)
+    return np.clip(stretched, 0, 255).astype(np.uint8)
