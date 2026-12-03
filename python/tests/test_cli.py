@@ -155,9 +155,17 @@ class TestParamConstruction:
             )
         assert "--polarity" in capsys.readouterr().err
 
-    @pytest.mark.parametrize(("flags", "fetches"), [([], True), (["--no-fetch"], False)])
-    def test_align_fetches_missing_weights_unless_told_not_to(
-        self, tmp_path: Path, estimates: Path, flags: list[str], fetches: bool
+    @pytest.mark.parametrize(
+        ("flags", "fetches", "falls_back"),
+        [
+            ([], True, True),
+            (["--no-fetch"], False, True),
+            (["--no-fallback"], True, False),
+            (["--no-fetch", "--no-fallback"], False, False),
+        ],
+    )
+    def test_align_fetches_missing_weights_and_falls_back_unless_told_not_to(
+        self, tmp_path: Path, estimates: Path, flags: list[str], fetches: bool, falls_back: bool
     ) -> None:
         ran_with: list[BelljarConfig] = []
 
@@ -180,6 +188,7 @@ class TestParamConstruction:
         assert code == 0
         (config,) = ran_with
         assert config.align.fetch_weights is fetches
+        assert config.align.classical_fallback is falls_back
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(
@@ -286,6 +295,40 @@ class TestRunPipeline:
         assert len(collated) > 1
         total = sum(int(line.split(",")[-1]) for line in collated[1:])
         assert total == 2 * len(STEMS)
+
+
+class TestAlignWithoutWeights:
+    def test_align_that_may_not_fall_back_fails_and_says_why(
+        self, tmp_path: Path, sections: Path, structured_provider, caplog
+    ) -> None:
+        home = tmp_path / "home"
+        config = tmp_path / "config.json"
+        BelljarConfig(home_dir=home).save(config)
+        estimates = tmp_path / "estimates.json"
+        row = {"section_name": STEMS[0], "ap_position": 50, "x_angle": 0.0, "y_angle": 0.0}
+        estimates.write_text(json.dumps({"alignments": [row]}))
+
+        with patch(
+            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
+        ):
+            code = main(
+                [
+                    "--config", str(config),
+                    "align",
+                    "--input-dir", str(sections),
+                    "--output-dir", str(tmp_path / "aligned"),
+                    "--estimates", str(estimates),
+                    "--no-fetch",
+                    "--no-fallback",
+                ]
+            )
+
+        assert code == 1
+        errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+        assert any("weights of the dense registration are unavailable" in e for e in errors)
+        assert any("no download was asked for" in error for error in errors)
+        assert list((tmp_path / "aligned").iterdir()) == []
+        assert not home.exists()
 
 
 class TestModels:

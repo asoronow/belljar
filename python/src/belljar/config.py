@@ -409,8 +409,16 @@ class AlignConfig(StrictModel):
         default=True,
         description=(
             "Download the weight files of the registration when they are missing. When off, "
-            "or when a download fails, the sections are registered by the classical "
-            "registration, which needs none."
+            "or when a download fails, the weights are unavailable, and 'classical_fallback' "
+            "decides what the step does."
+        ),
+    )
+    classical_fallback: bool = Field(
+        default=True,
+        description=(
+            "Register the sections by the classical registration, which needs no weights, "
+            "when the weight files of the registration are unavailable. When off, the step "
+            "fails with the reason they are."
         ),
     )
     torch_threads: int = Field(

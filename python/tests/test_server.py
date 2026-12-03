@@ -222,6 +222,7 @@ class TestAlign:
 
         assert changed is not None and changed["result"]["align"] == {
             "fetch_weights": False,
+            "classical_fallback": True,
             "torch_threads": 4,
         }
         ((config, _),) = runs

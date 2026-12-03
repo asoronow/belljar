@@ -23,6 +23,7 @@ from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
 from belljar.pipeline.section_alignment import section_summary
+from belljar.registration import weights as registration_weights
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.weights import MANIFEST_NAME
 from belljar.types import DetectionResult, StepResult
@@ -512,6 +513,52 @@ class TestWeights:
                 ("Report", "json"),
             ]
         )
+
+    @pytest.mark.parametrize("fetch", [False, True], ids=["without fetching", "with fetching"])
+    def test_without_the_weights_the_step_fails_when_the_settings_forbid_the_fallback(
+        self,
+        weights_source: LocalSource,
+        sections: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        fetch: bool,
+    ) -> None:
+        # Two weight files the local server does not have.
+        sam = weights_source.unserved_weight(b"segmentation weights", "sam_unserved.pth")
+        dinov2 = weights_source.unserved_weight(b"feature weights", "dinov2_unserved.safetensors")
+        monkeypatch.setattr(registration_weights, "SAM_VIT_B", sam)
+        monkeypatch.setattr(registration_weights, "DINOV2_VIT_S14", dinov2)
+        monkeypatch.setattr(registration_weights, "REGISTRATION_WEIGHTS", (sam, dinov2))
+        models = world.stand_in_loaders(monkeypatch)
+
+        def refuse(*_: Any, **__: Any) -> None:
+            raise AssertionError("nothing is registered when the fallback is forbidden")
+
+        monkeypatch.setattr(section_alignment, "register_to_atlas", refuse)
+        monkeypatch.setattr(section_alignment, "align_section", refuse)
+        config = world.config(
+            tmp_path / "home", align=AlignConfig(fetch_weights=fetch, classical_fallback=False)
+        )
+
+        result = AlignStep(config, atlas_provider=world.atlas()).run(
+            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert result.success is False
+        (error,) = result.errors
+        assert error.startswith(
+            "The weights of the dense registration are unavailable, and the settings leave no "
+            "other registration to run: "
+        )
+        assert sam.file_name in error
+        assert ("could not be downloaded" if fetch else "no download was asked for") in error
+        assert weights_source.paths == ([f"/{sam.file_name}"] if fetch else [])
+        assert result.warnings == [] and result.metrics == {}
+        assert list((tmp_path / "aligned").iterdir()) == []
+        assert models.sam_paths == []
+
+    def test_fallback_is_allowed_unless_the_settings_say_otherwise(self) -> None:
+        assert BelljarConfig().align.classical_fallback is True
 
     @pytest.mark.parametrize("fetch", [False, True], ids=["without fetching", "with fetching"])
     def test_weight_file_that_is_not_the_registered_one_stops_the_step(

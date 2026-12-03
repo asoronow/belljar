@@ -7,7 +7,7 @@ the JSON-RPC server builds, so the two entry points validate identically.
 Usage:
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
-        [--polarity brightfield] [--no-fetch]
+        [--polarity brightfield] [--no-fetch] [--no-fallback]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT
     belljar collate --input-csv OUT/count_results.csv --output-dir OUT
@@ -409,6 +409,14 @@ def _add_align_options(parser: argparse.ArgumentParser) -> None:
             "are then registered by the classical registration."
         ),
     )
+    parser.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help=(
+            "Fail when the registration's weights are unavailable, where the sections would "
+            "otherwise be registered by the classical registration."
+        ),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -585,6 +593,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "no_fetch", False):
         config.align.fetch_weights = False
+    if getattr(args, "no_fallback", False):
+        config.align.classical_fallback = False
 
     if args.command == "run":
         return _run_full_pipeline(args, config)

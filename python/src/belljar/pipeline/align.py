@@ -7,7 +7,8 @@ writes its files and its report; that module describes both.
 
 When the weight files of the dense registration are not in the models
 directory and cannot be fetched, the whole run is registered by the classical
-registration, which needs none, and every report says so. A weight file that
+registration, which needs none, and every report says so; with
+``align.classical_fallback`` off the run fails with the reason. A weight file that
 is not the registered one stops the run, and so does a model that cannot be
 loaded from its verified file, or whose library is missing: neither is a
 reason to register by other means without being asked. A section that cannot
@@ -204,8 +205,10 @@ class AlignStep(PipelineStep[AlignParams]):
         """The registration of the run: the dense one, or the classical one without the weights.
 
         Raises:
-            _CannotRun: If a weight file is not the registered one, or a
-                model cannot be loaded from its verified file.
+            _CannotRun: If a weight file is not the registered one, a model
+                cannot be loaded from its verified file, or the weights are
+                unavailable and the settings forbid the classical
+                registration in their place.
         """
 
         def downloading(file: registration_weights.WeightFile, received: int, size: int) -> None:
@@ -216,6 +219,11 @@ class AlignStep(PipelineStep[AlignParams]):
                 self.config, progress=downloading, fetch=self.config.align.fetch_weights
             )
         except registration_weights.WeightsUnavailableError as error:
+            if not self.config.align.classical_fallback:
+                raise _CannotRun(
+                    "The weights of the dense registration are unavailable, and the settings "
+                    f"leave no other registration to run: {error}"
+                ) from error
             logger.warning(
                 "The weights of the dense registration are unavailable, so the classical "
                 "registration runs in its place: %s",

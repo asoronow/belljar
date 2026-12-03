@@ -102,8 +102,9 @@ class StandInModels:
 def stand_in_weights() -> tuple[WeightFile, WeightFile]:
     """Two small weight files, the segmentation model's first.
 
-    They are registered under an address that does not resolve, so a step
-    that tries to fetch one finds it unavailable.
+    They are registered under an address on this machine that nothing
+    listens at, so a step that tries to fetch one finds it unavailable
+    without a request leaving the machine.
     """
     return _weight(SAM_BODY, SAM_FILE), _weight(DINOV2_BODY, DINOV2_FILE)
 
@@ -152,7 +153,7 @@ def _weight(body: bytes, file_name: str) -> WeightFile:
         name=file_name.partition(".")[0],
         title=f"Test weights {file_name}",
         file_name=file_name,
-        url=f"https://weights.invalid/{file_name}",
+        url=f"http://127.0.0.1:1/{file_name}",
         sha256=hashlib.sha256(body).hexdigest(),
         size=len(body),
         licence="Apache-2.0",
