@@ -51,8 +51,8 @@ class TestRegistry:
         )
         assert (AVERAGED_NISSL.file_name, AVERAGED_NISSL.size, AVERAGED_NISSL.sha256) == (
             "averaged_nissl_10.nrrd",
-            479036758,
-            "72dabaa32a76da52a75db727f3ab6f2cd085ced1026545f2533eecbf84441c08",
+            479037095,
+            "783bf32089c5a93e60f922e8c7ec0ad15e94e4f37ade0315b1849dcd9380f9a8",
         )
         assert (
             SINGLE_BRAIN_NISSL.file_name,

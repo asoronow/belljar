@@ -42,8 +42,8 @@ The reference image the registration compares a section with, as unsigned 8-bit 
 | --- | --- |
 | Stored as | `averaged_nissl_10.nrrd` |
 | Source | https://storage.googleapis.com/belljar_updates/atlas/averaged_nissl_10.nrrd |
-| SHA-256 | `72dabaa32a76da52a75db727f3ab6f2cd085ced1026545f2533eecbf84441c08` |
-| Size | 479036758 bytes (479.0 MB) |
+| SHA-256 | `783bf32089c5a93e60f922e8c7ec0ad15e94e4f37ade0315b1849dcd9380f9a8` |
+| Size | 479037095 bytes (479.0 MB) |
 | Licence | Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/ |
 
 Credit, as the licence requires: this file is derived from the averaged Nissl reference volume of the Blue Brain CCFv3 augmented atlas, published by the Blue Brain Project and described in the preprint at https://doi.org/10.1101/2024.11.06.622212. The original volume is Zenodo record 14034334, https://zenodo.org/records/14034334, and is licensed under CC BY 4.0. It was changed in two ways to make this file. Of its 1415 coronal slices, slices 35 to 1354 were kept, which are the 1320 slices on the grid of the annotation. Its values, which run from 0 to 59596, were rescaled to 8 bits, with every nonzero voxel kept nonzero. The file is distributed under the same licence.

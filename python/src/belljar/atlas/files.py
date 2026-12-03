@@ -100,8 +100,8 @@ AVERAGED_NISSL = AtlasFile(
     title="Blue Brain averaged Nissl reference",
     file_name="averaged_nissl_10.nrrd",
     url=f"{_SOURCE}/averaged_nissl_10.nrrd",
-    sha256="72dabaa32a76da52a75db727f3ab6f2cd085ced1026545f2533eecbf84441c08",
-    size=479036758,
+    sha256="783bf32089c5a93e60f922e8c7ec0ad15e94e4f37ade0315b1849dcd9380f9a8",
+    size=479037095,
     licence="CC-BY-4.0",
 )
 
