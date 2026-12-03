@@ -381,6 +381,54 @@ class TestAtlas:
             "single_small",
         ]
 
+    def test_setting_only_a_brainglobe_atlas_is_refused_while_a_file_reference_is_chosen(
+        self, server: BelljarServer
+    ) -> None:
+        server._handle_request(
+            _request("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
+        )
+
+        response = server._handle_request(
+            _request("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}})
+        )
+
+        assert response is not None
+        assert response["error"]["code"] == -32602
+        assert "reference_name is 'single_brain_nissl'" in response["error"]["message"]
+        assert "or set reference_name to default" in response["error"]["message"]
+        assert server.config.atlas.atlas_name == "allen_ccfv3_2022_10um"
+        assert server.config.atlas.reference_name == "single_brain_nissl"
+
+    def test_setting_only_the_file_atlas_is_refused_while_a_brainglobe_reference_is_chosen(
+        self, server: BelljarServer
+    ) -> None:
+        brainglobe = {"atlas_name": "allen_mouse_10um", "reference_name": "nissl"}
+        server._handle_request(_request("config.set", {"atlas": brainglobe}))
+
+        response = server._handle_request(
+            _request("config.set", {"atlas": {"atlas_name": "allen_ccfv3_2022_10um"}})
+        )
+
+        assert response is not None
+        assert response["error"]["code"] == -32602
+        assert "reference_name is 'nissl'" in response["error"]["message"]
+        assert "Its references are default, averaged_nissl" in response["error"]["message"]
+        assert server.config.atlas.atlas_name == "allen_mouse_10um"
+        assert server.config.atlas.reference_name == "nissl"
+
+    def test_atlas_and_reference_set_together_are_accepted(
+        self, server: BelljarServer
+    ) -> None:
+        brainglobe = {"atlas_name": "allen_mouse_10um", "reference_name": "nissl"}
+        files = {"atlas_name": "allen_ccfv3_2022_10um", "reference_name": "single_brain_nissl"}
+
+        there = server._handle_request(_request("config.set", {"atlas": brainglobe}))
+        back = server._handle_request(_request("config.set", {"atlas": files}))
+
+        assert there is not None and back is not None
+        assert there["result"]["atlas"]["reference_name"] == "nissl"
+        assert back["result"]["atlas"]["reference_name"] == "single_brain_nissl"
+
     def test_fetch_downloads_the_files_and_reports_their_status(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],

@@ -134,8 +134,37 @@ class TestFilesOfAConfiguration:
         assert required_atlas_files(atlas) == ()
 
     def test_reference_the_atlas_does_not_have_is_refused_by_the_settings(self) -> None:
-        with pytest.raises(ValidationError, match="averaged_nissl, single_brain_nissl"):
+        with pytest.raises(ValidationError) as raised:
             AtlasConfig(atlas_name="allen_ccfv3_2022_10um", reference_name="nissl")
+
+        message = str(raised.value)
+        assert "reference_name is 'nissl'" in message
+        assert "Its references are default, averaged_nissl, single_brain_nissl." in message
+        assert "needs atlas_name set to that atlas as well, for example allen_mouse_10um" in (
+            message
+        )
+
+    def test_settings_that_name_a_brainglobe_reference_without_its_atlas_are_refused(
+        self, tmp_path: Path
+    ) -> None:
+        saved = tmp_path / "config.json"
+        saved.write_text(json.dumps({"atlas": {"reference_name": "nissl"}}))
+
+        with pytest.raises(ValidationError, match="for example allen_mouse_10um"):
+            BelljarConfig.load(saved)
+
+    @pytest.mark.parametrize("reference_name", ["averaged_nissl", "single_brain_nissl"])
+    def test_reference_of_the_file_atlas_is_refused_with_a_brainglobe_atlas(
+        self, reference_name: str
+    ) -> None:
+        with pytest.raises(ValidationError) as raised:
+            AtlasConfig(atlas_name="allen_mouse_10um", reference_name=reference_name)
+
+        message = str(raised.value)
+        assert f"reference_name is {reference_name!r}" in message
+        assert "atlas_name is 'allen_mouse_10um', a BrainGlobe atlas" in message
+        assert "Set atlas_name to allen_ccfv3_2022_10um as well" in message
+        assert "or set reference_name to default" in message
 
     def test_brainglobe_atlas_needs_none_of_the_files(self) -> None:
         atlas = AtlasConfig(atlas_name="allen_mouse_10um", reference_name="nissl")

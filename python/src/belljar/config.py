@@ -446,11 +446,22 @@ class AtlasConfig(StrictModel):
 
     @model_validator(mode="after")
     def _reference_belongs_to_the_atlas(self) -> AtlasConfig:
-        known = (DEFAULT_REFERENCE, *ALLEN_CCFV3_2022_REFERENCES)
-        if self.atlas_name == ALLEN_CCFV3_2022_ATLAS and self.reference_name not in known:
+        own = ALLEN_CCFV3_2022_REFERENCES
+        if self.atlas_name == ALLEN_CCFV3_2022_ATLAS:
+            if self.reference_name not in (DEFAULT_REFERENCE, *own):
+                raise ValueError(
+                    f"reference_name is {self.reference_name!r}, which the atlas "
+                    f"{ALLEN_CCFV3_2022_ATLAS} does not have. Its references are "
+                    f"{', '.join((DEFAULT_REFERENCE, *own))}. A reference of a BrainGlobe atlas "
+                    "needs atlas_name set to that atlas as well, for example allen_mouse_10um."
+                )
+        elif self.reference_name in own:
             raise ValueError(
-                f"reference_name is {self.reference_name!r}, which the atlas "
-                f"{ALLEN_CCFV3_2022_ATLAS} does not have; it has {', '.join(known)}"
+                f"reference_name is {self.reference_name!r}, which only the atlas "
+                f"{ALLEN_CCFV3_2022_ATLAS} has, and atlas_name is {self.atlas_name!r}, a "
+                f"BrainGlobe atlas. Set atlas_name to {ALLEN_CCFV3_2022_ATLAS} as well, or set "
+                f"reference_name to {DEFAULT_REFERENCE} or to a reference BrainGlobe has for "
+                f"{self.atlas_name}."
             )
         return self
 
