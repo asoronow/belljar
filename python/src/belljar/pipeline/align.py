@@ -55,6 +55,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_MOST_FAILURES_AS_ERRORS = 5
+
 
 class AlignStep(PipelineStep[AlignParams]):
     """Register tissue sections to atlas slices."""
@@ -81,7 +83,9 @@ class AlignStep(PipelineStep[AlignParams]):
         ``fallback_reason``, and ``per_section``, one row per aligned section
         as :func:`belljar.pipeline.section_alignment.section_summary` gives
         it. Its ``warnings`` name the sections that failed and those that
-        want looking at.
+        want looking at. When no section was aligned the step fails, and its
+        ``errors`` say why the first few sections failed and how many more
+        did.
         """
         params.output_dir.mkdir(parents=True, exist_ok=True)
         images = list_images(params.input_dir)
@@ -134,6 +138,9 @@ class AlignStep(PipelineStep[AlignParams]):
         polarity = None if params.polarity == "auto" else params.polarity
         total = len(params.alignments)
         summaries: list[dict[str, Any]] = []
+        # A failure is a warning of its section, and an error of the run when every section has
+        # one.
+        failures: list[str] = []
         for index, alignment in enumerate(params.alignments):
             name = alignment.section_name
             progress(index, total, f"Registering {name}")
@@ -142,11 +149,13 @@ class AlignStep(PipelineStep[AlignParams]):
                 SectionFiles(params.output_dir, name).remove()
                 image = image_of.get(name)
                 if image is None:
-                    warnings.append(f"No image file found for {name}")
+                    failures.append(f"No image file found for {name}")
+                    warnings.append(failures[-1])
                     continue
                 report = aligner.align_file(image, alignment, params.output_dir, polarity)
             except Exception as error:
-                warnings.append(f"Failed to register {name}: {error}")
+                failures.append(f"Failed to register {name}: {error}")
+                warnings.append(failures[-1])
                 logger.exception("Registration failed for %s", name)
                 continue
             summaries.append(section_summary(report))
@@ -158,6 +167,7 @@ class AlignStep(PipelineStep[AlignParams]):
         return StepResult(
             success=bool(summaries),
             output_path=str(params.output_dir),
+            errors=[] if summaries else _no_section_aligned(failures),
             metrics={
                 "sections_processed": len(summaries),
                 "sections_total": total,
@@ -212,3 +222,17 @@ class AlignStep(PipelineStep[AlignParams]):
             self.config,
             registration_weights.REGISTRATION_WEIGHTS,
         )
+
+
+def _no_section_aligned(failures: list[str]) -> list[str]:
+    """The errors of a run in which no section was aligned: its first failures, and the count."""
+    if not failures:
+        return ["No section was aligned: the alignments name none"]
+    shown = failures[:_MOST_FAILURES_AS_ERRORS]
+    more = len(failures) - len(shown)
+    if more:
+        shown.append(
+            f"and {more} more {'section' if more == 1 else 'sections'} failed; the warnings "
+            "name every one"
+        )
+    return shown

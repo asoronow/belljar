@@ -694,6 +694,47 @@ class TestInputs:
         assert result.metrics["per_section"] == []
         (warning,) = result.warnings
         assert warning.startswith("Failed to register intact: the alignment of intact names the")
+        assert result.errors == [warning]
+
+    def test_run_in_which_every_section_fails_names_the_first_failures_as_its_errors(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        absent = [f"absent_{index}" for index in range(6)]
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": [*_rows(["intact"], hemisphere="R"), *_rows(absent)],
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, params
+        )
+
+        assert result.success is False
+        assert len(result.warnings) == 7
+        assert result.errors == [
+            *result.warnings[:5],
+            "and 2 more sections failed; the warnings name every one",
+        ]
+        assert result.errors[0].startswith("Failed to register intact: the alignment of intact")
+        assert result.errors[1] == "No image file found for absent_0"
+
+    def test_failures_of_some_sections_are_warnings_and_not_errors(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            _noop_progress, _params(sections, tmp_path / "aligned", ["absent", "intact"])
+        )
+
+        assert result.success and result.errors == []
+        assert result.warnings == ["No image file found for absent"]
 
     @pytest.mark.parametrize("weights_at_hand", [True, False], ids=["dense", "classical"])
     @pytest.mark.parametrize(
