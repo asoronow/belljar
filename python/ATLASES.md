@@ -28,11 +28,9 @@ The structure id of every voxel, as unsigned 32-bit integers. The ids reach 6144
 | Size | 69514309 bytes (69.5 MB) |
 | Licence | Allen Institute Terms of Use, https://alleninstitute.org/terms-of-use/ |
 
-The annotation is the work of the Allen Institute for Brain Science. Cite it as:
+The file holds the 2022 release of the annotation of the Allen Mouse Brain Common Coordinate Framework (CCFv3), as distributed by the Allen Institute. BrainGlobe distributes the 2017 release. Its use is subject to the Allen Institute Terms of Use, https://alleninstitute.org/terms-of-use/. Cite it as:
 
-Wang Q, Ding SL, Li Y, et al. The Allen Mouse Brain Common Coordinate Framework: A 3D Reference Atlas. Cell. 2020;181(4):936-953.e20. doi:10.1016/j.cell.2020.04.007
-
-The file holds the 2022 release of the annotation. BrainGlobe distributes the 2017 release.
+Wang Q, Ding SL, Li Y, et al. (2020). The Allen Mouse Brain Common Coordinate Framework: A 3D Reference Atlas. Cell, 181(4), 936-953.e20. https://doi.org/10.1016/j.cell.2020.04.007
 
 ### Blue Brain averaged Nissl reference
 
@@ -46,9 +44,15 @@ The reference image the registration compares a section with, as unsigned 8-bit 
 | Size | 479037095 bytes (479.0 MB) |
 | Licence | Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/ |
 
-Credit, as the licence requires: this file is derived from the averaged Nissl reference volume of the Blue Brain CCFv3 augmented atlas, published by the Blue Brain Project and described in the preprint at https://doi.org/10.1101/2024.11.06.622212. The original volume is Zenodo record 14034334, https://zenodo.org/records/14034334, and is licensed under CC BY 4.0. It was changed in two ways to make this file. Of its 1415 coronal slices, slices 35 to 1354 were kept, which are the 1320 slices on the grid of the annotation. Its values, which run from 0 to 59596, were rescaled to 8 bits, with every nonzero voxel kept nonzero. The file is distributed under the same licence.
+The file is derived from the averaged Nissl reference volume of this work, which the licence requires to be credited:
+
+Piluso S, Verasztó C, Carey H, Delattre É, L'Yvonnet T, Colnot É, Romani A, Bjaalie JG, Markram H, Keller D (2024). An extended and improved CCFv3 annotation and Nissl atlas of the entire mouse brain. Zenodo, https://doi.org/10.5281/zenodo.14034334. Preprint: bioRxiv, https://doi.org/10.1101/2024.11.06.622212.
+
+The original volume is licensed under Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/. Two changes were made to it for this file. Of its 1415 coronal planes, planes 35 to 1354 were kept, which are the 1320 planes on the grid of the annotation. Its intensities, which run from 0 to 59596, were rescaled linearly to 8 bits, with every nonzero voxel kept nonzero. The file is distributed under the same licence, and the same credit is written in the `content` field of its NRRD header.
 
 The slide around the brain is not zero in this volume. It holds low grey levels, so a tissue mask cannot be taken as the nonzero voxels.
+
+The volume is served as the file holds it. The align step stretches each slice it cuts from the reference by the 1st and 99th percentiles of the slice's own nonzero pixels before it registers a section against it.
 
 ### Single-brain Nissl reference
 
@@ -60,9 +64,11 @@ The Nissl reference the desktop app ships, imaged from one brain, as unsigned 8-
 | Source | https://storage.googleapis.com/belljar_updates/atlas/atlas_10.nrrd |
 | SHA-256 | `e6db9ee2cd9a5a1fe60e9b6adddcd237bb3562431173e21d9e9e7116c81645b7` |
 | Size | 390208800 bytes (390.2 MB) |
-| Licence | Not recorded in this repository |
+| Licence | Not recorded |
 
-The same facts are kept in code, in `belljar.atlas.files`, which is what the application reads.
+The source and the licence of this file are unknown to the package. Nothing in this repository records where the volume comes from or under which terms it may be passed on, so no credit is shown for it.
+
+The same facts are kept in code, in `belljar.atlas.files`, which is what the application reads. The entries of the annotation and of the averaged Nissl carry a short form of the credits above, which `belljar atlas status` prints under the file and `atlas.status` returns as `credit`.
 
 ### Structure names
 
@@ -78,7 +84,9 @@ The configuration selects the atlas under `atlas`:
 | `allen_ccfv3_2022_10um` | `single_brain_nissl` | `annotation_10.nrrd` and `atlas_10.nrrd` |
 | any BrainGlobe name, such as `allen_mouse_10um` | `default`, or an additional reference of that atlas such as `nissl` | BrainGlobe's own files |
 
-A configuration saved with a BrainGlobe atlas name keeps loading and keeps using BrainGlobe. A configuration that names `allen_ccfv3_2022_10um` with a reference it does not have is refused when it is loaded.
+A configuration saved with a BrainGlobe atlas name keeps loading and keeps using BrainGlobe.
+
+An atlas and a reference that do not go together are refused when the configuration is loaded or changed, and the message says which setting to change. That covers `allen_ccfv3_2022_10um` with a reference it does not have, such as `nissl`, and a BrainGlobe atlas with `averaged_nissl` or `single_brain_nissl`. To move from one atlas to the other, set `atlas_name` and `reference_name` together, or set `reference_name` to `default` first.
 
 ## Where the files are stored
 
@@ -95,34 +103,36 @@ The same directory holds `manifest.json`, which records every file that has been
 
 ## The cache of decoded volumes
 
-A gzip file cannot be memory-mapped, and decoding the annotation on every start would hold 4.8 GB in memory. So each volume is decoded once, the first time it is asked for, into an uncompressed file in the atlas cache directory. From then on the file is memory-mapped, and only the planes that are read are loaded from disk.
+A gzip file cannot be memory-mapped, and decoding the annotation on every start would hold 4.8 GB in memory. So each volume is decoded once into an uncompressed file in the atlas cache directory. From then on the file is memory-mapped, and only the planes that are read are loaded from disk.
+
+`belljar atlas fetch` decodes the volumes once their files are verified. A volume that is not in the cache when a pipeline step first reads it is decoded then, and the step waits for it.
 
 The atlas cache directory is `atlas_cache` under the Belljar home directory. It is kept outside `nrrd` so that an update of the desktop app does not remove it. With the default configuration it holds:
 
 ```
-~/.belljar/atlas_cache/annotation_10.<sha256>.npy        4815360128 bytes (4.8 GB)
-~/.belljar/atlas_cache/averaged_nissl_10.<sha256>.npy    1203840128 bytes (1.2 GB)
+~/.belljar/atlas_cache/annotation_10.<sha256>.c-order.npy        4815360128 bytes (4.8 GB)
+~/.belljar/atlas_cache/averaged_nissl_10.<sha256>.c-order.npy    1203840128 bytes (1.2 GB)
 ```
 
 That is 6.0 GB of disk for the default atlas. The single-brain Nissl adds another 1.2 GB if it is used.
 
-A cache file is a NumPy `.npy` file. It is laid out so that a coronal plane is one contiguous run of the file: reading `annotation[i]` reads 3.6 MB, not the whole volume. The name of a cache file carries the SHA-256 of the file it was decoded from. If another version of Belljar registers another file under the same name, the new file gets a new cache and the old cache is removed.
+A cache file is a NumPy `.npy` file. It is laid out in C order, so that a coronal plane is one contiguous run of the file: reading `annotation[i]` reads 3.6 MB, not the whole volume. The name of a cache file carries the SHA-256 of the file it was decoded from and the layout of its voxels. If another version of Belljar registers another file under the same name, or lays the cache out differently, the volume gets a new cache and the old one is removed.
 
-The first decode takes time. On an Apple M3 Max the annotation took 17 seconds and the averaged Nissl 12 seconds, and each held about 350 MB of memory while it ran. Opening a volume that is already cached takes about a hundredth of a second. While a volume is decoded, the log reports it, and code that builds the provider itself can pass a progress callback.
+Decoding takes time. On an Apple M3 Max the annotation took 17 seconds and the averaged Nissl 12 seconds, and each held about 350 MB of memory while it ran. Opening a volume that is already cached takes about a hundredth of a second. The log says at info level when a decode starts, naming the file, and when it ends, with the seconds it took, so a step that waits on one is explained there. Code that builds the provider itself can pass a progress callback.
 
-A cache is written under a name ending in `.part` and renamed when it is complete, so an interrupted decode leaves no file that would be read as a cache. The cache directory can be deleted at any time. The volumes are decoded again the next time they are used.
+A cache is written under a name ending in `.part` and renamed when it is complete, so an interrupted decode leaves no file that would be read as a cache. If two processes decode the same volume at once and the second cannot move its file into place, it uses the cache the first one wrote. The cache directory can be deleted at any time. The volumes are decoded again the next time they are used.
 
 ## Commands
 
-`belljar atlas status` lists the files the configured atlas needs, with their sizes and how each one stands. It reads the directory and the manifest and changes nothing. The states are the ones `belljar models status` reports: verified, unverified, wrong size and missing.
+`belljar atlas status` lists the files the configured atlas needs, with their sizes and how each one stands, and under each file the credit it has. The states are the ones `belljar models status` reports: verified, unverified, wrong size and missing. Below the files it lists the atlas cache, with each volume as decoded or not decoded. It reads the directories and the manifest and changes nothing.
 
-`belljar atlas fetch` downloads the files that are missing, showing progress on the terminal, and hashes the ones that are there and not yet verified. It exits with status 1 when a file could not be made ready. It does not decode the volumes. That happens the first time a pipeline step reads them.
+`belljar atlas fetch` makes the atlas ready to use. It downloads the files that are missing, showing progress on the terminal, and hashes the ones that are there and not yet verified. Once every file is verified it decodes each volume that is not in the cache yet, which takes longer than the check. The terminal then shows `Decoding` with the name of the file and how far along it is. Nothing is decoded while a file is missing or refused. The command exits with status 1 when a file could not be made ready or a volume could not be decoded.
 
 With a BrainGlobe atlas configured, both commands list no files and say that BrainGlobe keeps its own.
 
-The JSON-RPC server offers the same two operations as `atlas.status` and `atlas.fetch`. Their results carry `atlas_name`, `reference_name`, `atlas_files_dir` and `files`, and `atlas.fetch` adds `success` and `errors`. While a file downloads, the server sends its usual `progress` notifications with the bytes received as `current` and the size of the file as `total`.
+The JSON-RPC server offers the same two operations as `atlas.status` and `atlas.fetch`. Their results carry `atlas_name`, `reference_name`, `atlas_files_dir`, `atlas_cache_dir` and `files`, and `atlas.fetch` adds `success` and `errors`. Each entry of `files` describes the file as `models.status` does, adds `cache_path` and `cache_built`, and has `credit` when the file has one. While a file downloads, the server sends its usual `progress` notifications with the bytes received as `current` and the size of the file as `total`. While a volume is decoded, the notifications carry the message `Decoding`, the name of the file and `into the cache`, with the passes over the file done as `current` and the passes needed as `total`.
 
-Code that needs the file paths calls `belljar.atlas.files.ensure_atlas_files(config)`. Code that needs the volumes calls `belljar.atlas.factory.create_atlas_provider(config)`, which returns the provider for whichever atlas is configured. The provider of the atlas files never downloads. When a file is missing it raises `AtlasFileUnavailableError`, and when a file is not the registered one it raises `AtlasFileMismatchError`. Both messages name the file and say to run `belljar atlas fetch`.
+Code that needs the file paths calls `belljar.atlas.files.ensure_atlas_files(config)`. Code that wants the atlas ready ahead of its first use calls `belljar.atlas.prepare.prepare_atlas(config)`, which is what the fetch command runs. Code that needs the volumes calls `belljar.atlas.factory.create_atlas_provider(config)`, which returns the provider for whichever atlas is configured. The provider of the atlas files never downloads. When a file is missing it raises `AtlasFileUnavailableError`, and when a file is not the registered one it raises `AtlasFileMismatchError`. Both messages name the file and say to run `belljar atlas fetch`.
 
 Downloads are checked in the way `MODELS.md` describes under "How a file is checked".
 
@@ -134,8 +144,8 @@ On a machine without network access the files can be copied into place.
 2. Check each file against its SHA-256 above. Use `shasum -a 256 FILE` on macOS, `sha256sum FILE` on Linux, or `certutil -hashfile FILE SHA256` on Windows.
 3. Copy the files to the atlas files directory of the target machine under the names given as "Stored as".
 4. On the target machine, run `belljar atlas status`. The files should be listed as unverified.
-5. Run `belljar atlas fetch`. With the files in place it downloads nothing: it hashes them, records the check in the manifest, and lists them as verified.
+5. Run `belljar atlas fetch`. With the files in place it downloads nothing: it hashes them, records the check in the manifest, decodes them into the cache, and lists them as verified and decoded.
 
-Step 5 is optional. A file that has not been verified is hashed the first time the atlas is read.
+Step 5 is optional. A file that has not been verified is hashed, and a volume that has not been decoded is decoded, the first time the atlas is read.
 
-The cache does not have to be copied. It is built on the target machine the first time the atlas is read, and needs the free disk space given above.
+The cache does not have to be copied. It is built on the target machine and needs the free disk space given above.
