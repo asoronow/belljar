@@ -30,7 +30,6 @@ from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
     from belljar.atlas.files import AtlasFile
@@ -86,7 +85,7 @@ def _report(output_dir: Path, name: str) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
+def run(tmp_path_factory: pytest.TempPathFactory) -> Run:
     root = tmp_path_factory.mktemp("run")
     home = root / "home"
     world.place_weights(home)
@@ -108,7 +107,7 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
             threads_after = torch.get_num_threads()
         finally:
             torch.set_num_threads(threads_of_the_session)
-        yield Run(result, home, root / "aligned", models, progress, threads_after)
+    return Run(result, home, root / "aligned", models, progress, threads_after)
 
 
 @pytest.fixture
