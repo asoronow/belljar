@@ -19,8 +19,9 @@ a table
     of the count step and ``collated_results.csv`` of the collate step are
     such tables, so hand counts can be typed into a copy of either.
 
-A region named by its id is looked up in the structure map of the atlas, and
-the two sides are matched by acronym: first as the acronyms are written, then
+A region named by its id is looked up in the structure map of the atlas, which
+is asked for only when a file names a region that way, and the two sides are
+matched by acronym: first as the acronyms are written, then
 whatever their case where that pairs one region of each file and no more, and
 a region matched the second way says so. A file without one of the columns, with
 a count that is not a number, or with a region in two rows, is refused with
@@ -47,8 +48,10 @@ from typing import TYPE_CHECKING, Any
 from belljar.io.strict_json import strict
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from pathlib import Path
+
+    StructureMap = Mapping[int, Mapping[str, Any]]
 
 __all__ = [
     "COMPARISON_COLUMNS",
@@ -78,6 +81,7 @@ COMPARISON_COLUMNS = (
 
 _TOTALS = "Totals"
 _TOTAL = "Total"
+_REGION_NAME = "Region Name"
 
 
 class CountTableError(ValueError):
@@ -185,15 +189,32 @@ class CountComparison:
         }
 
 
+class _Structures:
+    """The structure map of the atlas, loaded when it is first asked for and no sooner."""
+
+    def __init__(self, source: StructureMap | Callable[[], StructureMap]) -> None:
+        self.loaded: StructureMap | None = None
+        if callable(source):
+            self._load = source
+        else:
+            self.loaded = source
+
+    def get(self) -> StructureMap:
+        if self.loaded is None:
+            self.loaded = self._load()
+        return self.loaded
+
+
 def read_region_counts(
-    path: Path, structure_map: Mapping[int, Mapping[str, Any]]
+    path: Path, structure_map: StructureMap | Callable[[], StructureMap]
 ) -> dict[str, float]:
     """Read the count of each region from a file of either form the module describes.
 
     Args:
         path: The CSV file.
         structure_map: Structure id -> entry with ``acronym``, of the atlas
-            the regions are named in. It is read for a file that names its
+            the regions are named in, or a function that returns it. It is
+            read, and the function called, only for a file that names its
             regions by id.
 
     Returns:
@@ -206,6 +227,11 @@ def read_region_counts(
             atlas does not have, or a region in two rows. The message names
             the file and what is wrong.
     """
+    return _read_table(path, _Structures(structure_map))[0]
+
+
+def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], dict[str, str]]:
+    """The count of each region of a file, and the name the file gives each region it names."""
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
     numbered = list(enumerate(rows, start=1))
@@ -232,33 +258,46 @@ def read_region_counts(
             f"{', '.join(cell or '(unnamed)' for cell in table[0][1])}"
         )
     by_id = header[region_column] == REGION_COLUMNS[1].lower()
+    name_column = _first_of((_REGION_NAME,), header)
 
     counts: dict[str, float] = {}
+    names: dict[str, str] = {}
     for line, row in table[1:]:
         region = row[region_column] if region_column < len(row) else ""
         stated = row[count_column] if count_column < len(row) else ""
         if not region:
             raise CountTableError(f"{path.name}, line {line}: the row names no region")
-        acronym = _acronym_of_id(region, structure_map, path, line) if by_id else region
+        acronym = _acronym_of_id(region, structures.get(), path, line) if by_id else region
         if acronym in counts:
             raise CountTableError(
                 f"{path.name}, line {line}: the region {acronym} has a row already"
             )
         counts[acronym] = _count(stated, path, line)
-    return counts
+        if name_column is not None and name_column < len(row) and row[name_column]:
+            names[acronym] = row[name_column]
+    return counts, names
 
 
 def compare_counts(
-    counts_csv: Path, hand_counts_csv: Path, structure_map: Mapping[int, Mapping[str, Any]]
+    counts_csv: Path,
+    hand_counts_csv: Path,
+    structure_map: StructureMap | Callable[[], StructureMap],
 ) -> CountComparison:
     """Compare the counts of the count step with hand counts, region by region.
+
+    The name of a region is the one the atlas gives its acronym when the
+    structure map is at hand, and otherwise the one a ``Region Name`` column
+    of either file gives it, the file of the count step first.
 
     Args:
         counts_csv: ``count_results.csv`` of the count step, or a table of
             its counts.
         hand_counts_csv: The hand counts, in either form as well.
         structure_map: Structure id -> entry with ``acronym`` and ``name``,
-            of the atlas the regions are named in.
+            of the atlas the regions are named in, or a function that
+            returns it. The function is called only when a file names its
+            regions by id, so an atlas that has to be fetched is not fetched
+            for files that name them by acronym.
 
     Returns:
         The comparison.
@@ -268,9 +307,14 @@ def compare_counts(
         CountTableError: If a file is refused, as :func:`read_region_counts`
             tells.
     """
-    counted = read_region_counts(counts_csv, structure_map)
-    by_hand = read_region_counts(hand_counts_csv, structure_map)
-    names = {str(entry["acronym"]): str(entry["name"]) for entry in structure_map.values()}
+    structures = _Structures(structure_map)
+    counted, names_of_the_counts = _read_table(counts_csv, structures)
+    by_hand, names_by_hand = _read_table(hand_counts_csv, structures)
+    names = {**names_by_hand, **names_of_the_counts}
+    if structures.loaded is not None:
+        names.update(
+            {str(entry["acronym"]): str(entry["name"]) for entry in structures.loaded.values()}
+        )
     written_by_hand = {acronym: acronym for acronym in counted if acronym in by_hand}
     written_by_hand.update(
         _pairs_whatever_their_case(
@@ -388,9 +432,7 @@ def _first_of(names: tuple[str, ...], header: list[str]) -> int | None:
     return None
 
 
-def _acronym_of_id(
-    stated: str, structure_map: Mapping[int, Mapping[str, Any]], path: Path, line: int
-) -> str:
+def _acronym_of_id(stated: str, structure_map: StructureMap, path: Path, line: int) -> str:
     # A spreadsheet writes a whole number with a decimal point: 315.0.
     try:
         number = float(stated)

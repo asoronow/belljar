@@ -350,6 +350,48 @@ class TestCompareCounts:
         assert comparison.matched_whatever_their_case == ()
         assert "matched whatever their case" not in format_count_comparison(comparison)
 
+    def test_structures_are_not_asked_for_when_both_files_name_their_regions_by_acronym(
+        self, count_results: Path, tmp_path: Path
+    ) -> None:
+        def refuse() -> dict[int, dict[str, Any]]:
+            raise AssertionError("the structures of the atlas are not needed for acronyms")
+
+        hand_counts = _write(
+            tmp_path / "hand.csv",
+            "Region Acronym,Region Name,Count\nTOP,The top,4\nBOT,The bottom,2\nXYZ,,1\n",
+        )
+
+        comparison = compare_counts(count_results, hand_counts, refuse)
+
+        # The names are those the files give: the count step's own where it has one.
+        assert [(region.acronym, region.name) for region in comparison.regions] == [
+            ("TOP", "Top region"),
+            ("BOT", "The bottom"),
+            ("MID", "Middle region"),
+            ("XYZ", None),
+        ]
+        assert read_region_counts(hand_counts, refuse) == {"TOP": 4, "BOT": 2, "XYZ": 1}
+
+    def test_structures_are_asked_for_once_when_a_file_names_its_regions_by_id(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        asked: list[int] = []
+
+        def load() -> dict[int, dict[str, Any]]:
+            asked.append(1)
+            return structure_map
+
+        hand_counts = _write(tmp_path / "hand.csv", f"Region ID,Count\n{TOP},4\n{BOTTOM},2\n")
+
+        comparison = compare_counts(count_results, hand_counts, load)
+
+        assert asked == [1]
+        assert [(region.acronym, region.name) for region in comparison.regions] == [
+            ("TOP", "Top region"),
+            ("BOT", "Bottom region"),
+            ("MID", "Middle region"),
+        ]
+
     def test_refused_file_is_named(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:
