@@ -54,7 +54,9 @@ as present and not scored.
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
-as not measured. The exit code is 0 when no floor fails and every selected
+as not measured. A run over the whole manifest with ``--no-cut-pass``
+therefore fails: the floor that compares the plates with the cut and without
+it has nothing to be measured on. The exit code is 0 when no floor fails and every selected
 section was aligned and scored, 1 when a floor fails or a section is missing,
 and 2 when the run could not start.
 """
@@ -992,7 +994,11 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--no-cut-pass",
         action="store_true",
-        help="Skip the second pass over the Allen plates, with the atlas cut switched off.",
+        help=(
+            "Skip the second pass over the Allen plates, with the atlas cut switched off. The "
+            "floor that compares the plates with the cut and without it is then not measured, "
+            "which fails a run over the whole manifest."
+        ),
     )
     return parser.parse_args(argv)
 

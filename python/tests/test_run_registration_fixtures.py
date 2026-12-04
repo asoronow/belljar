@@ -1336,6 +1336,36 @@ class TestScoreOnly:
         assert f"missing allen_101: {report} could not be read: " in printed
         assert "missing allen_102" not in printed
 
+    def test_whole_manifest_without_the_cut_pass_fails_the_floor_of_the_cut_as_the_help_says(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--score-only", "--no-cut-pass"))
+
+        assert code == 1
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        outcomes = {floor["name"]: floor["outcome"] for floor in floors["floors"]}
+        cut = "untouched_plates_cut_on_vs_off_dice_within"
+        assert outcomes.pop(cut) == "FAIL" and set(outcomes.values()) == {"pass"}
+        assert floors["failed"] == {} and floors["cut_pass"] is False
+        capsys.readouterr()
+        with pytest.raises(SystemExit):
+            script.main(["--help"])
+        said = " ".join(capsys.readouterr().out.split())
+        assert (
+            "The floor that compares the plates with the cut and without it is then not "
+            "measured, which fails a run over the whole manifest."
+        ) in said
+        assert "A run over the whole manifest with ``--no-cut-pass`` therefore fails" in (
+            " ".join(script.__doc__.split())
+        )
+
     def test_directory_that_is_not_there_ends_with_2(
         self,
         script: Any,
