@@ -1,17 +1,29 @@
-"""The arithmetic of ``scripts/run_registration_fixtures.py`` on made-up results.
+"""``scripts/run_registration_fixtures.py`` on made-up results and a made-up fixture folder.
 
 The script is loaded from its file. Nothing here runs the align step: the
-floors are checked against small tables of made-up scores.
+floors are checked against small tables of made-up scores, and the runs that
+resume find their sections aligned already, by the synthetic cortex of the
+evaluation tests.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+
+from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
+from belljar.config import BelljarConfig
+from belljar.evaluation.measures import section_measures, tissue_reference_mask
+from belljar.evaluation.structures import StructureGroups
+from belljar.pipeline.section_alignment import MEASURES_MASK, REPORT_SCHEMA
+from belljar.registration.weights import REGISTRATION_WEIGHTS
+from tests import evaluation_synthetic as syn
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_registration_fixtures.py"
 
@@ -683,4 +695,350 @@ class TestBounds:
         assert "previous_dice" in script.SECTION_COLUMNS
         assert "mean Dice less that of the previous version" in page
         assert "outline Dice less that of the previous version" in page
+
+
+PLATES = ("allen_101", "allen_102")
+BRAIN_SECTIONS = ("R309_R309_s001", "R309_R309_s002")
+
+
+def _slice(ap: int, region: str = "A") -> dict[str, Any]:
+    return {
+        "ap": ap,
+        "x_angle": 0.0,
+        "y_angle": 0.0,
+        "region": region,
+        "hemisphere": "L",
+        "reference_offset": 35,
+        "tilt": "linear",
+    }
+
+
+def _write_fixtures(root: Path) -> Path:
+    """A fixture folder of two plates and two sections of a brain, all the synthetic cortex."""
+    folder = root / "registration"
+    (folder / "allen").mkdir(parents=True)
+    (folder / "brains" / "R309").mkdir(parents=True)
+    sections: dict[str, Any] = {}
+    for index, key in enumerate(PLATES):
+        file = f"allen/{key.removeprefix('allen_')}.npz"
+        np.savez(folder / file, tissue=syn.cortex_tissue(), hand_labels=syn.cortex_labels())
+        sections[key] = {
+            "set": "allen",
+            "file": file,
+            "v10": {"dice": 0.5},
+            "slice": _slice(400 + index),
+        }
+    for index, key in enumerate(BRAIN_SECTIONS):
+        file = f"brains/R309/{key.removeprefix('R309_')}.npz"
+        np.savez(folder / file, tissue=syn.cortex_tissue(), tissue_mask=syn.cortex_tissue_mask())
+        sections[key] = {
+            "set": "R309",
+            "file": file,
+            "v10": {"outline": 0.9},
+            "slice": _slice(700 + index),
+        }
+    manifest = {"sections": sections, "floors": FLOORS, "tolerances": {}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return folder
+
+
+def _write_aligned(
+    output: Path, group: str, key: str, shift: int = 0, candidate: str = "first"
+) -> None:
+    """The labels and the report of a section as the align step leaves them, without its images."""
+    folder = output / "aligned" / group
+    folder.mkdir(parents=True, exist_ok=True)
+    tissue, labels = syn.cortex_tissue(), syn.cortex_labels(shift)
+    groups = StructureGroups.from_structure_map(syn.synthetic_structure_map())
+    measures = section_measures(tissue, labels, tissue_reference_mask(tissue), groups)
+    report = {
+        "schema": REPORT_SCHEMA,
+        "section": key,
+        "seconds": 12.5,
+        "method": {"name": "dense", "fallback_reason": None},
+        "polarity": {"polarity": "fluorescence"},
+        "alignment": {"candidate": candidate, "cut_px": 0, "damage": 0.0},
+        "measures": measures.to_dict(),
+        "measures_mask": MEASURES_MASK,
+        "check_folding": False,
+        "check_position": False,
+    }
+    np.save(folder / f"Annotation_{key}.npy", labels)
+    (folder / f"Report_{key}.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+def _write_run(output: Path, leave_out: tuple[str, ...] = ()) -> Path:
+    """An output directory in which every section but those left out is aligned, in each pass."""
+    for key in PLATES:
+        if key not in leave_out:
+            _write_aligned(output, "allen", key, shift=2)
+            _write_aligned(output, "allen_no_cut", key, shift=2)
+    for key in BRAIN_SECTIONS:
+        if key not in leave_out:
+            _write_aligned(output, "brains", key, candidate="cut")
+    return output
+
+
+@pytest.fixture
+def fixtures(tmp_path: Path) -> Path:
+    return _write_fixtures(tmp_path / "fixtures")
+
+
+@pytest.fixture
+def no_alignment(script: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The synthetic structures in the place of the atlas, and an align step that may not run."""
+
+    class Atlas:
+        atlas_name, reference_name, files = "synthetic", "synthetic_reference", ()
+        structure_map = syn.synthetic_structure_map()
+
+    def refuse(config: Any) -> None:
+        raise AssertionError("no section may be aligned here")
+
+    monkeypatch.setattr(script, "create_atlas_provider", lambda config: Atlas())
+    monkeypatch.setattr(script, "AlignStep", refuse)
+
+
+def _arguments(fixtures: Path, output: Path, *more: str) -> list[str]:
+    home = str(fixtures.parent / "home")
+    return ["--fixtures", str(fixtures), "--output", str(output), "--home", home, *more]
+
+
+def _record(script: Any, fixtures: Path, exact: bool = False) -> dict[str, Any]:
+    manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+    config = BelljarConfig(home_dir=fixtures.parent / "home")
+    return script.run_record(config, fixtures, manifest, [*PLATES, *BRAIN_SECTIONS], exact)
+
+
+class TestRunRecord:
+    def test_record_names_the_switch_the_version_the_files_and_every_section(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        record = _record(script, fixtures, exact=True)
+
+        assert list(record) == ["exact", "belljar_version", "weights", "atlas", "sections"]
+        assert record["exact"] is True and record["belljar_version"] == script.belljar.__version__
+        assert record["weights"] == [
+            {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+            for file in REGISTRATION_WEIGHTS
+        ]
+        assert record["atlas"]["name"] == BelljarConfig().atlas.atlas_name
+        assert record["atlas"]["files"] == [
+            {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+            for file in (ANNOTATION_2022, AVERAGED_NISSL)
+        ]
+        assert list(record["sections"]) == [*PLATES, *BRAIN_SECTIONS]
+        for identity in record["sections"].values():
+            assert list(identity) == ["row", "file"]
+            assert all(len(digest) == 64 for digest in identity.values())
+        json.dumps(record, allow_nan=False)
+        assert not (fixtures.parent / "home").exists()
+
+    def test_same_fixtures_give_the_same_record_and_no_difference(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        record = _record(script, fixtures)
+
+        assert _record(script, fixtures) == record
+        assert script.record_differences(json.loads(json.dumps(record)), record) == []
+
+    def test_changed_switch_version_weights_and_atlas_are_each_named(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        record = _record(script, fixtures)
+        earlier = json.loads(json.dumps(record))
+        earlier["exact"] = True
+        earlier["belljar_version"] = "1.9.0"
+        earlier["weights"][0]["sha256"] = "0" * 64
+        earlier["atlas"]["reference"] = "single_brain_nissl"
+
+        differences = script.record_differences(earlier, record)
+
+        assert [line.partition(":")[0] for line in differences] == [
+            "exact",
+            "belljar_version",
+            "weights",
+            "atlas",
+        ]
+        assert differences[0] == "exact: recorded true, now false"
+        assert differences[1].startswith('belljar_version: recorded "1.9.0", now ')
+        assert "0" * 64 in differences[2] and REGISTRATION_WEIGHTS[0].sha256 in differences[2]
+        assert "single_brain_nissl" in differences[3]
+
+    def test_changed_slice_and_changed_fixture_file_are_named_by_their_section(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        earlier = _record(script, fixtures)
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        manifest["sections"]["allen_102"]["slice"]["ap"] += 1
+        (fixtures / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        np.savez(
+            fixtures / "brains" / "R309" / "R309_s001.npz",
+            tissue=syn.cortex_tissue()[::-1],
+            tissue_mask=syn.cortex_tissue_mask(),
+        )
+
+        differences = script.record_differences(earlier, _record(script, fixtures))
+
+        assert differences == [
+            "section allen_102: its row of the manifest changed",
+            "section R309_R309_s001: its fixture file changed",
+        ]
+
+    def test_sections_of_one_record_alone_are_no_difference(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        record = _record(script, fixtures)
+        earlier = json.loads(json.dumps(record))
+        del earlier["sections"]["allen_102"]
+        earlier["sections"]["allen_999"] = {"row": "0" * 64, "file": "0" * 64}
+
+        assert script.record_differences(earlier, record) == []
+
+    def test_record_that_states_less_is_told_from_this_run_by_what_it_lacks(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        record = _record(script, fixtures)
+        earlier = {"exact": False, "belljar_version": record["belljar_version"]}
+
+        differences = script.record_differences(earlier, record)
+
+        assert [line.partition(":")[0] for line in differences] == ["weights", "atlas", "sections"]
+        assert differences[0].startswith("weights: not recorded, now [")
+        assert differences[2] == "sections: not recorded"
+        assert script.record_differences([1, 2], record) == [
+            "the file does not hold a record of a run"
+        ]
+
+
+class TestResume:
+    def test_resume_into_aligned_sections_without_a_record_is_refused(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--resume"))
+
+        assert code == 2
+        assert f"{output} holds aligned sections and no settings.json" in capsys.readouterr().err
+        assert not (output / "settings.json").exists() and not (output / "floors.json").exists()
+
+    def test_resume_from_a_record_cut_short_is_refused_without_a_traceback(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        (output / "settings.json").write_text('{"exact": fal', encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume"))
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert f"{output / 'settings.json'} could not be read" in said
+        assert "a resume needs the record of the run it goes on with" in said
+        assert (output / "settings.json").read_text(encoding="utf-8") == '{"exact": fal'
+
+    @pytest.mark.parametrize("recorded", ["another switch", "less than a run states"])
+    def test_resume_of_another_run_is_refused_with_what_differs(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        recorded: str,
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        earlier = _record_of_the_synthetic_run(script, fixtures)
+        if recorded == "another switch":
+            earlier["exact"] = True
+            expected = "exact: recorded true, now false"
+        else:
+            earlier = {"exact": False, "belljar_version": earlier["belljar_version"]}
+            expected = "sections: not recorded"
+        before = json.dumps(earlier)
+        (output / "settings.json").write_text(before, encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume"))
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert f"{output} holds another run than this one, by its settings.json" in said
+        assert expected in said.splitlines()[-1] or f"  {expected}" in said.splitlines()
+        assert (output / "settings.json").read_text(encoding="utf-8") == before
+        assert not (output / "floors.json").exists()
+
+    def test_resume_is_refused_for_aligned_sections_the_record_does_not_cover(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        earlier = _record_of_the_synthetic_run(script, fixtures)
+        del earlier["sections"]["allen_102"]
+        (output / "settings.json").write_text(json.dumps(earlier), encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume"))
+
+        assert code == 2
+        assert (
+            f"{output} holds aligned files of sections its settings.json does not record: "
+            "allen_102"
+        ) in capsys.readouterr().err
+
+    def test_resume_of_the_same_run_goes_on_and_keeps_the_sections_recorded_before(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        earlier = _record_of_the_synthetic_run(script, fixtures)
+        earlier["sections"]["allen_777"] = {"row": "0" * 64, "file": "1" * 64}
+        (output / "settings.json").write_text(json.dumps(earlier), encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume"))
+
+        captured = capsys.readouterr()
+        assert code == 0, captured.out
+        assert captured.err.count("there already: 2 of 2 sections") == 3
+        record = json.loads((output / "settings.json").read_text(encoding="utf-8"))
+        assert sorted(record["sections"]) == sorted([*PLATES, *BRAIN_SECTIONS, "allen_777"])
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["whole_manifest"] is True
+        assert floors["settings"] == {
+            name: value for name, value in record.items() if name != "sections"
+        }
+        assert [floor["outcome"] for floor in floors["floors"]] == ["pass"] * len(FLOORS)
+
+
+    def test_manifest_cut_short_ends_with_2_without_a_traceback(
+        self, script: Any, fixtures: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (fixtures / "manifest.json").write_text('{"sections": {"allen_1', encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, tmp_path / "out"))
+
+        assert code == 2
+        assert "The fixtures could not be read: ValueError" in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
+
+
+def _record_of_the_synthetic_run(script: Any, fixtures: Path) -> dict[str, Any]:
+    """The record of a run over the fixture folder with the atlas of ``no_alignment``."""
+    return json.loads(json.dumps(_record(script, fixtures)))
 

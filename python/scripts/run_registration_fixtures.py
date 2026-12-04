@@ -22,6 +22,7 @@ Usage:
     python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
 Output directory:
+    settings.json         what identifies the run, which a resume is held to
     work/<group>/         the section images, hand-drawn labels and tissue masks handed over
     aligned/<group>/      the files of the align step
     scores/<group>/       sections.csv and summary.json of ``belljar evaluate align``
@@ -30,6 +31,13 @@ Output directory:
     floors.md             the same as a table, with the check flags and the timing
 
 The groups are ``allen``, ``brains`` and ``allen_no_cut``.
+
+A run is identified by the exact switch, the version of the package, the
+weight files and the atlas files it reads, and for each section its row of
+the manifest and its fixture file. ``--resume`` aligns the sections that are
+not in the output directory yet and refuses to go on when any of those differ
+from what ``settings.json`` records, or when the directory holds aligned
+sections the record does not cover.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
@@ -43,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -64,6 +73,7 @@ from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
@@ -76,6 +86,7 @@ DAMAGED_BRAIN = "R309"
 CUT_CANDIDATES = ("cut", "cut_refit")
 WHOLE_REGION = "A"
 MARGIN_TOLERANCE = 1e-9
+SETTINGS_FILE = "settings.json"
 
 SECTION_COLUMNS = (
     "key",
@@ -661,6 +672,151 @@ def aligned_report(aligned: Path, key: str) -> tuple[dict[str, Any] | None, str]
     return report, ""
 
 
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run_record(
+    config: BelljarConfig,
+    fixtures: Path,
+    manifest: Mapping[str, Any],
+    keys: Sequence[str],
+    exact: bool,
+) -> dict[str, Any]:
+    """What identifies a run, as ``settings.json`` holds it.
+
+    The weight files and the atlas files are named with the hashes they are
+    registered under: the align step refuses a file of the home directory
+    that is not the registered one, so those are the hashes of the files a
+    run reads.
+
+    Returns:
+        ``exact``; ``belljar_version``; ``weights``, the name, file name and
+        SHA-256 of each weight file; ``atlas``, its ``name``, its
+        ``reference`` and its ``files``, identified as the weights are; and
+        ``sections``, per selected section the SHA-256 of its row of the
+        manifest (the slice and the file name) under ``row`` and of its
+        fixture file under ``file``.
+
+    Raises:
+        OSError: If a fixture file cannot be read.
+    """
+    atlas = create_atlas_provider(config)
+    sections = {}
+    for key in keys:
+        row = manifest["sections"][key]
+        stated = json.dumps({"slice": row["slice"], "file": row["file"]}, sort_keys=True)
+        sections[key] = {
+            "row": _sha256(stated.encode("utf-8")),
+            "file": _sha256((fixtures / row["file"]).read_bytes()),
+        }
+    return {
+        "exact": exact,
+        "belljar_version": belljar.__version__,
+        "weights": [_identity(file) for file in REGISTRATION_WEIGHTS],
+        "atlas": {
+            "name": atlas.atlas_name,
+            "reference": atlas.reference_name,
+            "files": [_identity(file) for file in atlas.files],
+        },
+        "sections": sections,
+    }
+
+
+def record_differences(earlier: Any, current: Mapping[str, Any]) -> list[str]:
+    """Name what a record read from an output directory and the record of this run differ in.
+
+    Args:
+        earlier: What ``settings.json`` of the directory holds.
+        current: The record of this run, as :func:`run_record` makes it.
+
+    Returns:
+        One line per difference: each of ``exact``, ``belljar_version``,
+        ``weights`` and ``atlas`` that the earlier record does not state or
+        states otherwise, and each section both records hold whose row of the
+        manifest or whose fixture file is another one. Empty when a resume
+        would go on with the run the directory holds.
+    """
+    if not isinstance(earlier, dict):
+        return ["the file does not hold a record of a run"]
+    differences = []
+    for name in ("exact", "belljar_version", "weights", "atlas"):
+        if name not in earlier:
+            differences.append(f"{name}: not recorded, now {json.dumps(current[name])}")
+        elif earlier[name] != current[name]:
+            differences.append(
+                f"{name}: recorded {json.dumps(earlier[name])}, now {json.dumps(current[name])}"
+            )
+    recorded = earlier.get("sections")
+    if not isinstance(recorded, dict):
+        differences.append("sections: not recorded")
+        return differences
+    parts = {"row": "its row of the manifest", "file": "its fixture file"}
+    for key, identity in current["sections"].items():
+        before = recorded.get(key, identity)
+        if before != identity:
+            same = before if isinstance(before, dict) else {}
+            changed = [what for part, what in parts.items() if same.get(part) != identity[part]]
+            differences.append(f"section {key}: {' and '.join(changed)} changed")
+    return differences
+
+
+def _identity(file: Any) -> dict[str, str]:
+    return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
+
+
+def _aligned_sections(output: Path) -> set[str]:
+    """Keys of the sections any pass has left labels of under an output directory."""
+    return {
+        path.stem[len("Annotation_") :] for path in (output / "aligned").glob("*/Annotation_*.npy")
+    }
+
+
+def _settle_record(output: Path, record: dict[str, Any], resume: bool) -> str | None:
+    """Write the record of this run into the output directory, or say why a resume may not go on.
+
+    A run that does not resume aligns every selected section again, so its
+    record takes the place of the one that is there. A resume keeps the
+    sections the earlier record holds beside its own.
+
+    Returns:
+        None when the record was written; otherwise the reason the resume is
+        refused, and nothing was written.
+    """
+    settings_file = output / SETTINGS_FILE
+    if resume:
+        if not settings_file.is_file():
+            if _aligned_sections(output):
+                return (
+                    f"{output} holds aligned sections and no {SETTINGS_FILE}: nothing says which "
+                    "run made them, so they cannot be resumed from"
+                )
+        else:
+            try:
+                earlier = read_json(settings_file)
+            except ValueError as error:
+                return f"{error}; a resume needs the record of the run it goes on with"
+            differences = record_differences(earlier, record)
+            if differences:
+                return (
+                    f"{output} holds another run than this one, by its {SETTINGS_FILE}:\n  "
+                    + "\n  ".join(differences)
+                )
+            unrecorded = sorted(
+                key
+                for key in _aligned_sections(output)
+                if key in record["sections"] and key not in earlier["sections"]
+            )
+            if unrecorded:
+                return (
+                    f"{output} holds aligned files of sections its {SETTINGS_FILE} does not "
+                    f"record: {', '.join(unrecorded)}"
+                )
+            record["sections"] = {**earlier["sections"], **record["sections"]}
+    settings_file.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return None
+
+
 def _align(
     config: BelljarConfig,
     manifest: Mapping[str, Any],
@@ -759,7 +915,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--resume",
         action="store_true",
-        help="Leave the sections that are aligned in the output directory as they are.",
+        help=(
+            "Leave the sections that are aligned in the output directory as they are. Refused "
+            f"when the {SETTINGS_FILE} there records another run than this one, or none."
+        ),
     )
     parser.add_argument(
         "--no-cut-pass",
@@ -801,18 +960,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{len(keys)} of {_some(len(sections), 'section')}: {_some(len(plates), 'Allen plate')} "
         f"and {_some(len(brains), 'section')} of brains; belljar {belljar.__version__}; "
     )
-    settings = {"exact": args.exact, "belljar_version": belljar.__version__}
-    settings_file = output / "settings.json"
-    if args.resume and settings_file.is_file():
-        try:
-            earlier = read_json(settings_file)
-        except ValueError as error:
-            _say(str(error))
-            return 2
-        if earlier != settings:
-            _say(f"{output} holds a run with {earlier}, and this one has {settings}")
-            return 2
-    settings_file.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    try:
+        record = run_record(config, args.fixtures, manifest, keys, args.exact)
+    except (OSError, KeyError, TypeError) as error:
+        _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
+        return 2
+    refusal = _settle_record(output, record, args.resume)
+    if refusal is not None:
+        _say(refusal)
+        return 2
+    settings = {name: value for name, value in record.items() if name != "sections"}
     selection += f"exact {'on' if args.exact else 'off'}."
     _say(f"{selection} Writing into {output}")
 
