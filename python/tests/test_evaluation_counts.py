@@ -196,7 +196,14 @@ class TestReadRegionCounts:
         with pytest.raises(CountTableError, match="line 4: the region TOP has a row already"):
             read_region_counts(table, structure_map)
 
-    @pytest.mark.parametrize("stated", ["4242", "TOP"])
+    def test_id_written_with_a_decimal_point_is_read_as_the_whole_number(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", f"Region ID,Count\n{TOP}.0,4\n{BOTTOM}.00,1\n")
+
+        assert read_region_counts(table, structure_map) == {"TOP": 4, "BOT": 1}
+
+    @pytest.mark.parametrize("stated", ["4242", "TOP", "5.5", "inf", "nan", "4242.0"])
     def test_id_the_atlas_does_not_have_is_refused(
         self, stated: str, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:

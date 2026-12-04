@@ -12,7 +12,8 @@ forms:
 a table
     The first row names the columns. One of them is ``Region Acronym`` or
     ``Region ID``, the acronym or the id of the region in the atlas, and one
-    is ``Count`` or ``Total Count``, the number of cells in it. The names are
+    is ``Count`` or ``Total Count``, the number of cells in it. An id may be
+    written as a spreadsheet writes a whole number, ``315.0``. The names are
     matched whatever their case, other columns are ignored, and so are empty
     rows. With both region columns the acronym is read. The ``Totals`` table
     of the count step and ``collated_results.csv`` of the collate step are
@@ -332,12 +333,16 @@ def _first_of(names: tuple[str, ...], header: list[str]) -> int | None:
 def _acronym_of_id(
     stated: str, structure_map: Mapping[int, Mapping[str, Any]], path: Path, line: int
 ) -> str:
+    # A spreadsheet writes a whole number with a decimal point: 315.0.
     try:
-        entry = structure_map[int(stated)]
-    except (ValueError, KeyError):
+        number = float(stated)
+        entry = structure_map[int(number)] if number == int(number) else None
+    except (ValueError, OverflowError, KeyError):
+        entry = None
+    if entry is None:
         raise CountTableError(
             f"{path.name}, line {line}: the atlas has no structure with the id {stated!r}"
-        ) from None
+        )
     return str(entry["acronym"])
 
 
