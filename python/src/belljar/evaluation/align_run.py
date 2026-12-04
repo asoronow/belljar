@@ -569,20 +569,23 @@ def _against_hand_labels(
     groups, pixel_size_um = against.groups, against.pixel_size_um
     dice = dice_per_structure(labels, reference, groups)
     distances = hausdorff95_per_structure(labels, reference, groups)
-    boundaries = layer_boundary_distances(labels, reference, groups).pooled
     scores: dict[str, Any] = {
         "mean_dice": mean_dice(dice),
         "mean_layer_dice": mean_layer_dice(dice),
         "layer_accuracy": layer_accuracy(labels, reference, groups),
-        "layer_boundary_median_px": None if boundaries is None else boundaries.median,
         "jaggedness_px": jaggedness(labels, groups),
         "waviness_px": waviness(labels, groups),
     }
-    if pixel_size_um is not None:
-        in_micrometres = layer_boundary_distances(labels, reference, groups, pixel_size_um).pooled
-        if in_micrometres is not None:
-            scores["layer_boundary_median_um"] = in_micrometres.median
-            scores["layer_boundary_within_50um"] = in_micrometres.within_50um
+    # The distances are measured once, in micrometres when the pixel size is known, since the
+    # share within 50 um is of single distances; a median scales with the pixel size.
+    boundaries = layer_boundary_distances(labels, reference, groups, pixel_size_um).pooled
+    if boundaries is not None:
+        if pixel_size_um is None:
+            scores["layer_boundary_median_px"] = boundaries.median
+        else:
+            scores["layer_boundary_median_px"] = boundaries.median / pixel_size_um
+            scores["layer_boundary_median_um"] = boundaries.median
+            scores["layer_boundary_within_50um"] = boundaries.within_50um
     for structure in SCORED_STRUCTURES:
         distance = distances[structure]
         scores[structure_column("dice", structure)] = dice[structure]
