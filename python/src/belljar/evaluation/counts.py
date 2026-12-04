@@ -20,7 +20,9 @@ a table
     such tables, so hand counts can be typed into a copy of either.
 
 A region named by its id is looked up in the structure map of the atlas, and
-the two sides are matched by acronym. A file without one of the columns, with
+the two sides are matched by acronym: first as the acronyms are written, then
+whatever their case where that pairs one region of each file and no more, and
+a region matched the second way says so. A file without one of the columns, with
 a count that is not a number, or with a region in two rows, is refused with
 the name of the file and of what is wrong in it.
 
@@ -71,6 +73,7 @@ COMPARISON_COLUMNS = (
     "Absolute Error",
     "Relative Error",
     "Present In",
+    "Hand Acronym",
 )
 
 _TOTALS = "Totals"
@@ -93,12 +96,15 @@ class RegionCounts:
             does not list.
         hand_counted: Cells counted by hand; None for a region the hand
             counts do not list.
+        hand_acronym: The acronym as the hand counts write it, for a region
+            whose two acronyms differ in their case; None otherwise.
     """
 
     acronym: str
     name: str | None
     counted: float | None
     hand_counted: float | None
+    hand_acronym: str | None = None
 
     @property
     def present_in(self) -> str:
@@ -133,6 +139,7 @@ class RegionCounts:
                 "absolute_error": self.absolute_error,
                 "relative_error": self.relative_error,
                 "present_in": self.present_in,
+                "hand_acronym": self.hand_acronym,
             }
         )
 
@@ -150,6 +157,11 @@ class CountComparison:
 
     regions: tuple[RegionCounts, ...]
     total: RegionCounts
+
+    @property
+    def matched_whatever_their_case(self) -> tuple[RegionCounts, ...]:
+        """The regions whose acronyms in the two files differ in their case."""
+        return tuple(region for region in self.regions if region.hand_acronym is not None)
 
     @property
     def only_counted(self) -> tuple[str, ...]:
@@ -259,19 +271,39 @@ def compare_counts(
     counted = read_region_counts(counts_csv, structure_map)
     by_hand = read_region_counts(hand_counts_csv, structure_map)
     names = {str(entry["acronym"]): str(entry["name"]) for entry in structure_map.values()}
-    in_both = sorted(set(counted) & set(by_hand))
-    in_one = sorted(set(counted) ^ set(by_hand))
-    regions = tuple(
-        RegionCounts(acronym, names.get(acronym), counted.get(acronym), by_hand.get(acronym))
-        for acronym in (*in_both, *in_one)
+    written_by_hand = {acronym: acronym for acronym in counted if acronym in by_hand}
+    written_by_hand.update(
+        _pairs_whatever_their_case(
+            [acronym for acronym in counted if acronym not in by_hand],
+            [acronym for acronym in by_hand if acronym not in counted],
+        )
     )
+    in_both = [
+        RegionCounts(
+            acronym,
+            names.get(acronym),
+            counted[acronym],
+            by_hand[by_its_hand],
+            None if by_its_hand == acronym else by_its_hand,
+        )
+        for acronym, by_its_hand in sorted(written_by_hand.items())
+    ]
+    matched_by_hand = set(written_by_hand.values())
+    in_one = sorted(
+        {acronym for acronym in counted if acronym not in written_by_hand}
+        | {acronym for acronym in by_hand if acronym not in matched_by_hand}
+    )
+    alone = [
+        RegionCounts(acronym, names.get(acronym), counted.get(acronym), by_hand.get(acronym))
+        for acronym in in_one
+    ]
     total = RegionCounts(
         acronym=_TOTAL,
         name=None,
-        counted=math.fsum(counted[acronym] for acronym in in_both),
-        hand_counted=math.fsum(by_hand[acronym] for acronym in in_both),
+        counted=math.fsum(region.counted or 0 for region in in_both),
+        hand_counted=math.fsum(region.hand_counted or 0 for region in in_both),
     )
-    return CountComparison(regions=regions, total=total)
+    return CountComparison(regions=(*in_both, *alone), total=total)
 
 
 def write_count_comparison(comparison: CountComparison, path: Path) -> None:
@@ -296,11 +328,12 @@ def format_count_comparison(comparison: CountComparison) -> str:
 
     Returns:
         A table with a line per region in both files and one for the total,
-        then the regions in one file alone with the count each has.
+        then the regions matched whatever the case of their acronyms, and
+        the regions in one file alone with the count each has.
     """
     in_both = [region for region in comparison.regions if region.present_in == "both"]
-    table = [list(COMPARISON_COLUMNS[:-1])]
-    table += [_cells(region, relative="{:.1%}")[:-1] for region in (*in_both, comparison.total)]
+    table = [list(COMPARISON_COLUMNS[:-2])]
+    table += [_cells(region, relative="{:.1%}")[:-2] for region in (*in_both, comparison.total)]
     widths = [max(len(row[index]) for row in table) for index in range(len(table[0]))]
     lines = [
         "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()
@@ -308,6 +341,12 @@ def format_count_comparison(comparison: CountComparison) -> str:
     ]
     lines.append("")
     lines.append(f"{len(in_both)} regions in both files")
+    folded = comparison.matched_whatever_their_case
+    if folded:
+        lines.append(
+            "matched whatever their case: "
+            + ", ".join(f"{region.acronym} ({region.hand_acronym} by hand)" for region in folded)
+        )
     for heading, acronyms in (
         ("only in the counts", comparison.only_counted),
         ("only in the hand counts", comparison.only_hand_counted),
@@ -320,6 +359,25 @@ def format_count_comparison(comparison: CountComparison) -> str:
             )
             lines.append(f"{heading}: " + ", ".join(counts))
     return "\n".join(lines)
+
+
+def _pairs_whatever_their_case(counted: list[str], by_hand: list[str]) -> dict[str, str]:
+    """Pair acronyms of the two files that differ in their case alone.
+
+    Returns:
+        Acronym of the count step -> acronym of the hand counts, for every
+        spelling that one acronym of each list has and no second one.
+    """
+    spelled: dict[str, tuple[list[str], list[str]]] = {}
+    for acronym in counted:
+        spelled.setdefault(acronym.lower(), ([], []))[0].append(acronym)
+    for acronym in by_hand:
+        spelled.setdefault(acronym.lower(), ([], []))[1].append(acronym)
+    return {
+        ours[0]: theirs[0]
+        for ours, theirs in spelled.values()
+        if len(ours) == 1 and len(theirs) == 1
+    }
 
 
 def _first_of(names: tuple[str, ...], header: list[str]) -> int | None:
@@ -377,4 +435,5 @@ def _cells(region: RegionCounts, relative: str) -> list[str]:
         _number(region.absolute_error),
         "" if relative_error is None else relative.format(relative_error),
         region.present_in,
+        region.hand_acronym or "",
     ]

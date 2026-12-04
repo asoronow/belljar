@@ -311,7 +311,7 @@ class TestEvaluateCount:
         with open(tmp_path / "scores" / "count_comparison.csv", newline="") as file:
             rows = list(csv.reader(file))
         assert [row[0] for row in rows] == ["Region Acronym", "SS", "MO", "VIS", "Total"]
-        assert rows[1][-1] == "both" and rows[2][-1] == "counts" and rows[3][-1] == "hand counts"
+        assert [row[-2] for row in rows[1:4]] == ["both", "counts", "hand counts"]
 
     def test_hand_counts_by_id_are_looked_up_in_the_atlas_of_the_settings(
         self, counts: Path, config: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]

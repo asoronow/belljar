@@ -307,6 +307,49 @@ class TestCompareCounts:
             ("TOP", 0),
         ]
 
+    def test_acronyms_that_differ_in_their_case_are_matched_and_said_to_be(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        hand_counts = _write(tmp_path / "hand.csv", "Region Acronym,Count\ntop,4\nMID,3\nBot,1\n")
+
+        comparison = compare_counts(count_results, hand_counts, structure_map)
+
+        middle, top, bottom = comparison.regions
+        assert (middle.acronym, middle.hand_acronym, middle.present_in) == ("MID", None, "both")
+        assert (top.acronym, top.hand_acronym, top.present_in) == ("TOP", "top", "both")
+        assert (top.name, top.counted, top.hand_counted) == ("Top region", 5, 4)
+        assert (bottom.acronym, bottom.present_in) == ("Bot", "hand counts")
+        assert comparison.matched_whatever_their_case == (top,)
+        assert (comparison.total.counted, comparison.total.hand_counted) == (8, 7)
+        assert comparison.to_dict()["regions"][1]["hand_acronym"] == "top"
+        assert "matched whatever their case: TOP (top by hand)" in (
+            format_count_comparison(comparison).splitlines()
+        )
+        write_count_comparison(comparison, tmp_path / "out.csv")
+        with open(tmp_path / "out.csv", newline="", encoding="utf-8") as file:
+            rows = list(csv.reader(file))
+        assert [row[-1] for row in rows] == ["Hand Acronym", "", "top", "", ""]
+
+    def test_acronym_written_as_the_count_step_writes_it_is_matched_before_another_case(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        counts = _write(tmp_path / "counts.csv", "Region Acronym,Count\nTOP,5\nMid,3\n")
+        hand_counts = _write(
+            tmp_path / "hand.csv", "Region Acronym,Count\ntop,1\nTOP,4\nMID,2\nmid,2\n"
+        )
+
+        comparison = compare_counts(counts, hand_counts, structure_map)
+
+        by_acronym = {region.acronym: region for region in comparison.regions}
+        assert (by_acronym["TOP"].hand_counted, by_acronym["TOP"].hand_acronym) == (4, None)
+        assert by_acronym["top"].present_in == "hand counts"
+        # Two spellings in the hand counts could be meant by the one of the count step: neither
+        # is taken.
+        assert by_acronym["Mid"].present_in == "counts"
+        assert by_acronym["MID"].present_in == by_acronym["mid"].present_in == "hand counts"
+        assert comparison.matched_whatever_their_case == ()
+        assert "matched whatever their case" not in format_count_comparison(comparison)
+
     def test_refused_file_is_named(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:
@@ -330,6 +373,7 @@ class TestCompareCounts:
             "absolute_error": 1.0,
             "relative_error": 0.25,
             "present_in": "both",
+            "hand_acronym": None,
         }
         assert as_dict["only_hand_counted"] == ["BOT"]
 
@@ -360,12 +404,13 @@ class TestOutput:
             "Absolute Error",
             "Relative Error",
             "Present In",
+            "Hand Acronym",
         ]
         assert rows == [
-            ["MID", "Middle region", "3", "3", "0", "0.0", "both"],
-            ["TOP", "Top region", "5", "4", "1", "0.25", "both"],
-            ["BOT", "Bottom region", "", "2.5", "", "", "hand counts"],
-            ["Total", "", "8", "7", "1", repr(1 / 7), "both"],
+            ["MID", "Middle region", "3", "3", "0", "0.0", "both", ""],
+            ["TOP", "Top region", "5", "4", "1", "0.25", "both", ""],
+            ["BOT", "Bottom region", "", "2.5", "", "", "hand counts", ""],
+            ["Total", "", "8", "7", "1", repr(1 / 7), "both", ""],
         ]
 
     def test_table_lists_the_regions_of_both_files_then_those_of_one(
