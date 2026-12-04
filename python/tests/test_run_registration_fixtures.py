@@ -43,7 +43,7 @@ def script() -> Any:
         del sys.modules[spec.name]
 
 
-def _plate(plate: str, dice: float, v10: float, **more: Any) -> dict[str, Any]:
+def _plate(plate: str, dice: float, previous: float, **more: Any) -> dict[str, Any]:
     return {
         "key": f"allen_{plate}",
         "set": "allen",
@@ -58,8 +58,8 @@ def _plate(plate: str, dice: float, v10: float, **more: Any) -> dict[str, Any]:
         "mean_dice": dice,
         "mean_dice_no_cut": dice,
         "jaggedness_px": 0.1,
-        "v10_dice": v10,
-        "v10_outline": None,
+        "previous_dice": previous,
+        "previous_outline": None,
         "check_folding": False,
         "check_position": False,
         "seconds": 60.0,
@@ -67,7 +67,9 @@ def _plate(plate: str, dice: float, v10: float, **more: Any) -> dict[str, Any]:
     }
 
 
-def _brain(brain: str, number: int, outline: float, v10: float, **more: Any) -> dict[str, Any]:
+def _brain(
+    brain: str, number: int, outline: float, previous: float, **more: Any
+) -> dict[str, Any]:
     return {
         "key": f"{brain}_{brain}_s{number:03d}",
         "set": brain,
@@ -82,8 +84,8 @@ def _brain(brain: str, number: int, outline: float, v10: float, **more: Any) -> 
         "mean_dice": None,
         "mean_dice_no_cut": None,
         "jaggedness_px": None,
-        "v10_dice": None,
-        "v10_outline": v10,
+        "previous_dice": None,
+        "previous_outline": previous,
         "check_folding": False,
         "check_position": False,
         "seconds": 40.0,
@@ -375,8 +377,8 @@ class TestTables:
             "mean_dice": None,
             "mean_dice_no_cut": None,
             "jaggedness_px": None,
-            "v10_dice": None,
-            "v10_outline": 0.95,
+            "previous_dice": None,
+            "previous_outline": 0.95,
             "check_folding": False,
             "check_position": True,
             "seconds": 71.5,
@@ -490,3 +492,195 @@ class TestOutputDirectory:
         assert code == 2
         assert "The fixtures could not be read" in capsys.readouterr().err
         assert not (tmp_path / "out").exists()
+
+
+class TestFloorsThatCouldNotBeMeasured:
+    def test_floor_not_measured_over_the_whole_manifest_fails_and_says_so(
+        self, script: Any
+    ) -> None:
+        plates = [_plate("281", 0.8, 0.7, mean_dice_no_cut=None)]
+
+        checks = _by_name(script.check_floors(plates, FLOORS, whole_manifest=True))
+
+        for name in (
+            "r309_mean_outline_min",
+            "r309_damaged_cut_outline_min",
+            "r309_coverage_min_every_section",
+            "brains_mean_outline_min",
+            "brains_outline_not_below_v10",
+            "untouched_plates_cut_on_vs_off_dice_within",
+        ):
+            assert checks[name].measured is None and checks[name].passed is False, name
+            assert checks[name].outcome == "FAIL"
+            assert checks[name].counted.endswith(
+                "; fails for not being measured over the whole manifest"
+            )
+        assert "the pass without the cut was not run or not scored" in (
+            checks["untouched_plates_cut_on_vs_off_dice_within"].counted
+        )
+        assert checks["allen_mean_dice_min"].passed is True
+        assert script.exit_code(list(checks.values()), {}) == 1
+
+    def test_floor_without_a_rule_fails_over_the_whole_manifest(self, script: Any) -> None:
+        floors = {**FLOORS, "a_floor_added_since": 0.5}
+
+        whole = _by_name(script.check_floors(_passing_rows(), floors, whole_manifest=True))
+        part = _by_name(script.check_floors(_passing_rows(), floors))
+
+        assert whole["a_floor_added_since"].outcome == "FAIL"
+        assert whole["a_floor_added_since"].counted == (
+            "this script has no rule for it; fails for not being measured over the whole manifest"
+        )
+        assert part["a_floor_added_since"].outcome == "not measured"
+        others = [check for name, check in whole.items() if name != "a_floor_added_since"]
+        assert [check.outcome for check in others] == ["pass"] * len(FLOORS)
+
+    @pytest.mark.parametrize("whole_manifest", [False, True])
+    def test_plate_scored_without_dice_fails_the_floors_it_counts_towards(
+        self, script: Any, whole_manifest: bool
+    ) -> None:
+        rows = [
+            _plate("281", 0.9, 0.7),
+            _plate("301", None, 0.7, mean_dice_no_cut=None, jaggedness_px=None),
+        ]
+
+        checks = _by_name(script.check_floors(rows, FLOORS, whole_manifest))
+
+        mean = checks["allen_mean_dice_min"]
+        assert mean.measured == pytest.approx(0.9) and mean.passed is False
+        assert mean.counted == (
+            "mean of the mean Dice of 1 Allen plate; fails for having no value for allen_301"
+        )
+        for name in (
+            "allen_no_plate_below_v10",
+            "allen_jaggedness_max_px",
+            "untouched_plates_cut_on_vs_off_dice_within",
+        ):
+            assert checks[name].passed is False, name
+            assert checks[name].counted.endswith("; fails for having no value for allen_301")
+        assert checks["cut_fires_on_no_untouched_plate_except"].passed is True
+        assert script.exit_code(list(checks.values()), {}) == 1
+
+    def test_section_that_was_not_scored_counts_against_the_floors_of_its_set(
+        self, script: Any
+    ) -> None:
+        manifest_row = {
+            "set": "R309",
+            "file": "brains/R309/R309_s009.npz",
+            "v10": {"outline": 0.95},
+            "slice": {"region": "A"},
+        }
+        rows = [
+            _brain("R309", 1, 0.99, 0.9, candidate="cut"),
+            script.section_row("R309_R309_s009", manifest_row),
+        ]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        assert rows[1]["outline"] is None and rows[1]["previous_outline"] == 0.95
+        for name in (
+            "r309_mean_outline_min",
+            "r309_damaged_cut_outline_min",
+            "r309_coverage_min_every_section",
+            "brains_mean_outline_min",
+            "brains_outline_not_below_v10",
+        ):
+            assert checks[name].passed is False, name
+            assert "no value for R309_R309_s009" in checks[name].counted
+        # The value over the sections that have one is still shown.
+        assert checks["r309_mean_outline_min"].measured == pytest.approx(0.99)
+
+    def test_plate_missing_from_the_pass_without_the_cut_fails_its_floor(
+        self, script: Any
+    ) -> None:
+        rows = [_plate("281", 0.8, 0.7), _plate("301", 0.8, 0.7, mean_dice_no_cut=None)]
+
+        check = _by_name(script.check_floors(rows, FLOORS))[
+            "untouched_plates_cut_on_vs_off_dice_within"
+        ]
+
+        assert check.measured == 0 and check.passed is False
+        assert "over all the Allen plates selected: 1 plate" in check.counted
+        assert check.counted.endswith("; fails for having no value for allen_301")
+
+    def test_plate_whose_candidate_is_not_known_fails_the_floor_of_the_cut(
+        self, script: Any
+    ) -> None:
+        rows = [_plate("281", 0.8, 0.7), _plate("301", 0.8, 0.7, candidate=None)]
+
+        check = _by_name(script.check_floors(rows, FLOORS))[
+            "cut_fires_on_no_untouched_plate_except"
+        ]
+
+        assert check.measured == 0 and check.passed is False
+        assert check.counted.endswith("; fails for having no value for allen_301")
+
+
+class TestBounds:
+    @pytest.mark.parametrize(
+        ("margin", "holds"), [(0.0, True), (-1e-12, True), (-1e-6, False), (1e-6, True)]
+    )
+    def test_margin_over_the_previous_version_may_fall_short_by_rounding_alone(
+        self, script: Any, margin: float, holds: bool
+    ) -> None:
+        plates = [_plate("281", 0.75 + margin, 0.75)]
+        brains = [_brain("R236", 1, 0.96 + margin, 0.96)]
+
+        checks = _by_name(script.check_floors([*plates, *brains], FLOORS))
+
+        assert checks["allen_no_plate_below_v10"].passed is holds
+        assert checks["brains_outline_not_below_v10"].passed is holds
+        assert f"{0 if holds else 1} below" in checks["allen_no_plate_below_v10"].counted
+
+    def test_bound_stated_as_true_is_not_read_as_the_number_one(self, script: Any) -> None:
+        floors = {**FLOORS, "allen_mean_dice_min": True, "allen_jaggedness_max_px": True}
+
+        checks = _by_name(script.check_floors(_passing_rows(), floors))
+
+        for name in ("allen_mean_dice_min", "allen_jaggedness_max_px"):
+            assert checks[name].measured is None and checks[name].passed is False
+            assert checks[name].counted == "the manifest gives True where a number is expected"
+        assert script.exit_code(list(checks.values()), {}) == 1
+
+    @pytest.mark.parametrize(
+        ("name", "stated", "expected"),
+        [
+            ("allen_no_plate_below_v10", 1, "true or false"),
+            ("brains_outline_not_below_v10", "yes", "true or false"),
+            ("cut_fires_on_no_untouched_plate_except", "382", "a list of names"),
+            ("r309_mean_outline_min", "0.97", "a number"),
+            ("brains_mean_outline_min", float("nan"), "a number"),
+        ],
+    )
+    def test_bound_of_another_kind_than_its_floor_takes_fails_the_floor(
+        self, script: Any, name: str, stated: Any, expected: str
+    ) -> None:
+        check = _by_name(script.check_floors(_passing_rows(), {**FLOORS, name: stated}))[name]
+
+        assert check.passed is False
+        assert check.counted == f"the manifest gives {stated!r} where {expected} is expected"
+
+    def test_floor_of_the_cut_is_said_to_be_over_all_the_plates(self, script: Any) -> None:
+        check = _by_name(script.check_floors(_passing_rows(), FLOORS))[
+            "untouched_plates_cut_on_vs_off_dice_within"
+        ]
+
+        assert check.counted.startswith(
+            "distance between the means of the mean Dice with the cut and without it, over all "
+            "the Allen plates selected: 3 plates; "
+        )
+
+    def test_no_text_of_the_tables_names_the_previous_version_by_its_number(
+        self, script: Any
+    ) -> None:
+        rows = _passing_rows()
+        checks = script.check_floors(rows, FLOORS)
+        page = script.markdown(checks, rows, {}, "7 of 89.")
+
+        texts = [check.counted for check in checks] + list(script.SECTION_COLUMNS)
+
+        assert not [text for text in texts if "v10" in text]
+        assert "previous_dice" in script.SECTION_COLUMNS
+        assert "mean Dice less that of the previous version" in page
+        assert "outline Dice less that of the previous version" in page
+
