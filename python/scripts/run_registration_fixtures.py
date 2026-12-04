@@ -33,9 +33,10 @@ Output directory:
 
 The groups are ``allen``, ``brains`` and ``allen_no_cut``.
 
-A run is identified by the exact switch, the version of the package, the
-weight files and the atlas files it reads, and for each section its row of
-the manifest and its fixture file. ``--resume`` aligns the sections that are
+A run is identified by the exact switch, the version of the package, its
+settings (the configuration of the registration without the home directory,
+and the polarity), the weight files and the atlas files it reads, and for
+each section its row of the manifest and its fixture file. ``--resume`` aligns the sections that are
 not in the output directory yet and refuses to go on when any of those differ
 from what ``settings.json`` records, or when the directory holds aligned
 sections the record does not cover. ``--score-only`` aligns nothing and
@@ -98,6 +99,8 @@ CUT_CANDIDATES = ("cut", "cut_refit")
 WHOLE_REGION = "A"
 MARGIN_TOLERANCE = 1e-9
 SETTINGS_FILE = "settings.json"
+# The fixture images are stored with bright tissue, whatever their sections were imaged in.
+POLARITY = "fluorescence"
 
 SECTION_COLUMNS = (
     "key",
@@ -687,6 +690,42 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def run_config(home: Path, exact: bool) -> BelljarConfig:
+    """The settings of a run: the defaults of the package, with nothing fetched and no fallback.
+
+    A run that cannot find its weights fails; it neither downloads them nor
+    registers by the classical registration in their place.
+    """
+    return BelljarConfig(
+        home_dir=home,
+        dense_registration=DenseRegistrationConfig(exact=exact),
+        align=AlignConfig(fetch_weights=False, classical_fallback=False),
+    )
+
+
+def without_cut(config: BelljarConfig) -> BelljarConfig:
+    """The settings of the second pass over the Allen plates: the same, with the atlas cut off."""
+    return config.model_copy(update={"atlas_cut": AtlasCutConfig(enabled=False)})
+
+
+def run_settings(config: BelljarConfig) -> dict[str, Any]:
+    """Every setting of a run that can change what it gives, as JSON can hold it.
+
+    Returns:
+        ``config``, the settings of the passes with the cut, and
+        ``config_without_cut``, those of the pass without it, both without
+        the home directory, which is where the run reads its files and not
+        what it does with them; and ``polarity``, the polarity every section
+        is aligned in. The slice of each section is in its row of the
+        manifest, which the record identifies section by section.
+    """
+    return {
+        "config": config.model_dump(mode="json", exclude={"home_dir"}),
+        "config_without_cut": without_cut(config).model_dump(mode="json", exclude={"home_dir"}),
+        "polarity": POLARITY,
+    }
+
+
 def run_record(
     config: BelljarConfig,
     fixtures: Path,
@@ -702,7 +741,8 @@ def run_record(
     run reads.
 
     Returns:
-        ``exact``; ``belljar_version``; ``weights``, the name, file name and
+        ``exact``; ``belljar_version``; ``settings``, the SHA-256 of what
+        :func:`run_settings` gives; ``weights``, the name, file name and
         SHA-256 of each weight file; ``atlas``, its ``name``, its
         ``reference`` and its ``files``, identified as the weights are; and
         ``sections``, per selected section the SHA-256 of its row of the
@@ -721,9 +761,11 @@ def run_record(
             "row": _sha256(stated.encode("utf-8")),
             "file": _sha256((fixtures / row["file"]).read_bytes()),
         }
+    settings = json.dumps(run_settings(config), sort_keys=True)
     return {
         "exact": exact,
         "belljar_version": belljar.__version__,
+        "settings": _sha256(settings.encode("utf-8")),
         "weights": [_identity(file) for file in REGISTRATION_WEIGHTS],
         "atlas": {
             "name": atlas.atlas_name,
@@ -743,16 +785,18 @@ def record_differences(earlier: Any, current: Mapping[str, Any]) -> list[str]:
 
     Returns:
         One line per difference: each of ``exact``, ``belljar_version``,
-        ``weights`` and ``atlas`` that the earlier record does not state or
-        states otherwise, and each section both records hold whose row of the
+        ``settings``, ``weights`` and ``atlas`` that the earlier record does
+        not state or states otherwise, and each section both records hold whose row of the
         manifest or whose fixture file is another one. Empty when a resume
         would go on with the run the directory holds.
     """
     if not isinstance(earlier, dict):
         return ["the file does not hold a record of a run"]
     differences = []
-    for name in ("exact", "belljar_version", "weights", "atlas"):
-        if name not in earlier:
+    for name in ("exact", "belljar_version", "settings", "weights", "atlas"):
+        if name == "settings" and name not in earlier:
+            differences.append("settings: the record does not state the settings of its run")
+        elif name not in earlier:
             differences.append(f"{name}: not recorded, now {json.dumps(current[name])}")
         elif earlier[name] != current[name]:
             differences.append(
@@ -870,7 +914,7 @@ def _align(
         input_dir=sections_dir,
         output_dir=aligned,
         alignments=[alignment_of(key, manifest["sections"][key]) for key in pending],
-        polarity="fluorescence",
+        polarity=POLARITY,
     )
     result = AlignStep(config).run(progress, params)
     if not result.success and not result.warnings:
@@ -941,7 +985,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Align nothing: score the sections the output directory holds, check the floors, "
-            "and name the selected sections it does not hold. The recorded settings are "
+            "and name the selected sections it does not hold. The record of the run is "
             "printed and not compared with anything."
         ),
     )
@@ -975,12 +1019,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     output.mkdir(parents=True, exist_ok=True)
 
-    config = BelljarConfig(
-        home_dir=args.home,
-        dense_registration=DenseRegistrationConfig(exact=args.exact),
-        align=AlignConfig(fetch_weights=False, classical_fallback=False),
-    )
-    without_cut = config.model_copy(update={"atlas_cut": AtlasCutConfig(enabled=False)})
+    config = run_config(args.home, args.exact)
     plates = [key for key in keys if sections[key]["set"] == ALLEN]
     brains = [key for key in keys if sections[key]["set"] != ALLEN]
     whole_manifest = len(keys) == len(sections)
@@ -991,14 +1030,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.score_only:
         settings_file = output / SETTINGS_FILE
         try:
-            settings = read_json(settings_file) if settings_file.is_file() else None
+            shown = read_json(settings_file) if settings_file.is_file() else None
         except ValueError as error:
-            settings = f"not readable: {error}"
-        if isinstance(settings, dict):
+            shown = f"not readable: {error}"
+        unstated = ""
+        if isinstance(shown, dict):
+            if "settings" not in shown:
+                unstated = " The settings of the run are not recorded."
             # The sections of a record are hashes, which say nothing to a reader.
-            settings = {name: value for name, value in settings.items() if name != "sections"}
-        recorded = "none" if settings is None else json.dumps(settings)
-        selection += f"scored without aligning; the settings recorded for the run: {recorded}."
+            shown = {name: value for name, value in shown.items() if name != "sections"}
+        recorded = "none" if shown is None else json.dumps(shown)
+        selection += f"scored without aligning; the record of the run: {recorded}.{unstated}"
     else:
         try:
             record = run_record(config, args.fixtures, manifest, keys, args.exact)
@@ -1009,14 +1051,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if refusal is not None:
             _say(refusal)
             return 2
-        settings = {name: value for name, value in record.items() if name != "sections"}
+        shown = {name: value for name, value in record.items() if name != "sections"}
         selection += f"exact {'on' if args.exact else 'off'}."
     _say(f"{selection} Writing into {output}")
 
     groups = StructureGroups.from_structure_map(create_atlas_provider(config).structure_map)
     passes = [("allen", plates, config), ("brains", brains, config)]
     if not args.no_cut_pass:
-        passes.append(("allen_no_cut", plates, without_cut))
+        passes.append(("allen_no_cut", plates, without_cut(config)))
 
     failed: dict[str, str] = {}
     scored: dict[str, dict[str, dict[str, Any]]] = {}
@@ -1085,7 +1127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "fixtures": str(args.fixtures),
         "output": str(output),
         "score_only": args.score_only,
-        "settings": settings,
+        "record": shown,
         "cut_pass": not args.no_cut_pass,
         "belljar_version": belljar.__version__,
         "whole_manifest": whole_manifest,

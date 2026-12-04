@@ -827,7 +827,7 @@ def _arguments(fixtures: Path, output: Path, *more: str) -> list[str]:
 
 def _record(script: Any, fixtures: Path, exact: bool = False) -> dict[str, Any]:
     manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
-    config = BelljarConfig(home_dir=fixtures.parent / "home")
+    config = script.run_config(fixtures.parent / "home", exact)
     return script.run_record(config, fixtures, manifest, [*PLATES, *BRAIN_SECTIONS], exact)
 
 
@@ -837,7 +837,15 @@ class TestRunRecord:
     ) -> None:
         record = _record(script, fixtures, exact=True)
 
-        assert list(record) == ["exact", "belljar_version", "weights", "atlas", "sections"]
+        assert list(record) == [
+            "exact",
+            "belljar_version",
+            "settings",
+            "weights",
+            "atlas",
+            "sections",
+        ]
+        assert len(record["settings"]) == 64
         assert record["exact"] is True and record["belljar_version"] == script.belljar.__version__
         assert record["weights"] == [
             {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
@@ -870,6 +878,7 @@ class TestRunRecord:
         earlier = json.loads(json.dumps(record))
         earlier["exact"] = True
         earlier["belljar_version"] = "1.9.0"
+        earlier["settings"] = "f" * 64
         earlier["weights"][0]["sha256"] = "0" * 64
         earlier["atlas"]["reference"] = "single_brain_nissl"
 
@@ -878,13 +887,15 @@ class TestRunRecord:
         assert [line.partition(":")[0] for line in differences] == [
             "exact",
             "belljar_version",
+            "settings",
             "weights",
             "atlas",
         ]
         assert differences[0] == "exact: recorded true, now false"
         assert differences[1].startswith('belljar_version: recorded "1.9.0", now ')
-        assert "0" * 64 in differences[2] and REGISTRATION_WEIGHTS[0].sha256 in differences[2]
-        assert "single_brain_nissl" in differences[3]
+        assert differences[2] == f'settings: recorded "{"f" * 64}", now "{record["settings"]}"'
+        assert "0" * 64 in differences[3] and REGISTRATION_WEIGHTS[0].sha256 in differences[3]
+        assert "single_brain_nissl" in differences[4]
 
     def test_changed_slice_and_changed_fixture_file_are_named_by_their_section(
         self, script: Any, fixtures: Path
@@ -906,6 +917,30 @@ class TestRunRecord:
             "section R309_R309_s001: its fixture file changed",
         ]
 
+    def test_settings_are_those_that_change_a_result_and_not_where_the_files_are(
+        self, script: Any, fixtures: Path, tmp_path: Path
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+
+        def settings(config: BelljarConfig) -> str:
+            return script.run_record(config, fixtures, manifest, list(PLATES), False)["settings"]
+
+        here = BelljarConfig(home_dir=tmp_path / "one")
+        elsewhere = BelljarConfig(home_dir=tmp_path / "another")
+        finer = BelljarConfig(home_dir=tmp_path / "one")
+        finer.refinement.tile_iterations += 1
+        uncut = BelljarConfig(home_dir=tmp_path / "one")
+        uncut.atlas_cut.min_damage = 0.5
+
+        assert settings(here) == settings(elsewhere)
+        assert len({settings(here), settings(finer), settings(uncut)}) == 3
+        stated = script.run_settings(here)
+        assert list(stated) == ["config", "config_without_cut", "polarity"]
+        assert "home_dir" not in stated["config"] and stated["polarity"] == "fluorescence"
+        assert stated["config"]["atlas_cut"]["enabled"] is True
+        assert stated["config_without_cut"]["atlas_cut"]["enabled"] is False
+        assert str(tmp_path) not in json.dumps(stated)
+
     def test_sections_of_one_record_alone_are_no_difference(
         self, script: Any, fixtures: Path
     ) -> None:
@@ -924,9 +959,15 @@ class TestRunRecord:
 
         differences = script.record_differences(earlier, record)
 
-        assert [line.partition(":")[0] for line in differences] == ["weights", "atlas", "sections"]
-        assert differences[0].startswith("weights: not recorded, now [")
-        assert differences[2] == "sections: not recorded"
+        assert [line.partition(":")[0] for line in differences] == [
+            "settings",
+            "weights",
+            "atlas",
+            "sections",
+        ]
+        assert differences[0] == "settings: the record does not state the settings of its run"
+        assert differences[1].startswith("weights: not recorded, now [")
+        assert differences[3] == "sections: not recorded"
         assert script.record_differences([1, 2], record) == [
             "the file does not hold a record of a run"
         ]
@@ -968,7 +1009,9 @@ class TestResume:
         assert "a resume needs the record of the run it goes on with" in said
         assert (output / "settings.json").read_text(encoding="utf-8") == '{"exact": fal'
 
-    @pytest.mark.parametrize("recorded", ["another switch", "less than a run states"])
+    @pytest.mark.parametrize(
+        "recorded", ["another switch", "other settings", "no settings", "less than a run states"]
+    )
     def test_resume_of_another_run_is_refused_with_what_differs(
         self,
         script: Any,
@@ -980,9 +1023,16 @@ class TestResume:
     ) -> None:
         output = _write_run(tmp_path / "out")
         earlier = _record_of_the_synthetic_run(script, fixtures)
+        earlier_settings = earlier["settings"]
         if recorded == "another switch":
             earlier["exact"] = True
             expected = "exact: recorded true, now false"
+        elif recorded == "other settings":
+            earlier["settings"] = "f" * 64
+            expected = f'settings: recorded "{"f" * 64}", now "{earlier_settings}"'
+        elif recorded == "no settings":
+            del earlier["settings"]
+            expected = "settings: the record does not state the settings of its run"
         else:
             earlier = {"exact": False, "belljar_version": earlier["belljar_version"]}
             expected = "sections: not recorded"
@@ -1041,7 +1091,7 @@ class TestResume:
         assert sorted(record["sections"]) == sorted([*PLATES, *BRAIN_SECTIONS, "allen_777"])
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
         assert floors["whole_manifest"] is True
-        assert floors["settings"] == {
+        assert floors["record"] == {
             name: value for name, value in record.items() if name != "sections"
         }
         assert [floor["outcome"] for floor in floors["floors"]] == ["pass"] * len(FLOORS)
@@ -1079,10 +1129,10 @@ class TestScoreOnly:
 
         captured = capsys.readouterr()
         assert code == 0, captured.out
-        assert "scored without aligning; the settings recorded for the run: none." in captured.err
+        assert "scored without aligning; the record of the run: none." in captured.err
         assert not (output / "settings.json").exists()
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
-        assert floors["score_only"] is True and floors["settings"] is None
+        assert floors["score_only"] is True and floors["record"] is None
         assert floors["whole_manifest"] is True and floors["failed"] == {}
         assert floors["sections_scored"] == 4
         by_name = {floor["name"]: floor for floor in floors["floors"]}
@@ -1182,10 +1232,13 @@ class TestScoreOnly:
         code = script.main(_arguments(fixtures, output, "--score-only"))
 
         assert code == 0
-        assert f"the settings recorded for the run: {recorded}." in capsys.readouterr().err
+        said = capsys.readouterr().err
+        assert f"the record of the run: {recorded}. The settings of the run are not recorded." in (
+            said
+        )
         assert (output / "settings.json").read_text(encoding="utf-8") == recorded
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
-        assert floors["settings"] == {"exact": True, "belljar_version": "1.0.0"}
+        assert floors["record"] == {"exact": True, "belljar_version": "1.0.0"}
 
     def test_settings_cut_short_are_said_to_be_unreadable_and_the_run_is_still_scored(
         self,
@@ -1201,7 +1254,7 @@ class TestScoreOnly:
         code = script.main(_arguments(fixtures, output, "--score-only"))
 
         assert code == 0
-        assert "the settings recorded for the run: \"not readable: " in capsys.readouterr().err
+        assert "the record of the run: \"not readable: " in capsys.readouterr().err
 
     def test_sections_without_aligned_files_are_named_and_fail_the_run(
         self,
