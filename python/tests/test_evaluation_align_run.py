@@ -78,6 +78,7 @@ class TestFromReports:
             assert row["candidate"] == report["alignment"]["candidate"]
             assert row["check_folding"] is False and row["check_position"] is False
             assert row["seconds"] == report["seconds"]
+        assert evaluation.summary["flagged"]["check_folding_unknown"] == 0
 
     def test_measures_computed_from_the_pixels_are_those_of_the_reports(
         self, synthetic_align_run: world.Run, slide_groups: StructureGroups
@@ -191,8 +192,10 @@ class TestFromPixels:
 
         (row,) = evaluation.rows
         assert row["outline"] < 0.9 and row["check_position"] is True
+        # Nothing states whether a section without a report folds: it is not counted as sound.
         assert evaluation.summary["flagged"] == {
             "check_folding": 0,
+            "check_folding_unknown": 1,
             "check_position": 1,
             "any": 1,
         }
@@ -966,7 +969,7 @@ class TestFiles:
         assert lines[1].split()[0] == "s1" and lines[1].split()[-2] == "position"
         assert lines[2].split()[0] == "s2" and lines[2].split()[-2] == "-"
         assert "2 sections scored inside tissue_reference_mask" in text
-        assert "to check: 1 (0 for folding, 1 for position)" in text
+        assert "to check: 1 (0 for folding, 1 for position); folding not known for 2" in text
         assert f"skipped lost: no image named lost in {images}" in text
 
 

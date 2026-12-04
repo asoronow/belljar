@@ -66,7 +66,9 @@ Summary
     reason.
 ``flagged``
     The number of sections with ``check_folding``, with ``check_position``,
-    and with either, as ``any``.
+    and with either, as ``any``; and ``check_folding_unknown``, the number
+    whose folding nothing states, which are not among the unflagged: a
+    section without a report, and one the classical registration aligned.
 ``methods``
     The number of sections per registration method; a section without a
     report counts under ``"unknown"``.
@@ -443,7 +445,8 @@ def format_evaluation(evaluation: AlignEvaluation) -> str:
     flagged = summary["flagged"]
     lines.append(
         f"to check: {flagged['any']} ({flagged['check_folding']} for folding, "
-        f"{flagged['check_position']} for position)"
+        f"{flagged['check_position']} for position); folding not known for "
+        f"{flagged['check_folding_unknown']}"
     )
     if sections["without_ground_truth"]:
         lines.append("no hand-drawn labels for: " + ", ".join(sections["without_ground_truth"]))
@@ -645,6 +648,7 @@ def _summary(
             },
             "flagged": {
                 "check_folding": sum(bool(row["check_folding"]) for row in rows),
+                "check_folding_unknown": sum(row["check_folding"] is None for row in rows),
                 "check_position": sum(bool(row["check_position"]) for row in rows),
                 "any": sum(bool(row["check_folding"] or row["check_position"]) for row in rows),
             },
