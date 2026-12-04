@@ -18,6 +18,7 @@ directory.
 Usage:
     python scripts/run_registration_fixtures.py --home HOME --output OUT
     python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
+    python scripts/run_registration_fixtures.py --output OUT --score-only
     python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
     python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
@@ -37,7 +38,9 @@ weight files and the atlas files it reads, and for each section its row of
 the manifest and its fixture file. ``--resume`` aligns the sections that are
 not in the output directory yet and refuses to go on when any of those differ
 from what ``settings.json`` records, or when the directory holds aligned
-sections the record does not cover.
+sections the record does not cover. ``--score-only`` aligns nothing and
+compares nothing: it scores what the directory holds and names the selected
+sections it does not hold.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
@@ -921,6 +924,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--score-only",
+        action="store_true",
+        help=(
+            "Align nothing: score the sections the output directory holds, check the floors, "
+            "and name the selected sections it does not hold. The recorded settings are "
+            "printed and not compared with anything."
+        ),
+    )
+    parser.add_argument(
         "--no-cut-pass",
         action="store_true",
         help="Skip the second pass over the Allen plates, with the atlas cut switched off.",
@@ -939,6 +951,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
         return 2
     output = args.output
+    if args.score_only and (output is None or not output.is_dir()):
+        _say("--score-only scores an output directory that is there: name it with --output")
+        return 2
     if output is None:
         output = Path(tempfile.mkdtemp(prefix="belljar-registration-fixtures-"))
     refusal = refuse_output_dir(output, args.fixtures)
@@ -960,17 +975,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"{len(keys)} of {_some(len(sections), 'section')}: {_some(len(plates), 'Allen plate')} "
         f"and {_some(len(brains), 'section')} of brains; belljar {belljar.__version__}; "
     )
-    try:
-        record = run_record(config, args.fixtures, manifest, keys, args.exact)
-    except (OSError, KeyError, TypeError) as error:
-        _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
-        return 2
-    refusal = _settle_record(output, record, args.resume)
-    if refusal is not None:
-        _say(refusal)
-        return 2
-    settings = {name: value for name, value in record.items() if name != "sections"}
-    selection += f"exact {'on' if args.exact else 'off'}."
+    if args.score_only:
+        settings_file = output / SETTINGS_FILE
+        try:
+            settings = read_json(settings_file) if settings_file.is_file() else None
+        except ValueError as error:
+            settings = f"not readable: {error}"
+        if isinstance(settings, dict):
+            # The sections of a record are hashes, which say nothing to a reader.
+            settings = {name: value for name, value in settings.items() if name != "sections"}
+        recorded = "none" if settings is None else json.dumps(settings)
+        selection += f"scored without aligning; the settings recorded for the run: {recorded}."
+    else:
+        try:
+            record = run_record(config, args.fixtures, manifest, keys, args.exact)
+        except (OSError, KeyError, TypeError) as error:
+            _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
+            return 2
+        refusal = _settle_record(output, record, args.resume)
+        if refusal is not None:
+            _say(refusal)
+            return 2
+        settings = {name: value for name, value in record.items() if name != "sections"}
+        selection += f"exact {'on' if args.exact else 'off'}."
     _say(f"{selection} Writing into {output}")
 
     groups = StructureGroups.from_structure_map(create_atlas_provider(config).structure_map)
@@ -987,9 +1014,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         _say(f"== {group}: {_some(len(group_keys), 'section')}")
         try:
             _write_inputs(args.fixtures, manifest, group_keys, work)
-            not_aligned = _align(
-                group_config, manifest, group_keys, work / "sections", aligned, args.resume
-            )
+            if args.score_only:
+                states = {key: aligned_report(aligned, key) for key in group_keys}
+                not_aligned = {key: why for key, (report, why) in states.items() if not report}
+            else:
+                not_aligned = _align(
+                    group_config, manifest, group_keys, work / "sections", aligned, args.resume
+                )
             if len(not_aligned) == len(group_keys):
                 failed.update({_named(key, group): why for key, why in not_aligned.items()})
                 continue
@@ -1034,6 +1065,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = {
         "fixtures": str(args.fixtures),
         "output": str(output),
+        "score_only": args.score_only,
         "settings": settings,
         "cut_pass": not args.no_cut_pass,
         "belljar_version": belljar.__version__,

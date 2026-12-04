@@ -2,8 +2,8 @@
 
 The script is loaded from its file. Nothing here runs the align step: the
 floors are checked against small tables of made-up scores, and the runs that
-resume find their sections aligned already, by the synthetic cortex of the
-evaluation tests.
+resume or only score find their sections aligned already, by the synthetic
+cortex of the evaluation tests.
 """
 
 from __future__ import annotations
@@ -1042,3 +1042,166 @@ def _record_of_the_synthetic_run(script: Any, fixtures: Path) -> dict[str, Any]:
     """The record of a run over the fixture folder with the atlas of ``no_alignment``."""
     return json.loads(json.dumps(_record(script, fixtures)))
 
+
+class TestScoreOnly:
+    def test_whole_directory_is_scored_without_aligning_or_recording_anything(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        captured = capsys.readouterr()
+        assert code == 0, captured.out
+        assert "scored without aligning; the settings recorded for the run: none." in captured.err
+        assert not (output / "settings.json").exists()
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["score_only"] is True and floors["settings"] is None
+        assert floors["whole_manifest"] is True and floors["failed"] == {}
+        assert floors["sections_scored"] == 4
+        by_name = {floor["name"]: floor for floor in floors["floors"]}
+        assert [floor["outcome"] for floor in by_name.values()] == ["pass"] * len(FLOORS)
+        # Labels two rows off the hand-drawn ones, with the cut and without it.
+        assert by_name["allen_mean_dice_min"]["measured"] > 0.9
+        assert by_name["untouched_plates_cut_on_vs_off_dice_within"]["measured"] == 0
+        assert by_name["r309_damaged_cut_outline_min"]["measured"] == pytest.approx(1.0)
+        lines = (output / "sections.csv").read_text(encoding="utf-8").splitlines()
+        assert lines[0].split(",") == list(script.SECTION_COLUMNS)
+        assert [line.split(",")[0] for line in lines[1:]] == [*PLATES, *BRAIN_SECTIONS]
+        assert (output / "floors.md").is_file()
+        assert (output / "scores" / "brains" / "summary.json").is_file()
+
+    def test_recorded_settings_are_printed_and_compared_with_nothing(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        recorded = '{"exact": true, "belljar_version": "1.0.0"}'
+        (output / "settings.json").write_text(recorded, encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        assert code == 0
+        assert f"the settings recorded for the run: {recorded}." in capsys.readouterr().err
+        assert (output / "settings.json").read_text(encoding="utf-8") == recorded
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["settings"] == {"exact": True, "belljar_version": "1.0.0"}
+
+    def test_settings_cut_short_are_said_to_be_unreadable_and_the_run_is_still_scored(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        (output / "settings.json").write_text('{"exact": tr', encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        assert code == 0
+        assert "the settings recorded for the run: \"not readable: " in capsys.readouterr().err
+
+    def test_sections_without_aligned_files_are_named_and_fail_the_run(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out", leave_out=("allen_102", "R309_R309_s002"))
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        printed = capsys.readouterr().out
+        assert code == 1
+        assert "missing allen_102: it has no aligned files" in printed
+        assert "missing R309_R309_s002: it has no aligned files" in printed
+        assert "missing allen_102 (without the cut): it has no aligned files" in printed
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert sorted(floors["failed"]) == [
+            "R309_R309_s002",
+            "allen_102",
+            "allen_102 (without the cut)",
+        ]
+        by_name = {floor["name"]: floor for floor in floors["floors"]}
+        assert by_name["allen_mean_dice_min"]["outcome"] == "FAIL"
+        assert by_name["allen_mean_dice_min"]["counted"].endswith(
+            "; fails for having no value for allen_102"
+        )
+        assert by_name["r309_mean_outline_min"]["counted"].endswith(
+            "; fails for having no value for R309_R309_s002"
+        )
+        lines = (output / "sections.csv").read_text(encoding="utf-8").splitlines()
+        assert [line.split(",")[0] for line in lines[1:]] == [*PLATES, *BRAIN_SECTIONS]
+        assert lines[2].startswith("allen_102,allen,102,A,,,,,,,,,,0.5,,,,")
+
+    def test_whole_pass_that_is_not_there_is_reported_section_by_section(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = tmp_path / "out"
+        for key in PLATES:
+            _write_aligned(output, "allen", key, shift=2)
+
+        code = script.main(_arguments(fixtures, output, "--score-only", "--sets", "allen"))
+
+        printed = capsys.readouterr().out
+        assert code == 1
+        for key in PLATES:
+            assert f"missing {key} (without the cut): it has no aligned files" in printed
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["whole_manifest"] is False
+        by_name = {floor["name"]: floor["outcome"] for floor in floors["floors"]}
+        # Over a part of the manifest, the floors of the other sets are shown and do not fail.
+        assert by_name["allen_mean_dice_min"] == "pass"
+        assert by_name["r309_mean_outline_min"] == "not measured"
+        assert by_name["untouched_plates_cut_on_vs_off_dice_within"] == "not measured"
+
+    def test_report_cut_short_is_reported_as_a_missing_section_without_a_traceback(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        report = output / "aligned" / "allen" / "Report_allen_101.json"
+        report.write_text(report.read_text(encoding="utf-8")[:40], encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        printed = capsys.readouterr().out
+        assert code == 1
+        assert f"missing allen_101: {report} could not be read: " in printed
+        assert "missing allen_102" not in printed
+
+    def test_directory_that_is_not_there_ends_with_2(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        code = script.main(_arguments(fixtures, tmp_path / "nowhere", "--score-only"))
+
+        assert code == 2
+        assert "--score-only scores an output directory that is there" in capsys.readouterr().err
+        assert not (tmp_path / "nowhere").exists()
