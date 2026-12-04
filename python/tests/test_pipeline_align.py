@@ -208,6 +208,7 @@ class TestRun:
                 "alignment",
                 "classical",
                 "measures",
+                "measures_mask",
                 "check_folding",
                 "check_position",
                 "atlas",

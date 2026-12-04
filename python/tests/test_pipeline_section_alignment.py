@@ -70,6 +70,7 @@ REPORT_KEYS = [
     "alignment",
     "classical",
     "measures",
+    "measures_mask",
     "check_folding",
     "check_position",
     "atlas",
@@ -124,9 +125,8 @@ class RecordingRegistrar:
     fallback_reason = None
     weights = ()
 
-    def __init__(self, labels: NDArray[np.uint32], tissue_mask: NDArray[np.bool_]) -> None:
+    def __init__(self, labels: NDArray[np.uint32]) -> None:
         self.labels = labels
-        self.tissue_mask = tissue_mask
         self.slices: list[AtlasSlice] = []
 
     def register(self, tissue: NDArray[np.uint8], atlas_slice: AtlasSlice) -> Registered:
@@ -134,7 +134,6 @@ class RecordingRegistrar:
         return Registered(
             labels=self.labels,
             atlas_on_section=np.zeros(tissue.shape, np.uint8),
-            tissue_mask=self.tissue_mask,
         )
 
 
@@ -342,11 +341,19 @@ class TestDenseRegistrar:
         )
         assert not dense.registration.atlas[dense.cut].any()
 
-    def test_measures_are_taken_inside_the_solid_tissue(self, intact: AlignedSection) -> None:
-        dense = intact.registered.dense
-        assert dense is not None
+    def test_measures_are_taken_inside_the_tissue_thresholded_from_the_image(
+        self, groups: StructureGroups, intact: AlignedSection, torn: AlignedSection
+    ) -> None:
+        for aligned in (intact, torn):
+            dense = aligned.registered.dense
+            assert dense is not None
+            image, labels = aligned.tissue.image, aligned.registered.labels
 
-        np.testing.assert_array_equal(intact.registered.tissue_mask, dense.masks.tissue)
+            thresholded = tissue_reference_mask(image)
+            assert aligned.measures == section_measures(image, labels, thresholded, groups)
+            # The tissue the registration found is another mask, and gives other measures.
+            assert (thresholded != dense.masks.tissue).any()
+            assert aligned.measures != section_measures(image, labels, dense.masks.tissue, groups)
 
     def test_refinement_switched_off_leaves_the_registration_unrefined(
         self, groups: StructureGroups, config: BelljarConfig, atlas: ArrayAtlas
@@ -417,13 +424,13 @@ class TestClassicalRegistrar:
         assert registered.classical is metrics
         assert registered.dense is None
 
-    def test_measures_are_taken_inside_the_tissue_found_by_its_brightness(
-        self, classical: AlignedSection
+    def test_measures_are_taken_inside_the_tissue_thresholded_from_the_image(
+        self, groups: StructureGroups, classical: AlignedSection
     ) -> None:
         tissue = synthetic.synthetic_slide(torn=False).tissue
 
-        np.testing.assert_array_equal(
-            classical.registered.tissue_mask, tissue_reference_mask(tissue)
+        assert classical.measures == section_measures(
+            tissue, classical.registered.labels, tissue_reference_mask(tissue), groups
         )
 
     def test_registrar_says_why_it_runs(self, classical_registrar: ClassicalRegistrar) -> None:
@@ -442,7 +449,7 @@ class TestAlign:
     ) -> tuple[SectionAligner, RecordingRegistrar, PreparedTissue]:
         slide = synthetic.synthetic_slide(torn=False)
         labels = np.where(slide.section, synthetic.CORTEX, 0).astype(np.uint32)
-        registrar = RecordingRegistrar(labels, slide.section)
+        registrar = RecordingRegistrar(labels)
         cerebrum = config.model_copy(
             update={
                 "atlas": config.atlas.model_copy(
@@ -506,9 +513,11 @@ class TestAlign:
         aligned = aligner.align(tissue, _alignment())
 
         assert aligned.measures == section_measures(
-            tissue.image, registrar.labels, registrar.tissue_mask, groups
+            tissue.image, registrar.labels, tissue_reference_mask(tissue.image), groups
         )
-        assert aligned.measures.outline == 1.0
+        # The labels are the outline the slide was made with, and the thresholded tissue is
+        # that outline with a few pixels of blur around it.
+        assert aligned.measures.outline > 0.96
         assert aligned.check_position is False
         assert aligned.check_folding is None
 
@@ -603,6 +612,91 @@ class TestSectionName:
         assert sorted(tmp_path.rglob("*")) == before
 
 
+class TestMissedTissue:
+    """A section in two pieces of which the registration found, and labelled, only one."""
+
+    @pytest.fixture(scope="class")
+    def halves(self) -> tuple[NDArray[np.uint8], NDArray[np.bool_], NDArray[np.bool_]]:
+        """The synthetic slide cut in two down its middle, and the outline of each half."""
+        slide = synthetic.synthetic_slide(torn=False)
+        columns = np.flatnonzero(slide.section.any(axis=0))
+        middle = int(columns[len(columns) // 2])
+        tissue = slide.tissue.copy()
+        tissue[:, middle - 7 : middle + 7] = 0
+        left, right = slide.section.copy(), slide.section.copy()
+        left[:, middle - 7 :] = False
+        right[:, : middle + 7] = False
+        return tissue, left, right
+
+    @pytest.fixture(scope="class")
+    def aligned(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        halves: tuple[NDArray[np.uint8], NDArray[np.bool_], NDArray[np.bool_]],
+    ) -> AlignedSection:
+        tissue, _, right = halves
+        # The segmentation model outlines the right half and nothing of the left.
+        registrar = DenseRegistrar(
+            synthetic.ScriptedPredictor([right]), synthetic.derivative_features, groups, config
+        )
+        prepared = PreparedTissue(tissue, tissue, decide("halves.png", tissue))
+        return SectionAligner(atlas, groups, registrar, config).align(prepared, _alignment())
+
+    def test_registration_found_and_labelled_one_piece_of_two(
+        self,
+        aligned: AlignedSection,
+        halves: tuple[NDArray[np.uint8], NDArray[np.bool_], NDArray[np.bool_]],
+    ) -> None:
+        _, left, right = halves
+        dense, labelled = aligned.registered.dense, aligned.registered.labels > 0
+        assert dense is not None
+
+        assert left.sum() > 0.3 * (left.sum() + right.sum())
+        assert not (dense.masks.tissue & left).any()
+        assert labelled[right].mean() > 0.9
+        assert labelled[left].mean() < 0.05
+
+    def test_scored_inside_the_tissue_the_registration_found_the_section_would_look_fine(
+        self, aligned: AlignedSection, groups: StructureGroups
+    ) -> None:
+        dense = aligned.registered.dense
+        assert dense is not None
+
+        own = section_measures(
+            aligned.tissue.image, aligned.registered.labels, dense.masks.tissue, groups
+        )
+
+        assert own.outline > 0.95 and own.coverage > 0.95
+        assert position_wants_checking(own) is False
+        assert dense.report.tissue_coverage > 0.95
+
+    def test_scored_inside_the_tissue_on_the_image_the_missing_piece_shows(
+        self,
+        aligned: AlignedSection,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        registrar: DenseRegistrar,
+    ) -> None:
+        assert aligned.measures.coverage < 0.7
+        assert aligned.measures.outline < 0.8 < MIN_OUTLINE_DICE
+        assert aligned.check_position is True
+
+        report = SectionAligner(atlas, groups, registrar, config).report(aligned, 1.0)
+
+        assert report["measures"]["coverage"] == aligned.measures.coverage < 0.7
+        assert report["measures"]["outline"] == aligned.measures.outline < 0.8
+        assert report["alignment"]["tissue_coverage"] > 0.95
+        assert report["check_position"] is True
+        assert section_summary(report)["outline_dice"] == aligned.measures.outline
+        assert section_summary(report)["check_position"] is True
+        warning = check_warning(report)
+        assert warning is not None
+        assert "its labels and its tissue overlap with a Dice of 0." in warning
+
+
 class TestPositionCheck:
     @pytest.mark.parametrize("offset", OFFSET_LIMITS)
     def test_layer_4_offset_at_either_end_of_its_search_range_asks_for_a_check(
@@ -633,7 +727,7 @@ class TestReport:
 
     def test_report_has_the_documented_keys_in_their_order(self, report: dict[str, Any]) -> None:
         assert list(report) == REPORT_KEYS
-        assert report["schema"] == REPORT_SCHEMA == 1
+        assert report["schema"] == REPORT_SCHEMA == 2
         for key in REPORT_KEYS:
             assert f"``{key}``" in (section_alignment.__doc__ or "")
 
@@ -702,6 +796,7 @@ class TestReport:
         self, report: dict[str, Any], intact: AlignedSection
     ) -> None:
         assert report["measures"] == intact.measures.to_dict()
+        assert report["measures_mask"] == "tissue_reference_mask"
         assert report["measures"]["outline"] > 0.95
         # The synthetic atlas has no cortical layers, so nothing can be said of them.
         assert report["measures"]["l4_offset"] is None
@@ -803,6 +898,7 @@ class TestReport:
         assert report["alignment"] is None
         assert set(report["classical"]) == {"mutual_information", "normalized_cross_correlation"}
         assert report["measures"] == classical.measures.to_dict()
+        assert report["measures_mask"] == "tissue_reference_mask"
         assert report["check_folding"] is None
         assert report["check_position"] is classical.check_position
         assert report["weights"] == []

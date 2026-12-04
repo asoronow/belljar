@@ -7,7 +7,12 @@
               classical one when the weights of the dense one could not be
               had.
     measure   The label-free measures of the labels on the prepared tissue,
-              and from them whether the section wants looking at.
+              and from them whether the section wants looking at. They are
+              taken inside a tissue mask thresholded from the image, which
+              keeps every piece of tissue, and never inside a mask the
+              registration made: where the registration missed a piece, its
+              own mask misses it too, and the two would agree that nothing
+              is wrong.
     write     The files below, each named by its section.
 
 The files of a section are all there and all of one run, or none is there.
@@ -45,7 +50,10 @@ no number is NaN or infinite. Keys may be added; ``schema`` is raised when
 one changes its meaning or goes away.
 
 ``schema``
-    Version of this layout, ``REPORT_SCHEMA``.
+    Version of this layout, ``REPORT_SCHEMA``: 2. A report of version 1 has
+    no ``measures_mask``, and the ``measures`` and ``check_position`` of a
+    section the dense registration aligned were taken inside the tissue the
+    registration itself found.
 ``section``
     Name of the section.
 ``belljar_version``
@@ -73,9 +81,17 @@ one changes its meaning or goes away.
 ``measures``
     The label-free measures of the final labels, as
     :meth:`belljar.evaluation.measures.SectionMeasures.to_dict` gives them.
-    They are taken on the prepared tissue inside the solid tissue of the
-    section; for the classical registration, which finds no section, inside
-    :func:`belljar.evaluation.measures.tissue_reference_mask`.
+    They are taken on the prepared tissue inside the mask ``measures_mask``
+    names, for either registration. ``coverage`` is therefore the share of
+    all the tissue on the image that carries a label, where
+    ``tissue_coverage`` under ``alignment`` is the share of the tissue the
+    registration found: a section of which a piece was missed has a high
+    ``tissue_coverage`` and a low ``coverage``.
+``measures_mask``
+    Name of the tissue mask the measures were taken inside:
+    ``"tissue_reference_mask"``, the mask
+    :func:`belljar.evaluation.measures.tissue_reference_mask` thresholds
+    from the prepared tissue.
 ``check_folding``
     Whether the registration, or the map the labels came through, folds on
     more of the section than passes unremarked. Null for the classical
@@ -151,6 +167,7 @@ if TYPE_CHECKING:
     GreyImage = NDArray[np.uint8]
 
 __all__ = [
+    "MEASURES_MASK",
     "MIN_OUTLINE_DICE",
     "REPORT_SCHEMA",
     "AlignedSection",
@@ -169,8 +186,9 @@ __all__ = [
     "section_summary",
 ]
 
-REPORT_SCHEMA = 1
+REPORT_SCHEMA = 2
 MIN_OUTLINE_DICE = 0.9
+MEASURES_MASK = "tissue_reference_mask"
 
 _TISSUE_WEIGHT = 0.8
 _LABEL_WEIGHT = 0.2
@@ -219,8 +237,6 @@ class Registered:
     Attributes:
         labels: Atlas labels on the grid of the section image.
         atlas_on_section: The atlas reference slice on the same grid.
-        tissue_mask: The tissue of the section, which the measures are taken
-            inside.
         dense: The outcome of the dense registration; None for the classical
             one.
         classical: The quality measures of the classical registration; None
@@ -229,7 +245,6 @@ class Registered:
 
     labels: NDArray[np.uint32]
     atlas_on_section: GreyImage
-    tissue_mask: BoolImage
     dense: SectionAlignment | None = None
     classical: RegistrationMetrics | None = None
 
@@ -320,7 +335,6 @@ class DenseRegistrar:
             # The map points into the atlas slice of the chosen registration, the cut one when
             # the atlas was cut, which is the slice the labels were looked up in.
             atlas_on_section=sample_image(alignment.registration.atlas, alignment.positions),
-            tissue_mask=alignment.masks.tissue,
             dense=alignment,
         )
 
@@ -356,7 +370,6 @@ class ClassicalRegistrar:
         return Registered(
             labels=np.asarray(labels, dtype=np.uint32),
             atlas_on_section=np.asarray(atlas_on_section, dtype=np.uint8),
-            tissue_mask=tissue_reference_mask(tissue),
             classical=metrics,
         )
 
@@ -369,7 +382,9 @@ class AlignedSection:
         alignment: The alignment the atlas slice was cut by.
         tissue: The prepared section image.
         registered: The labels and what came with them.
-        measures: The label-free measures of the labels.
+        measures: The label-free measures of the labels, inside the tissue
+            :func:`belljar.evaluation.measures.tissue_reference_mask` finds
+            on the prepared image.
         check_folding: Whether the registration folds on more of the section
             than passes unremarked; None when its folding is not measured.
         check_position: Whether the labels may sit in the wrong place.
@@ -550,6 +565,10 @@ class SectionAligner:
     def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
         """Cut the atlas slice of a section, register the section to it and measure the labels.
 
+        The labels are measured inside the tissue thresholded from the image,
+        whichever registration made them, so that tissue the registration
+        did not find counts against it.
+
         Args:
             tissue: The prepared section image.
             alignment: Where the section lies in the atlas.
@@ -563,7 +582,7 @@ class SectionAligner:
         atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
         registered = self._registrar.register(tissue.image, atlas_slice)
         measures = section_measures(
-            tissue.image, registered.labels, registered.tissue_mask, self._groups
+            tissue.image, registered.labels, tissue_reference_mask(tissue.image), self._groups
         )
         dense = registered.dense
         return AlignedSection(
@@ -611,6 +630,7 @@ class SectionAligner:
                 "alignment": None if dense is None else dense.report.to_dict(),
                 "classical": None if classical is None else asdict(classical),
                 "measures": aligned.measures.to_dict(),
+                "measures_mask": MEASURES_MASK,
                 "check_folding": aligned.check_folding,
                 "check_position": aligned.check_position,
                 "atlas": {

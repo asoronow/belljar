@@ -75,8 +75,9 @@ SETTINGS_OF_THE_CUT = AtlasCutConfig()
 # 0.024 of the labelled pixels of the intact section and 0.058 of those of the damaged one.
 MAX_DIFFERING_SHARE_OF_LABELLED = {INTACT: 0.03, DAMAGED: 0.07}
 
-# The measures of the step's labels over the tissue the recorded ones were scored on, against
-# the recorded ones. They are not equal because the labels are not. The widest gaps measured
+# The measures of the report against the recorded ones. Both are taken inside the tissue
+# thresholded from the image, so they are not equal only because the labels are not. The
+# widest gaps measured
 # are 0.0003 for the outline, 0.0004 for the coverage, 0.050 for the step, 0.003 for the layer
 # 4 band, none for its offset, which moves in whole percents, 0.001 for the granule layer,
 # 0.006 for the pooled layer contrast, 0.010 for the variance explained and 0.002 for the edge
@@ -323,40 +324,45 @@ class TestStep:
         assert damage[INTACT] < SETTINGS_OF_THE_CUT.min_damage <= damage[DAMAGED]
 
     @pytest.mark.parametrize("stem", STEMS)
-    def test_measures_of_the_report_are_those_of_the_labels_in_the_tissue_written_beside_them(
+    def test_measures_of_the_report_are_taken_inside_the_tissue_thresholded_from_the_image(
         self, run: Run, groups: StructureGroups, stem: str
     ) -> None:
-        report = run.report(stem)
+        report, tissue = run.report(stem), run.sections[stem].tissue
         with np.load(run.output_dir / f"Masks_{stem}.npz") as masks:
-            tissue_mask = masks["tissue"]
+            found_by_the_registration = masks["tissue"]
 
         # The image is a fluorescence image of 8 bits, so it is registered as it is stored.
         assert report["polarity"]["polarity"] == "fluorescence"
+        assert report["measures_mask"] == "tissue_reference_mask"
         assert report["measures"] == section_measures(
-            run.sections[stem].tissue, run.labels(stem), tissue_mask, groups
+            tissue, run.labels(stem), tissue_reference_mask(tissue), groups
+        ).to_dict()
+        assert report["measures"] != section_measures(
+            tissue, run.labels(stem), found_by_the_registration, groups
         ).to_dict()
         assert report["check_folding"] is False and report["check_position"] is False
         assert section_summary(report) in run.result.metrics["per_section"]
 
     @pytest.mark.parametrize("stem", STEMS)
-    def test_recorded_measures_are_reproduced_over_the_tissue_they_were_scored_on(
-        self,
-        run: Run,
-        manifest: fixtures.RegistrationManifest,
-        groups: StructureGroups,
-        stem: str,
+    def test_recorded_measures_are_reproduced_by_the_report(
+        self, run: Run, manifest: fixtures.RegistrationManifest, stem: str
     ) -> None:
         section, recorded = run.sections[stem], manifest.exact[stem].scores
-        # A plate of the Allen set has no tissue mask of its own and was scored on the tissue
-        # its brightness shows.
-        scored_on = section.tissue_mask
-        if scored_on is None:
-            scored_on = tissue_reference_mask(section.tissue)
+        # A plate of the Allen set was scored inside the mask thresholded from its image, and a
+        # section of a brain inside the mask stored with it, which is the same mask.
+        if section.tissue_mask is not None:
+            np.testing.assert_array_equal(
+                section.tissue_mask, tissue_reference_mask(section.tissue)
+            )
 
-        measures = section_measures(section.tissue, run.labels(stem), scored_on, groups).to_dict()
+        measures = run.report(stem)["measures"]
 
         for name, bound in MAX_MEASURE_DIFFERENCE.items():
             assert measures[name] == pytest.approx(recorded[name], abs=bound), name
+        # Every piece of the tissue is labelled: the two coverages are of two masks, and both
+        # are high.
+        assert measures["coverage"] > 0.95
+        assert run.report(stem)["alignment"]["tissue_coverage"] > 0.95
 
     @pytest.mark.parametrize("stem", STEMS)
     def test_atlas_image_is_the_reference_slice_through_the_final_map(
