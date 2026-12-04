@@ -3,6 +3,7 @@
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -12,6 +13,9 @@ from belljar.config import BelljarConfig
 from belljar.registration import weights
 from tests import atlas_source
 from tests.weights_source import LocalSource
+
+if TYPE_CHECKING:
+    from tests.alignment_synthetic import Run
 
 
 @pytest.fixture
@@ -162,6 +166,18 @@ def small_atlas_files(
         {"averaged_nissl": averaged, "single_brain_nissl": single},
     )
     return annotation, averaged, single
+
+
+@pytest.fixture(scope="session")
+def synthetic_align_run(tmp_path_factory: pytest.TempPathFactory) -> "Run":
+    """The align step run once over the synthetic slides, for the tests that read its output.
+
+    The output directory is shared by every test of the session, so none may
+    write into it.
+    """
+    from tests import alignment_synthetic
+
+    return alignment_synthetic.run_step(tmp_path_factory.mktemp("synthetic_align_run"))
 
 
 @pytest.fixture(scope="session")

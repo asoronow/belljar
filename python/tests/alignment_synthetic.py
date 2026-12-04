@@ -4,7 +4,8 @@ The atlas is a volume whose every plane holds the synthetic atlas slice in its
 left half and the mirror of it in its right, so the section of the synthetic
 slide lies in the left hemisphere of any plane. The models are the stand-ins
 of :mod:`tests.registration_synthetic`, put where the step loads the real
-ones from their weight files.
+ones from their weight files. :func:`run_step` takes the step over a
+directory of such slides once, for every test that reads what it wrote.
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import numpy as np
+import pytest
 import torch
 
 from belljar.config import (
@@ -24,6 +27,8 @@ from belljar.config import (
     RegistrationConfig,
 )
 from belljar.pipeline import align as align_module
+from belljar.pipeline.align import AlignStep
+from belljar.pipeline.params import AlignParams
 from belljar.registration import weights as registration_weights
 from belljar.registration.weights import WeightFile
 from tests import registration_synthetic as synthetic
@@ -32,14 +37,20 @@ from tests.atlas_source import ArrayAtlas
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
+    from belljar.types import StepResult
 
 PLANES = 8
 # The plane and the hemisphere the synthetic section lies in, in either tilt model.
 SLICE: dict[str, Any] = {"ap_position": 4.0, "x_angle": 0.0, "y_angle": 0.0, "hemisphere": "L"}
+
+# The sections of :func:`run_step` in the order of their alignments: a section without tissue
+# between two that have it, one whose image is missing, and a brightfield image last.
+ALIGNED = ["intact", "torn", "brightfield"]
+NAMES = ["intact", "blank", "torn", "absent", "brightfield"]
+THREADS_BEFORE, THREADS_OF_THE_STEP = 3, 2
 
 SAM_FILE, SAM_BODY = "sam_stand_in.pth", b"stand-in for the segmentation weights\n" * 20
 DINOV2_FILE, DINOV2_BODY = "dinov2_stand_in.safetensors", b"stand-in for the feature weights\n" * 15
@@ -146,6 +157,91 @@ def stand_in_loaders(monkeypatch: pytest.MonkeyPatch) -> StandInModels:
     monkeypatch.setattr(align_module, "load_sam_predictor", load_sam_predictor)
     monkeypatch.setattr(align_module, "load_feature_extractor", load_feature_extractor)
     return models
+
+
+def rows(names: list[str], **stated: Any) -> list[dict[str, Any]]:
+    """The alignment of each named section, as the estimates of a run state it."""
+    return [{"section_name": name, **SLICE, **stated} for name in names]
+
+
+def write_slides(folder: Path, names: list[str]) -> Path:
+    """Write the named slides into a folder as ``<name>.png``; return the folder.
+
+    The names are ``intact``, ``torn``, ``brightfield``, the intact slide with
+    dark tissue on a bright slide, and ``blank``, a slide without a section.
+    """
+    intact = synthetic.synthetic_slide(torn=False).tissue
+    images = {
+        "intact": intact,
+        "torn": synthetic.synthetic_slide(torn=True).tissue,
+        "brightfield": 255 - intact,
+        "blank": np.zeros_like(intact),
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        assert cv2.imwrite(str(folder / f"{name}.png"), images[name])
+    return folder
+
+
+def params(input_dir: Path, output_dir: Path, names: list[str], **more: Any) -> AlignParams:
+    """The parameters of a run of the step over the named sections."""
+    return AlignParams.model_validate(
+        {"input_dir": input_dir, "output_dir": output_dir, "alignments": rows(names), **more}
+    )
+
+
+@dataclass
+class Run:
+    """One run of the step over the synthetic slides.
+
+    Attributes:
+        result: What the step returned.
+        home: The home directory of the run, with the stand-in weights.
+        sections_dir: The directory of the slides.
+        output_dir: The directory the step wrote into.
+        models: What the step loaded in place of the models.
+        progress: Every call of the progress callback.
+        threads_after: The number of threads of torch once the step was done.
+    """
+
+    result: StepResult
+    home: Path
+    sections_dir: Path
+    output_dir: Path
+    models: StandInModels
+    progress: list[tuple[int, int, str]]
+    threads_after: int
+
+
+def run_step(root: Path) -> Run:
+    """Run the step over the sections of ``NAMES`` with the stand-in models, under ``root``.
+
+    The slides of every name but ``absent`` are written, so the sections of
+    ``ALIGNED`` come out aligned. torch has ``THREADS_BEFORE`` threads when
+    the step starts and the settings give the step ``THREADS_OF_THE_STEP``;
+    the number the session had is restored afterwards.
+    """
+    home = root / "home"
+    place_weights(home)
+    sections = write_slides(root / "sections", [name for name in NAMES if name != "absent"])
+    progress: list[tuple[int, int, str]] = []
+    settings = config(
+        home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
+    )
+    threads_of_the_session = torch.get_num_threads()
+    with pytest.MonkeyPatch.context() as patch:
+        register_stand_in_weights(patch)
+        models = stand_in_loaders(patch)
+        torch.set_num_threads(THREADS_BEFORE)
+        try:
+            result = AlignStep(settings, atlas_provider=atlas()).run(
+                lambda current, total, message: progress.append((current, total, message)),
+                params(sections, root / "aligned", NAMES),
+            )
+            threads_after = torch.get_num_threads()
+        finally:
+            torch.set_num_threads(threads_of_the_session)
+    return Run(result, home, sections, root / "aligned", models, progress, threads_after)
 
 
 def _weight(body: bytes, file_name: str) -> WeightFile:

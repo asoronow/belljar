@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import pickle
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -29,6 +28,13 @@ from belljar.registration.weights import MANIFEST_NAME
 from belljar.types import DetectionResult, StepResult
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
+from tests.alignment_synthetic import (
+    ALIGNED,
+    NAMES,
+    THREADS_BEFORE,
+    THREADS_OF_THE_STEP,
+    Run,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,48 +43,7 @@ if TYPE_CHECKING:
     from belljar.registration.weights import WeightFile
     from tests.weights_source import LocalSource
 
-# In the order of their alignments: a section without tissue between two that have it, one
-# whose image is missing, and a brightfield image last.
-ALIGNED = ["intact", "torn", "brightfield"]
-NAMES = ["intact", "blank", "torn", "absent", "brightfield"]
-THREADS_BEFORE, THREADS_OF_THE_STEP = 3, 2
 FALLBACK = "The dense registration could not run and the classical registration ran in its place"
-
-
-@dataclass
-class Run:
-    """One run of the step over the synthetic slides."""
-
-    result: StepResult
-    home: Path
-    output_dir: Path
-    models: world.StandInModels
-    progress: list[tuple[int, int, str]]
-    threads_after: int
-
-
-def _rows(names: list[str], **stated: Any) -> list[dict[str, Any]]:
-    return [{"section_name": name, **world.SLICE, **stated} for name in names]
-
-
-def _write_slides(folder: Path, names: list[str]) -> Path:
-    intact = synthetic.synthetic_slide(torn=False).tissue
-    images = {
-        "intact": intact,
-        "torn": synthetic.synthetic_slide(torn=True).tissue,
-        "brightfield": 255 - intact,
-        "blank": np.zeros_like(intact),
-    }
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in names:
-        assert cv2.imwrite(str(folder / f"{name}.png"), images[name])
-    return folder
-
-
-def _params(input_dir: Path, output_dir: Path, names: list[str], **more: Any) -> AlignParams:
-    return AlignParams.model_validate(
-        {"input_dir": input_dir, "output_dir": output_dir, "alignments": _rows(names), **more}
-    )
 
 
 def _report(output_dir: Path, name: str) -> dict[str, Any]:
@@ -86,29 +51,8 @@ def _report(output_dir: Path, name: str) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def run(tmp_path_factory: pytest.TempPathFactory) -> Run:
-    root = tmp_path_factory.mktemp("run")
-    home = root / "home"
-    world.place_weights(home)
-    sections = _write_slides(root / "sections", ["intact", "blank", "torn", "brightfield"])
-    progress: list[tuple[int, int, str]] = []
-    config = world.config(
-        home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
-    )
-    threads_of_the_session = torch.get_num_threads()
-    with pytest.MonkeyPatch.context() as patch:
-        world.register_stand_in_weights(patch)
-        models = world.stand_in_loaders(patch)
-        torch.set_num_threads(THREADS_BEFORE)
-        try:
-            result = AlignStep(config, atlas_provider=world.atlas()).run(
-                lambda current, total, message: progress.append((current, total, message)),
-                _params(sections, root / "aligned", NAMES),
-            )
-            threads_after = torch.get_num_threads()
-        finally:
-            torch.set_num_threads(threads_of_the_session)
-    return Run(result, home, root / "aligned", models, progress, threads_after)
+def run(synthetic_align_run: Run) -> Run:
+    return synthetic_align_run
 
 
 @pytest.fixture
@@ -120,7 +64,7 @@ def stand_ins(monkeypatch: pytest.MonkeyPatch) -> world.StandInModels:
 
 @pytest.fixture
 def sections(tmp_path: Path) -> Path:
-    return _write_slides(tmp_path / "sections", ["intact", "brightfield"])
+    return world.write_slides(tmp_path / "sections", ["intact", "brightfield"])
 
 
 class TestRun:
@@ -324,7 +268,9 @@ class TestSettings:
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
-        params = _params(sections, tmp_path / "aligned", ["brightfield"], polarity="brightfield")
+        params = world.params(
+            sections, tmp_path / "aligned", ["brightfield"], polarity="brightfield"
+        )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
             _noop_progress, params
@@ -338,7 +284,7 @@ class TestSettings:
         self, sections: Path, tmp_path: Path
     ) -> None:
         with pytest.raises(ValueError, match="'auto', 'fluorescence' or 'brightfield'"):
-            _params(sections, tmp_path / "aligned", ["intact"], polarity="darkfield")
+            world.params(sections, tmp_path / "aligned", ["intact"], polarity="darkfield")
         assert AlignParams.model_fields["polarity"].default == "auto"
 
     def test_slice_is_cut_by_the_hemisphere_region_and_tilt_model_of_each_alignment(
@@ -365,7 +311,7 @@ class TestSettings:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "alignments": _rows(["intact"], region="C", tilt_model="linear"),
+                "alignments": world.rows(["intact"], region="C", tilt_model="linear"),
             }
         )
 
@@ -390,7 +336,7 @@ class TestSettings:
         monkeypatch.setattr(section_alignment, "MIN_OUTLINE_DICE", 0.9999)
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success
@@ -419,7 +365,7 @@ class TestWeights:
             world.config(home, align=AlignConfig(fetch_weights=True)), atlas_provider=world.atlas()
         ).run(
             lambda current, total, message: progress.append((current, total, message)),
-            _params(sections, tmp_path / "aligned", ["intact"]),
+            world.params(sections, tmp_path / "aligned", ["intact"]),
         )
 
         assert result.success, result.warnings
@@ -443,7 +389,7 @@ class TestWeights:
         home = tmp_path / "home"
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success, result.warnings
@@ -475,7 +421,7 @@ class TestWeights:
 
         with caplog.at_level(logging.WARNING, logger="belljar.pipeline.align"):
             result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-                _noop_progress, _params(sections, tmp_path / "aligned", names)
+                _noop_progress, world.params(sections, tmp_path / "aligned", names)
             )
 
         assert result.success, result.warnings
@@ -542,7 +488,7 @@ class TestWeights:
         )
 
         result = AlignStep(config, atlas_provider=world.atlas()).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -583,7 +529,7 @@ class TestWeights:
 
         result = AlignStep(
             world.config(home, align=AlignConfig(fetch_weights=fetch)), atlas_provider=world.atlas()
-        ).run(_noop_progress, _params(sections, tmp_path / "aligned", ["intact"]))
+        ).run(_noop_progress, world.params(sections, tmp_path / "aligned", ["intact"]))
 
         assert result.success is False
         (error,) = result.errors
@@ -608,7 +554,7 @@ class TestModels:
 
     def _run(self, home: Path, sections: Path, output_dir: Path) -> StepResult:
         return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, _params(sections, output_dir, ["intact", "brightfield"])
+            _noop_progress, world.params(sections, output_dir, ["intact", "brightfield"])
         )
 
     @pytest.mark.parametrize(
@@ -730,7 +676,7 @@ class TestAtlas:
         world.place_weights(home)
 
         result = AlignStep(world.config(home)).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -760,7 +706,7 @@ class TestAtlas:
         ensure_atlas_files(config)
 
         result = AlignStep(config).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -784,7 +730,7 @@ class TestAtlas:
         for _ in range(2):
             step.run(
                 lambda current, total, message: messages.append(message),
-                _params(sections, tmp_path / "aligned", ["intact"]),
+                world.params(sections, tmp_path / "aligned", ["intact"]),
             )
 
         assert isinstance(step.atlas_provider, FileAtlasProvider)
@@ -822,7 +768,7 @@ class TestThreads:
             home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
         )
         step = AlignStep(config, atlas_provider=world.atlas())
-        params = _params(sections, tmp_path / "aligned", ["intact"])
+        params = world.params(sections, tmp_path / "aligned", ["intact"])
         threads_of_the_session = torch.get_num_threads()
         torch.set_num_threads(THREADS_BEFORE)
         try:
@@ -849,7 +795,7 @@ class TestInputs:
         (tmp_path / "empty").mkdir()
 
         result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-            _noop_progress, _params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
+            _noop_progress, world.params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -865,7 +811,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "alignments": _rows(["intact"], hemisphere="R"),
+                "alignments": world.rows(["intact"], hemisphere="R"),
             }
         )
 
@@ -890,7 +836,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "alignments": [*_rows(["intact"], hemisphere="R"), *_rows(absent)],
+                "alignments": [*world.rows(["intact"], hemisphere="R"), *world.rows(absent)],
             }
         )
 
@@ -914,7 +860,7 @@ class TestInputs:
         world.place_weights(home)
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, _params(sections, tmp_path / "aligned", ["absent", "intact"])
+            _noop_progress, world.params(sections, tmp_path / "aligned", ["absent", "intact"])
         )
 
         assert result.success and result.errors == []
@@ -960,7 +906,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "alignments": [*_rows(["intact"], **stated), *_rows(["brightfield"])],
+                "alignments": [*world.rows(["intact"], **stated), *world.rows(["brightfield"])],
             }
         )
 
@@ -985,12 +931,12 @@ class TestInputs:
         world.place_weights(home)
         output_dir = tmp_path / "run" / "aligned"
         # An image the name would find if it were followed out of the input directory.
-        _write_slides(tmp_path / "elsewhere", ["intact"])
+        world.write_slides(tmp_path / "elsewhere", ["intact"])
         params = AlignParams.model_validate(
             {
                 "input_dir": sections,
                 "output_dir": output_dir,
-                "alignments": _rows(["../elsewhere/intact", "..", "intact"]),
+                "alignments": world.rows(["../elsewhere/intact", "..", "intact"]),
             }
         )
 
@@ -1051,7 +997,7 @@ class TestFilesOfARun:
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
-        first = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        first = self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
         assert first.success and first.warnings == []
         assert _names(aligned) == sorted([*_files_of("intact"), *_files_of("brightfield")])
         earlier = (aligned / "Report_brightfield.json").stat().st_mtime_ns
@@ -1060,7 +1006,7 @@ class TestFilesOfARun:
             home,
             sections,
             aligned,
-            [*_rows(["intact"], hemisphere="R"), *_rows(["brightfield"])],
+            [*world.rows(["intact"], hemisphere="R"), *world.rows(["brightfield"])],
         )
 
         assert second.success
@@ -1072,10 +1018,10 @@ class TestFilesOfARun:
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
-        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
         (sections / "intact.png").unlink()
 
-        second = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        second = self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
 
         assert second.success
         assert "No image file found for intact" in second.warnings
@@ -1085,10 +1031,10 @@ class TestFilesOfARun:
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
-        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
         earlier = {name: (aligned / name).read_bytes() for name in _files_of("intact")}
 
-        second = self._run(home, sections, aligned, _rows(["brightfield"]))
+        second = self._run(home, sections, aligned, world.rows(["brightfield"]))
 
         assert second.success
         assert {name: (aligned / name).read_bytes() for name in _files_of("intact")} == earlier
@@ -1113,7 +1059,7 @@ class TestFilesOfARun:
 
         monkeypatch.setattr(section_alignment.os, "replace", failing_at_the_report)
 
-        result = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        result = self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
 
         assert result.success
         assert "Atlas_brightfield.png" in in_place_at_the_failure
@@ -1127,12 +1073,12 @@ class TestFilesOfARun:
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
-        dense = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
+        dense = self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
         assert dense.metrics["method"] == "dense"
         assert "Masks_intact.npz" in _names(aligned)
 
         without_weights = tmp_path / "home_without_weights"
-        classical = self._run(without_weights, sections, aligned, _rows(["intact"]))
+        classical = self._run(without_weights, sections, aligned, world.rows(["intact"]))
 
         assert classical.success and classical.metrics["method"] == "classical"
         assert _report(aligned, "intact")["method"]["name"] == "classical"
@@ -1145,8 +1091,8 @@ class TestFilesOfARun:
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
-        self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
-        self._run(home, sections, aligned, _rows(["intact"], hemisphere="R"))
+        self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
+        self._run(home, sections, aligned, world.rows(["intact"], hemisphere="R"))
         detections = tmp_path / "detections"
         detections.mkdir()
         for name in ("intact", "brightfield"):
