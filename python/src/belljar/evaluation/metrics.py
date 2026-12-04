@@ -2,6 +2,9 @@
 
     Dice per structure     Overlap of ten large structures, the five cortical
                            layers and the brain outline.
+    Hausdorff distance     How far the outline of each of those structures
+                           lies from the hand-drawn one at the 95th
+                           percentile, measured both ways.
     Layer accuracy         Share of the hand-drawn cortical layer pixels that
                            the registration puts in the same layer.
     Boundary distance      How far each registered layer interface lies from
@@ -179,6 +182,42 @@ def dice_per_structure(
         else:
             table[name] = _dice(in_predicted, in_reference)
     table[BRAIN_OUTLINE] = _dice(predicted > 0, reference > 0)
+    return table
+
+
+def hausdorff95_per_structure(
+    predicted: LabelImage,
+    reference: LabelImage,
+    groups: StructureGroups,
+    min_px: int = 300,
+) -> dict[str, float | None]:
+    """95th-percentile Hausdorff distance of each scored structure between two label images.
+
+    The boundary of a structure is every pixel of it that touches a pixel
+    outside it, so the edge of the image is no boundary. The distance from
+    each boundary pixel of one image to the nearest boundary pixel of the
+    other is taken both ways; the 95th percentile of each direction is
+    found, and the larger of the two is the distance of the structure.
+
+    Args:
+        predicted: Registered label image.
+        reference: Hand-drawn label image of the same shape.
+        groups: Structure id groups of the atlas the labels come from.
+        min_px: A structure covering fewer pixels than this in either image
+            is too small to score.
+
+    Returns:
+        Distances in pixels, with the entries of ``dice_per_structure`` in
+        the same order. None marks a structure too small in either image,
+        and one that fills an image and so has no boundary in it.
+    """
+    require_images(predicted=predicted, reference=reference)
+    predicted_masks = LabelMasks(predicted)
+    reference_masks = LabelMasks(reference)
+    table: dict[str, float | None] = {}
+    for name, ids in groups.dice_structures.items():
+        table[name] = _hausdorff95(predicted_masks.of(ids), reference_masks.of(ids), min_px)
+    table[BRAIN_OUTLINE] = _hausdorff95(predicted > 0, reference > 0, min_px)
     return table
 
 
@@ -444,6 +483,21 @@ def _dice(first: BoolImage, second: BoolImage) -> float | None:
     if total == 0:
         return None
     return float(2 * (first & second).sum() / total)
+
+
+def _hausdorff95(first: BoolImage, second: BoolImage, min_px: int) -> float | None:
+    if first.sum() < min_px or second.sum() < min_px:
+        return None
+    on_first = first & dilate(~first)
+    on_second = second & dilate(~second)
+    if not on_first.any() or not on_second.any():
+        return None
+    return float(
+        max(
+            np.percentile(_exact_distance_to(on_second)[on_first], 95),
+            np.percentile(_exact_distance_to(on_first)[on_second], 95),
+        )
+    )
 
 
 def _mean_of_present(values: Sequence[float | None]) -> float | None:

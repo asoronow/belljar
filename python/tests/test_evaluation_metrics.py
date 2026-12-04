@@ -13,6 +13,7 @@ from belljar.evaluation.metrics import (
     boundary_amplitude,
     compare_paired,
     dice_per_structure,
+    hausdorff95_per_structure,
     jaggedness,
     layer_accuracy,
     layer_boundary_distances,
@@ -104,6 +105,100 @@ class TestDicePerStructure:
         table: dict[str, float | None] = dict.fromkeys([*LAYER_NAMES, BRAIN_OUTLINE])
         assert mean_dice(table) is None
         assert mean_layer_dice(table) is None
+
+
+def _rectangle(left: int, width: int = 40, label: int = syn.CAUDOPUTAMEN) -> np.ndarray:
+    """A structure 120 rows high and ``width`` columns wide, clear of the image edge."""
+    labels = np.zeros((160, 160), dtype=np.uint32)
+    labels[20:140, left : left + width] = label
+    return labels
+
+
+class TestHausdorff95PerStructure:
+    def test_lists_the_structures_of_the_dice_table_in_its_order(
+        self, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels()
+        table = hausdorff95_per_structure(labels, labels, groups)
+        assert list(table) == list(dice_per_structure(labels, labels, groups))
+
+    def test_identical_labels_are_at_distance_zero(self, groups: StructureGroups) -> None:
+        labels = syn.cortex_labels()
+        table = hausdorff95_per_structure(labels, labels, groups)
+        present = [
+            "Isocortex",
+            "Hippocampal formation",
+            "Dentate gyrus",
+            "Striatum",
+            "Fiber tracts",
+            *LAYER_NAMES,
+            BRAIN_OUTLINE,
+        ]
+        for name in present:
+            assert table[name] == 0.0
+        for name in ("Ammon's horn", "Thalamus", "Hypothalamus", "Midbrain", "Ventricles"):
+            assert table[name] is None
+
+    @pytest.mark.parametrize("shift", [1, 5, 12])
+    def test_rectangle_moved_sideways_is_as_far_as_it_moved(
+        self, shift: int, groups: StructureGroups
+    ) -> None:
+        # Both long sides move by the shift and no boundary pixel ends up further off, so
+        # more than a twentieth of the boundary is at exactly the shift, either way.
+        table = hausdorff95_per_structure(_rectangle(20 + shift), _rectangle(20), groups)
+
+        assert table["Striatum"] == pytest.approx(shift)
+        assert table[BRAIN_OUTLINE] == pytest.approx(shift)
+        assert table["Isocortex"] is None
+
+    def test_larger_of_the_two_directions_is_reported_whichever_image_comes_first(
+        self, groups: StructureGroups
+    ) -> None:
+        reference = _rectangle(20)
+        # A second piece whose far side lies 50 columns from the rectangle. Every boundary
+        # pixel of the rectangle has one of the other image on it; not the other way round.
+        with_a_second_piece = reference | _rectangle(100, width=10)
+
+        forwards = hausdorff95_per_structure(with_a_second_piece, reference, groups)
+        backwards = hausdorff95_per_structure(reference, with_a_second_piece, groups)
+
+        assert forwards["Striatum"] == pytest.approx(50.0)
+        assert backwards["Striatum"] == pytest.approx(50.0)
+
+    def test_distances_are_euclidean_to_the_last_digit(self, groups: StructureGroups) -> None:
+        predicted = np.zeros((40, 40), dtype=np.uint32)
+        reference = np.zeros((40, 40), dtype=np.uint32)
+        predicted[13, 17] = syn.CAUDOPUTAMEN
+        reference[10, 10] = syn.CAUDOPUTAMEN
+
+        table = hausdorff95_per_structure(predicted, reference, groups, min_px=1)
+
+        assert table["Striatum"] == pytest.approx(math.sqrt(3**2 + 7**2), abs=1e-12)
+
+    def test_structure_too_small_in_either_image_is_not_scored(
+        self, groups: StructureGroups
+    ) -> None:
+        small = np.zeros((100, 100), dtype=np.uint32)
+        small[10:20, 10:39] = syn.CA1
+        large = np.zeros((100, 100), dtype=np.uint32)
+        large[10:40, 10:39] = syn.CA1
+        assert int((small == syn.CA1).sum()) == 290
+
+        assert hausdorff95_per_structure(small, large, groups)["Ammon's horn"] is None
+        assert hausdorff95_per_structure(large, small, groups)["Ammon's horn"] is None
+        assert hausdorff95_per_structure(large, small, groups, min_px=290)[
+            "Ammon's horn"
+        ] == pytest.approx(20.0)
+
+    def test_structure_that_fills_an_image_has_no_boundary_to_measure(
+        self, groups: StructureGroups
+    ) -> None:
+        everywhere = np.full((60, 60), syn.CAUDOPUTAMEN, dtype=np.uint32)
+
+        table = hausdorff95_per_structure(everywhere, _rectangle(20)[:60, :60], groups)
+
+        assert table["Striatum"] is None
+        assert table[BRAIN_OUTLINE] is None
 
 
 class TestLayerCodeMap:
