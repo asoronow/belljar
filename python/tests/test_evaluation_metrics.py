@@ -165,6 +165,28 @@ class TestHausdorff95PerStructure:
         assert forwards["Striatum"] == pytest.approx(50.0)
         assert backwards["Striatum"] == pytest.approx(50.0)
 
+    @pytest.mark.parametrize(
+        ("bar_rows", "expected"),
+        [(10, 5.0), (40, 30.0)],
+        ids=["under a twentieth of the boundary", "over a twentieth of the boundary"],
+    )
+    def test_far_piece_sets_the_distance_only_as_more_than_a_twentieth_of_the_boundary(
+        self, bar_rows: int, expected: float, groups: StructureGroups
+    ) -> None:
+        reference = _rectangle(20)
+        # The rectangle moved 5 columns has 316 boundary pixels, each within 5 of the other
+        # image. The bar, one column wide, lies 30 columns from the nearest boundary pixel of
+        # the other image and is boundary throughout: 10 of 326 pixels, or 40 of 356.
+        predicted = _rectangle(25)
+        predicted[60 : 60 + bar_rows, 89] = syn.CAUDOPUTAMEN
+
+        table = hausdorff95_per_structure(predicted, reference, groups)
+
+        assert table["Striatum"] == pytest.approx(expected)
+        assert hausdorff95_per_structure(reference, predicted, groups)["Striatum"] == (
+            pytest.approx(expected)
+        )
+
     def test_distances_are_euclidean_to_the_last_digit(self, groups: StructureGroups) -> None:
         predicted = np.zeros((40, 40), dtype=np.uint32)
         reference = np.zeros((40, 40), dtype=np.uint32)
