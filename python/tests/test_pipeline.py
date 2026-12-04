@@ -1,5 +1,6 @@
 """Tests for pipeline step modules."""
 
+import pickle
 import tempfile
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from belljar.config import BelljarConfig
 from belljar.io.formats import check_unique_stems, list_images, list_tiffs
 from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.collate import collate_counts
-from belljar.pipeline.count import compute_overlaps, iou, percent_colocalized
+from belljar.pipeline.count import compute_overlaps, iou, load_annotation, percent_colocalized
 from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
 from belljar.pipeline.params import MaxProjectionParams, SharpenParams
 from belljar.pipeline.sharpen import SharpenStep, enhance_contrast, sharpen_image
@@ -296,6 +297,24 @@ class TestIoU:
     def test_percent_colocalized_full(self) -> None:
         boxes = [[0, 0, 10, 10], [20, 20, 30, 30]]
         assert percent_colocalized(boxes, boxes) == 100.0
+
+
+class TestLoadAnnotation:
+    LABELS = np.array([[0, 5], [2**24 + 1, 6]], dtype=np.uint32)
+
+    def test_reads_the_file_of_the_align_step(self, tmp_path: Path) -> None:
+        np.save(tmp_path / "Annotation_s01.npy", self.LABELS)
+
+        labels = load_annotation(tmp_path / "Annotation_s01.npy")
+
+        np.testing.assert_array_equal(labels, self.LABELS)
+        assert labels.dtype == np.uint32
+
+    def test_reads_the_pickle_of_the_desktop_app(self, tmp_path: Path) -> None:
+        with open(tmp_path / "Annotation_s01.pkl", "wb") as file:
+            pickle.dump(self.LABELS, file)
+
+        np.testing.assert_array_equal(load_annotation(tmp_path / "Annotation_s01.pkl"), self.LABELS)
 
 
 class TestCollate:

@@ -95,6 +95,24 @@ def pair_section_files(
     return [(stem, predictions[stem], annotations[stem]) for stem in sorted(predictions)]
 
 
+def load_annotation(path: Path) -> NDArray:
+    """Read the labels of a section from its annotation file.
+
+    Args:
+        path: ``Annotation_<section>.npy`` as the align step writes it, or
+            ``Annotation_<section>.pkl`` as the desktop app does. A pickle
+            runs code when it is read, so only a file the app wrote belongs
+            here.
+
+    Returns:
+        One atlas structure id per pixel.
+    """
+    if path.suffix.lower() == ".npy":
+        return np.load(str(path))
+    with open(path, "rb") as f:
+        return pickle.load(f)
+
+
 def iou(box_a: list[float], box_b: list[float]) -> float:
     """Compute Intersection over Union between two bounding boxes.
 
@@ -216,11 +234,7 @@ class CountStep(PipelineStep[CountParams]):
                 with open(pred_path, "rb") as f:
                     predictions: list[DetectionResult] = pickle.load(f)
 
-                if ann_path.suffix.lower() == ".npy":
-                    annotation = np.load(str(ann_path))
-                else:
-                    with open(ann_path, "rb") as f:
-                        annotation = pickle.load(f)
+                annotation = load_annotation(ann_path)
 
                 predicted_size = (predictions[0].image_width, predictions[0].image_height)
                 annotation_rescaled = resize_nearest_neighbor(annotation, predicted_size)
