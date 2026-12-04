@@ -390,10 +390,24 @@ def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
 
 
 def _structure_map(config: BelljarConfig) -> dict[int, dict[str, Any]]:
-    """The structures of the configured atlas, which needs none of its volumes."""
+    """The structures of the configured atlas.
+
+    The atlas kept as files has them in the package. A BrainGlobe atlas is
+    loaded for them, and BrainGlobe fetches one that is not on this machine.
+
+    Raises:
+        InputError: If the atlas cannot be loaded, whatever went wrong in the
+            library that loads it; the message names the atlas.
+    """
     from belljar.atlas.factory import create_atlas_provider
 
-    return create_atlas_provider(config).structure_map
+    try:
+        return create_atlas_provider(config).structure_map
+    except Exception as e:
+        raise InputError(
+            f"The structures of the atlas {config.atlas.atlas_name} could not be loaded: "
+            f"{type(e).__name__}: {e}"
+        ) from e
 
 
 def _run_evaluate_align(args: argparse.Namespace, config: BelljarConfig) -> int:
@@ -415,7 +429,7 @@ def _run_evaluate_align(args: argparse.Namespace, config: BelljarConfig) -> int:
             compare_dir=args.compare,
         )
         written = [] if args.output is None else write_evaluation(evaluation, args.output)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, InputError) as e:
         logger.error("%s", e)
         return 1
     missing_groups = groups.missing()
@@ -443,11 +457,13 @@ def _run_evaluate_count(args: argparse.Namespace, config: BelljarConfig) -> int:
     )
 
     try:
-        comparison = compare_counts(args.counts, args.hand_counts, _structure_map(config))
+        comparison = compare_counts(
+            args.counts, args.hand_counts, lambda: _structure_map(config)
+        )
         if args.output is not None:
             args.output.mkdir(parents=True, exist_ok=True)
             write_count_comparison(comparison, args.output / "count_comparison.csv")
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, InputError) as e:
         logger.error("%s", e)
         return 1
     sys.stdout.write(format_count_comparison(comparison) + "\n")
@@ -484,7 +500,9 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         description=(
             "Score every section of an align run: the label-free measures of its labels on "
             "its image, and with hand-drawn labels the overlap and the distances to them. "
-            "Prints a table and, with --output, writes sections.csv and summary.json."
+            "Prints a table and, with --output, writes sections.csv and summary.json. The "
+            "structures are those of the atlas of the configuration: a BrainGlobe atlas named "
+            "there is loaded, and fetched by BrainGlobe when it is not on this machine."
         ),
     )
     align.add_argument(
@@ -570,7 +588,10 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         help="Compare the counts of the count step with hand counts, region by region.",
         description=(
             "Compare cell counts per region with hand counts. Prints a table and, with "
-            "--output, writes count_comparison.csv."
+            "--output, writes count_comparison.csv. Acronyms are matched as written, then "
+            "whatever their case. When a file names its regions by 'Region ID', the ids are "
+            "looked up in the atlas of the configuration: a BrainGlobe atlas named there is "
+            "loaded, and fetched by BrainGlobe when it is not on this machine."
         ),
     )
     count.add_argument(
@@ -592,9 +613,9 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         help=(
             "CSV table of the hand counts. Its first row names the columns: 'Region Acronym' "
             "or 'Region ID' for the region as the atlas names it, and 'Count' or 'Total "
-            "Count' for the cells counted in it. Names are matched whatever their case, other "
-            "columns are ignored, and no region may have two rows. A file laid out as "
-            "count_results.csv is read by its Totals table."
+            "Count' for the cells counted in it. The names of the columns are matched "
+            "whatever their case, other columns are ignored, and no region may have two "
+            "rows. A file laid out as count_results.csv is read by its Totals table."
         ),
     )
     count.add_argument(

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import csv
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from belljar import cli
+from belljar.atlas import factory as atlas_factory
 from belljar.cli import main, parse_args
-from belljar.config import BelljarConfig
+from belljar.config import AtlasConfig, BelljarConfig
 from belljar.evaluation.align_run import GROUND_TRUTH_COLUMNS, SECTION_COLUMNS
 from tests import alignment_synthetic as world
 from tests import evaluation_synthetic as syn
@@ -28,6 +29,27 @@ def config(tmp_path: Path) -> str:
     """A configuration whose home directory is empty; the commands read nothing from it."""
     path = tmp_path / "config.json"
     BelljarConfig(home_dir=tmp_path / "home").save(path)
+    return str(path)
+
+
+@pytest.fixture
+def brainglobe_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A configuration that names a BrainGlobe atlas, which cannot be loaded.
+
+    The provider of the atlas is replaced by one that fails as a download
+    without a network does, so nothing is asked of BrainGlobe.
+    """
+
+    class Unreachable:
+        @property
+        def structure_map(self) -> dict[int, dict[str, Any]]:
+            raise ConnectionError("no route to the atlas server")
+
+    monkeypatch.setattr(atlas_factory, "create_atlas_provider", lambda config: Unreachable())
+    path = tmp_path / "brainglobe.json"
+    BelljarConfig(
+        home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_mouse_10um")
+    ).save(path)
     return str(path)
 
 
@@ -85,6 +107,19 @@ class TestArguments:
     def test_evaluate_needs_a_subcommand(self) -> None:
         with pytest.raises(SystemExit):
             parse_args(["evaluate"])
+
+    @pytest.mark.parametrize("command", ["align", "count"])
+    def test_help_says_that_a_brainglobe_atlas_of_the_configuration_is_loaded(
+        self, command: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            parse_args(["evaluate", command, "--help"])
+
+        said = " ".join(capsys.readouterr().out.split())
+        assert (
+            "a BrainGlobe atlas named there is loaded, and fetched by BrainGlobe when it is "
+            "not on this machine"
+        ) in said
 
     def test_help_of_count_says_which_columns_the_hand_counts_need(
         self, capsys: pytest.CaptureFixture[str]
@@ -239,6 +274,28 @@ class TestEvaluateAlign:
         )
         assert _errors(caplog) == [f"No section of {aligned} could be scored"]
 
+    def test_atlas_that_cannot_be_loaded_ends_with_1_and_is_named(
+        self,
+        synthetic_align_run: world.Run,
+        brainglobe_config: str,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        code = main(
+            [
+                "--config", brainglobe_config,
+                "evaluate", "align",
+                "--align-dir", str(synthetic_align_run.output_dir),
+            ]
+        )
+
+        assert code == 1
+        assert _errors(caplog) == [
+            "The structures of the atlas allen_mouse_10um could not be loaded: "
+            "ConnectionError: no route to the atlas server"
+        ]
+        assert capsys.readouterr().out == ""
+
     @pytest.mark.parametrize("made", [False, True], ids=["not there", "without labels"])
     def test_directory_that_is_no_align_run_ends_with_1_and_says_why(
         self,
@@ -336,6 +393,60 @@ class TestEvaluateCount:
             "count_results.csv",
             "hand.csv",
         ]
+
+    def test_atlas_is_not_loaded_for_files_that_name_their_regions_by_acronym(
+        self,
+        counts: Path,
+        brainglobe_config: str,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        hand_counts = tmp_path / "hand.csv"
+        hand_counts.write_text("Region Acronym,Count\nss,4\n", encoding="utf-8")
+
+        code = main(
+            [
+                "--config", brainglobe_config,
+                "evaluate", "count",
+                "--counts", str(counts),
+                "--hand-counts", str(hand_counts),
+            ]
+        )
+
+        assert code == 0
+        printed = capsys.readouterr().out.splitlines()
+        # The name is the one the file of the count step gives the region.
+        assert printed[1].split()[:2] == ["SS", "Somatosensory"]
+        assert "matched whatever their case: SS (ss by hand)" in printed
+
+    def test_atlas_that_cannot_be_loaded_for_ids_ends_with_1_and_is_named(
+        self,
+        counts: Path,
+        brainglobe_config: str,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        hand_counts = tmp_path / "hand.csv"
+        hand_counts.write_text("Region ID,Count\n322,4\n", encoding="utf-8")
+
+        code = main(
+            [
+                "--config", brainglobe_config,
+                "evaluate", "count",
+                "--counts", str(counts),
+                "--hand-counts", str(hand_counts),
+                "--output", str(tmp_path / "scores"),
+            ]
+        )
+
+        assert code == 1
+        assert _errors(caplog) == [
+            "The structures of the atlas allen_mouse_10um could not be loaded: "
+            "ConnectionError: no route to the atlas server"
+        ]
+        assert capsys.readouterr().out == ""
+        assert not (tmp_path / "scores").exists()
 
     def test_hand_counts_without_their_columns_end_with_1_and_name_what_is_missing(
         self, counts: Path, config: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
