@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 
+from belljar.evaluation import metrics
 from belljar.evaluation.metrics import (
     BRAIN_OUTLINE,
     LAYER_INTERFACES,
@@ -469,6 +470,94 @@ class TestComparePaired:
     def test_unequal_lengths_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="length"):
             compare_paired([1.0, 2.0], [1.0])
+
+
+class TestBootstrapIntervalOfTheDifference:
+    def test_constant_difference_gives_an_interval_collapsed_on_it(self) -> None:
+        b = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        a = [value + 0.5 for value in b]
+
+        result = compare_paired(a, b)
+
+        assert result.difference_low == 0.5 and result.difference_high == 0.5
+
+    def test_interval_is_of_the_first_run_less_the_second_whichever_way_is_better(self) -> None:
+        b = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        a = [value + 0.5 for value in b]
+
+        lower_is_better = compare_paired(a, b, higher_is_better=False)
+        swapped = compare_paired(b, a)
+
+        assert (lower_is_better.difference_low, lower_is_better.difference_high) == (0.5, 0.5)
+        assert lower_is_better.a_wins == 0
+        assert (swapped.difference_low, swapped.difference_high) == (-0.5, -0.5)
+
+    def test_differences_that_cancel_out_give_an_interval_on_both_sides_of_zero(self) -> None:
+        a = [1.0, 3.0, 1.0, 4.0, 1.0, 5.0, 2.0, 2.0]
+        b = [2.0, 2.0, 3.0, 2.0, 4.0, 2.0, 2.0, 2.0]
+        assert sum(a) == sum(b)
+
+        result = compare_paired(a, b)
+
+        assert result.difference_low is not None and result.difference_high is not None
+        assert result.difference_low < 0 < result.difference_high
+        # The mean difference of eight pairs cannot leave the range of the differences.
+        assert result.difference_low >= -3.0 and result.difference_high <= 3.0
+
+    def test_interval_holds_the_mean_difference_and_narrows_with_more_pairs(self) -> None:
+        rng = np.random.default_rng(7)
+        few = rng.normal(0.3, 1.0, size=12)
+        many = rng.normal(0.3, 1.0, size=300)
+
+        narrow = compare_paired(many, np.zeros(300))
+        wide = compare_paired(few, np.zeros(12))
+
+        assert narrow.difference_low is not None and narrow.difference_high is not None
+        assert wide.difference_low is not None and wide.difference_high is not None
+        assert narrow.difference_low < many.mean() < narrow.difference_high
+        assert wide.difference_low < few.mean() < wide.difference_high
+        # The standard error of the mean of 300 draws of unit spread is 0.058: the interval
+        # is about 1.96 of it either way.
+        assert narrow.difference_high - narrow.difference_low == pytest.approx(
+            2 * 1.96 * many.std(ddof=1) / np.sqrt(300), rel=0.1
+        )
+        assert narrow.difference_high - narrow.difference_low < (
+            wide.difference_high - wide.difference_low
+        )
+
+    def test_same_pairs_give_the_same_interval_every_time(self) -> None:
+        rng = np.random.default_rng(11)
+        a, b = rng.normal(size=20), rng.normal(size=20)
+
+        first, second = compare_paired(a, b), compare_paired(a, b)
+
+        assert first.difference_low == second.difference_low
+        assert first.difference_high == second.difference_high
+        assert first == second
+
+    def test_no_interval_below_six_pairs(self) -> None:
+        five = compare_paired([2.0] * 5, [1.0] * 5)
+        six = compare_paired([2.0] * 6, [1.0] * 6)
+        none = compare_paired([None, 1.0], [1.0, None])
+
+        assert five.difference_low is None and five.difference_high is None
+        assert (six.difference_low, six.difference_high) == (1.0, 1.0)
+        assert none.difference_low is None and none.difference_high is None
+
+    def test_pairs_without_a_value_are_left_out_of_the_draws(self) -> None:
+        a = [1.5, None, 2.5, 3.5, float("nan"), 4.5, 5.5, 6.5]
+        b = [1.0, 9.0, 2.0, 3.0, 9.0, 4.0, 5.0, 6.0]
+
+        result = compare_paired(a, b)
+
+        assert result.n == 6
+        assert (result.difference_low, result.difference_high) == (0.5, 0.5)
+
+    def test_number_of_draws_the_level_and_the_seed_are_named(self) -> None:
+        assert metrics.BOOTSTRAP_RESAMPLES == 10_000
+        assert metrics.BOOTSTRAP_CONFIDENCE == 0.95
+        assert metrics.BOOTSTRAP_SEED == 0
+        assert metrics.MIN_PAIRS_FOR_STATISTICS == 6
 
 
 class TestLargeStructureIds:

@@ -636,8 +636,14 @@ class TestComparison:
         # Seven differences of one sign: the two-sided exact p is 2 / 2**7.
         assert dice["p_value"] == pytest.approx(2 / 2**7)
 
+        # Every section differs by the same amount, so the interval of the difference is on it.
+        assert dice["difference_low"] == pytest.approx((6 - 2) / 20)
+        assert dice["difference_high"] == pytest.approx((6 - 2) / 20)
+
         distance = measures["hausdorff95_px_ctx_layer_4"]
         assert distance["higher_is_better"] is False
+        assert distance["difference_low"] == pytest.approx(2.0 - 6.0)
+        assert distance["difference_high"] == pytest.approx(2.0 - 6.0)
         assert distance["mean_a"] == pytest.approx(2.0) and distance["mean_b"] == pytest.approx(6.0)
         assert distance["a_wins"] == 7
 
@@ -670,6 +676,8 @@ class TestComparison:
             "mean_b": None,
             "a_wins": 0,
             "p_value": None,
+            "difference_low": None,
+            "difference_high": None,
             "higher_is_better": False,
         }
 
@@ -704,6 +712,12 @@ class TestComparison:
         assert f"only in {compared['here']}: only_here" in text
         assert f"only in {compared['there']}: only_there" in text
         assert "abs_l4_offset" in text and "7 of 7" in text
+        lines = text.splitlines()
+        heading = next(line for line in lines if line.startswith("measure "))
+        assert heading.endswith("p      difference, 95%")
+        accuracy = next(line for line in lines if line.startswith("layer_accuracy "))
+        # Four more rows of each of the five layers keep their layer in the nearer run: 20 of 160.
+        assert accuracy.endswith("0.016  0.125 to 0.125")
 
     def test_section_the_other_run_cannot_be_scored_on_is_named_with_the_reason(
         self, groups: StructureGroups, tmp_path: Path

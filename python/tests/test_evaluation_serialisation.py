@@ -216,6 +216,28 @@ class TestPairedComparison:
         )
         _round_trip(result.to_dict())
 
+    def test_interval_of_the_difference_has_a_dictionary_of_its_own(self) -> None:
+        tested = compare_paired([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], [0.0] * 6)
+        untested = compare_paired([2.0, 3.0], [1.0, 1.0])
+        not_finite = PairedComparison(
+            n=6,
+            mean_a=1.0,
+            mean_b=2.0,
+            a_wins=0,
+            p_value=None,
+            difference_low=np.float32("nan"),
+            difference_high=np.float64(1.5),
+        )
+
+        interval = tested.interval_to_dict()
+
+        assert list(interval) == ["difference_low", "difference_high"]
+        assert interval["difference_low"] < 3.5 < interval["difference_high"]
+        _round_trip(interval)
+        assert untested.interval_to_dict() == {"difference_low": None, "difference_high": None}
+        assert not_finite.interval_to_dict() == {"difference_low": None, "difference_high": 1.5}
+        _round_trip(not_finite.interval_to_dict())
+
 
 def test_dice_table_is_json_safe(groups: StructureGroups) -> None:
     table = dice_per_structure(syn.cortex_labels(5), syn.cortex_labels(), groups)

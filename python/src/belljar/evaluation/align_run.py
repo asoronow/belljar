@@ -85,9 +85,11 @@ Summary
     ``b`` that could not be scored, with the reason; and ``measures``, per
     measure the outcome of
     :func:`belljar.evaluation.metrics.compare_paired` over the sections in
-    both, with ``higher_is_better``. ``a_wins`` counts the sections on which
-    the directory scored is the better of the two. The layer 4 offset is
-    compared by its distance from zero, as ``abs_l4_offset``.
+    both: ``n``, ``mean_a``, ``mean_b``, ``a_wins``, the sections on which
+    the directory scored is the better of the two, ``p_value``, and
+    ``difference_low`` and ``difference_high``, the bootstrap interval of
+    the mean of ``a`` less ``b``; with ``higher_is_better``. The layer 4
+    offset is compared by its distance from zero, as ``abs_l4_offset``.
 """
 
 from __future__ import annotations
@@ -455,9 +457,15 @@ def format_evaluation(evaluation: AlignEvaluation) -> str:
                 lines.append(f"only in {directory}: " + ", ".join(comparison[side]))
         for name, reason in comparison["skipped_in_b"].items():
             lines.append(f"skipped there {name}: {reason}")
-        measured = [["measure", "n", "mean", "mean compared", "better here", "p"]]
+        measured = [
+            ["measure", "n", "mean", "mean compared", "better here", "p", "difference, 95%"]
+        ]
         for name, outcome in comparison["measures"].items():
             if outcome["n"] and name not in _STRUCTURE_COLUMNS:
+                interval = "-"
+                if outcome["difference_low"] is not None:
+                    low, high = _cell(outcome["difference_low"]), _cell(outcome["difference_high"])
+                    interval = f"{low} to {high}"
                 measured.append(
                     [
                         name,
@@ -466,6 +474,7 @@ def format_evaluation(evaluation: AlignEvaluation) -> str:
                         _cell(outcome["mean_b"]),
                         f"{outcome['a_wins']} of {outcome['n']}",
                         _cell(outcome["p_value"]),
+                        interval,
                     ]
                 )
         lines += _aligned(measured)
@@ -658,7 +667,11 @@ def _comparison(
             measure, higher_is_better = "abs_l4_offset", False
             first, second = _distances_from_zero(first), _distances_from_zero(second)
         outcome = compare_paired(first, second, higher_is_better=higher_is_better)
-        measures[measure] = {**outcome.to_dict(), "higher_is_better": higher_is_better}
+        measures[measure] = {
+            **outcome.to_dict(),
+            **outcome.interval_to_dict(),
+            "higher_is_better": higher_is_better,
+        }
     return strict(
         {
             "a": str(align_dir),
