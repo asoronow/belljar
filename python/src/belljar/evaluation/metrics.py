@@ -150,22 +150,13 @@ class PairedComparison:
     difference_high: float | None = None
 
     def to_dict(self) -> dict[str, float | int | None]:
-        """Return the counts, the means and the p-value as JSON-safe values.
-
-        The interval of the difference is not among them; ``interval_to_dict``
-        returns it.
-        """
+        """Return the fields as JSON-safe values keyed by field name."""
         return {
             "n": int(self.n),
             "mean_a": plain_number(self.mean_a),
             "mean_b": plain_number(self.mean_b),
             "a_wins": int(self.a_wins),
             "p_value": plain_number(self.p_value),
-        }
-
-    def interval_to_dict(self) -> dict[str, float | None]:
-        """Return ``difference_low`` and ``difference_high`` as JSON-safe values."""
-        return {
             "difference_low": plain_number(self.difference_low),
             "difference_high": plain_number(self.difference_high),
         }

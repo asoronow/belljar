@@ -690,11 +690,7 @@ def _comparison(
             measure, higher_is_better = "abs_l4_offset", False
             first, second = _distances_from_zero(first), _distances_from_zero(second)
         outcome = compare_paired(first, second, higher_is_better=higher_is_better)
-        measures[measure] = {
-            **outcome.to_dict(),
-            **outcome.interval_to_dict(),
-            "higher_is_better": higher_is_better,
-        }
+        measures[measure] = {**outcome.to_dict(), "higher_is_better": higher_is_better}
     return strict(
         {
             "a": str(align_dir),
