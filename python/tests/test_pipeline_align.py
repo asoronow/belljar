@@ -1053,7 +1053,7 @@ class TestFilesOfARun:
         first = self._run(home, sections, aligned, _rows(["intact", "brightfield"]))
         assert first.success and first.warnings == []
         assert _names(aligned) == sorted([*_files_of("intact"), *_files_of("brightfield")])
-        earlier = (aligned / "Report_brightfield.json").read_bytes()
+        earlier = (aligned / "Report_brightfield.json").stat().st_mtime_ns
 
         second = self._run(
             home,
@@ -1065,7 +1065,7 @@ class TestFilesOfARun:
         assert second.success
         assert [row["section"] for row in second.metrics["per_section"]] == ["brightfield"]
         assert _names(aligned) == _files_of("brightfield")
-        assert (aligned / "Report_brightfield.json").read_bytes() != earlier
+        assert (aligned / "Report_brightfield.json").stat().st_mtime_ns > earlier
 
     def test_section_whose_image_is_gone_in_a_later_run_loses_its_files(
         self, stand_ins: world.StandInModels, home: Path, sections: Path, tmp_path: Path
