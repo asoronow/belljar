@@ -275,8 +275,8 @@ def check_floors(
     Args:
         rows: One row per selected section, as :func:`section_row` makes
             them, the sections that were not scored among them.
-        floors: The ``floors`` block of the manifest. A floor it switches
-            off with false is left out.
+        floors: The ``floors`` block of the manifest. A floor that is a
+            switch is left out when the manifest turns it off with false.
         whole_manifest: Whether the rows are every section of the manifest.
 
     Returns:
@@ -333,9 +333,9 @@ def check_floors(
         judge(name, margins[worst], ">= 0", margins[worst] >= -MARGIN_TOLERANCE, counted, lacking)
 
     for name, stated in floors.items():
-        if stated is False:
-            continue
         kind = _FLOOR_KINDS.get(name)
+        if stated is False and kind in (_SWITCH, None):
+            continue
         if kind is None:
             judge(name, None, str(stated), None, "this script has no rule for it")
             continue

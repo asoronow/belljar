@@ -644,14 +644,19 @@ class TestBounds:
         assert checks["brains_outline_not_below_v10"].passed is holds
         assert f"{0 if holds else 1} below" in checks["allen_no_plate_below_v10"].counted
 
-    def test_bound_stated_as_true_is_not_read_as_the_number_one(self, script: Any) -> None:
-        floors = {**FLOORS, "allen_mean_dice_min": True, "allen_jaggedness_max_px": True}
+    @pytest.mark.parametrize("stated", [True, False])
+    def test_bound_stated_as_true_or_false_is_not_read_as_a_number(
+        self, script: Any, stated: bool
+    ) -> None:
+        floors = {**FLOORS, "allen_mean_dice_min": stated, "allen_jaggedness_max_px": stated}
 
         checks = _by_name(script.check_floors(_passing_rows(), floors))
 
         for name in ("allen_mean_dice_min", "allen_jaggedness_max_px"):
             assert checks[name].measured is None and checks[name].passed is False
-            assert checks[name].counted == "the manifest gives True where a number is expected"
+            assert checks[name].counted == (
+                f"the manifest gives {stated} where a number is expected"
+            )
         assert script.exit_code(list(checks.values()), {}) == 1
 
     @pytest.mark.parametrize(
