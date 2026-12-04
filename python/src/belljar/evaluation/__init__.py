@@ -1,4 +1,10 @@
-"""Scoring of registered sections: label-free measures and measures against hand-drawn labels."""
+"""Scoring of registered sections: label-free measures and measures against hand-drawn labels.
+
+The names below score one section from its arrays. The scores of a whole align
+run are in :mod:`belljar.evaluation.align_run` and the counts against hand
+counts in :mod:`belljar.evaluation.counts`. The first reads the files of the
+pipeline, and the pipeline imports this package, so neither is imported here.
+"""
 
 from belljar.evaluation.measures import (
     Layer4Offset,
