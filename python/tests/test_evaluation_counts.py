@@ -1,0 +1,373 @@
+"""Counts of the count step against hand counts, from files of both forms."""
+
+from __future__ import annotations
+
+import csv
+import json
+import pickle
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+
+from belljar.config import BelljarConfig
+from belljar.evaluation.counts import (
+    COMPARISON_COLUMNS,
+    CountTableError,
+    compare_counts,
+    format_count_comparison,
+    read_region_counts,
+    write_count_comparison,
+)
+from belljar.pipeline.base import _noop_progress
+from belljar.pipeline.collate import CollateStep
+from belljar.pipeline.count import CountStep
+from belljar.pipeline.params import CollateParams, CountParams
+from belljar.types import DetectionResult
+from tests.atlas_source import ArrayAtlas
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+TOP, MIDDLE, BOTTOM = 5, 6, 7
+STRUCTURES: dict[int, dict[str, Any]] = {
+    TOP: {"name": "Top region", "acronym": "TOP", "id_path": "997/5"},
+    MIDDLE: {"name": "Middle region", "acronym": "MID", "id_path": "997/6"},
+    BOTTOM: {"name": "Bottom region", "acronym": "BOT", "id_path": "997/7"},
+}
+SIZE = 60
+
+
+def _atlas() -> ArrayAtlas:
+    volume = np.zeros((2, SIZE, SIZE), dtype=np.uint32)
+    return ArrayAtlas(volume.astype(np.uint8), volume, STRUCTURES)
+
+
+def _box(x: float, y: float) -> list[float]:
+    return [x - 2, y - 2, x + 2, y + 2]
+
+
+def _write(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture(scope="module")
+def structure_map() -> dict[int, dict[str, Any]]:
+    return _atlas().structure_map
+
+
+@pytest.fixture(scope="module")
+def count_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """``count_results.csv`` as the count step writes it for two sections of two channels.
+
+    The top third of each section is ``TOP``, the middle ``MID`` and the
+    bottom ``BOT``. Over both sections and channels the step finds 5 cells in
+    ``TOP`` and 3 in ``MID``, and none in ``BOT``.
+    """
+    root = tmp_path_factory.mktemp("counts")
+    annotations, detections = root / "aligned", root / "detections"
+    annotations.mkdir()
+    detections.mkdir()
+    labels = np.zeros((SIZE, SIZE), dtype=np.uint32)
+    labels[:20], labels[20:40], labels[40:] = TOP, MIDDLE, BOTTOM
+    cells = {
+        "s1": ([_box(10, 5), _box(30, 10), _box(20, 30)], [_box(50, 15)]),
+        "s2": ([_box(10, 5)], [_box(40, 8), _box(10, 25), _box(30, 35)]),
+    }
+    for name, channels in cells.items():
+        np.save(annotations / f"Annotation_{name}.npy", labels)
+        results = [
+            DetectionResult(
+                boxes=boxes,
+                scores=[0.9] * len(boxes),
+                image_width=SIZE,
+                image_height=SIZE,
+                channel_index=index,
+            )
+            for index, boxes in enumerate(channels)
+        ]
+        with open(detections / f"Predictions_{name}.pkl", "wb") as file:
+            pickle.dump(results, file)
+    result = CountStep(BelljarConfig(), atlas_provider=_atlas()).run(
+        _noop_progress,
+        CountParams(
+            predictions_dir=detections, annotations_dir=annotations, output_dir=root / "out"
+        ),
+    )
+    assert result.success, result.errors
+    assert result.metrics["total_detections_assigned"] == 8
+    return root / "out" / "count_results.csv"
+
+
+class TestReadRegionCounts:
+    def test_totals_of_the_count_step_are_read_from_its_own_file(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]]
+    ) -> None:
+        text = count_results.read_text()
+        assert text.splitlines()[0] == "s1"
+        assert "Totals\nRegion Acronym,Region Name,Count\n" in text
+        assert "Colocalization Matrix (by Section)" in text
+
+        assert read_region_counts(count_results, structure_map) == {"MID": 3, "TOP": 5}
+
+    def test_output_of_the_collate_step_is_read_as_a_table(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        result = CollateStep(BelljarConfig(), atlas_provider=_atlas()).run(
+            _noop_progress, CollateParams(input_csv=count_results, output_dir=tmp_path)
+        )
+        assert result.success, result.errors
+        collated = tmp_path / "collated_results.csv"
+        assert collated.read_text().splitlines()[0] == "Region Acronym,Region Name,Total Count"
+
+        assert read_region_counts(collated, structure_map) == {"MID": 3, "TOP": 5}
+
+    def test_table_names_its_regions_by_acronym_in_any_case_and_any_column(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(
+            tmp_path / "hand.csv",
+            "counted by,COUNT, region acronym ,notes\n\nAB,4,TOP,clear\nAB, 2.5 ,New,\n",
+        )
+
+        assert read_region_counts(table, structure_map) == {"TOP": 4, "New": 2.5}
+
+    def test_table_names_its_regions_by_id(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", f"Region ID,Count\n{TOP},4\n{BOTTOM},0\n")
+
+        assert read_region_counts(table, structure_map) == {"TOP": 4, "BOT": 0}
+
+    def test_acronym_is_read_when_a_table_has_both_region_columns(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", "Region ID,Region Acronym,Count\n999,TOP,4\n")
+
+        assert read_region_counts(table, structure_map) == {"TOP": 4}
+
+    def test_file_saved_with_a_byte_order_mark_is_read(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = tmp_path / "hand.csv"
+        table.write_text("Region Acronym,Count\nTOP,4\n", encoding="utf-8-sig")
+
+        assert read_region_counts(table, structure_map) == {"TOP": 4}
+
+    @pytest.mark.parametrize(
+        ("header", "missing"),
+        [
+            ("Acronym,Count", "no column named Region Acronym or Region ID"),
+            ("Region Acronym,Cells", "no column named Count or Total Count"),
+            (
+                "Name,Cells",
+                "no column named Region Acronym or Region ID and no column named Count or "
+                "Total Count",
+            ),
+        ],
+    )
+    def test_table_without_a_column_is_refused_with_what_is_missing(
+        self, header: str, missing: str, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", f"{header}\nTOP,4\n")
+
+        with pytest.raises(CountTableError) as refused:
+            read_region_counts(table, structure_map)
+
+        assert str(refused.value) == (
+            f"hand.csv has {missing}; its columns are {header.replace(',', ', ')}"
+        )
+
+    @pytest.mark.parametrize("count", ["many", "", "-1", "nan", "inf"])
+    def test_count_that_is_no_number_of_zero_or_more_is_refused_with_its_line(
+        self, count: str, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", f"Region Acronym,Count\nTOP,4\nMID,{count}\n")
+
+        with pytest.raises(CountTableError, match=r"hand\.csv, line 3: the count '.*' is not"):
+            read_region_counts(table, structure_map)
+
+    def test_region_in_two_rows_is_refused(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", "Region Acronym,Count\nTOP,4\nMID,1\nTOP,2\n")
+
+        with pytest.raises(CountTableError, match="line 4: the region TOP has a row already"):
+            read_region_counts(table, structure_map)
+
+    @pytest.mark.parametrize("stated", ["4242", "TOP"])
+    def test_id_the_atlas_does_not_have_is_refused(
+        self, stated: str, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", f"Region ID,Count\n{stated},4\n")
+
+        with pytest.raises(CountTableError) as refused:
+            read_region_counts(table, structure_map)
+
+        assert str(refused.value) == (
+            f"hand.csv, line 2: the atlas has no structure with the id '{stated}'"
+        )
+
+    def test_row_without_a_region_is_refused(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(tmp_path / "hand.csv", "Region Acronym,Count\n,4\n")
+
+        with pytest.raises(CountTableError, match="line 2: the row names no region"):
+            read_region_counts(table, structure_map)
+
+    def test_file_without_a_row_is_refused(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        with pytest.raises(CountTableError, match="empty.csv holds no table of counts"):
+            read_region_counts(_write(tmp_path / "empty.csv", "\n\n"), structure_map)
+
+    def test_file_that_is_not_there_raises_the_error_of_the_system(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        with pytest.raises(FileNotFoundError):
+            read_region_counts(tmp_path / "nowhere.csv", structure_map)
+
+
+class TestCompareCounts:
+    @pytest.fixture
+    def hand_counts(self, tmp_path: Path) -> Path:
+        return _write(
+            tmp_path / "hand.csv",
+            "Region Acronym,Region Name,Count\nTOP,Top region,4\nMID,Middle region,3\n"
+            "BOT,Bottom region,2\n",
+        )
+
+    def test_regions_of_both_files_have_both_counts_and_the_errors(
+        self, count_results: Path, hand_counts: Path, structure_map: dict[int, dict[str, Any]]
+    ) -> None:
+        comparison = compare_counts(count_results, hand_counts, structure_map)
+
+        middle, top, bottom = comparison.regions
+        assert (middle.acronym, middle.name) == ("MID", "Middle region")
+        assert (middle.counted, middle.hand_counted) == (3, 3)
+        assert middle.absolute_error == 0 and middle.relative_error == 0
+        assert (top.counted, top.hand_counted) == (5, 4)
+        assert top.absolute_error == 1 and top.relative_error == pytest.approx(0.25)
+        assert top.present_in == "both"
+        assert (bottom.acronym, bottom.counted, bottom.hand_counted) == ("BOT", None, 2)
+        assert bottom.absolute_error is None and bottom.relative_error is None
+
+    def test_total_adds_up_the_regions_of_both_files(
+        self, count_results: Path, hand_counts: Path, structure_map: dict[int, dict[str, Any]]
+    ) -> None:
+        total = compare_counts(count_results, hand_counts, structure_map).total
+
+        assert (total.acronym, total.counted, total.hand_counted) == ("Total", 8, 7)
+        assert total.absolute_error == 1 and total.relative_error == pytest.approx(1 / 7)
+
+    def test_regions_of_one_file_alone_are_named_and_no_count_is_made_up_for_them(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        hand_counts = _write(tmp_path / "hand.csv", "Region Acronym,Count\nTOP,4\nBOT,2\nXYZ,1\n")
+
+        comparison = compare_counts(count_results, hand_counts, structure_map)
+
+        assert [region.acronym for region in comparison.regions] == ["TOP", "BOT", "MID", "XYZ"]
+        assert comparison.only_counted == ("MID",)
+        assert comparison.only_hand_counted == ("BOT", "XYZ")
+        by_acronym = {region.acronym: region for region in comparison.regions}
+        assert by_acronym["MID"].present_in == "counts" and by_acronym["MID"].hand_counted is None
+        assert by_acronym["XYZ"].present_in == "hand counts" and by_acronym["XYZ"].name is None
+        assert (comparison.total.counted, comparison.total.hand_counted) == (5, 4)
+
+    def test_hand_count_of_zero_has_no_relative_error(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        hand_counts = _write(tmp_path / "hand.csv", "Region Acronym,Count\nTOP,0\n")
+
+        comparison = compare_counts(count_results, hand_counts, structure_map)
+
+        (top, _) = comparison.regions
+        assert top.absolute_error == 5 and top.relative_error is None
+        assert comparison.total.relative_error is None
+
+    def test_hand_counts_by_id_are_matched_to_the_acronyms_of_the_count_step(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        hand_counts = _write(tmp_path / "hand.csv", f"Region ID,Count\n{TOP},5\n{MIDDLE},1\n")
+
+        comparison = compare_counts(count_results, hand_counts, structure_map)
+
+        assert [(region.acronym, region.absolute_error) for region in comparison.regions] == [
+            ("MID", 2),
+            ("TOP", 0),
+        ]
+
+    def test_refused_file_is_named(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        hand_counts = _write(tmp_path / "by_hand.csv", "Region,Count\nTOP,4\n")
+
+        with pytest.raises(CountTableError, match=r"^by_hand\.csv has no column named Region A"):
+            compare_counts(count_results, hand_counts, structure_map)
+
+    def test_comparison_is_strict_json(
+        self, count_results: Path, hand_counts: Path, structure_map: dict[int, dict[str, Any]]
+    ) -> None:
+        as_dict = compare_counts(count_results, hand_counts, structure_map).to_dict()
+
+        assert json.loads(json.dumps(as_dict, allow_nan=False)) == as_dict
+        assert list(as_dict) == ["regions", "total", "only_counted", "only_hand_counted"]
+        assert as_dict["regions"][1] == {
+            "acronym": "TOP",
+            "name": "Top region",
+            "counted": 5.0,
+            "hand_counted": 4.0,
+            "absolute_error": 1.0,
+            "relative_error": 0.25,
+            "present_in": "both",
+        }
+        assert as_dict["only_hand_counted"] == ["BOT"]
+
+
+class TestOutput:
+    @pytest.fixture
+    def comparison(
+        self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> Any:
+        hand_counts = _write(
+            tmp_path / "hand.csv", "Region Acronym,Count\nTOP,4\nBOT,2.5\nMID,3\n"
+        )
+        return compare_counts(count_results, hand_counts, structure_map)
+
+    def test_csv_has_a_row_per_region_and_the_total_last(
+        self, comparison: Any, tmp_path: Path
+    ) -> None:
+        write_count_comparison(comparison, tmp_path / "count_comparison.csv")
+
+        with open(tmp_path / "count_comparison.csv", newline="", encoding="utf-8") as file:
+            header, *rows = list(csv.reader(file))
+        assert header == list(COMPARISON_COLUMNS)
+        assert header == [
+            "Region Acronym",
+            "Region Name",
+            "Count",
+            "Hand Count",
+            "Absolute Error",
+            "Relative Error",
+            "Present In",
+        ]
+        assert rows == [
+            ["MID", "Middle region", "3", "3", "0", "0.0", "both"],
+            ["TOP", "Top region", "5", "4", "1", "0.25", "both"],
+            ["BOT", "Bottom region", "", "2.5", "", "", "hand counts"],
+            ["Total", "", "8", "7", "1", repr(1 / 7), "both"],
+        ]
+
+    def test_table_lists_the_regions_of_both_files_then_those_of_one(
+        self, comparison: Any
+    ) -> None:
+        lines = format_count_comparison(comparison).splitlines()
+
+        assert lines[0].split("  ")[0] == "Region Acronym"
+        assert [line.split()[0] for line in lines[1:4]] == ["MID", "TOP", "Total"]
+        assert lines[2].split()[-4:] == ["5", "4", "1", "25.0%"]
+        assert lines[3].split()[-4:] == ["8", "7", "1", "14.3%"]
+        assert lines[4:] == ["", "2 regions in both files", "only in the hand counts: BOT (2.5)"]
