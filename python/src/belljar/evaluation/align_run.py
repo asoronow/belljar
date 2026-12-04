@@ -20,8 +20,11 @@ report alone and are empty without one. Whether the position wants checking
 follows from the measures of the row, wherever those came from.
 
 Labels the desktop app wrote on another grid than the image are resampled
-onto the image, as the count step resamples them. Labels the align step
-wrote are on the grid of the image, and are refused when they are not.
+onto the image, as the count step resamples them, and the row says so under
+``labels_resampled``: resampling moves boundaries by up to a pixel of the
+coarser grid and empties the last rows and columns, which biases the measures
+taken on boundaries. Labels the align step wrote are on the grid of the
+image, and are refused when they are not.
 
 Against hand-drawn labels
 -------------------------
@@ -59,7 +62,8 @@ Summary
 ``sections``
     ``scored``, the number of rows; ``measures_from_report`` and
     ``measures_from_pixels``, how many of them took their label-free
-    measures from each; ``with_ground_truth`` and ``without_ground_truth``,
+    measures from each; ``labels_resampled``, the names of those whose
+    labels were resampled; ``with_ground_truth`` and ``without_ground_truth``,
     the number scored against hand-drawn labels and the names of those that
     had none, both null when no hand-drawn labels were given; and
     ``skipped``, the name of every section that could not be scored with the
@@ -171,6 +175,7 @@ _NOT_NUMBERS = (
     "section",
     "measures_from",
     "measures_mask",
+    "labels_resampled",
     "method",
     "candidate",
     "check_folding",
@@ -448,6 +453,11 @@ def format_evaluation(evaluation: AlignEvaluation) -> str:
         f"{flagged['check_position']} for position); folding not known for "
         f"{flagged['check_folding_unknown']}"
     )
+    if sections["labels_resampled"]:
+        lines.append(
+            "labels resampled from another grid, which biases the measures on their "
+            "boundaries: " + ", ".join(sections["labels_resampled"])
+        )
     if sections["without_ground_truth"]:
         lines.append("no hand-drawn labels for: " + ", ".join(sections["without_ground_truth"]))
     for name, reason in evaluation.skipped.items():
@@ -539,13 +549,14 @@ def _score_section(
     if report is not None and _is_current(report) and not against.recompute and mask_file is None:
         row["measures_from"] = "report"
         row["measures_mask"] = report["measures_mask"]
+        row["labels_resampled"] = False
         for measure in LABEL_FREE_MEASURES:
             row[measure] = report["measures"][measure]
     else:
         stated = None if report is None else report.get("polarity", {}).get("polarity")
         polarity = stated or against.polarity
         tissue = prepare_tissue(_image_of(name, against), polarity).image
-        labels = _labels_on(annotation, tissue.shape)
+        labels, row["labels_resampled"] = _labels_on(annotation, tissue.shape)
         if mask_file is None:
             mask = tissue_reference_mask(tissue)
         else:
@@ -640,6 +651,7 @@ def _summary(
                 "scored": len(rows),
                 "measures_from_report": sum(row["measures_from"] == "report" for row in rows),
                 "measures_from_pixels": sum(row["measures_from"] == "pixels" for row in rows),
+                "labels_resampled": [row["section"] for row in rows if row["labels_resampled"]],
                 "with_ground_truth": (
                     len(rows) - len(without_labels) if with_ground_truth else None
                 ),
@@ -781,17 +793,17 @@ def _label_image(array: Any, path: Path) -> LabelImage:
     return labels
 
 
-def _labels_on(annotation: Path, shape: tuple[int, ...]) -> LabelImage:
-    """The labels of a section on the grid of its image."""
+def _labels_on(annotation: Path, shape: tuple[int, ...]) -> tuple[LabelImage, bool]:
+    """The labels of a section on the grid of its image, and whether they were resampled onto it."""
     labels = _label_image(load_annotation(annotation), annotation)
     if labels.shape == shape:
-        return labels
+        return labels, False
     if annotation.suffix.lower() != ".pkl":
         raise ValueError(
             f"{annotation.name} has shape {labels.shape} but the image of the section has "
             f"shape {shape}"
         )
-    return resize_nearest_neighbor(labels, (shape[1], shape[0]))
+    return resize_nearest_neighbor(labels, (shape[1], shape[0])), True
 
 
 def _hand_labels(path: Path, shape: tuple[int, ...]) -> LabelImage:

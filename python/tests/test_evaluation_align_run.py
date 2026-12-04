@@ -77,6 +77,7 @@ class TestFromReports:
             assert row["method"] == "dense"
             assert row["candidate"] == report["alignment"]["candidate"]
             assert row["check_folding"] is False and row["check_position"] is False
+            assert row["labels_resampled"] is False
             assert row["seconds"] == report["seconds"]
         assert evaluation.summary["flagged"]["check_folding_unknown"] == 0
 
@@ -259,6 +260,8 @@ class TestPickledAnnotations:
         ]
         assert from_app.rows == from_step.rows
         assert from_app.skipped == {}
+        assert [row["labels_resampled"] for row in from_app.rows] == [False, False]
+        assert "resampled" not in format_evaluation(from_app)
 
     def test_run_of_the_desktop_app_cannot_be_scored_without_the_images(
         self, groups: StructureGroups, tmp_path: Path
@@ -289,6 +292,12 @@ class TestPickledAnnotations:
         assert row["mean_dice"] > 0.95
         assert row["layer_boundary_median_px"] <= 1.0
         assert row["coverage"] > 0.99
+        assert row["labels_resampled"] is True
+        assert evaluation.summary["sections"]["labels_resampled"] == ["s1"]
+        assert (
+            "labels resampled from another grid, which biases the measures on their "
+            "boundaries: s1"
+        ) in format_evaluation(evaluation)
 
     def test_section_with_both_kinds_of_annotation_file_is_skipped(
         self, groups: StructureGroups, tmp_path: Path
@@ -762,6 +771,7 @@ class TestFiles:
         "section",
         "measures_from",
         "measures_mask",
+        "labels_resampled",
         "method",
         "candidate",
         "check_folding",
@@ -792,6 +802,7 @@ class TestFiles:
         intact = dict(zip(header, rows[1], strict=True))
         report = _report(synthetic_align_run, "intact")
         assert intact["check_folding"] == "false" and intact["check_position"] == "false"
+        assert intact["labels_resampled"] == "false"
         assert float(intact["outline"]) == report["measures"]["outline"]
         assert float(intact["seconds"]) == report["seconds"]
         # The synthetic atlas has no cortical layers, so no measure that reads them has a value.
@@ -829,7 +840,7 @@ class TestFiles:
         tails = [column.removeprefix("dice_") for column in GROUND_TRUTH_COLUMNS[8:24]]
         assert list(GROUND_TRUTH_COLUMNS[24:40]) == [f"hausdorff95_px_{tail}" for tail in tails]
         assert list(GROUND_TRUTH_COLUMNS[40:]) == [f"hausdorff95_um_{tail}" for tail in tails]
-        assert len(set(SECTION_COLUMNS + GROUND_TRUTH_COLUMNS)) == 17 + 8 + 3 * 16
+        assert len(set(SECTION_COLUMNS + GROUND_TRUTH_COLUMNS)) == 18 + 8 + 3 * 16
 
     def test_header_is_the_same_whichever_values_could_be_computed(
         self, groups: StructureGroups, tmp_path: Path
@@ -899,13 +910,14 @@ class TestFiles:
             "scored": 2,
             "measures_from_report": 0,
             "measures_from_pixels": 2,
+            "labels_resampled": [],
             "with_ground_truth": 2,
             "without_ground_truth": [],
             "skipped": {"lost": f"no image named lost in {images}"},
         }
         assert list(summary["measures"]) == [
             column
-            for column in (*SECTION_COLUMNS[7:], *GROUND_TRUTH_COLUMNS[:8])
+            for column in (*SECTION_COLUMNS[8:], *GROUND_TRUTH_COLUMNS[:8])
         ]
         # Dice of layer 4 is 16 / 20 for the section moved by SHIFT and 1 for the other.
         assert summary["measures"]["mean_layer_dice"]["n"] == 2
