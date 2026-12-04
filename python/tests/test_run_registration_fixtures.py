@@ -1,0 +1,492 @@
+"""The arithmetic of ``scripts/run_registration_fixtures.py`` on made-up results.
+
+The script is loaded from its file. Nothing here runs the align step: the
+floors are checked against small tables of made-up scores.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_registration_fixtures.py"
+
+FLOORS: dict[str, Any] = {
+    "allen_mean_dice_min": 0.77,
+    "allen_no_plate_below_v10": True,
+    "allen_jaggedness_max_px": 0.2,
+    "r309_mean_outline_min": 0.97,
+    "r309_damaged_cut_outline_min": 0.98,
+    "r309_coverage_min_every_section": 0.9,
+    "brains_mean_outline_min": 0.97,
+    "brains_outline_not_below_v10": True,
+    "untouched_plates_cut_on_vs_off_dice_within": 0.003,
+    "cut_fires_on_no_untouched_plate_except": ["382"],
+}
+
+
+@pytest.fixture(scope="module")
+def script() -> Any:
+    spec = importlib.util.spec_from_file_location("run_registration_fixtures", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # The dataclasses of the script look their module up by its name.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        yield module
+    finally:
+        del sys.modules[spec.name]
+
+
+def _plate(plate: str, dice: float, v10: float, **more: Any) -> dict[str, Any]:
+    return {
+        "key": f"allen_{plate}",
+        "set": "allen",
+        "plate": plate,
+        "region": "A",
+        "method": "dense",
+        "candidate": "first",
+        "cut_px": 0,
+        "damage": 0.0,
+        "outline": 0.98,
+        "coverage": 0.97,
+        "mean_dice": dice,
+        "mean_dice_no_cut": dice,
+        "jaggedness_px": 0.1,
+        "v10_dice": v10,
+        "v10_outline": None,
+        "check_folding": False,
+        "check_position": False,
+        "seconds": 60.0,
+        **more,
+    }
+
+
+def _brain(brain: str, number: int, outline: float, v10: float, **more: Any) -> dict[str, Any]:
+    return {
+        "key": f"{brain}_{brain}_s{number:03d}",
+        "set": brain,
+        "plate": f"{brain}_s{number:03d}",
+        "region": "A",
+        "method": "dense",
+        "candidate": "first",
+        "cut_px": 0,
+        "damage": 0.0,
+        "outline": outline,
+        "coverage": 0.96,
+        "mean_dice": None,
+        "mean_dice_no_cut": None,
+        "jaggedness_px": None,
+        "v10_dice": None,
+        "v10_outline": v10,
+        "check_folding": False,
+        "check_position": False,
+        "seconds": 40.0,
+        **more,
+    }
+
+
+def _passing_rows() -> list[dict[str, Any]]:
+    return [
+        _plate("281", 0.80, 0.70),
+        _plate("301", 0.78, 0.75, jaggedness_px=0.16),
+        _plate("382", 0.76, 0.72, candidate="cut", cut_px=900, mean_dice_no_cut=0.762),
+        _brain("R219", 1, 0.975, 0.95),
+        _brain("R236", 1, 0.980, 0.96),
+        _brain("R309", 1, 0.985, 0.94, candidate="cut_refit", cut_px=1500, coverage=0.93),
+        _brain("R309", 2, 0.970, 0.95, coverage=0.91),
+    ]
+
+
+def _by_name(checks: list[Any]) -> dict[str, Any]:
+    return {check.name: check for check in checks}
+
+
+class TestCheckFloors:
+    def test_every_floor_of_the_manifest_is_checked_in_its_order(self, script: Any) -> None:
+        checks = script.check_floors(_passing_rows(), FLOORS)
+
+        assert [check.name for check in checks] == list(FLOORS)
+        assert [check.outcome for check in checks] == ["pass"] * len(FLOORS)
+        assert script.exit_code(checks, {}) == 0
+
+    def test_measured_values_are_those_of_the_table(self, script: Any) -> None:
+        checks = _by_name(script.check_floors(_passing_rows(), FLOORS))
+
+        assert checks["allen_mean_dice_min"].measured == pytest.approx((0.80 + 0.78 + 0.76) / 3)
+        assert checks["allen_mean_dice_min"].bound == ">= 0.77"
+        # The smallest margin over the recorded Dice is that of plate 301.
+        assert checks["allen_no_plate_below_v10"].measured == pytest.approx(0.78 - 0.75)
+        assert "allen_301" in checks["allen_no_plate_below_v10"].counted
+        assert checks["allen_jaggedness_max_px"].measured == pytest.approx((0.1 + 0.16 + 0.1) / 3)
+        assert "the largest is 0.160 on allen_301" in checks["allen_jaggedness_max_px"].counted
+        assert checks["allen_jaggedness_max_px"].bound == "<= 0.2"
+        assert checks["r309_mean_outline_min"].measured == pytest.approx((0.985 + 0.970) / 2)
+        assert checks["r309_damaged_cut_outline_min"].measured == pytest.approx(0.985)
+        assert "of 1 of 2 R309 sections:" in checks["r309_damaged_cut_outline_min"].counted
+        assert checks["r309_coverage_min_every_section"].measured == pytest.approx(0.91)
+        assert "R309_R309_s002" in checks["r309_coverage_min_every_section"].counted
+        assert checks["brains_mean_outline_min"].measured == pytest.approx(
+            (0.975 + 0.980 + 0.985 + 0.970) / 4
+        )
+        assert checks["brains_outline_not_below_v10"].measured == pytest.approx(0.970 - 0.95)
+        assert checks["untouched_plates_cut_on_vs_off_dice_within"].measured == pytest.approx(
+            0.002 / 3
+        )
+        assert checks["cut_fires_on_no_untouched_plate_except"].measured == 0
+
+    def test_mean_dice_of_the_plates_under_the_floor_fails(self, script: Any) -> None:
+        rows = [_plate("281", 0.78, 0.70), _plate("301", 0.75, 0.70)]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        assert checks["allen_mean_dice_min"].passed is False
+        assert checks["allen_mean_dice_min"].outcome == "FAIL"
+        assert checks["allen_no_plate_below_v10"].passed is True
+        assert script.exit_code(list(checks.values()), {}) == 1
+
+    def test_one_plate_below_its_recorded_dice_fails_whatever_the_mean(self, script: Any) -> None:
+        rows = [_plate("281", 0.90, 0.70), _plate("301", 0.74, 0.75)]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        assert checks["allen_mean_dice_min"].passed is True
+        below = checks["allen_no_plate_below_v10"]
+        assert below.passed is False and below.measured == pytest.approx(-0.01)
+        assert "1 below" in below.counted and "allen_301" in below.counted
+
+    def test_jaggedness_is_held_by_its_mean_and_the_largest_plate_is_named(
+        self, script: Any
+    ) -> None:
+        rows = [
+            _plate("281", 0.8, 0.7, jaggedness_px=0.15),
+            _plate("301", 0.8, 0.7, jaggedness_px=0.27),
+        ]
+
+        check = _by_name(script.check_floors(rows, FLOORS))["allen_jaggedness_max_px"]
+
+        assert check.measured == pytest.approx(0.21) and check.passed is False
+        assert "the largest is 0.270 on allen_301" in check.counted
+
+    def test_damaged_floor_counts_the_sections_a_cut_registration_was_chosen_on(
+        self, script: Any
+    ) -> None:
+        rows = [
+            _brain("R309", 1, 0.990, 0.9, candidate="cut"),
+            _brain("R309", 2, 0.960, 0.9, candidate="cut_refit"),
+            # The atlas was cut and the registration to the whole atlas kept: not counted.
+            _brain("R309", 3, 0.900, 0.9, candidate="first", cut_px=700),
+            _brain("R219", 1, 0.999, 0.9, candidate="cut"),
+        ]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        damaged = checks["r309_damaged_cut_outline_min"]
+        assert damaged.measured == pytest.approx((0.990 + 0.960) / 2) and damaged.passed is False
+        assert "of 2 of 3 R309 sections:" in damaged.counted
+        assert checks["r309_mean_outline_min"].measured == pytest.approx(
+            (0.990 + 0.960 + 0.900) / 3
+        )
+
+    def test_every_r309_section_has_to_keep_the_coverage(self, script: Any) -> None:
+        rows = [
+            _brain("R309", 1, 0.98, 0.9, coverage=0.99),
+            _brain("R309", 2, 0.98, 0.9, coverage=0.89),
+        ]
+
+        check = _by_name(script.check_floors(rows, FLOORS))["r309_coverage_min_every_section"]
+
+        assert check.measured == pytest.approx(0.89) and check.passed is False
+        assert check.counted == "lowest coverage of 2 R309 sections, on R309_R309_s002"
+
+    def test_section_restricted_to_a_region_is_not_compared_with_its_recorded_outline(
+        self, script: Any
+    ) -> None:
+        rows = [
+            _brain("R236", 1, 0.980, 0.96),
+            _brain("R236", 2, 0.900, 0.97, region="C"),
+            _brain("R219", 1, 0.975, 0.97),
+        ]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        compared = checks["brains_outline_not_below_v10"]
+        assert compared.passed is True and compared.measured == pytest.approx(0.005)
+        assert "of 2 sections of the brains; left out for being restricted to a region: 1" in (
+            compared.counted
+        )
+        # The mean outline is over every section of the brains, the restricted one among them.
+        assert checks["brains_mean_outline_min"].measured == pytest.approx(
+            (0.980 + 0.900 + 0.975) / 3
+        )
+
+    def test_brain_section_below_its_recorded_outline_fails_and_is_named_with_its_margin(
+        self, script: Any
+    ) -> None:
+        rows = [_brain("R236", 1, 0.980, 0.96), _brain("R219", 7, 0.940, 0.952)]
+
+        compared = _by_name(script.check_floors(rows, FLOORS))["brains_outline_not_below_v10"]
+
+        assert compared.passed is False and compared.measured == pytest.approx(-0.012)
+        assert "1 below; the lowest margin is that of R219_R219_s007" in compared.counted
+
+    def test_cut_chosen_on_a_plate_that_is_not_excepted_fails(self, script: Any) -> None:
+        rows = [
+            _plate("281", 0.8, 0.7, candidate="cut_refit", cut_px=400),
+            _plate("301", 0.8, 0.7, candidate="first", cut_px=250),
+            _plate("382", 0.8, 0.7, candidate="cut", cut_px=900),
+        ]
+
+        check = _by_name(script.check_floors(rows, FLOORS))[
+            "cut_fires_on_no_untouched_plate_except"
+        ]
+
+        assert check.passed is False and check.measured == 1
+        assert "are not among 382: 281; chosen on 281, 382" in check.counted
+        assert "cut and kept to the whole atlas on 301" in check.counted
+
+    def test_cut_made_and_not_chosen_does_not_fail_the_floor(self, script: Any) -> None:
+        rows = [_plate("301", 0.8, 0.7, candidate="first", cut_px=250)]
+
+        check = _by_name(script.check_floors(rows, FLOORS))[
+            "cut_fires_on_no_untouched_plate_except"
+        ]
+
+        assert check.passed is True and check.measured == 0
+
+    def test_means_with_and_without_the_cut_may_differ_by_the_bound_and_no_more(
+        self, script: Any
+    ) -> None:
+        within = [_plate("281", 0.800, 0.7, mean_dice_no_cut=0.797), _plate("301", 0.8, 0.7)]
+        beyond = [_plate("281", 0.800, 0.7, mean_dice_no_cut=0.790), _plate("301", 0.8, 0.7)]
+        name = "untouched_plates_cut_on_vs_off_dice_within"
+
+        near = _by_name(script.check_floors(within, FLOORS))[name]
+        far = _by_name(script.check_floors(beyond, FLOORS))[name]
+
+        assert near.measured == pytest.approx(0.0015) and near.passed is True
+        assert far.measured == pytest.approx(0.005) and far.passed is False
+        assert "0.8000 with the cut, 0.7950 without" in far.counted
+
+    def test_floor_with_nothing_to_measure_it_on_neither_passes_nor_fails(
+        self, script: Any
+    ) -> None:
+        plates = [_plate("281", 0.8, 0.7, mean_dice_no_cut=None)]
+
+        checks = _by_name(script.check_floors(plates, FLOORS))
+
+        for name in (
+            "r309_mean_outline_min",
+            "r309_damaged_cut_outline_min",
+            "r309_coverage_min_every_section",
+            "brains_mean_outline_min",
+            "brains_outline_not_below_v10",
+            "untouched_plates_cut_on_vs_off_dice_within",
+        ):
+            assert checks[name].measured is None and checks[name].passed is None, name
+            assert checks[name].outcome == "not measured"
+        assert checks["allen_mean_dice_min"].passed is True
+        assert checks["allen_mean_dice_min"].counted == "mean of the mean Dice of 1 Allen plate"
+        assert script.exit_code(list(checks.values()), {}) == 0
+        assert [check.outcome for check in script.check_floors([], FLOORS)] == (
+            ["not measured"] * len(FLOORS)
+        )
+
+    def test_floor_switched_off_is_left_out_and_one_without_a_rule_is_shown(
+        self, script: Any
+    ) -> None:
+        floors = {**FLOORS, "allen_no_plate_below_v10": False, "a_floor_added_since": 0.5}
+
+        checks = _by_name(script.check_floors(_passing_rows(), floors))
+
+        assert "allen_no_plate_below_v10" not in checks
+        assert checks["a_floor_added_since"].outcome == "not measured"
+        assert checks["a_floor_added_since"].counted == "this script has no rule for it"
+
+    def test_missing_section_makes_the_run_fail_though_every_floor_holds(
+        self, script: Any
+    ) -> None:
+        checks = script.check_floors(_passing_rows(), FLOORS)
+
+        assert script.exit_code(checks, {"allen_402": "it was not aligned"}) == 1
+
+
+class TestTables:
+    def test_markdown_has_a_row_per_floor_the_flags_the_timing_and_the_sections(
+        self, script: Any
+    ) -> None:
+        rows = _passing_rows()
+        rows[3]["check_position"] = True
+        checks = script.check_floors(rows, FLOORS)
+
+        page = script.markdown(checks, rows, {"allen_402": "it was not aligned"}, "7 of 89.")
+
+        lines = page.splitlines()
+        assert lines[0] == "# Registration fixtures" and lines[2] == "7 of 89."
+        assert "| floor | measured | bound | outcome | counted |" in lines
+        for name in FLOORS:
+            assert sum(line.startswith(f"| {name} |") for line in lines) == 1, name
+        assert "| allen_mean_dice_min | 0.7800 | >= 0.77 | pass |" in page
+        assert "- `check_folding`: 0 of 7" in lines
+        assert "- `check_position`: 1 of 7 (R219_R219_s001)" in lines
+        assert "340 s over 7 sections: 48.6 s a section on average, 60.0 s at most." in lines
+        assert "- `allen_402`: it was not aligned" in lines
+        table = lines[lines.index("## Sections") + 2 :]
+        assert table[0] == "| " + " | ".join(script.SECTION_COLUMNS) + " |"
+        assert [line.split(" | ")[0] for line in table[2:]] == [f"| {row['key']}" for row in rows]
+
+    def test_section_row_joins_the_manifest_the_scores_and_the_report(self, script: Any) -> None:
+        manifest_row = {
+            "set": "R309",
+            "file": "brains/R309/R309_s004.npz",
+            "v10": {"outline": 0.95, "coverage": 0.94},
+            "slice": {"ap": 780, "x_angle": -0.24, "y_angle": -2.03, "region": "C"},
+        }
+        scores = {
+            "method": "dense",
+            "candidate": "cut",
+            "outline": 0.99,
+            "coverage": 0.98,
+            "check_folding": False,
+            "check_position": True,
+            "seconds": 71.5,
+        }
+        report = {"alignment": {"cut_px": 1200, "damage": 0.08}}
+
+        row = script.section_row("R309_R309_s004", manifest_row, scores, report)
+
+        assert list(row) == list(script.SECTION_COLUMNS)
+        assert row == {
+            "key": "R309_R309_s004",
+            "set": "R309",
+            "plate": "R309_s004",
+            "region": "C",
+            "method": "dense",
+            "candidate": "cut",
+            "cut_px": 1200,
+            "damage": 0.08,
+            "outline": 0.99,
+            "coverage": 0.98,
+            "mean_dice": None,
+            "mean_dice_no_cut": None,
+            "jaggedness_px": None,
+            "v10_dice": None,
+            "v10_outline": 0.95,
+            "check_folding": False,
+            "check_position": True,
+            "seconds": 71.5,
+        }
+
+
+class TestSelection:
+    MANIFEST: dict[str, Any] = {
+        "sections": {
+            "allen_181": {"set": "allen"},
+            "allen_201": {"set": "allen"},
+            "R219_R219_s001": {"set": "R219"},
+            "R309_R309_s001": {"set": "R309"},
+            "R309_R309_s002": {"set": "R309"},
+        }
+    }
+
+    def test_every_section_is_selected_unless_some_are_named(self, script: Any) -> None:
+        assert script.select_sections(self.MANIFEST) == list(self.MANIFEST["sections"])
+
+    def test_sets_and_single_sections_add_up_in_the_order_of_the_manifest(
+        self, script: Any
+    ) -> None:
+        selected = script.select_sections(
+            self.MANIFEST, sets=["R309"], sections=["R219_R219_s001", "allen_201"]
+        )
+
+        assert selected == ["allen_201", "R219_R219_s001", "R309_R309_s001", "R309_R309_s002"]
+        assert script.select_sections(self.MANIFEST, sections=["allen_201"]) == ["allen_201"]
+
+    def test_limit_keeps_the_first_of_the_selection(self, script: Any) -> None:
+        assert script.select_sections(self.MANIFEST, sets=["allen", "R309"], limit=3) == [
+            "allen_181",
+            "allen_201",
+            "R309_R309_s001",
+        ]
+
+    def test_name_the_manifest_does_not_have_is_refused(self, script: Any) -> None:
+        with pytest.raises(ValueError, match="no set named R999 .* it has allen, R219, R309"):
+            script.select_sections(self.MANIFEST, sets=["R999"])
+        with pytest.raises(ValueError, match="no section named allen_999"):
+            script.select_sections(self.MANIFEST, sections=["allen_999"])
+        with pytest.raises(ValueError, match="limit has to be 1 or more"):
+            script.select_sections(self.MANIFEST, limit=0)
+
+    def test_alignment_is_the_slice_the_manifest_states_without_its_offset(
+        self, script: Any
+    ) -> None:
+        row = {
+            "slice": {
+                "ap": 713,
+                "x_angle": -0.24,
+                "y_angle": -2.03,
+                "region": "C",
+                "hemisphere": "L",
+                "reference_offset": 35,
+                "tilt": "linear",
+            }
+        }
+
+        alignment = script.alignment_of("R309_R309_s001", row)
+
+        assert alignment.section_name == "R309_R309_s001"
+        assert (alignment.ap_position, alignment.x_angle, alignment.y_angle) == (713, -0.24, -2.03)
+        assert (alignment.region, alignment.hemisphere) == ("C", "L")
+        assert alignment.tilt_model == "linear" and alignment.z_angle == 0.0
+
+
+class TestOutputDirectory:
+    def test_directory_inside_the_belljar_home_or_the_fixtures_is_refused(
+        self, script: Any, tmp_path: Path
+    ) -> None:
+        fixtures = tmp_path / "fixtures" / "registration"
+        fixtures.mkdir(parents=True)
+
+        inside_home = script.refuse_output_dir(Path.home() / ".belljar" / "runs" / "one", fixtures)
+        inside_fixtures = script.refuse_output_dir(fixtures / "out", fixtures)
+
+        assert inside_home is not None and "lies inside the Belljar home directory" in inside_home
+        assert inside_fixtures is not None and "lies inside the fixtures" in inside_fixtures
+        assert script.refuse_output_dir(Path.home() / ".belljar", fixtures) is not None
+        assert script.refuse_output_dir(tmp_path / "out", fixtures) is None
+
+    def test_run_that_names_such_a_directory_ends_with_2_before_anything_is_written(
+        self, script: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        fixtures = tmp_path / "registration"
+        fixtures.mkdir()
+        (fixtures / "manifest.json").write_text(
+            '{"sections": {"allen_181": {"set": "allen"}}, "floors": {}}', encoding="utf-8"
+        )
+
+        code = script.main(
+            [
+                "--fixtures", str(fixtures),
+                "--home", str(tmp_path / "home"),
+                "--output", str(fixtures / "out"),
+            ]
+        )
+
+        assert code == 2
+        assert "lies inside the fixtures" in capsys.readouterr().err
+        assert sorted(path.name for path in fixtures.iterdir()) == ["manifest.json"]
+        assert not (tmp_path / "home").exists()
+
+    def test_run_without_a_manifest_ends_with_2(
+        self, script: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code = script.main(["--fixtures", str(tmp_path), "--output", str(tmp_path / "out")])
+
+        assert code == 2
+        assert "The fixtures could not be read" in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
