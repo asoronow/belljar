@@ -548,6 +548,38 @@ class TestFloorsThatCouldNotBeMeasured:
         others = [check for name, check in whole.items() if name != "a_floor_added_since"]
         assert [check.outcome for check in others] == ["pass"] * len(FLOORS)
 
+    def test_floor_the_manifest_does_not_state_fails_over_the_whole_manifest_alone(
+        self, script: Any
+    ) -> None:
+        floors = {
+            name: bound
+            for name, bound in FLOORS.items()
+            if name not in ("allen_mean_dice_min", "brains_outline_not_below_v10")
+        }
+
+        whole = script.check_floors(_passing_rows(), floors, whole_manifest=True)
+        part = script.check_floors(_passing_rows(), floors)
+
+        assert [check.name for check in whole] == [
+            *floors,
+            "allen_mean_dice_min",
+            "brains_outline_not_below_v10",
+        ]
+        for check in whole[-2:]:
+            assert (check.measured, check.bound, check.outcome) == (None, "not stated", "FAIL")
+            assert check.counted == (
+                "the manifest does not state this floor; fails for not being measured over the "
+                "whole manifest"
+            )
+        assert [check.outcome for check in whole[:-2]] == ["pass"] * len(floors)
+        assert script.exit_code(whole, {}) == 1
+        for check in part[-2:]:
+            assert (check.bound, check.outcome) == ("not stated", "not measured")
+            assert check.counted == "the manifest does not state this floor"
+        assert script.exit_code(part, {}) == 0
+        row = script.floors_table(whole)[-1]
+        assert row[:4] == ["brains_outline_not_below_v10", "-", "not stated", "FAIL"]
+
     @pytest.mark.parametrize("whole_manifest", [False, True])
     def test_plate_scored_without_dice_fails_the_floors_it_counts_towards(
         self, script: Any, whole_manifest: bool

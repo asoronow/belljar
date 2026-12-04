@@ -56,7 +56,8 @@ that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
 as not measured. A run over the whole manifest with ``--no-cut-pass``
 therefore fails: the floor that compares the plates with the cut and without
-it has nothing to be measured on. The exit code is 0 when no floor fails and every selected
+it has nothing to be measured on. So does one over a manifest that does not
+state a floor this script checks. The exit code is 0 when no floor fails and every selected
 section was aligned and scored, 1 when a floor fails or a section is missing,
 and 2 when the run could not start.
 """
@@ -296,7 +297,8 @@ def check_floors(
         One check per floor, in the order of the manifest. A floor this
         script has no rule for is among them, not measured, and so is one
         whose bound in the manifest is not of the kind the floor takes,
-        which fails.
+        which fails. The floors this script has a rule for and the manifest
+        does not state follow, not measured either.
     """
     plates = [row for row in rows if row["set"] == ALLEN]
     brains = [row for row in rows if row["set"] in BRAINS]
@@ -468,6 +470,9 @@ def check_floors(
             # them, every plate has to be in both passes.
             lacking = [row["key"] for row in plates if row not in both] if without_cut else []
             judge(name, difference, f"<= {stated}", holds, counted, lacking)
+    for name in _FLOOR_KINDS:
+        if name not in floors:
+            judge(name, None, "not stated", None, "the manifest does not state this floor")
     return checks
 
 
