@@ -140,7 +140,7 @@ from belljar.pipeline.section_alignment import (
 from belljar.registration.preprocessing import resize_nearest_neighbor
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -283,6 +283,7 @@ class _Against:
     recompute: bool
     polarity: Polarity | str | None
     read_pickles: bool
+    sections: frozenset[str] | None
 
     @property
     def columns(self) -> tuple[str, ...]:
@@ -303,6 +304,7 @@ def evaluate_align(
     polarity: Polarity | str | None = None,
     compare_dir: Path | None = None,
     read_pickles: bool = True,
+    sections: Collection[str] | None = None,
 ) -> AlignEvaluation:
     """Score every section of an align run and summarise the run.
 
@@ -342,6 +344,10 @@ def evaluate_align(
             this off: no ``.pkl`` file of either directory is then opened, a
             section that has only such a file is skipped with that reason,
             and one that has an ``.npy`` file beside it is scored from that.
+        sections: Names of the sections to score. The other sections either
+            directory holds are left out of the rows, the skipped and the
+            summary, and none of their files is opened. Every section when
+            omitted.
 
     Returns:
         The scores of the run, with those of ``compare_dir`` under
@@ -350,8 +356,8 @@ def evaluate_align(
     Raises:
         NotADirectoryError: If one of the directories given is not there.
         ValueError: If ``align_dir`` or ``compare_dir`` holds the labels of
-            no section, or ``pixel_size_um`` is not a finite number above
-            zero.
+            no section, or of none of ``sections``, or ``pixel_size_um`` is
+            not a finite number above zero.
     """
     if pixel_size_um is not None and not (math.isfinite(pixel_size_um) and pixel_size_um > 0):
         raise ValueError(
@@ -372,6 +378,7 @@ def evaluate_align(
         recompute=recompute,
         polarity=polarity,
         read_pickles=read_pickles,
+        sections=None if sections is None else frozenset(sections),
     )
     rows, skipped = _score_run(align_dir, against)
     summary = _summary(align_dir, rows, skipped, against)
@@ -525,6 +532,10 @@ def _score_run(align_dir: Path, against: _Against) -> tuple[list[dict[str, Any]]
             f"{align_dir} holds the labels of no section: no file named "
             f"{_ANNOTATION_PREFIX}<section>.npy or .pkl"
         )
+    if against.sections is not None:
+        annotations = {name: annotations[name] for name in annotations if name in against.sections}
+        if not annotations:
+            raise ValueError(f"{align_dir} holds the labels of none of the sections asked for")
     rows: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}
     for name in sorted(annotations):

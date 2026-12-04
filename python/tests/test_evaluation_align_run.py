@@ -212,6 +212,38 @@ class TestFromPixels:
             "any": 1,
         }
 
+    def test_sections_a_caller_names_are_scored_and_the_others_left_unopened(
+        self, groups: StructureGroups, tmp_path: Path
+    ) -> None:
+        aligned = syn.write_labels(tmp_path / "aligned", {"s1": 0, "s2": SHIFT, "lost": 0})
+        (aligned / "Annotation_broken.npy").write_bytes(b"not an array")
+        other = syn.write_labels(tmp_path / "other", {"s1": SHIFT, "s3": 0})
+        images = syn.write_images(tmp_path / "images", ["s1", "s2", "s3"])
+
+        evaluation = evaluate_align(
+            aligned, groups, images_dir=images, compare_dir=other, sections=["s1", "lost", "s9"]
+        )
+        everything = evaluate_align(aligned, groups, images_dir=images)
+
+        assert [row["section"] for row in evaluation.rows] == ["s1"]
+        assert list(evaluation.skipped) == ["lost"]
+        assert evaluation.summary["sections"]["scored"] == 1
+        assert list(evaluation.summary["sections"]["skipped"]) == ["lost"]
+        assert evaluation.summary["measures"]["outline"]["n"] == 1
+        assert evaluation.compared is not None
+        assert [row["section"] for row in evaluation.compared.rows] == ["s1"]
+        assert evaluation.summary["comparison"]["only_in_b"] == []
+        assert [row["section"] for row in everything.rows] == ["s1", "s2"]
+        assert sorted(everything.skipped) == ["broken", "lost"]
+
+    def test_directory_with_none_of_the_sections_a_caller_names_is_refused(
+        self, groups: StructureGroups, tmp_path: Path
+    ) -> None:
+        aligned = syn.write_labels(tmp_path / "aligned", {"s1": 0})
+
+        with pytest.raises(ValueError, match="aligned holds the labels of none of the sections"):
+            evaluate_align(aligned, groups, sections=["s2"])
+
     def test_section_without_an_image_is_skipped_and_the_others_are_scored(
         self, groups: StructureGroups, tmp_path: Path
     ) -> None:
