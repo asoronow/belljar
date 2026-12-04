@@ -22,9 +22,11 @@ from belljar.registration.atlas_cut import (
     torn_tissue,
 )
 from belljar.registration.dense import DenseResult, Prepared, register_once
+from belljar.registration.labels import dense_map, folding_share, map_folding_share
 from belljar.registration.section import (
     AlignmentReport,
     CutOrigin,
+    Refinement,
     SectionAlignment,
     align_section,
 )
@@ -638,17 +640,74 @@ class TestSuppliedCut:
             _align(intact_slide, cut=cut)
 
 
+def _map_of(result: SectionAlignment) -> NDArray[np.float32]:
+    """The dense map of the registration an alignment chose."""
+    shape = result.labels.shape
+    return dense_map(result.registration.transform, (shape[0], shape[1]))
+
+
+def _flat_map(shape: tuple[int, ...]) -> NDArray[np.float32]:
+    return np.zeros((*shape, 2), np.float32)
+
+
+class TestFinalMap:
+    def test_alignment_without_a_refiner_hands_back_the_map_of_its_registration(
+        self, intact: SectionAlignment, torn: SectionAlignment
+    ) -> None:
+        for result in (intact, torn):
+            assert result.positions.dtype == np.float32
+            assert result.positions.shape == (*result.labels.shape, 2)
+            np.testing.assert_array_equal(result.positions, _map_of(result))
+            assert result.report.refined is False
+
+    def test_final_folding_is_that_of_the_map_inside_the_tissue(
+        self, intact_slide: synthetic.SyntheticSlide, intact: SectionAlignment
+    ) -> None:
+        tissue = intact.masks.tissue
+        shape = intact_slide.tissue.shape
+
+        assert intact.report.final_folding == map_folding_share(intact.positions, tissue)
+        assert intact.report.final_folding == folding_share(
+            intact.registration.transform, (shape[0], shape[1]), tissue
+        )
+        assert intact.report.final_folding == 0.0
+
+    def test_fold_of_the_final_map_above_the_check_share_marks_the_section(
+        self, intact_slide: synthetic.SyntheticSlide, intact: SectionAlignment
+    ) -> None:
+        tissue = intact.masks.tissue
+        middle = int(np.median(np.flatnonzero(tissue.any(axis=0))))
+        band = slice(middle, middle + 12)
+        mirrored = intact.positions.copy()
+        mirrored[:, band, 0] = mirrored[:, band, 0][:, ::-1]
+
+        def refine(*_: Any) -> Refinement:
+            return Refinement(labels=intact.registration.labels, positions=mirrored)
+
+        result = _align(intact_slide, refine=refine)
+
+        report = result.report
+        assert report.refined is True
+        assert report.folding == intact.report.folding <= _settings().folding_check
+        assert report.final_folding == map_folding_share(mirrored, tissue)
+        assert report.final_folding > _settings().folding_check
+        assert report.check_folding is True
+        assert intact.report.check_folding is False
+        np.testing.assert_array_equal(result.positions, mirrored)
+
+
 class TestRefine:
-    def test_refiner_receives_the_chosen_registration_and_its_labels_are_the_result(
+    def test_refiner_receives_the_chosen_registration_and_its_labels_and_map_are_the_result(
         self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
     ) -> None:
         received: list[tuple[Any, ...]] = []
         refined = np.full(torn_slide.tissue.shape, synthetic.THALAMUS, np.int64)
         refined[:, :100] = synthetic.VENTRICLE
+        refined_map = torn.positions + np.float32(0.25)
 
-        def refine(*arguments: Any) -> NDArray[np.int64]:
+        def refine(*arguments: Any) -> Refinement:
             received.append(arguments)
-            return refined
+            return Refinement(labels=refined, positions=refined_map)
 
         result = _align(torn_slide, refine=refine)
 
@@ -668,20 +727,87 @@ class TestRefine:
         assert not (result.labels[gaps] == synthetic.THALAMUS).any()
         assert result.labels.dtype == np.uint32
         assert result.report.tissue_coverage == 1.0
+        assert result.positions is refined_map
+        assert result.report.refined is True
+        assert result.report.final_folding == map_folding_share(refined_map, result.masks.tissue)
+
+    def test_registration_that_fell_back_to_its_affine_is_not_refined(
+        self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        real = section_module.register_dense
+
+        def falling_back(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
+            result = real(prepared, settings)
+            return replace(
+                result, transform=prepared.affine, folding=0.5, used_affine_fallback=True
+            )
+
+        def refine(*_: Any) -> Refinement:
+            raise AssertionError("a registration that fell back to its affine is not refined")
+
+        monkeypatch.setattr(section_module, "register_dense", falling_back)
+
+        result = _align(intact_slide, refine=refine)
+
+        report = result.report
+        assert report.used_affine_fallback is True
+        assert report.refined is False
+        assert report.check_folding is True
+        assert report.final_folding == 0.0
+        np.testing.assert_array_equal(result.positions, _map_of(result))
+        np.testing.assert_array_equal(
+            result.labels,
+            clear_gaps(result.registration.labels, result.masks.gaps, VENTRICLE_IDS),
+        )
 
     @pytest.mark.parametrize(
         ("refined", "returned"),
         [
-            (lambda _: np.zeros((4, 4), np.uint32), r"uint32 with shape \(4, 4\)"),
-            (lambda shape: np.zeros(shape, np.float32), "float32"),
-            (lambda _: None, "NoneType"),
-            (lambda shape: np.full(shape, -1, np.int64), "int64 labels from -1 to -1"),
+            (lambda _: None, "a Refinement; it returned NoneType"),
+            (lambda shape: np.zeros(shape, np.uint32), "a Refinement; it returned ndarray"),
             (
-                lambda shape: np.full(shape, 2**32, np.uint64),
-                "uint64 labels from 4294967296 to 4294967296",
+                lambda shape: Refinement(np.zeros((4, 4), np.uint32), _flat_map(shape)),
+                r"its labels.*uint32 with shape \(4, 4\)",
+            ),
+            (
+                lambda shape: Refinement(np.zeros(shape, np.float32), _flat_map(shape)),
+                "its labels.*float32",
+            ),
+            (
+                lambda shape: Refinement(np.full(shape, -1, np.int64), _flat_map(shape)),
+                "its labels.*int64 labels from -1 to -1",
+            ),
+            (
+                lambda shape: Refinement(np.full(shape, 2**32, np.uint64), _flat_map(shape)),
+                "its labels.*uint64 labels from 4294967296 to 4294967296",
+            ),
+            (
+                lambda shape: Refinement(np.zeros(shape, np.uint32), None),  # type: ignore[arg-type]
+                "its dense map.*NoneType",
+            ),
+            (
+                lambda shape: Refinement(np.zeros(shape, np.uint32), _flat_map((4, 4))),
+                r"its dense map.*float32 with shape \(4, 4, 2\)",
+            ),
+            (
+                lambda shape: Refinement(
+                    np.zeros(shape, np.uint32),
+                    _flat_map(shape).astype(np.float64),  # type: ignore[arg-type]
+                ),
+                "its dense map.*float64",
             ),
         ],
-        ids=["another shape", "not integers", "nothing", "a negative label", "a label too large"],
+        ids=[
+            "nothing",
+            "labels alone",
+            "labels of another shape",
+            "labels that are not integers",
+            "a negative label",
+            "a label too large",
+            "no map",
+            "a map of another shape",
+            "a map in double precision",
+        ],
     )
     def test_refiner_that_breaks_its_contract_is_named(
         self,
@@ -689,7 +815,7 @@ class TestRefine:
         refined: Callable[[tuple[int, ...]], Any],
         returned: str,
     ) -> None:
-        with pytest.raises(ValueError, match=f"label refiner must return.*{returned}"):
+        with pytest.raises(ValueError, match=f"label refiner must return {returned}"):
             _align(
                 intact_slide,
                 settings=_settings(**BARE),
@@ -989,6 +1115,8 @@ class TestReport:
             folding=0.0,
             check_folding=np.bool_(False),  # type: ignore[arg-type]
             used_affine_fallback=False,
+            refined=np.bool_(True),  # type: ignore[arg-type]
+            final_folding=np.float32(0.5),  # type: ignore[arg-type]
         )
 
         as_dict = report.to_dict()
@@ -1010,4 +1138,6 @@ class TestReport:
             "folding": 0.0,
             "check_folding": False,
             "used_affine_fallback": False,
+            "refined": True,
+            "final_folding": 0.5,
         }

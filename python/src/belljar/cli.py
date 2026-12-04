@@ -6,7 +6,8 @@ the JSON-RPC server builds, so the two entry points validate identically.
 
 Usage:
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
-    belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json
+    belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
+        [--polarity brightfield] [--no-fetch] [--no-fallback]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT
     belljar collate --input-csv OUT/count_results.csv --output-dir OUT
@@ -26,7 +27,7 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import ValidationError
 
@@ -39,6 +40,7 @@ from belljar.pipeline.params import (
     DetectParams,
     EstimateParams,
     MaxProjectionParams,
+    PolaritySetting,
     SharpenParams,
     StepParams,
 )
@@ -104,15 +106,18 @@ def _estimate_params(args: argparse.Namespace) -> StepParams:
 
 
 def _align_params(args: argparse.Namespace) -> StepParams:
-    return _align_params_from(args.input_dir, args.output_dir, args.estimates)
+    return _align_params_from(args.input_dir, args.output_dir, args.estimates, args.polarity)
 
 
-def _align_params_from(input_dir: Path, output_dir: Path, estimates: Path) -> AlignParams:
+def _align_params_from(
+    input_dir: Path, output_dir: Path, estimates: Path, polarity: str
+) -> AlignParams:
     return AlignParams.model_validate(
         {
             "input_dir": input_dir,
             "output_dir": output_dir,
             "alignments": _load_alignments(estimates),
+            "polarity": polarity,
         }
     )
 
@@ -241,7 +246,9 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
         return 1
 
     logger.info("=== Step 2/5: Align ===")
-    align = _align_params_from(input_dir, aligned_dir, estimates_dir / "estimates.json")
+    align = _align_params_from(
+        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity
+    )
     if not _execute(_make_step("align", config), align):
         return 1
 
@@ -384,6 +391,34 @@ def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: 
     parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
 
 
+def _add_align_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--polarity",
+        choices=get_args(PolaritySetting),
+        default="auto",
+        help=(
+            "How the images show their tissue: bright on a dark slide (fluorescence) or dark "
+            "on a bright one (brightfield). Decided image by image when left at auto (default)."
+        ),
+    )
+    parser.add_argument(
+        "--no-fetch",
+        action="store_true",
+        help=(
+            "Do not download the registration's weights when they are missing; the sections "
+            "are then registered by the classical registration."
+        ),
+    )
+    parser.add_argument(
+        "--no-fallback",
+        action="store_true",
+        help=(
+            "Fail when the registration's weights are unavailable, where the sections would "
+            "otherwise be registered by the classical registration."
+        ),
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="belljar",
@@ -431,6 +466,7 @@ def _build_parser() -> argparse.ArgumentParser:
     aln.add_argument(
         "--estimates", type=Path, required=True, help="Path to estimates.json from estimate step."
     )
+    _add_align_options(aln)
 
     det = subparsers.add_parser("detect", help="Detect cells in tissue sections.")
     _add_io_dirs(det, sections_help, "Output directory for detection results.")
@@ -492,6 +528,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
     )
+    _add_align_options(run)
 
     subparsers.add_parser("server", help="Start the JSON-RPC server (for Electron frontend).")
 
@@ -553,6 +590,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValidationError) as e:
         logger.error("Could not load config %s: %s", args.config, e)
         return 1
+
+    if getattr(args, "no_fetch", False):
+        config.align.fetch_weights = False
+    if getattr(args, "no_fallback", False):
+        config.align.classical_fallback = False
 
     if args.command == "run":
         return _run_full_pipeline(args, config)

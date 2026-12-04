@@ -8,10 +8,20 @@ instead of raw keyword arguments.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from belljar.types import SliceAlignment
+
+PolaritySetting = Literal["auto", "fluorescence", "brightfield"]
+"""How the images of a project show their tissue.
+
+``"fluorescence"`` is bright tissue on a dark slide and ``"brightfield"`` dark
+tissue on a bright one, the values of
+:class:`belljar.imaging.polarity.Polarity`. ``"auto"`` leaves it to be decided
+image by image, from the metadata of the file and its pixels.
+"""
 
 
 class StepParams(BaseModel):
@@ -45,6 +55,7 @@ class AlignParams(StepParams):
     input_dir: Path
     output_dir: Path
     alignments: list[SliceAlignment]
+    polarity: PolaritySetting = "auto"
 
 
 class DetectParams(StepParams):

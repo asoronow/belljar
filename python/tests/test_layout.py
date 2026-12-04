@@ -1,4 +1,8 @@
-"""Align writes the flat per-section files that count pairs by stem."""
+"""Align writes the flat per-section files that count pairs by stem.
+
+The step runs here without the weights of the dense registration, so every
+section goes through the classical one.
+"""
 
 import pickle
 from pathlib import Path
@@ -9,20 +13,21 @@ import numpy as np
 import pytest
 
 from belljar.atlas.intensity import rescale_slice
-from belljar.config import BelljarConfig
+from belljar.atlas.section_slice import slice_for_alignment
+from belljar.config import AlignConfig, BelljarConfig
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
 from belljar.registration.classical import register_to_atlas
-from belljar.types import DetectionResult
+from belljar.types import DetectionResult, SliceAlignment
 
 STEMS = ["sec_a", "sec_b"]
 
 
 @pytest.fixture
-def fast_config() -> BelljarConfig:
-    config = BelljarConfig()
+def fast_config(tmp_path: Path) -> BelljarConfig:
+    config = BelljarConfig(home_dir=tmp_path / "home", align=AlignConfig(fetch_weights=False))
     config.registration.processing_resolution = 128
     config.registration.rigid_iterations = 5
     config.registration.affine_iterations = 5
@@ -89,6 +94,7 @@ class TestAlignThenCount:
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
+                ("Report", "json"),
             ]
         )
         labels = np.load(aligned / "Annotation_sec_a.npy")
@@ -101,6 +107,35 @@ class TestAlignThenCount:
         assert count.success, count.errors
         assert count.metrics["sections_counted"] == len(STEMS)
         assert count.metrics["total_detections_assigned"] == 2 * len(STEMS)
+
+    def test_label_image_shows_each_structure_in_the_colour_the_atlas_gives_it(
+        self, tmp_path, sections, fast_config, structured_provider
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": aligned,
+                "alignments": [
+                    {"section_name": STEMS[0], "ap_position": 50.0, "x_angle": 0.0, "y_angle": 0.0}
+                ],
+            }
+        )
+
+        result = AlignStep(fast_config, atlas_provider=structured_provider).run(
+            _noop_progress, params
+        )
+
+        assert result.success, result.errors
+        labels = np.load(aligned / f"Annotation_{STEMS[0]}.npy")
+        red_green_blue = cv2.imread(str(aligned / f"Label_{STEMS[0]}.png"))[..., ::-1]
+        composite = cv2.imread(str(aligned / f"Composite_{STEMS[0]}.png"))[..., ::-1]
+        for structure_id, colour in ((1, (255, 0, 0)), (2, (0, 255, 0)), (3, (0, 0, 255))):
+            # Away from its boundary, where the colours of two structures blend.
+            inside = cv2.erode((labels == structure_id).astype(np.uint8), np.ones((15, 15)))
+            assert inside.any()
+            assert (red_green_blue[inside > 0] == colour).all()
+            assert (composite[inside > 0].argmax(axis=1) == np.argmax(colour)).all()
 
     def test_align_registers_against_the_atlas_slice_stretched_by_its_own_range(
         self, tmp_path, sections, fast_config, structured_provider
@@ -120,7 +155,9 @@ class TestAlignThenCount:
                 ],
             }
         )
-        with patch("belljar.pipeline.align.register_to_atlas", side_effect=recording):
+        with patch(
+            "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
+        ):
             result = AlignStep(fast_config, atlas_provider=structured_provider).run(
                 _noop_progress, params
             )
@@ -131,6 +168,51 @@ class TestAlignThenCount:
         assert atlas_slice.dtype == np.uint8
         np.testing.assert_array_equal(atlas_slice, rescale_slice(plane))
         assert not np.array_equal(atlas_slice, plane)
+
+    @pytest.mark.parametrize(
+        ("stated", "shape", "ids"),
+        [
+            ({"hemisphere": "L"}, (64, 32), {1, 2, 3}),
+            ({"region": "C"}, (64, 64), {0, 3}),
+            ({"tilt_model": "linear"}, (64, 64), {1, 2, 3}),
+        ],
+        ids=["left hemisphere", "cerebrum only", "linear tilt model"],
+    )
+    def test_align_registers_against_the_slice_the_alignment_states(
+        self, tmp_path, sections, fast_config, structured_provider, stated, shape, ids
+    ) -> None:
+        registered_against: list[tuple[np.ndarray, np.ndarray]] = []
+
+        def recording(tissue, atlas_slice, annotation_slice, structure_map, config):
+            registered_against.append((atlas_slice, annotation_slice))
+            return register_to_atlas(tissue, atlas_slice, annotation_slice, structure_map, config)
+
+        # The disc stands in for the cerebrum.
+        fast_config.atlas.cerebrum_parent_ids = ["3"]
+        row = {
+            "section_name": STEMS[0],
+            "ap_position": 50.0,
+            "x_angle": 4.0,
+            "y_angle": 2.0,
+            **stated,
+        }
+        params = AlignParams.model_validate(
+            {"input_dir": sections, "output_dir": tmp_path / "aligned", "alignments": [row]}
+        )
+        with patch(
+            "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
+        ):
+            result = AlignStep(fast_config, atlas_provider=structured_provider).run(
+                _noop_progress, params
+            )
+
+        assert result.success, result.warnings
+        ((reference, labels),) = registered_against
+        expected = slice_for_alignment(structured_provider, SliceAlignment(**row), ["3"])
+        np.testing.assert_array_equal(reference, expected.reference)
+        np.testing.assert_array_equal(labels, expected.labels)
+        assert labels.shape == shape
+        assert set(np.unique(labels)) == ids
 
     def test_legacy_pickle_annotations_still_count(
         self, tmp_path, detections, fast_config, structured_provider

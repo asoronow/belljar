@@ -1,30 +1,71 @@
-"""Alignment pipeline step.
+"""Alignment pipeline step: the labels of every section of a run.
 
-Combines atlas slicing, registration, and annotation warping into a single
-pipeline step that processes a batch of tissue sections.
+A run sets up once what its sections share: the atlas, the weights and the
+models of the dense registration, and its refinement. Each section then goes
+through :class:`belljar.pipeline.section_alignment.SectionAligner`, which
+writes its files and its report; that module describes both.
+
+When the weight files of the dense registration are not in the models
+directory and cannot be fetched, the whole run is registered by the classical
+registration, which needs none, and every report says so; with
+``align.classical_fallback`` off the run fails with the reason. A weight file that
+is not the registered one stops the run, and so does a model that cannot be
+loaded from its verified file, or whose library is missing: neither is a
+reason to register by other means without being asked. A section that cannot
+be aligned is reported in a warning and the run goes on with the next.
+
+Every alignment of a run answers for the files of its section: what an
+earlier run left of them is removed before the section is aligned, so a
+section that fails, or has no image, has no file in the output directory
+afterwards, and one that succeeds has all of its files from this run.
 
 Outputs are flat files named ``<Kind>_<section>.<ext>`` in the output
-directory, the layout the count step and the v1 adjust/count tools pair
-by section stem.
+directory, the layout the count step and the v1 adjust/count tools pair by
+section stem.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
-import cv2
-import numpy as np
+import torch
 
-from belljar.atlas.intensity import rescale_slice
-from belljar.atlas.slicer import slice_atlas_and_annotation
-from belljar.io.formats import list_images, read_image
+from belljar.atlas.file_provider import FileAtlasProvider
+from belljar.evaluation.structures import StructureGroups
+from belljar.io.formats import list_images
+from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep, ProgressCallback
 from belljar.pipeline.params import AlignParams
-from belljar.registration.classical import register_to_atlas
+from belljar.pipeline.section_alignment import (
+    ClassicalRegistrar,
+    DenseRegistrar,
+    SectionAligner,
+    SectionFiles,
+    check_warning,
+    section_summary,
+)
+from belljar.registration import weights as registration_weights
+from belljar.registration.dense import load_feature_extractor
+from belljar.registration.sam import load_sam_predictor
 from belljar.types import StepResult
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from belljar.atlas.source import AtlasSource
+    from belljar.pipeline.section_alignment import Registrar
+
 logger = logging.getLogger(__name__)
+
+_Model = TypeVar("_Model")
+
+_MOST_FAILURES_AS_ERRORS = 5
+
+
+class _CannotRun(Exception):
+    """The run cannot start; the message is the error the step returns."""
 
 
 class AlignStep(PipelineStep[AlignParams]):
@@ -45,91 +86,205 @@ class AlignStep(PipelineStep[AlignParams]):
         return errors
 
     def run(self, progress: ProgressCallback, params: AlignParams) -> StepResult:
-        input_dir = params.input_dir
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
+        """Align every section that has an alignment and an image.
 
-        alignments = params.alignments
-        atlas_provider = self.atlas_provider
+        The result's ``metrics`` hold ``sections_processed`` and
+        ``sections_total``, the ``method`` of the run with its
+        ``fallback_reason``, and ``per_section``, one row per aligned section
+        as :func:`belljar.pipeline.section_alignment.section_summary` gives
+        it. Its ``warnings`` name the sections that failed and those that
+        want looking at. When no section was aligned the step fails, and its
+        ``errors`` say why the first few sections failed and how many more
+        did.
+        """
+        params.output_dir.mkdir(parents=True, exist_ok=True)
+        images = list_images(params.input_dir)
+        if not images:
+            return StepResult(success=False, errors=["No image files found in input directory"])
 
-        files = list_images(input_dir)
-        if not files:
-            return StepResult(
-                success=False, errors=["No image files found in input directory"]
-            )
+        # The number of threads decides the last bits of every sum torch splits among them,
+        # and the fits carry those into where label boundaries fall.
+        threads_before = torch.get_num_threads()
+        torch.set_num_threads(self.config.align.torch_threads)
+        try:
+            return self._align(progress, params, images)
+        finally:
+            torch.set_num_threads(threads_before)
+
+    def _align(
+        self, progress: ProgressCallback, params: AlignParams, images: list[Path]
+    ) -> StepResult:
+        try:
+            atlas = self._ready_atlas(progress)
+            groups = StructureGroups.from_structure_map(atlas.structure_map)
+            registrar = self._registrar(atlas, groups, progress)
+        except _CannotRun as error:
+            return StepResult(success=False, errors=[str(error)])
+        aligner = SectionAligner(atlas, groups, registrar, self.config)
 
         warnings: list[str] = []
-        metrics_all: list[dict[str, Any]] = []
-        processed = 0
+        if registrar.fallback_reason is not None:
+            warnings.append(
+                "The dense registration could not run and the classical registration ran in "
+                f"its place: {registrar.fallback_reason}"
+            )
+        missing_groups = groups.missing()
+        if missing_groups:
+            logger.warning(
+                "The atlas %s has no structures for %s; the measures that read them are not "
+                "taken",
+                atlas.atlas_name,
+                ", ".join(missing_groups),
+            )
 
-        for i, alignment in enumerate(alignments):
-            progress(i, len(alignments), f"Registering {alignment.section_name}")
-
-            # Find matching file
-            matched_file = None
-            for f in files:
-                if f.stem == alignment.section_name:
-                    matched_file = f
-                    break
-
-            if matched_file is None:
-                warnings.append(f"No image file found for {alignment.section_name}")
-                continue
-
+        image_of: dict[str, Path] = {}
+        for image in images:
+            image_of.setdefault(image.stem, image)
+        polarity = None if params.polarity == "auto" else params.polarity
+        total = len(params.alignments)
+        summaries: list[dict[str, Any]] = []
+        # A failure is a warning of its section, and an error of the run when every section has
+        # one.
+        failures: list[str] = []
+        for index, alignment in enumerate(params.alignments):
+            name = alignment.section_name
+            progress(index, total, f"Registering {name}")
+            # Whatever goes wrong with one section, the others are still aligned.
             try:
-                tissue = read_image(matched_file, grayscale=True)
-
-                # Slice atlas at estimated position and angles
-                atlas_slice, annotation_slice = slice_atlas_and_annotation(
-                    atlas_provider.reference,
-                    atlas_provider.annotation,
-                    int(round(alignment.ap_position)),
-                    alignment.x_angle,
-                    alignment.y_angle,
-                    alignment.z_angle,
-                )
-                # The registration compares grey levels, and a slice far from the middle of
-                # the brain uses only part of the range the whole volume was scaled to.
-                atlas_slice = rescale_slice(atlas_slice)
-
-                # Register tissue to atlas slice
-                warped_labels, warped_atlas, color_label, reg_metrics = register_to_atlas(
-                    tissue,
-                    atlas_slice,
-                    annotation_slice,
-                    atlas_provider.structure_map,
-                    self.config.registration,
-                )
-
-                stem = alignment.section_name
-                np.save(str(output_dir / f"Annotation_{stem}.npy"), warped_labels)
-                cv2.imwrite(str(output_dir / f"Atlas_{stem}.png"), warped_atlas)
-                cv2.imwrite(str(output_dir / f"Label_{stem}.png"), color_label)
-                composite = cv2.addWeighted(
-                    cv2.cvtColor(tissue, cv2.COLOR_GRAY2RGB), 0.8, color_label, 0.2, 0
-                )
-                cv2.imwrite(str(output_dir / f"Composite_{stem}.png"), composite)
-
-                metrics_all.append({
-                    "section": alignment.section_name,
-                    "mutual_information": reg_metrics.mutual_information,
-                    "ncc": reg_metrics.normalized_cross_correlation,
-                })
-                processed += 1
-
-            except Exception as e:
-                warnings.append(f"Failed to register {alignment.section_name}: {e}")
-                logger.exception("Registration failed for %s", alignment.section_name)
-
-        progress(len(alignments), len(alignments), "Done")
+                SectionFiles(params.output_dir, name).remove()
+                image = image_of.get(name)
+                if image is None:
+                    failures.append(f"No image file found for {name}")
+                    warnings.append(failures[-1])
+                    continue
+                report = aligner.align_file(image, alignment, params.output_dir, polarity)
+            except Exception as error:
+                failures.append(f"Failed to register {name}: {error}")
+                warnings.append(failures[-1])
+                logger.exception("Registration failed for %s", name)
+                continue
+            summaries.append(section_summary(report))
+            check = check_warning(report)
+            if check is not None:
+                warnings.append(check)
+        progress(total, total, "Done")
 
         return StepResult(
-            success=processed > 0,
-            output_path=str(output_dir),
+            success=bool(summaries),
+            output_path=str(params.output_dir),
+            errors=[] if summaries else _no_section_aligned(failures),
             metrics={
-                "sections_processed": processed,
-                "sections_total": len(alignments),
-                "per_section": metrics_all,
+                "sections_processed": len(summaries),
+                "sections_total": total,
+                "method": registrar.method.value,
+                "fallback_reason": registrar.fallback_reason,
+                "per_section": summaries,
             },
             warnings=warnings,
         )
+
+    def _ready_atlas(self, progress: ProgressCallback) -> AtlasSource:
+        """The atlas of the run, with the volumes of the one kept as files checked and decoded.
+
+        Raises:
+            _CannotRun: If an atlas file is missing or is not the registered
+                one, or a volume cannot be decoded: each would fail every
+                section in turn.
+        """
+        try:
+            atlas = self.open_atlas(progress)
+            if isinstance(atlas, FileAtlasProvider):
+                atlas.prepare()
+        except (RegisteredFileError, ValueError, OSError) as error:
+            raise _CannotRun(str(error)) from error
+        return atlas
+
+    def _registrar(
+        self, atlas: AtlasSource, groups: StructureGroups, progress: ProgressCallback
+    ) -> Registrar:
+        """The registration of the run: the dense one, or the classical one without the weights.
+
+        Raises:
+            _CannotRun: If a weight file is not the registered one, a model
+                cannot be loaded from its verified file, or the weights are
+                unavailable and the settings forbid the classical
+                registration in their place.
+        """
+
+        def downloading(file: registration_weights.WeightFile, received: int, size: int) -> None:
+            progress(received, size, f"Downloading {file.file_name}")
+
+        try:
+            weights = registration_weights.ensure_registration_weights(
+                self.config, progress=downloading, fetch=self.config.align.fetch_weights
+            )
+        except registration_weights.WeightsUnavailableError as error:
+            if not self.config.align.classical_fallback:
+                raise _CannotRun(
+                    "The weights of the dense registration are unavailable, and the settings "
+                    f"leave no other registration to run: {error}"
+                ) from error
+            logger.warning(
+                "The weights of the dense registration are unavailable, so the classical "
+                "registration runs in its place: %s",
+                error,
+            )
+            return ClassicalRegistrar(atlas.structure_map, self.config.registration, str(error))
+        except registration_weights.WeightsMismatchError as error:
+            raise _CannotRun(str(error)) from error
+        settings = self.config.dense_registration
+        return DenseRegistrar(
+            _loaded("segmentation model", weights.sam, lambda: load_sam_predictor(weights.sam)),
+            _loaded(
+                "feature model",
+                weights.dinov2,
+                lambda: load_feature_extractor(weights.dinov2, settings),
+            ),
+            groups,
+            self.config,
+            registration_weights.REGISTRATION_WEIGHTS,
+        )
+
+
+def _loaded(what: str, weights_path: Path, load: Callable[[], _Model]) -> _Model:
+    """Load a model of the dense registration from its verified weight file.
+
+    Args:
+        what: What the model is, for the message.
+        weights_path: The weight file.
+        load: Loads the model.
+
+    Raises:
+        _CannotRun: If a library the model needs cannot be imported, or the
+            file cannot be read as the weights of the model. The message
+            names the library or the file.
+    """
+    try:
+        return load()
+    except ImportError as error:
+        library = error.name or "a library it needs"
+        raise _CannotRun(
+            f"The {what} of the dense registration needs {library}, which could not be "
+            f"imported ({error}). Install the dependencies of belljar."
+        ) from error
+    except (RuntimeError, OSError, ValueError) as error:
+        reason = str(error)
+        if str(weights_path) not in reason:
+            reason = f"{weights_path}: {reason}"
+        raise _CannotRun(
+            f"The {what} of the dense registration could not be loaded. {reason}"
+        ) from error
+
+
+def _no_section_aligned(failures: list[str]) -> list[str]:
+    """The errors of a run in which no section was aligned: its first failures, and the count."""
+    if not failures:
+        return ["No section was aligned: the alignments name none"]
+    shown = failures[:_MOST_FAILURES_AS_ERRORS]
+    more = len(failures) - len(shown)
+    if more:
+        shown.append(
+            f"and {more} more {'section' if more == 1 else 'sections'} failed; the warnings "
+            "name every one"
+        )
+    return shown

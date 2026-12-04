@@ -12,7 +12,8 @@ atlas as the map before it lays it on the section.
 A step yields a residual ``r`` in section pixels, and the corrected map sends
 the section pixel ``p`` to where the map before it sent ``p + r(p)``. The
 labels are then looked up through the corrected map and smoothed by the vote
-that smooths the labels of a registration.
+that smooths the labels of a registration. The corrected map is handed back
+with them.
 
 :func:`label_refiner` builds the refinement once, for the feature extractor
 and the atlas at hand, in the form
@@ -31,6 +32,7 @@ from belljar.registration._section_grid import require_grey
 from belljar.registration.labels import dense_map, sample_labels, smooth_labels
 from belljar.registration.refine_laminar import laminar_residual
 from belljar.registration.refine_tiles import magnified_pair_features, tile_residual
+from belljar.registration.section import Refinement
 
 if TYPE_CHECKING:
     import SimpleITK as sitk
@@ -105,8 +107,8 @@ class SectionRefiner:
     """The refinement of registrations to one atlas, with one feature extractor.
 
     Calling it refines the registration chosen for a section and returns the
-    section's labels, as :class:`belljar.registration.section.LabelRefiner`
-    asks.
+    section's labels with the corrected map, as
+    :class:`belljar.registration.section.LabelRefiner` asks.
     """
 
     def __init__(
@@ -145,7 +147,7 @@ class SectionRefiner:
         transform: sitk.Transform,
         tissue_mask: BoolImage,
         label_vote_sigma: float,
-    ) -> NDArray[np.uint32]:
+    ) -> Refinement:
         """Refine a registration and carry the labels over.
 
         Args:
@@ -159,7 +161,8 @@ class SectionRefiner:
                 labels.
 
         Returns:
-            The labels on the section grid, of the dtype of ``atlas_labels``.
+            The labels on the section grid, of the dtype of ``atlas_labels``,
+            with the corrected map they were looked up through.
 
         Raises:
             ValueError: As :meth:`refine_map` raises.
@@ -167,7 +170,10 @@ class SectionRefiner:
         require_grey(tissue, "section")
         positions = dense_map(transform, (tissue.shape[0], tissue.shape[1]))
         refined = self.refine_map(tissue, atlas, atlas_labels, positions, tissue_mask)
-        return smooth_labels(sample_labels(atlas_labels, refined), label_vote_sigma)
+        return Refinement(
+            labels=smooth_labels(sample_labels(atlas_labels, refined), label_vote_sigma),
+            positions=refined,
+        )
 
     def refine_map(
         self,
@@ -253,7 +259,7 @@ def label_refiner(
 
     Returns:
         The refiner, or None when ``settings.enabled`` is off: an alignment
-        handed None keeps the labels of its registration.
+        handed None keeps the labels and the map of its registration.
     """
     if settings is None:
         settings = RefinementConfig()

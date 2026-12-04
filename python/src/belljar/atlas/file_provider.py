@@ -113,6 +113,11 @@ class FileAtlasProvider(AtlasSource):
         """Voxel size in micrometres."""
         return RESOLUTION_UM
 
+    @property
+    def files(self) -> tuple[atlas_files.AtlasFile, atlas_files.AtlasFile]:
+        """The annotation file and the file of the reference served."""
+        return (self._annotation_file, self._reference_file)
+
     @cached_property
     def structure_map(self) -> dict[int, dict[str, Any]]:
         """Structure id -> {name, acronym, color, id_path}; needs none of the atlas files."""

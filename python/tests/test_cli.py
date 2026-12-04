@@ -13,9 +13,9 @@ import torch
 from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
 from belljar.config import AtlasConfig, BelljarConfig
-from belljar.pipeline.params import CountParams, DetectParams
+from belljar.pipeline.params import AlignParams, CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
-from belljar.types import DetectionResult
+from belljar.types import DetectionResult, SliceAlignment, StepResult
 from tests.weights_source import LocalSource
 
 CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
@@ -62,7 +62,7 @@ def detections(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def fast_config(tmp_path: Path) -> Path:
-    config = BelljarConfig()
+    config = BelljarConfig(home_dir=tmp_path / "home")
     config.registration.processing_resolution = 128
     config.registration.rigid_iterations = 5
     config.registration.affine_iterations = 5
@@ -101,6 +101,94 @@ class TestParamConstruction:
         with pytest.raises(SystemExit):
             parse_args(["detect", "--input-dir", "/i", "--output-dir", "/o"])
         assert "--model-path" in capsys.readouterr().err
+
+    @pytest.fixture
+    def estimates(self, tmp_path: Path) -> Path:
+        path = tmp_path / "estimates.json"
+        row = {"section_name": "s0", "ap_position": 10, "x_angle": 0.0, "y_angle": 0.0}
+        path.write_text(json.dumps({"alignments": [row]}))
+        return path
+
+    def test_align_args_build_align_params_that_leave_the_polarity_to_each_image(
+        self, estimates: Path
+    ) -> None:
+        args = parse_args(
+            ["align", "--input-dir", "/i", "--output-dir", "/o", "--estimates", str(estimates)]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, AlignParams)
+        assert params.polarity == "auto"
+        assert [row.section_name for row in params.alignments] == ["s0"]
+        assert args.no_fetch is False
+
+    @pytest.mark.parametrize("polarity", ["fluorescence", "brightfield"])
+    def test_align_takes_the_polarity_of_the_project(self, estimates: Path, polarity: str) -> None:
+        args = parse_args(
+            [
+                "align",
+                "--input-dir", "/i",
+                "--output-dir", "/o",
+                "--estimates", str(estimates),
+                "--polarity", polarity,
+            ]
+        )
+
+        assert build_step_params(args) == AlignParams(
+            input_dir="/i",
+            output_dir="/o",
+            alignments=[SliceAlignment("s0", 10.0, 0.0, 0.0)],
+            polarity=polarity,
+        )
+
+    def test_align_refuses_a_polarity_that_does_not_exist(self, estimates: Path, capsys) -> None:
+        with pytest.raises(SystemExit):
+            parse_args(
+                [
+                    "align",
+                    "--input-dir", "/i",
+                    "--output-dir", "/o",
+                    "--estimates", str(estimates),
+                    "--polarity", "darkfield",
+                ]
+            )
+        assert "--polarity" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        ("flags", "fetches", "falls_back"),
+        [
+            ([], True, True),
+            (["--no-fetch"], False, True),
+            (["--no-fallback"], True, False),
+            (["--no-fetch", "--no-fallback"], False, False),
+        ],
+    )
+    def test_align_fetches_missing_weights_and_falls_back_unless_told_not_to(
+        self, tmp_path: Path, estimates: Path, flags: list[str], fetches: bool, falls_back: bool
+    ) -> None:
+        ran_with: list[BelljarConfig] = []
+
+        def run(step, progress, params) -> StepResult:
+            ran_with.append(step.config)
+            return StepResult(success=True)
+
+        (tmp_path / "sections").mkdir()
+        with patch("belljar.pipeline.align.AlignStep.run", autospec=True, side_effect=run):
+            code = main(
+                [
+                    "align",
+                    "--input-dir", str(tmp_path / "sections"),
+                    "--output-dir", str(tmp_path / "out"),
+                    "--estimates", str(estimates),
+                    *flags,
+                ]
+            )
+
+        assert code == 0
+        (config,) = ran_with
+        assert config.align.fetch_weights is fetches
+        assert config.align.classical_fallback is falls_back
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(
@@ -185,12 +273,18 @@ class TestRunPipeline:
                     "--output-dir", str(output_dir),
                     "--model-path", str(constant_model),
                     "--detections-dir", str(detections),
+                    "--no-fetch",
                 ]
             )
         assert code == 0
 
         estimates = json.loads((output_dir / "estimates" / "estimates.json").read_text())
         assert {a["section_name"] for a in estimates["alignments"]} == set(STEMS)
+        for stem in STEMS:
+            report = json.loads((output_dir / "aligned" / f"Report_{stem}.json").read_text())
+            assert report["method"]["name"] == "classical"
+            assert "no download was asked for" in report["method"]["fallback_reason"]
+        assert not (tmp_path / "home").exists()
 
         counts = (output_dir / "counts" / "count_results.csv").read_text()
         for stem in STEMS:
@@ -201,6 +295,40 @@ class TestRunPipeline:
         assert len(collated) > 1
         total = sum(int(line.split(",")[-1]) for line in collated[1:])
         assert total == 2 * len(STEMS)
+
+
+class TestAlignWithoutWeights:
+    def test_align_that_may_not_fall_back_fails_and_says_why(
+        self, tmp_path: Path, sections: Path, structured_provider, caplog
+    ) -> None:
+        home = tmp_path / "home"
+        config = tmp_path / "config.json"
+        BelljarConfig(home_dir=home).save(config)
+        estimates = tmp_path / "estimates.json"
+        row = {"section_name": STEMS[0], "ap_position": 50, "x_angle": 0.0, "y_angle": 0.0}
+        estimates.write_text(json.dumps({"alignments": [row]}))
+
+        with patch(
+            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
+        ):
+            code = main(
+                [
+                    "--config", str(config),
+                    "align",
+                    "--input-dir", str(sections),
+                    "--output-dir", str(tmp_path / "aligned"),
+                    "--estimates", str(estimates),
+                    "--no-fetch",
+                    "--no-fallback",
+                ]
+            )
+
+        assert code == 1
+        errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
+        assert any("weights of the dense registration are unavailable" in e for e in errors)
+        assert any("no download was asked for" in error for error in errors)
+        assert list((tmp_path / "aligned").iterdir()) == []
+        assert not home.exists()
 
 
 class TestModels:

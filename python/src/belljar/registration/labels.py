@@ -28,6 +28,7 @@ __all__ = [
     "dense_map",
     "displacement_field",
     "folding_share",
+    "map_folding_share",
     "resample_labels",
     "sample_labels",
     "smooth_labels",
@@ -173,8 +174,7 @@ def sample_labels(
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
     """
-    if positions.ndim != 3 or positions.shape[2] != 2:
-        raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
+    _require_map(positions)
     x = np.rint(positions[..., 0]).astype(np.int64)
     y = np.rint(positions[..., 1]).astype(np.int64)
     height, width = atlas_labels.shape
@@ -203,18 +203,67 @@ def folding_share(
         The share, between 0 and 1.
 
     Raises:
-        ValueError: If ``mask`` is given and is empty.
+        ValueError: If ``mask`` is given and does not have the shape of the
+            image or is empty.
     """
     field = sitk.GetImageFromArray(displacement_field(transform, shape), isVector=True)
     determinant = sitk.GetArrayFromImage(sitk.DisplacementFieldJacobianDeterminant(field))
+    return _folded_share(determinant, mask)
+
+
+def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = None) -> float:
+    """Share of section pixels at which a dense map folds the section over itself.
+
+    The measure of :func:`folding_share` for a map that no transform stands
+    behind, such as one corrected pixel by pixel. The Jacobian is taken from
+    the differences between neighbouring pixels of the map: central ones
+    inside the image, one-sided ones on its edge. A pixel at which the
+    determinant is not a number counts as folded.
+
+    Args:
+        positions: Atlas x and y of each section pixel, of shape
+            (height, width, 2), as :func:`dense_map` returns.
+        mask: Pixels to measure over; the whole image when omitted.
+
+    Returns:
+        The share, between 0 and 1.
+
+    Raises:
+        ValueError: If ``positions`` is not of shape (height, width, 2) with
+            at least two pixels a side, or ``mask`` is given and does not
+            have the shape of the image or is empty.
+    """
+    _require_map(positions)
+    if min(positions.shape[:2]) < 2:
+        raise ValueError(
+            f"folding needs a dense map of at least two pixels a side, got {positions.shape[:2]}"
+        )
+    x_along_y, x_along_x = np.gradient(positions[..., 0].astype(np.float64))
+    y_along_y, y_along_x = np.gradient(positions[..., 1].astype(np.float64))
+    determinant = x_along_x * y_along_y - x_along_y * y_along_x
+    return _folded_share(determinant, mask)
+
+
+def _folded_share(determinant: NDArray[np.floating], mask: BoolImage | None) -> float:
+    """Share of the pixels, or of those in the mask, at which a Jacobian determinant folds."""
     # Written as a negation so that a determinant that is not a number counts as folded.
     folded = ~(determinant > 0)
     if mask is None:
         return float(folded.mean())
     mask = np.asarray(mask, dtype=bool)
+    if mask.shape != folded.shape:
+        raise ValueError(
+            f"the mask to measure folding in has shape {mask.shape} but the image has shape "
+            f"{folded.shape}"
+        )
     if not mask.any():
         raise ValueError("the mask to measure folding in is empty")
     return float(folded[mask].mean())
+
+
+def _require_map(positions: NDArray) -> None:
+    if positions.ndim != 3 or positions.shape[2] != 2:
+        raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
 
 
 def _grid(shape: tuple[int, int]) -> sitk.Image:

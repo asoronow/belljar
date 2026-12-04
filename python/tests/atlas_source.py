@@ -1,15 +1,16 @@
-"""Small atlas files for tests: gzip NRRD volumes and their registry entries."""
+"""Small atlases for tests: one held in arrays, and gzip NRRD files with registry entries."""
 
 from __future__ import annotations
 
 import hashlib
 import warnings
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import nrrd
 import numpy as np
 
 from belljar.atlas.files import AtlasFile
+from belljar.atlas.source import LOST_IN_WARP_ID, AtlasSource, lost_in_warp_entry
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,6 +21,55 @@ if TYPE_CHECKING:
 
 SIZES = (7, 5, 6)
 """Sizes of the small volumes, each axis of another length: (AP, DV, ML)."""
+
+
+class ArrayAtlas(AtlasSource):
+    """An atlas served from arrays held in memory.
+
+    Args:
+        reference: 3D reference image (uint8).
+        annotation: 3D annotation on the same grid.
+        structures: Structure id -> entry with ``name`` and ``id_path``, and
+            ``acronym`` and ``color`` where a test reads them; an entry
+            without them gets its id as the acronym and a grey colour.
+    """
+
+    atlas_name = "array_atlas"
+    reference_name = "array_reference"
+
+    def __init__(
+        self,
+        reference: NDArray[np.uint8],
+        annotation: NDArray,
+        structures: dict[int, dict[str, Any]],
+    ) -> None:
+        self._reference = reference
+        self._annotation = annotation
+        self._structure_map = {
+            structure_id: {"acronym": str(structure_id), "color": (128, 128, 128), **entry}
+            for structure_id, entry in structures.items()
+        }
+        self._structure_map[LOST_IN_WARP_ID] = lost_in_warp_entry()
+
+    @property
+    def reference(self) -> NDArray[np.uint8]:
+        return self._reference
+
+    @property
+    def annotation(self) -> NDArray:
+        return self._annotation
+
+    @property
+    def structure_map(self) -> dict[int, dict[str, Any]]:
+        return self._structure_map
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self._annotation.shape
+
+    @property
+    def resolution(self) -> tuple[float, ...]:
+        return (10.0, 10.0, 10.0)
 
 
 def annotation_volume(sizes: tuple[int, int, int] = SIZES) -> NDArray[np.uint32]:

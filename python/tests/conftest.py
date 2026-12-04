@@ -1,11 +1,14 @@
 """Shared test fixtures for belljar tests."""
 
+import shutil
 from collections.abc import Iterator
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from belljar.atlas import files as atlas_files
+from belljar.config import BelljarConfig
 from belljar.registration import weights
 from tests import atlas_source
 from tests.weights_source import LocalSource
@@ -159,3 +162,27 @@ def small_atlas_files(
         {"averaged_nissl": averaged, "single_brain_nissl": single},
     )
     return annotation, averaged, single
+
+
+@pytest.fixture(scope="session")
+def real_atlas_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """A home directory of the test run that links to the atlas files of this machine.
+
+    The files in ``~/.belljar/nrrd`` are only read: the manifest of their
+    checks and the six gigabytes of decoded volumes are written under the
+    home directory made here, and the decoded volumes are removed when the
+    run is done. A test that asks for it is skipped without the files.
+    """
+    source = Path.home() / ".belljar" / "nrrd"
+    files = (atlas_files.ANNOTATION_2022, atlas_files.AVERAGED_NISSL)
+    missing = [file.file_name for file in files if not (source / file.file_name).is_file()]
+    if missing:
+        pytest.skip(f"atlas files not in {source}: {', '.join(missing)}")
+    home = tmp_path_factory.mktemp("atlas_home")
+    (home / "nrrd").mkdir()
+    for file in files:
+        (home / "nrrd" / file.file_name).symlink_to(source / file.file_name)
+    try:
+        yield home
+    finally:
+        shutil.rmtree(BelljarConfig(home_dir=home).atlas_cache_dir, ignore_errors=True)

@@ -96,6 +96,19 @@ class TestVolumes:
         assert provider.atlas_name == "allen_ccfv3_2022_10um"
         assert provider.reference_name == "averaged_nissl"
 
+    def test_provider_names_the_files_it_reads_without_reading_them(
+        self, small_atlas_files: SmallFiles, tmp_path: Path
+    ) -> None:
+        annotation, averaged, single = small_atlas_files
+
+        assert FileAtlasProvider(_config(tmp_path)).files == (annotation, averaged)
+        assert FileAtlasProvider(_config(tmp_path, "single_brain_nissl")).files == (
+            annotation,
+            single,
+        )
+        assert AtlasProvider("allen_mouse_10um").files == ()
+        assert not (tmp_path / "nrrd").exists()
+
     def test_shape_and_range_come_from_the_header_without_decoding(
         self, home: Path, decodes: list[str]
     ) -> None:
@@ -425,3 +438,25 @@ class TestFactory:
         step = CountStep(_config(tmp_path))
 
         assert step.atlas_provider is step.atlas_provider
+        assert step.open_atlas() is step.atlas_provider
+
+    def test_pipeline_step_opens_its_atlas_with_the_progress_of_the_first_call(
+        self, home: Path
+    ) -> None:
+        first: list[str] = []
+        second: list[str] = []
+        step = CountStep(_config(home))
+
+        provider = step.open_atlas(lambda done, needed, message: first.append(message))
+        again = step.open_atlas(lambda done, needed, message: second.append(message))
+        _ = provider.reference
+
+        assert again is provider is step.atlas_provider
+        assert first == ["Decoding averaged_small.nrrd into the cache"] * 2
+        assert second == []
+
+    def test_pipeline_step_handed_a_provider_opens_that_one(self, tmp_path: Path) -> None:
+        handed = AtlasProvider("allen_mouse_10um")
+        step = CountStep(_config(tmp_path), atlas_provider=handed)
+
+        assert step.open_atlas(lambda *_: None) is handed

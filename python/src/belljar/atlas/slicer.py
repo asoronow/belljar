@@ -1,7 +1,16 @@
-"""3D atlas volume slicing with full rotation support.
+"""Slices of a 3D atlas volume, by the two tilt models an alignment can be stated in.
 
-Replaces the simple linear tilt model in the original slice_atlas.py with
-proper 3D rotation matrices via scipy.spatial.transform.Rotation.
+    rotation  The slice is a plane through the stated position at the centre
+              of the image, turned by a 3D rotation built from the three
+              angles. The reference is interpolated between voxels.
+    linear    The plane is ``z = position + column * tan(x_angle) +
+              row * tan(y_angle)``, with the stated position at the corner of
+              the image, and every pixel is taken from the nearest plane.
+              Alignments made in the desktop app are stated in this model.
+
+The same position and angles give another plane under each model, so an
+alignment says which one its numbers are in:
+:attr:`belljar.types.SliceAlignment.tilt_model`.
 """
 
 from __future__ import annotations
@@ -113,3 +122,76 @@ def slice_atlas_and_annotation(
     ).astype(np.uint32)
 
     return atlas_slice, annotation_slice
+
+
+def slice_3d_volume_linear(
+    volume: NDArray,
+    z_position: float,
+    x_angle: float = 0.0,
+    y_angle: float = 0.0,
+) -> NDArray:
+    """Extract a tilted slice from a 3D volume by the linear tilt model of the desktop app.
+
+    The pixel at ``row`` and ``column`` is read at the depth
+    ``z_position + column * tan(x_angle) + row * tan(y_angle)``, so the
+    stated position is that of the first row and column, not of the centre
+    of the image. The depth is rounded to the nearest plane, a half upwards,
+    and nothing is interpolated: the slice holds voxels of the volume and no
+    value in between. A pixel whose depth lies before the first plane or
+    past the last one is 0.
+
+    Only the voxels of the slice are read, so of a memory-mapped volume only
+    the planes the slice crosses come off the disk.
+
+    Args:
+        volume: 3D array with the axes (depth, row, column).
+        z_position: Depth of the slice at its first row and column.
+        x_angle: Tilt along the columns in degrees.
+        y_angle: Tilt along the rows in degrees.
+
+    Returns:
+        The slice, of shape (rows, columns) and of the dtype of ``volume``.
+    """
+    depth, height, width = volume.shape
+    rows = np.arange(height)[:, np.newaxis]
+    columns = np.arange(width)[np.newaxis, :]
+    # The app holds the depths in single precision before it rounds them, and a depth that
+    # falls on a half in single precision need not in double.
+    depths = (
+        z_position + columns * np.tan(np.deg2rad(x_angle)) + rows * np.tan(np.deg2rad(y_angle))
+    ).astype(np.float32)
+    inside = (depths >= 0) & (depths <= depth - 1)
+    planes = np.floor(depths.astype(np.float64) + 0.5).astype(np.intp)
+
+    slice_2d = np.zeros((height, width), dtype=volume.dtype)
+    rows_inside, columns_inside = np.nonzero(inside)
+    slice_2d[inside] = volume[planes[inside], rows_inside, columns_inside]
+    return slice_2d
+
+
+def slice_atlas_and_annotation_linear(
+    atlas: NDArray,
+    annotation: NDArray,
+    z_position: float,
+    x_angle: float = 0.0,
+    y_angle: float = 0.0,
+) -> tuple[NDArray, NDArray]:
+    """Slice the atlas and the annotation along one plane of the linear tilt model.
+
+    Both volumes are sampled at the nearest plane, as
+    :func:`slice_3d_volume_linear` does it.
+
+    Args:
+        atlas: 3D atlas reference volume.
+        annotation: 3D annotation volume on the same grid.
+        z_position: AP position of the slice at its first row and column.
+        x_angle: Tilt along the columns in degrees.
+        y_angle: Tilt along the rows in degrees.
+
+    Returns:
+        The atlas slice, of the dtype of ``atlas``, and the annotation slice
+        as uint32.
+    """
+    atlas_slice = slice_3d_volume_linear(atlas, z_position, x_angle, y_angle)
+    annotation_slice = slice_3d_volume_linear(annotation, z_position, x_angle, y_angle)
+    return atlas_slice, annotation_slice.astype(np.uint32)

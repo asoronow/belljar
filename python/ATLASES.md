@@ -88,6 +88,29 @@ A configuration saved with a BrainGlobe atlas name keeps loading and keeps using
 
 An atlas and a reference that do not go together are refused when the configuration is loaded or changed, and the message says which setting to change. That covers `allen_ccfv3_2022_10um` with a reference it does not have, such as `nissl`, and a BrainGlobe atlas with `averaged_nissl` or `single_brain_nissl`. To move from one atlas to the other, set `atlas_name` and `reference_name` together, or set `reference_name` to `default` first.
 
+## The slice of a section
+
+The align step cuts one slice of the atlas for each section, along the plane the alignment of the section states. An alignment carries the position along the anterior-posterior axis (`ap_position`, in planes of the atlas), the tilts (`x_angle` and `y_angle`, in degrees), an in-plane rotation (`z_angle`), and three choices:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `hemisphere` | `W` (default), `L` | The whole brain, or its left half: the first half of the columns of every plane. |
+| `region` | `A` (default), `C`, `NC` | All of the slice, the cerebrum alone, or everything but the cerebrum. The cerebrum is the structures under the ids in `cerebrum_parent_ids` of the atlas configuration. |
+| `tilt_model` | `rotation` (default), `linear` | Which of the two tilt models below the position and the angles are stated in. |
+
+The same position and angles are another plane under each tilt model, so an alignment has to be read in the model it was made in.
+
+| Tilt model | The plane | Sampling |
+| --- | --- | --- |
+| `rotation` | A plane through the position at the centre of the image, turned by a rotation built from the three angles. The position is rounded to a whole plane. | The reference is interpolated between voxels, the annotation is read at the nearest voxel. |
+| `linear` | Depth `ap_position + column * tan(x_angle) + row * tan(y_angle)`, so the position is that of the first row and column of the image. It has no in-plane rotation, and an alignment that states one is refused. | Both volumes are read at the nearest plane, a depth on a half going to the plane above. |
+
+The estimate step writes its estimates in the `rotation` model, which is why an alignment without the field is read in it. The desktop app aligns in the `linear` model, and `belljar.io.project.migrate_pickle_alignment` marks the alignments it reads from a desktop app pickle accordingly.
+
+A slice with no atlas in it is refused, and the section fails with a message that names its position and the planes of the atlas: a position or an angle that is not a finite number, a position outside the atlas under the `rotation` model, a plane that misses the brain, and a region the plane does not cross.
+
+The slice is cut in this order: the hemisphere, the plane, the stretch of the reference slice described above, and the region mask. The code is `belljar.atlas.section_slice.slice_for_alignment`. Only the voxels near the plane are read from the memory-mapped volumes.
+
 ## Where the files are stored
 
 The atlas files directory is `nrrd` under the Belljar home directory, which is `~/.belljar` unless `home_dir` is set in the configuration. With the default configuration the two files are:
@@ -105,7 +128,7 @@ The same directory holds `manifest.json`, which records every file that has been
 
 A gzip file cannot be memory-mapped, and decoding the annotation on every start would hold 4.8 GB in memory. So each volume is decoded once into an uncompressed file in the atlas cache directory. From then on the file is memory-mapped, and only the planes that are read are loaded from disk.
 
-`belljar atlas fetch` decodes the volumes once their files are verified. A volume that is not in the cache when a pipeline step first reads it is decoded then, and the step waits for it.
+`belljar atlas fetch` decodes the volumes once their files are verified. A volume that is not in the cache when a pipeline step first reads it is decoded then, and the step waits for it. The align step checks both files and decodes both volumes before its first section, and shows the decode as its own progress.
 
 The atlas cache directory is `atlas_cache` under the Belljar home directory. It is kept outside `nrrd` so that an update of the desktop app does not remove it. With the default configuration it holds:
 
