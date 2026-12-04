@@ -42,6 +42,11 @@ sections the record does not cover. ``--score-only`` aligns nothing and
 compares nothing: it scores what the directory holds and names the selected
 sections it does not hold.
 
+The sections are scored from the ``.npy`` labels the align step writes. A
+``.pkl`` file found among the aligned files is not opened, since loading a
+pickle runs the code it holds; it is named in the output as a file that was
+not read.
+
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
@@ -1031,6 +1036,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 images_dir=work / "sections",
                 ground_truth_dir=work / "hand_labels" if for_plates else None,
                 tissue_masks_dir=None if for_plates else work / "tissue_masks",
+                read_pickles=False,
             )
         except (OSError, ValueError, RuntimeError) as error:
             _say(f"The pass over {group} could not run: {error}")
@@ -1051,6 +1057,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         no_cut = scored.get("allen_no_cut", {}).get(key, {}).get("mean_dice")
         rows.append(section_row(key, sections[key], scored.get(group, {}).get(key), report, no_cut))
     checks = check_floors(rows, floors, whole_manifest)
+    # The align step writes no pickle, and loading one runs the code it holds.
+    pickles = sorted(str(path) for path in (output / "aligned").rglob("*.pkl"))
     have_scores = [row for row in rows if row["outline"] is not None]
     flags = {
         flag: [row["key"] for row in have_scores if row[flag]]
@@ -1074,6 +1082,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sections_in_manifest": len(sections),
         "sections_scored": len(have_scores),
         "failed": failed,
+        "unread_pickles": pickles,
         "flags": flags,
         "seconds": {row["key"]: row["seconds"] for row in have_scores},
         "floors": [{**asdict(check), "outcome": check.outcome} for check in checks],
@@ -1091,6 +1100,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{flag}: {len(raised)} of {len(have_scores)}{_listed(raised)}")
     for key, reason in failed.items():
         print(f"missing {key}: {reason}")
+    for path in pickles:
+        print(f"not read, a pickle: {path}")
     print(f"{time.perf_counter() - started:.0f} s in all; the files are in {output}")
     return exit_code(checks, failed)
 

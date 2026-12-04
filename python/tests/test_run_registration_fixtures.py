@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import pickle
 import sys
 from pathlib import Path
 from typing import Any
@@ -702,6 +703,21 @@ class TestBounds:
         assert "outline Dice less that of the previous version" in page
 
 
+LOADS: list[str] = []
+
+
+def _refuse_to_load() -> None:
+    LOADS.append("a pickle")
+    raise RuntimeError("this pickle was loaded")
+
+
+class _RaisesWhenLoaded:
+    """An object whose pickle raises when it is loaded."""
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return (_refuse_to_load, ())
+
+
 PLATES = ("allen_101", "allen_102")
 BRAIN_SECTIONS = ("R309_R309_s001", "R309_R309_s002")
 
@@ -1080,6 +1096,40 @@ class TestScoreOnly:
         assert [line.split(",")[0] for line in lines[1:]] == [*PLATES, *BRAIN_SECTIONS]
         assert (output / "floors.md").is_file()
         assert (output / "scores" / "brains" / "summary.json").is_file()
+
+    @pytest.mark.parametrize("mode", ["--score-only", "--resume"])
+    def test_pickle_in_the_directory_is_named_and_never_loaded(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        mode: str,
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        if mode == "--resume":
+            record = json.dumps(_record_of_the_synthetic_run(script, fixtures))
+            (output / "settings.json").write_text(record, encoding="utf-8")
+        beside = output / "aligned" / "allen" / "Annotation_allen_101.pkl"
+        alone = output / "aligned" / "brains" / "Annotation_R309_R309_s009.pkl"
+        for path in (beside, alone):
+            with open(path, "wb") as file:
+                pickle.dump(_RaisesWhenLoaded(), file)
+        with pytest.raises(RuntimeError, match="this pickle was loaded"):
+            pickle.loads(beside.read_bytes())
+        LOADS.clear()
+
+        code = script.main(_arguments(fixtures, output, mode))
+
+        printed = capsys.readouterr().out
+        assert code == 0, printed
+        assert LOADS == []
+        assert f"not read, a pickle: {beside}" in printed.splitlines()
+        assert f"not read, a pickle: {alone}" in printed.splitlines()
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["unread_pickles"] == [str(beside), str(alone)]
+        assert floors["failed"] == {} and floors["sections_scored"] == 4
 
     def test_recorded_settings_are_printed_and_compared_with_nothing(
         self,
