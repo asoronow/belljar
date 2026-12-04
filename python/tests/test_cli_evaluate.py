@@ -121,6 +121,18 @@ class TestArguments:
             "not on this machine"
         ) in said
 
+    def test_help_of_align_says_that_the_files_of_the_desktop_app_are_unpickled(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            parse_args(["evaluate", "align", "--help"])
+
+        said = " ".join(capsys.readouterr().out.split())
+        assert (
+            "are unpickled, which runs whatever code they hold: give only a folder you trust"
+        ) in said
+        assert "Its .pkl files are unpickled as well: give only a folder you trust" in said
+
     def test_help_of_count_says_which_columns_the_hand_counts_need(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -273,6 +285,27 @@ class TestEvaluateAlign:
             capsys.readouterr().out
         )
         assert _errors(caplog) == [f"No section of {aligned} could be scored"]
+
+    @pytest.mark.parametrize("size", ["inf", "nan", "0", "-2"])
+    def test_pixel_size_that_is_no_finite_number_above_zero_ends_with_1(
+        self,
+        size: str,
+        synthetic_align_run: world.Run,
+        config: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        code = main(
+            [
+                "--config", config,
+                "evaluate", "align",
+                "--align-dir", str(synthetic_align_run.output_dir),
+                f"--pixel-size-um={size}",
+            ]
+        )
+
+        assert code == 1
+        (error,) = _errors(caplog)
+        assert error.startswith("the pixel size has to be a finite number above zero")
 
     def test_atlas_that_cannot_be_loaded_ends_with_1_and_is_named(
         self,

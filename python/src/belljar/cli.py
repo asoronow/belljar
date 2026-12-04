@@ -511,7 +511,8 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         required=True,
         help=(
             "Output directory of an align run, or of the desktop app (Annotation_<section>.pkl "
-            "files and no reports)."
+            "files and no reports). The .pkl files of the desktop app are unpickled, which "
+            "runs whatever code they hold: give only a folder you trust."
         ),
     )
     align.add_argument(
@@ -551,8 +552,8 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         default=None,
         metavar="UM",
         help=(
-            "Size of a pixel of the section images in micrometres; distances are then given "
-            "in micrometres as well as pixels."
+            "Size of a pixel of the section images in micrometres, a finite number above "
+            "zero; distances are then given in micrometres as well as pixels."
         ),
     )
     align.add_argument(
@@ -562,7 +563,8 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help=(
             "Another align run of the same sections, scored the same way and compared with "
-            "this one measure by measure on the sections both have."
+            "this one measure by measure on the sections both have. Its .pkl files are "
+            "unpickled as well: give only a folder you trust."
         ),
     )
     align.add_argument(
