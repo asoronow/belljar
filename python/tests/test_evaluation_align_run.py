@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import pickle
 import shutil
 from typing import TYPE_CHECKING, Any
 
@@ -269,8 +270,6 @@ class TestPickledAnnotations:
     def test_pickled_labels_on_another_grid_are_resampled_onto_the_image(
         self, groups: StructureGroups, tmp_path: Path
     ) -> None:
-        import pickle
-
         app = tmp_path / "app"
         app.mkdir()
         with open(app / "Annotation_s1.pkl", "wb") as file:
