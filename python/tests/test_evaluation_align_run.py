@@ -994,13 +994,13 @@ class TestInputs:
         with pytest.raises(ValueError, match="empty holds the labels of no section"):
             evaluate_align(aligned, groups, images_dir=empty, compare_dir=empty)
 
-    @pytest.mark.parametrize("size", [0.0, -1.0, float("nan")])
-    def test_pixel_size_has_to_be_above_zero(
+    @pytest.mark.parametrize("size", [0.0, -1.0, float("nan"), float("inf")])
+    def test_pixel_size_has_to_be_a_finite_number_above_zero(
         self, size: float, groups: StructureGroups, tmp_path: Path
     ) -> None:
         aligned = syn.write_labels(tmp_path / "aligned", {"s1": 0})
 
-        with pytest.raises(ValueError, match="pixel size has to be above zero"):
+        with pytest.raises(ValueError, match="pixel size has to be a finite number above zero"):
             evaluate_align(aligned, groups, pixel_size_um=size)
 
     def test_structure_columns_are_named_after_their_structures(self) -> None:

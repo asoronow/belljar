@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
@@ -334,10 +335,13 @@ def evaluate_align(
     Raises:
         NotADirectoryError: If one of the directories given is not there.
         ValueError: If ``align_dir`` or ``compare_dir`` holds the labels of
-            no section, or ``pixel_size_um`` is not above zero.
+            no section, or ``pixel_size_um`` is not a finite number above
+            zero.
     """
-    if pixel_size_um is not None and not pixel_size_um > 0:
-        raise ValueError(f"the pixel size has to be above zero, got {pixel_size_um}")
+    if pixel_size_um is not None and not (math.isfinite(pixel_size_um) and pixel_size_um > 0):
+        raise ValueError(
+            f"the pixel size has to be a finite number above zero, got {pixel_size_um}"
+        )
     for directory in (align_dir, images_dir, ground_truth_dir, tissue_masks_dir, compare_dir):
         if directory is not None and not directory.is_dir():
             raise NotADirectoryError(f"not a directory: {directory}")
