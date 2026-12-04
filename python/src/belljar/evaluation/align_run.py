@@ -282,6 +282,7 @@ class _Against:
     pixel_size_um: float | None
     recompute: bool
     polarity: Polarity | str | None
+    read_pickles: bool
 
     @property
     def columns(self) -> tuple[str, ...]:
@@ -301,6 +302,7 @@ def evaluate_align(
     recompute: bool = False,
     polarity: Polarity | str | None = None,
     compare_dir: Path | None = None,
+    read_pickles: bool = True,
 ) -> AlignEvaluation:
     """Score every section of an align run and summarise the run.
 
@@ -334,6 +336,12 @@ def evaluate_align(
             in that one.
         compare_dir: Another run of the same sections, scored against the
             same inputs and compared with this one measure by measure.
+        read_pickles: Whether the ``.pkl`` annotation files of the desktop
+            app are read. Reading a pickle runs the code it holds, so a
+            caller that scores a directory it expects no pickle in turns
+            this off: no ``.pkl`` file of either directory is then opened, a
+            section that has only such a file is skipped with that reason,
+            and one that has an ``.npy`` file beside it is scored from that.
 
     Returns:
         The scores of the run, with those of ``compare_dir`` under
@@ -363,6 +371,7 @@ def evaluate_align(
         pixel_size_um=pixel_size_um,
         recompute=recompute,
         polarity=polarity,
+        read_pickles=read_pickles,
     )
     rows, skipped = _score_run(align_dir, against)
     summary = _summary(align_dir, rows, skipped, against)
@@ -519,9 +528,16 @@ def _score_run(align_dir: Path, against: _Against) -> tuple[list[dict[str, Any]]
     rows: list[dict[str, Any]] = []
     skipped: dict[str, str] = {}
     for name in sorted(annotations):
+        files = annotations[name]
+        if not against.read_pickles:
+            pickles = [path.name for path in files if path.suffix.lower() == ".pkl"]
+            files = [path for path in files if path.name not in pickles]
+            if not files:
+                skipped[name] = f"{', '.join(pickles)} is a pickle, and pickles are not read here"
+                continue
         # Whatever is wrong with the files of one section, the others are still scored.
         try:
-            rows.append(_score_section(name, annotations[name], align_dir, against))
+            rows.append(_score_section(name, files, align_dir, against))
         except (OSError, ValueError) as error:
             skipped[name] = str(error)
         except Exception as error:

@@ -59,6 +59,17 @@ def _measures(row: dict[str, Any]) -> dict[str, Any]:
     return {name: row[name] for name in LABEL_FREE_MEASURES}
 
 
+def _refuse_to_load() -> None:
+    raise RuntimeError("this pickle was loaded")
+
+
+class _RaisesWhenLoaded:
+    """An object whose pickle raises when it is loaded."""
+
+    def __reduce__(self) -> tuple[Any, tuple[()]]:
+        return (_refuse_to_load, ())
+
+
 class TestFromReports:
     def test_every_aligned_section_has_a_row_read_from_its_report(
         self, synthetic_align_run: world.Run, slide_groups: StructureGroups
@@ -298,6 +309,44 @@ class TestPickledAnnotations:
             "labels resampled from another grid, which biases the measures on their "
             "boundaries: s1"
         ) in format_evaluation(evaluation)
+
+    def test_pickles_are_left_unopened_when_the_caller_says_so(
+        self, groups: StructureGroups, tmp_path: Path
+    ) -> None:
+        aligned = syn.write_labels(tmp_path / "aligned", {"beside": 0, "saved": 0})
+        for name in ("alone", "beside"):
+            with open(aligned / f"Annotation_{name}.pkl", "wb") as file:
+                pickle.dump(_RaisesWhenLoaded(), file)
+        images = syn.write_images(tmp_path / "images", ["alone", "beside", "saved"])
+        other = tmp_path / "other"
+        other.mkdir()
+        with open(other / "Annotation_alone.pkl", "wb") as file:
+            pickle.dump(_RaisesWhenLoaded(), file)
+
+        evaluation = evaluate_align(
+            aligned, groups, images_dir=images, compare_dir=other, read_pickles=False
+        )
+
+        # The section with labels of the step beside its pickle is scored from those.
+        assert [row["section"] for row in evaluation.rows] == ["beside", "saved"]
+        assert evaluation.skipped == {
+            "alone": "Annotation_alone.pkl is a pickle, and pickles are not read here"
+        }
+        assert evaluation.compared is not None and evaluation.compared.rows == []
+        assert evaluation.compared.skipped == evaluation.skipped
+
+    def test_pickle_that_cannot_be_loaded_skips_its_section_when_pickles_are_read(
+        self, groups: StructureGroups, tmp_path: Path
+    ) -> None:
+        aligned = tmp_path / "aligned"
+        aligned.mkdir()
+        with open(aligned / "Annotation_alone.pkl", "wb") as file:
+            pickle.dump(_RaisesWhenLoaded(), file)
+        images = syn.write_images(tmp_path / "images", ["alone"])
+
+        evaluation = evaluate_align(aligned, groups, images_dir=images)
+
+        assert evaluation.skipped == {"alone": "RuntimeError: this pickle was loaded"}
 
     def test_section_with_both_kinds_of_annotation_file_is_skipped(
         self, groups: StructureGroups, tmp_path: Path
