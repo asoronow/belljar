@@ -45,7 +45,10 @@ sections it does not hold.
 The sections are scored from the ``.npy`` labels the align step writes. A
 ``.pkl`` file found among the aligned files is not opened, since loading a
 pickle runs the code it holds; it is named in the output as a file that was
-not read.
+not read. Aligned files of sections that are not selected, which an earlier
+run with another selection leaves behind, are not scored either: the scores
+of a pass hold the selected sections alone, and the others are listed once
+as present and not scored.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
@@ -773,11 +776,16 @@ def _identity(file: Any) -> dict[str, str]:
     return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
 
 
-def _aligned_sections(output: Path) -> set[str]:
+def _aligned_sections(aligned: Path) -> set[str]:
+    """Keys of the sections a pass has left labels of in its directory of aligned files."""
+    return {path.stem[len("Annotation_") :] for path in aligned.glob("Annotation_*.npy")}
+
+
+def _aligned_in_any_pass(output: Path) -> set[str]:
     """Keys of the sections any pass has left labels of under an output directory."""
-    return {
-        path.stem[len("Annotation_") :] for path in (output / "aligned").glob("*/Annotation_*.npy")
-    }
+    aligned = output / "aligned"
+    passes = [path for path in aligned.iterdir() if path.is_dir()] if aligned.is_dir() else []
+    return set().union(*(_aligned_sections(path) for path in passes))
 
 
 def _settle_record(output: Path, record: dict[str, Any], resume: bool) -> str | None:
@@ -794,7 +802,7 @@ def _settle_record(output: Path, record: dict[str, Any], resume: bool) -> str | 
     settings_file = output / SETTINGS_FILE
     if resume:
         if not settings_file.is_file():
-            if _aligned_sections(output):
+            if _aligned_in_any_pass(output):
                 return (
                     f"{output} holds aligned sections and no {SETTINGS_FILE}: nothing says which "
                     "run made them, so they cannot be resumed from"
@@ -812,7 +820,7 @@ def _settle_record(output: Path, record: dict[str, Any], resume: bool) -> str | 
                 )
             unrecorded = sorted(
                 key
-                for key in _aligned_sections(output)
+                for key in _aligned_in_any_pass(output)
                 if key in record["sections"] and key not in earlier["sections"]
             )
             if unrecorded:
@@ -1012,10 +1020,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     failed: dict[str, str] = {}
     scored: dict[str, dict[str, dict[str, Any]]] = {}
+    left_over: dict[str, list[str]] = {}
     for group, group_keys, group_config in passes:
+        work, aligned = output / "work" / group, output / "aligned" / group
+        others = sorted(_aligned_sections(aligned) - set(group_keys))
+        if others:
+            left_over[group] = others
         if not group_keys:
             continue
-        work, aligned = output / "work" / group, output / "aligned" / group
         _say(f"== {group}: {_some(len(group_keys), 'section')}")
         try:
             _write_inputs(args.fixtures, manifest, group_keys, work)
@@ -1037,14 +1049,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ground_truth_dir=work / "hand_labels" if for_plates else None,
                 tissue_masks_dir=None if for_plates else work / "tissue_masks",
                 read_pickles=False,
+                sections=group_keys,
             )
         except (OSError, ValueError, RuntimeError) as error:
             _say(f"The pass over {group} could not run: {error}")
             return 2
         write_evaluation(evaluation, output / "scores" / group)
-        scored[group] = {
-            row["section"]: row for row in evaluation.rows if row["section"] in group_keys
-        }
+        scored[group] = {row["section"]: row for row in evaluation.rows}
         for key in group_keys:
             if key not in scored[group]:
                 reason = not_aligned.get(key) or evaluation.skipped.get(key, "it was not scored")
@@ -1083,6 +1094,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "sections_scored": len(have_scores),
         "failed": failed,
         "unread_pickles": pickles,
+        "present_and_not_scored": left_over,
         "flags": flags,
         "seconds": {row["key"]: row["seconds"] for row in have_scores},
         "floors": [{**asdict(check), "outcome": check.outcome} for check in checks],
@@ -1102,6 +1114,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"missing {key}: {reason}")
     for path in pickles:
         print(f"not read, a pickle: {path}")
+    if left_over:
+        listed = (f"{', '.join(names)} ({group})" for group, names in left_over.items())
+        print("present and not scored, for not being selected: " + "; ".join(listed))
     print(f"{time.perf_counter() - started:.0f} s in all; the files are in {output}")
     return exit_code(checks, failed)
 

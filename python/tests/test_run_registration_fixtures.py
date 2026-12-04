@@ -1131,6 +1131,42 @@ class TestScoreOnly:
         assert floors["unread_pickles"] == [str(beside), str(alone)]
         assert floors["failed"] == {} and floors["sections_scored"] == 4
 
+    def test_sections_left_by_another_selection_are_listed_and_kept_out_of_the_scores(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        # Labels far off the hand-drawn ones, which would pull the means of the pass down.
+        _write_aligned(output, "allen", "allen_old", shift=60)
+        _write_aligned(output, "allen_no_cut", "allen_old", shift=60)
+        _write_aligned(output, "brains", "R309_R309_s777", shift=60)
+
+        code = script.main(_arguments(fixtures, output, "--score-only"))
+
+        printed = capsys.readouterr().out
+        assert code == 0, printed
+        assert printed.count("present and not scored") == 1
+        assert (
+            "present and not scored, for not being selected: allen_old (allen); "
+            "R309_R309_s777 (brains); allen_old (allen_no_cut)"
+        ) in printed.splitlines()
+        for group, selected in (("allen", PLATES), ("brains", BRAIN_SECTIONS)):
+            lines = (output / "scores" / group / "sections.csv").read_text().splitlines()
+            assert [line.split(",")[0] for line in lines[1:]] == list(selected)
+            summary = json.loads((output / "scores" / group / "summary.json").read_text())
+            assert summary["sections"]["scored"] == 2 and summary["sections"]["skipped"] == {}
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["present_and_not_scored"] == {
+            "allen": ["allen_old"],
+            "brains": ["R309_R309_s777"],
+            "allen_no_cut": ["allen_old"],
+        }
+        assert floors["sections_scored"] == 4
+
     def test_recorded_settings_are_printed_and_compared_with_nothing(
         self,
         script: Any,
