@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -201,13 +202,66 @@ class TestLoadManifest:
         assert manifest.exact["281"].section == "allen_281"
         assert manifest.exact["281"].scores == {"outline": 0.975}
 
-    def test_a_missing_floor_is_named(self, fixture_root: Path) -> None:
+    @staticmethod
+    def _restate(fixture_root: Path, block: str, change: dict[str, Any]) -> None:
+        """Write the manifest again with keys of a block changed, or left out where None."""
         path = fixture_root / "registration" / "manifest.json"
         manifest = json.loads(path.read_text())
-        del manifest["floors"]["allen_mean_dice_min"]
+        for name, value in change.items():
+            if value is None:
+                del manifest[block][name]
+            else:
+                manifest[block][name] = value
         path.write_text(json.dumps(manifest))
-        with pytest.raises(KeyError, match="allen_mean_dice_min"):
+
+    @pytest.mark.parametrize(
+        ("block", "name"),
+        [
+            ("floors", "allen_mean_dice_min"),
+            ("floors", "cut_fires_on_no_untouched_plate_except"),
+            ("floors", "torn_labels_on_channel_share_max"),
+            ("tolerances", "repeat_run_mean_dice_within"),
+        ],
+    )
+    def test_a_missing_floor_or_tolerance_is_refused_by_its_name(
+        self, fixture_root: Path, block: str, name: str
+    ) -> None:
+        self._restate(fixture_root, block, {name: None})
+
+        with pytest.raises(ValueError, match=f"the manifest states no {name} under {block}"):
             load_manifest()
+
+    @pytest.mark.parametrize(
+        ("block", "name", "stated", "expected"),
+        [
+            ("floors", "torn_plates_without_cut_max", 1.0, "a whole number"),
+            ("floors", "torn_plates_without_cut_max", True, "a whole number"),
+            ("floors", "allen_mean_dice_min", True, "a finite number"),
+            ("floors", "allen_mean_dice_min", "0.77", "a finite number"),
+            ("floors", "brains_outline_below_v10_max", float("nan"), "a finite number"),
+            ("floors", "cut_fires_on_no_untouched_plate_except", "382", "a list of names"),
+            ("floors", "cut_fires_on_no_untouched_plate_except", [382], "a list of names"),
+            ("tolerances", "repeat_run_mean_dice_within", False, "a finite number"),
+        ],
+    )
+    def test_a_floor_or_tolerance_of_another_kind_than_its_field_is_refused(
+        self, fixture_root: Path, block: str, name: str, stated: Any, expected: str
+    ) -> None:
+        self._restate(fixture_root, block, {name: stated})
+
+        with pytest.raises(ValueError) as raised:
+            load_manifest()
+
+        assert str(raised.value).startswith(f"{block}.{name} of the manifest is ")
+        assert str(raised.value).endswith(f", where {expected} is expected")
+
+    def test_whole_numbers_are_numbers_and_the_count_stays_whole(self, fixture_root: Path) -> None:
+        self._restate(fixture_root, "floors", {"brains_outline_below_v10_max": 0})
+
+        floors = load_manifest().floors
+
+        assert floors.brains_outline_below_v10_max == 0
+        assert type(floors.torn_plates_without_cut_max) is int
 
 
 class TestSections:

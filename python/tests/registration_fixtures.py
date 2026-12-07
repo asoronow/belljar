@@ -20,6 +20,7 @@ pixels of that channel.
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -28,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from numpy.typing import NDArray
 
@@ -202,23 +203,26 @@ def registration_fixtures_dir() -> Path:
 def load_manifest() -> RegistrationManifest:
     """Load ``registration/manifest.json``.
 
+    Every field of :class:`Floors` and of :class:`Tolerances` has to be
+    stated: a fixtures folder whose manifest lacks one is refused, and the
+    refusal names it. Each is held to the type of its field as it is read: a
+    number is finite and neither true nor false, a count is a whole number,
+    and the excepted plates are a list of names.
+
     Raises:
         FileNotFoundError: If the fixtures folder or the manifest is missing.
-        KeyError: If the manifest lacks a floor or tolerance.
+        ValueError: If the manifest lacks a floor or a tolerance, or states
+            one as another kind of value than its field holds.
     """
     raw = _read_json(_fixture_file(_MANIFEST))
-    floors = dict(raw["floors"])
-    floors["cut_fires_on_no_untouched_plate_except"] = tuple(
-        floors.get("cut_fires_on_no_untouched_plate_except", ())
-    )
     return RegistrationManifest(
         sections=raw["sections"],
         exact={
             stem: ExactEntry(section=entry["section"], scores=entry["scores"])
             for stem, entry in raw.get("exact", {}).items()
         },
-        floors=Floors(**_known_fields(Floors, floors)),
-        tolerances=Tolerances(**_known_fields(Tolerances, raw["tolerances"])),
+        floors=Floors(**_stated(Floors, "floors", raw["floors"])),
+        tolerances=Tolerances(**_stated(Tolerances, "tolerances", raw["tolerances"])),
     )
 
 
@@ -321,6 +325,47 @@ def _read_json(path: Path) -> dict[str, Any]:
         return json.load(handle)
 
 
-def _known_fields(kind: type, values: dict[str, Any]) -> dict[str, Any]:
-    """Pick the dataclass's fields out of ``values``; a missing one raises ``KeyError``."""
-    return {field.name: values[field.name] for field in fields(kind)}
+def _stated(kind: type, block: str, values: dict[str, Any]) -> dict[str, Any]:
+    """Read the fields of a dataclass out of a block of the manifest, each held to its type.
+
+    Raises:
+        ValueError: If the block lacks a field, or holds another kind of
+            value for one than its annotation names.
+    """
+    read = {}
+    for field in fields(kind):
+        if field.name not in values:
+            raise ValueError(f"the manifest states no {field.name} under {block}")
+        expected, accepts, convert = _KINDS[field.type]
+        value = values[field.name]
+        if not accepts(value):
+            raise ValueError(
+                f"{block}.{field.name} of the manifest is {value!r}, where {expected} is expected"
+            )
+        read[field.name] = convert(value)
+    return read
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_whole_number(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_names(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
+def _unchanged(value: Any) -> Any:
+    return value
+
+
+# By the annotation of a field: what a message calls its values, what accepts one as the
+# manifest states it, and what makes of it the value the field holds.
+_KINDS: dict[str, tuple[str, Callable[[Any], bool], Callable[[Any], Any]]] = {
+    "float": ("a finite number", _is_number, _unchanged),
+    "int": ("a whole number", _is_whole_number, _unchanged),
+    "tuple[str, ...]": ("a list of names", _is_names, tuple),
+}
