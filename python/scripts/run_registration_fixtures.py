@@ -9,11 +9,11 @@ and the real models, and scored: an Allen plate against its hand-drawn
 labels, a section of a brain inside the tissue mask stored with it. A torn
 plate is an Allen plate of which a piece was cut out and moved aside; it is
 scored against its hand-drawn labels as the Allen plates are, and by the
-share of its true gap, the pixels that held tissue before the tear and hold
-none after it, that carries a label. The alignment keeps the labels of
-ventricles on gaps, so that share is not zero. The Allen plates and the torn
-plates are then aligned a second time with the atlas cut switched off, for
-the floors that compare the two.
+share of its channel, the empty strip the tear left between the piece and
+the rest of the section, that carries a label after the alignment. The
+alignment keeps the labels of ventricles on gaps, so that share need not be
+zero. The Allen plates and the torn plates are then aligned a second time
+with the atlas cut switched off, for the floors that compare the two.
 
 The whole set takes over an hour. Nothing is downloaded: the atlas files and
 the weights are read from the Belljar home directory given, the decoded atlas
@@ -78,7 +78,7 @@ Neither they nor the floors of the untouched plates count a torn plate.
 The torn plates have three floors of their own: the most by which their mean
 Dice with the cut may lie below that without it, the number of them whose
 labels may come from another registration than one to the cut atlas, and the
-largest share of a true gap that may carry a label.
+largest share of a channel that may carry a label.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
@@ -158,7 +158,7 @@ SECTION_COLUMNS = (
     "coverage",
     "mean_dice",
     "mean_dice_no_cut",
-    "labels_on_gap_share",
+    "labels_on_channel_share",
     "jaggedness_px",
     "previous_dice",
     "previous_outline",
@@ -359,7 +359,7 @@ def section_row(
     scores: Mapping[str, Any] | None = None,
     report: Mapping[str, Any] | None = None,
     mean_dice_no_cut: float | None = None,
-    labels_on_gap_share: float | None = None,
+    labels_on_channel_share: float | None = None,
 ) -> dict[str, Any]:
     """One row of the table of sections, with the columns of ``SECTION_COLUMNS``.
 
@@ -372,8 +372,8 @@ def section_row(
         report: Its report of the align step.
         mean_dice_no_cut: Mean Dice of the plate with the atlas cut switched
             off, when that pass was run.
-        labels_on_gap_share: Share of the true gap of a torn plate that
-            carries a label, as :func:`labelled_share_of_gap` gives it.
+        labels_on_channel_share: Share of the channel of a torn plate that
+            carries a label, as :func:`labelled_share_of_channel` gives it.
     """
     scores = scores or {}
     dense = (report or {}).get("alignment") or {}
@@ -391,7 +391,7 @@ def section_row(
         "coverage": scores.get("coverage"),
         "mean_dice": scores.get("mean_dice"),
         "mean_dice_no_cut": mean_dice_no_cut,
-        "labels_on_gap_share": labels_on_gap_share,
+        "labels_on_channel_share": labels_on_channel_share,
         "jaggedness_px": scores.get("jaggedness_px"),
         "previous_dice": recorded.get("dice"),
         "previous_outline": recorded.get("outline"),
@@ -401,28 +401,29 @@ def section_row(
     }
 
 
-def labelled_share_of_gap(labels: np.ndarray, true_gap: np.ndarray) -> float:
-    """The share of the pixels of a true gap that carry a label.
+def labelled_share_of_channel(labels: np.ndarray, channel: np.ndarray) -> float:
+    """The share of the pixels of a channel that carry a label.
 
     The alignment keeps the labels of ventricles on gaps, so the share of a
-    section whose gap was found whole is above zero where a ventricle lies
-    on it.
+    section whose channel was found whole is above zero where a ventricle
+    lies on it.
 
     Args:
         labels: Labels of the aligned section.
-        true_gap: The pixels that held tissue before the section was torn
-            and hold none after, of the shape of ``labels``.
+        channel: The empty channel a tear left in the section, of the shape
+            of ``labels``.
 
     Raises:
-        ValueError: If the two do not have one shape, or the gap is empty.
+        ValueError: If the two do not have one shape, or the channel is
+            empty.
     """
-    if labels.shape != true_gap.shape:
+    if labels.shape != channel.shape:
         raise ValueError(
-            f"the labels have shape {labels.shape} but the true gap has shape {true_gap.shape}"
+            f"the labels have shape {labels.shape} but the channel has shape {channel.shape}"
         )
-    if not true_gap.any():
-        raise ValueError("the true gap marks no pixel")
-    return float((labels[true_gap] > 0).mean())
+    if not channel.any():
+        raise ValueError("the channel marks no pixel")
+    return float((labels[channel] > 0).mean())
 
 
 def check_floors(
@@ -678,10 +679,10 @@ def check_floors(
             )
             lacking = [row["key"] for row in torn if row["candidate"] is None]
             hold(name, float(len(whole)) if judged else None, _AT_MOST, counted, lacking)
-        elif name == "torn_labels_on_gap_share_max":
-            shares = _values(torn, "labels_on_gap_share")
+        elif name == "torn_labels_on_channel_share_max":
+            shares = _values(torn, "labels_on_channel_share")
             counted = (
-                "largest share of the pixels of the true gap that carry a label, of "
+                "largest share of the pixels of the channel that carry a label, of "
                 f"{_some(len(shares), 'torn plate')}"
             )
             if shares:
@@ -776,7 +777,7 @@ _FLOOR_KINDS = {
     "untouched_plates_cut_on_vs_off_dice_within": _NUMBER,
     "torn_mean_dice_cut_below_no_cut_max": _NUMBER,
     "torn_plates_without_cut_max": _NUMBER,
-    "torn_labels_on_gap_share_max": _NUMBER,
+    "torn_labels_on_channel_share_max": _NUMBER,
 }
 
 
@@ -881,9 +882,7 @@ class _SaidProgress(NoProgress):
     def __init__(self) -> None:
         self._last_message = ""
 
-    def report(
-        self, current: int, total: int, message: str, *, section: str | None = None
-    ) -> None:
+    def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         if message != self._last_message:
             self._last_message = message
             _say(message if section is None else f"[{current + 1}/{total}] {message}")
@@ -905,26 +904,26 @@ def _write_inputs(
                 np.save(work / "tissue_masks" / f"{key}.npy", arrays["tissue_mask"])
 
 
-def _labels_on_gaps(
+def _labels_on_channels(
     fixtures: Path, manifest: Mapping[str, Any], keys: Sequence[str], aligned: Path
 ) -> dict[str, float]:
-    """The share of its true gap that carries a label, for each of some aligned torn plates.
+    """The share of its channel that carries a label, for each of some aligned torn plates.
 
     Raises:
         OSError: If a fixture file or the labels of a section cannot be read.
-        ValueError: If a fixture file holds no true gap, or one that the
+        ValueError: If a fixture file holds no channel, or one that the
             labels of its section cannot be held against.
     """
     shares = {}
     for key in keys:
         file = fixtures / manifest["sections"][key]["file"]
         with np.load(file) as arrays:
-            if "true_gap" not in arrays.files:
-                raise ValueError(f"{file} holds no true gap for the torn plate {key}")
-            true_gap = arrays["true_gap"]
+            if "channel" not in arrays.files:
+                raise ValueError(f"{file} holds no channel for the torn plate {key}")
+            channel = arrays["channel"]
         labels = np.load(aligned / f"Annotation_{key}.npy")
         try:
-            shares[key] = labelled_share_of_gap(labels, true_gap)
+            shares[key] = labelled_share_of_channel(labels, channel)
         except ValueError as error:
             raise ValueError(f"{key}: {error}") from error
     return shares
@@ -1467,7 +1466,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     failed: dict[str, str] = {}
     scored: dict[str, dict[str, dict[str, Any]]] = {}
-    on_gaps: dict[str, float] = {}
+    on_channels: dict[str, float] = {}
     left_over: dict[str, list[str]] = {}
     for group, group_keys, group_config in passes:
         work, aligned = output / "work" / group, output / "aligned" / group
@@ -1501,7 +1500,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             if group == TORN:
                 scored_keys = [row["section"] for row in evaluation.rows]
-                on_gaps = _labels_on_gaps(args.fixtures, manifest, scored_keys, aligned)
+                on_channels = _labels_on_channels(args.fixtures, manifest, scored_keys, aligned)
         except (OSError, ValueError, RuntimeError) as error:
             _say(f"The pass over {group} could not run: {error}")
             return 2
@@ -1518,7 +1517,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report, _ = aligned_report(output / "aligned" / group, key)
         no_cut = scored.get(group + NO_CUT_SUFFIX, {}).get(key, {}).get("mean_dice")
         scores = scored.get(group, {}).get(key)
-        rows.append(section_row(key, sections[key], scores, report, no_cut, on_gaps.get(key)))
+        rows.append(section_row(key, sections[key], scores, report, no_cut, on_channels.get(key)))
     checks = check_floors(rows, floors, whole_manifest)
     # The align step writes no pickle, and loading one runs the code it holds.
     pickles = sorted(str(path) for path in (output / "aligned").rglob("*.pkl"))

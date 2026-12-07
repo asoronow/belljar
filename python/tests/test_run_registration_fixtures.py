@@ -42,12 +42,12 @@ FLOORS: dict[str, Any] = {
     "cut_fires_on_no_untouched_plate_except": ["382"],
     "torn_mean_dice_cut_below_no_cut_max": 0.0,
     "torn_plates_without_cut_max": 0,
-    "torn_labels_on_gap_share_max": 0.1,
+    "torn_labels_on_channel_share_max": 0.1,
 }
 TORN_FLOORS = (
     "torn_mean_dice_cut_below_no_cut_max",
     "torn_plates_without_cut_max",
-    "torn_labels_on_gap_share_max",
+    "torn_labels_on_channel_share_max",
 )
 
 
@@ -79,7 +79,7 @@ def _plate(plate: str, dice: float, previous: float, **more: Any) -> dict[str, A
         "coverage": 0.97,
         "mean_dice": dice,
         "mean_dice_no_cut": dice,
-        "labels_on_gap_share": None,
+        "labels_on_channel_share": None,
         "jaggedness_px": 0.1,
         "previous_dice": previous,
         "previous_outline": None,
@@ -100,7 +100,7 @@ def _torn(plate: str, dice: float | None, without_cut: float | None, **more: Any
         "damage": 0.06,
         "mean_dice": dice,
         "mean_dice_no_cut": without_cut,
-        "labels_on_gap_share": 0.04,
+        "labels_on_channel_share": 0.04,
         "previous_dice": None,
         "seconds": 90.0,
         **more,
@@ -121,7 +121,7 @@ def _brain(brain: str, number: int, outline: float, previous: float, **more: Any
         "coverage": 0.96,
         "mean_dice": None,
         "mean_dice_no_cut": None,
-        "labels_on_gap_share": None,
+        "labels_on_channel_share": None,
         "jaggedness_px": None,
         "previous_dice": None,
         "previous_outline": previous,
@@ -142,7 +142,7 @@ def _passing_rows() -> list[dict[str, Any]]:
         _brain("R309", 1, 0.985, 0.94, candidate="cut_refit", cut_px=1500, coverage=0.93),
         _brain("R309", 2, 0.970, 0.95, coverage=0.91),
         _torn("281", 0.84, 0.83),
-        _torn("402", 0.56, 0.55, candidate="cut_refit", labels_on_gap_share=0.07),
+        _torn("402", 0.56, 0.55, candidate="cut_refit", labels_on_channel_share=0.07),
     ]
 
 
@@ -409,10 +409,10 @@ class TestTornPlates:
             "torn plates, of 2, whose labels did not come from a registration to the cut "
             "atlas: none"
         )
-        on_gap = checks["torn_labels_on_gap_share_max"]
-        assert (on_gap.measured, on_gap.bound, on_gap.passed) == (0.07, "<= 0.1", True)
-        assert on_gap.counted == (
-            "largest share of the pixels of the true gap that carry a label, of 2 torn plates, "
+        on_channel = checks["torn_labels_on_channel_share_max"]
+        assert (on_channel.measured, on_channel.bound, on_channel.passed) == (0.07, "<= 0.1", True)
+        assert on_channel.counted == (
+            "largest share of the pixels of the channel that carry a label, of 2 torn plates, "
             "on torn_402"
         )
 
@@ -446,12 +446,12 @@ class TestTornPlates:
         )
         assert allowed.passed is True
 
-    def test_largest_share_of_a_gap_that_carries_labels_decides_and_its_plate_is_named(
+    def test_largest_share_of_a_channel_that_carries_labels_decides_and_its_plate_is_named(
         self, script: Any
     ) -> None:
-        rows = [_torn("281", 0.84, 0.83), _torn("382", 0.8, 0.79, labels_on_gap_share=0.31)]
+        rows = [_torn("281", 0.84, 0.83), _torn("382", 0.8, 0.79, labels_on_channel_share=0.31)]
 
-        check = _by_name(script.check_floors(rows, FLOORS))["torn_labels_on_gap_share_max"]
+        check = _by_name(script.check_floors(rows, FLOORS))["torn_labels_on_channel_share_max"]
 
         assert check.measured == 0.31 and check.passed is False
         assert check.counted.endswith("of 2 torn plates, on torn_382")
@@ -461,7 +461,7 @@ class TestTornPlates:
     ) -> None:
         rows = [
             _torn("281", 0.84, 0.83),
-            _torn("402", None, 0.55, candidate=None, labels_on_gap_share=None),
+            _torn("402", None, 0.55, candidate=None, labels_on_channel_share=None),
         ]
 
         checks = _by_name(script.check_floors(rows, FLOORS))
@@ -492,7 +492,7 @@ class TestTornPlates:
             0.60,
             jaggedness_px=5.0,
             previous_dice=0.9,
-            labels_on_gap_share=0.04,
+            labels_on_channel_share=0.04,
         )
 
         alone = _by_name(script.check_floors(plates, FLOORS))
@@ -509,18 +509,18 @@ class TestTornPlates:
             assert beside[name].passed is True, name
         assert "selected: 2 plates" in beside["untouched_plates_cut_on_vs_off_dice_within"].counted
 
-    def test_share_of_a_gap_that_carries_labels(self, script: Any) -> None:
+    def test_share_of_a_channel_that_carries_labels(self, script: Any) -> None:
         labels = np.zeros((6, 8), np.uint32)
         labels[:, :3] = 315
-        true_gap = np.zeros((6, 8), bool)
-        true_gap[2:4, 1:7] = True
+        channel = np.zeros((6, 8), bool)
+        channel[2:4, 1:7] = True
 
-        assert script.labelled_share_of_gap(labels, true_gap) == pytest.approx(4 / 12)
-        assert script.labelled_share_of_gap(np.zeros_like(labels), true_gap) == 0.0
-        with pytest.raises(ValueError, match=r"shape \(6, 8\) but the true gap has shape \(6, 7\)"):
-            script.labelled_share_of_gap(labels, true_gap[:, :7])
+        assert script.labelled_share_of_channel(labels, channel) == pytest.approx(4 / 12)
+        assert script.labelled_share_of_channel(np.zeros_like(labels), channel) == 0.0
+        with pytest.raises(ValueError, match=r"shape \(6, 8\) but the channel has shape \(6, 7\)"):
+            script.labelled_share_of_channel(labels, channel[:, :7])
         with pytest.raises(ValueError, match="marks no pixel"):
-            script.labelled_share_of_gap(labels, np.zeros((6, 8), bool))
+            script.labelled_share_of_channel(labels, np.zeros((6, 8), bool))
 
 
 class TestTables:
@@ -581,7 +581,7 @@ class TestTables:
             "coverage": 0.98,
             "mean_dice": None,
             "mean_dice_no_cut": None,
-            "labels_on_gap_share": None,
+            "labels_on_channel_share": None,
             "jaggedness_px": None,
             "previous_dice": None,
             "previous_outline": 0.95,
@@ -590,7 +590,7 @@ class TestTables:
             "seconds": 71.5,
         }
 
-    def test_row_of_a_torn_plate_has_no_previous_scores_and_the_share_of_its_gap(
+    def test_row_of_a_torn_plate_has_no_previous_scores_and_the_share_of_its_channel(
         self, script: Any
     ) -> None:
         manifest_row = {
@@ -606,7 +606,7 @@ class TestTables:
         assert list(row) == list(script.SECTION_COLUMNS)
         assert (row["key"], row["set"], row["plate"]) == ("torn_281", "torn", "281")
         assert (row["mean_dice"], row["mean_dice_no_cut"]) == (0.86, 0.85)
-        assert row["labels_on_gap_share"] == 0.04
+        assert row["labels_on_channel_share"] == 0.04
         assert row["previous_dice"] is None and row["previous_outline"] is None
 
 
@@ -1007,7 +1007,7 @@ BRAIN_SECTIONS = ("R309_R309_s001", "R309_R309_s002")
 TORN_PLATES = ("torn_101",)
 SECTIONS = (*PLATES, *BRAIN_SECTIONS, *TORN_PLATES)
 # Labels two rows deeper than the hand-drawn ones lie on the last two of these rows.
-TRUE_GAP_ROWS = slice(2, 24)
+CHANNEL_ROWS = slice(2, 24)
 
 
 def _slice(ap: int, region: str = "A") -> dict[str, Any]:
@@ -1050,15 +1050,15 @@ def _write_fixtures(root: Path) -> Path:
             "v10": {"outline": 0.9},
             "slice": _slice(700 + index),
         }
-    true_gap = np.zeros(syn.cortex_tissue().shape, bool)
-    true_gap[TRUE_GAP_ROWS] = True
+    channel = np.zeros(syn.cortex_tissue().shape, bool)
+    channel[CHANNEL_ROWS] = True
     for index, key in enumerate(TORN_PLATES):
         file = f"torn/{key.removeprefix('torn_')}.npz"
         np.savez(
             folder / file,
             tissue=syn.cortex_tissue(),
             hand_labels=syn.cortex_labels(),
-            true_gap=true_gap,
+            channel=channel,
         )
         sections[key] = {"set": "torn", "file": file, "slice": _slice(400 + index)}
     manifest = {"sections": sections, "floors": FLOORS, "tolerances": {}}
@@ -1792,7 +1792,7 @@ class TestScoreOnly:
         assert (output / "floors.md").is_file()
         assert (output / "scores" / "brains" / "summary.json").is_file()
 
-    def test_torn_plate_is_scored_with_the_cut_and_without_it_and_by_the_labels_on_its_gap(
+    def test_torn_plate_is_scored_with_the_cut_and_without_it_and_by_the_labels_on_its_channel(
         self,
         script: Any,
         fixtures: Path,
@@ -1813,7 +1813,7 @@ class TestScoreOnly:
             (row,) = csv.DictReader(file)
         assert (row["key"], row["set"], row["candidate"]) == ("torn_101", "torn", "cut")
         assert float(row["mean_dice"]) == float(row["mean_dice_no_cut"]) > 0.9
-        assert float(row["labels_on_gap_share"]) == pytest.approx(2 / 22)
+        assert float(row["labels_on_channel_share"]) == pytest.approx(2 / 22)
         assert row["previous_dice"] == ""
         for group in ("torn", "torn_no_cut"):
             summary = json.loads((output / "scores" / group / "summary.json").read_text())
@@ -1822,8 +1822,8 @@ class TestScoreOnly:
         by_name = {floor["name"]: floor for floor in floors["floors"]}
         assert by_name["torn_mean_dice_cut_below_no_cut_max"]["measured"] == 0
         assert by_name["torn_plates_without_cut_max"]["measured"] == 0
-        assert by_name["torn_labels_on_gap_share_max"]["measured"] == pytest.approx(2 / 22)
-        assert by_name["torn_labels_on_gap_share_max"]["counted"].endswith(", on torn_101")
+        assert by_name["torn_labels_on_channel_share_max"]["measured"] == pytest.approx(2 / 22)
+        assert by_name["torn_labels_on_channel_share_max"]["counted"].endswith(", on torn_101")
         outcomes = {name: floor["outcome"] for name, floor in by_name.items()}
         assert [outcomes.pop(name) for name in TORN_FLOORS] == ["pass"] * 3
         assert set(outcomes.values()) == {"not measured"}
@@ -1849,12 +1849,12 @@ class TestScoreOnly:
         table = {line.split()[0]: line.split()[1:5] for line in printed.splitlines() if line}
         assert table["torn_mean_dice_cut_below_no_cut_max"] == ["0.0000", "not", "stated", "not"]
         assert table["torn_plates_without_cut_max"] == ["0.0000", "not", "stated", "not"]
-        assert table["torn_labels_on_gap_share_max"] == ["0.0909", "not", "stated", "not"]
+        assert table["torn_labels_on_channel_share_max"] == ["0.0909", "not", "stated", "not"]
         page = (output / "floors.md").read_text(encoding="utf-8")
-        assert "| torn_labels_on_gap_share_max | 0.0909 | not stated | not judged |" in page
+        assert "| torn_labels_on_channel_share_max | 0.0909 | not stated | not judged |" in page
         assert script.main(_arguments(fixtures, output, "--score-only")) == 1
 
-    def test_torn_plate_without_its_true_gap_ends_the_run_and_names_the_file(
+    def test_torn_plate_without_its_channel_ends_the_run_and_names_the_file(
         self,
         script: Any,
         fixtures: Path,
@@ -1870,8 +1870,7 @@ class TestScoreOnly:
 
         assert code == 2
         assert (
-            f"The pass over torn could not run: {file} holds no true gap for the torn plate "
-            "torn_101"
+            f"The pass over torn could not run: {file} holds no channel for the torn plate torn_101"
         ) in capsys.readouterr().err
 
     @pytest.mark.parametrize("mode", ["--score-only", "--resume"])
