@@ -7,12 +7,14 @@ import math
 import numpy as np
 import pytest
 
+from belljar.evaluation import metrics
 from belljar.evaluation.metrics import (
     BRAIN_OUTLINE,
     LAYER_INTERFACES,
     boundary_amplitude,
     compare_paired,
     dice_per_structure,
+    hausdorff95_per_structure,
     jaggedness,
     layer_accuracy,
     layer_boundary_distances,
@@ -104,6 +106,122 @@ class TestDicePerStructure:
         table: dict[str, float | None] = dict.fromkeys([*LAYER_NAMES, BRAIN_OUTLINE])
         assert mean_dice(table) is None
         assert mean_layer_dice(table) is None
+
+
+def _rectangle(left: int, width: int = 40, label: int = syn.CAUDOPUTAMEN) -> np.ndarray:
+    """A structure 120 rows high and ``width`` columns wide, clear of the image edge."""
+    labels = np.zeros((160, 160), dtype=np.uint32)
+    labels[20:140, left : left + width] = label
+    return labels
+
+
+class TestHausdorff95PerStructure:
+    def test_lists_the_structures_of_the_dice_table_in_its_order(
+        self, groups: StructureGroups
+    ) -> None:
+        labels = syn.cortex_labels()
+        table = hausdorff95_per_structure(labels, labels, groups)
+        assert list(table) == list(dice_per_structure(labels, labels, groups))
+
+    def test_identical_labels_are_at_distance_zero(self, groups: StructureGroups) -> None:
+        labels = syn.cortex_labels()
+        table = hausdorff95_per_structure(labels, labels, groups)
+        present = [
+            "Isocortex",
+            "Hippocampal formation",
+            "Dentate gyrus",
+            "Striatum",
+            "Fiber tracts",
+            *LAYER_NAMES,
+            BRAIN_OUTLINE,
+        ]
+        for name in present:
+            assert table[name] == 0.0
+        for name in ("Ammon's horn", "Thalamus", "Hypothalamus", "Midbrain", "Ventricles"):
+            assert table[name] is None
+
+    @pytest.mark.parametrize("shift", [1, 5, 12])
+    def test_rectangle_moved_sideways_is_as_far_as_it_moved(
+        self, shift: int, groups: StructureGroups
+    ) -> None:
+        # Both long sides move by the shift and no boundary pixel ends up further off, so
+        # more than a twentieth of the boundary is at exactly the shift, either way.
+        table = hausdorff95_per_structure(_rectangle(20 + shift), _rectangle(20), groups)
+
+        assert table["Striatum"] == pytest.approx(shift)
+        assert table[BRAIN_OUTLINE] == pytest.approx(shift)
+        assert table["Isocortex"] is None
+
+    def test_larger_of_the_two_directions_is_reported_whichever_image_comes_first(
+        self, groups: StructureGroups
+    ) -> None:
+        reference = _rectangle(20)
+        # A second piece whose far side lies 50 columns from the rectangle. Every boundary
+        # pixel of the rectangle has one of the other image on it; not the other way round.
+        with_a_second_piece = reference | _rectangle(100, width=10)
+
+        forwards = hausdorff95_per_structure(with_a_second_piece, reference, groups)
+        backwards = hausdorff95_per_structure(reference, with_a_second_piece, groups)
+
+        assert forwards["Striatum"] == pytest.approx(50.0)
+        assert backwards["Striatum"] == pytest.approx(50.0)
+
+    @pytest.mark.parametrize(
+        ("bar_rows", "expected"),
+        [(10, 5.0), (40, 30.0)],
+        ids=["under a twentieth of the boundary", "over a twentieth of the boundary"],
+    )
+    def test_far_piece_sets_the_distance_only_as_more_than_a_twentieth_of_the_boundary(
+        self, bar_rows: int, expected: float, groups: StructureGroups
+    ) -> None:
+        reference = _rectangle(20)
+        # The rectangle moved 5 columns has 316 boundary pixels, each within 5 of the other
+        # image. The bar, one column wide, lies 30 columns from the nearest boundary pixel of
+        # the other image and is boundary throughout: 10 of 326 pixels, or 40 of 356.
+        predicted = _rectangle(25)
+        predicted[60 : 60 + bar_rows, 89] = syn.CAUDOPUTAMEN
+
+        table = hausdorff95_per_structure(predicted, reference, groups)
+
+        assert table["Striatum"] == pytest.approx(expected)
+        assert hausdorff95_per_structure(reference, predicted, groups)["Striatum"] == (
+            pytest.approx(expected)
+        )
+
+    def test_distances_are_euclidean_to_the_last_digit(self, groups: StructureGroups) -> None:
+        predicted = np.zeros((40, 40), dtype=np.uint32)
+        reference = np.zeros((40, 40), dtype=np.uint32)
+        predicted[13, 17] = syn.CAUDOPUTAMEN
+        reference[10, 10] = syn.CAUDOPUTAMEN
+
+        table = hausdorff95_per_structure(predicted, reference, groups, min_px=1)
+
+        assert table["Striatum"] == pytest.approx(math.sqrt(3**2 + 7**2), abs=1e-12)
+
+    def test_structure_too_small_in_either_image_is_not_scored(
+        self, groups: StructureGroups
+    ) -> None:
+        small = np.zeros((100, 100), dtype=np.uint32)
+        small[10:20, 10:39] = syn.CA1
+        large = np.zeros((100, 100), dtype=np.uint32)
+        large[10:40, 10:39] = syn.CA1
+        assert int((small == syn.CA1).sum()) == 290
+
+        assert hausdorff95_per_structure(small, large, groups)["Ammon's horn"] is None
+        assert hausdorff95_per_structure(large, small, groups)["Ammon's horn"] is None
+        assert hausdorff95_per_structure(large, small, groups, min_px=290)[
+            "Ammon's horn"
+        ] == pytest.approx(20.0)
+
+    def test_structure_that_fills_an_image_has_no_boundary_to_measure(
+        self, groups: StructureGroups
+    ) -> None:
+        everywhere = np.full((60, 60), syn.CAUDOPUTAMEN, dtype=np.uint32)
+
+        table = hausdorff95_per_structure(everywhere, _rectangle(20)[:60, :60], groups)
+
+        assert table["Striatum"] is None
+        assert table[BRAIN_OUTLINE] is None
 
 
 class TestLayerCodeMap:
@@ -352,6 +470,94 @@ class TestComparePaired:
     def test_unequal_lengths_are_rejected(self) -> None:
         with pytest.raises(ValueError, match="length"):
             compare_paired([1.0, 2.0], [1.0])
+
+
+class TestBootstrapIntervalOfTheDifference:
+    def test_constant_difference_gives_an_interval_collapsed_on_it(self) -> None:
+        b = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        a = [value + 0.5 for value in b]
+
+        result = compare_paired(a, b)
+
+        assert result.difference_low == 0.5 and result.difference_high == 0.5
+
+    def test_interval_is_of_the_first_run_less_the_second_whichever_way_is_better(self) -> None:
+        b = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        a = [value + 0.5 for value in b]
+
+        lower_is_better = compare_paired(a, b, higher_is_better=False)
+        swapped = compare_paired(b, a)
+
+        assert (lower_is_better.difference_low, lower_is_better.difference_high) == (0.5, 0.5)
+        assert lower_is_better.a_wins == 0
+        assert (swapped.difference_low, swapped.difference_high) == (-0.5, -0.5)
+
+    def test_differences_that_cancel_out_give_an_interval_on_both_sides_of_zero(self) -> None:
+        a = [1.0, 3.0, 1.0, 4.0, 1.0, 5.0, 2.0, 2.0]
+        b = [2.0, 2.0, 3.0, 2.0, 4.0, 2.0, 2.0, 2.0]
+        assert sum(a) == sum(b)
+
+        result = compare_paired(a, b)
+
+        assert result.difference_low is not None and result.difference_high is not None
+        assert result.difference_low < 0 < result.difference_high
+        # The mean difference of eight pairs cannot leave the range of the differences.
+        assert result.difference_low >= -3.0 and result.difference_high <= 3.0
+
+    def test_interval_holds_the_mean_difference_and_narrows_with_more_pairs(self) -> None:
+        rng = np.random.default_rng(7)
+        few = rng.normal(0.3, 1.0, size=12)
+        many = rng.normal(0.3, 1.0, size=300)
+
+        narrow = compare_paired(many, np.zeros(300))
+        wide = compare_paired(few, np.zeros(12))
+
+        assert narrow.difference_low is not None and narrow.difference_high is not None
+        assert wide.difference_low is not None and wide.difference_high is not None
+        assert narrow.difference_low < many.mean() < narrow.difference_high
+        assert wide.difference_low < few.mean() < wide.difference_high
+        # The standard error of the mean of 300 draws of unit spread is 0.058: the interval
+        # is about 1.96 of it either way.
+        assert narrow.difference_high - narrow.difference_low == pytest.approx(
+            2 * 1.96 * many.std(ddof=1) / np.sqrt(300), rel=0.1
+        )
+        assert narrow.difference_high - narrow.difference_low < (
+            wide.difference_high - wide.difference_low
+        )
+
+    def test_same_pairs_give_the_same_interval_every_time(self) -> None:
+        rng = np.random.default_rng(11)
+        a, b = rng.normal(size=20), rng.normal(size=20)
+
+        first, second = compare_paired(a, b), compare_paired(a, b)
+
+        assert first.difference_low == second.difference_low
+        assert first.difference_high == second.difference_high
+        assert first == second
+
+    def test_no_interval_below_six_pairs(self) -> None:
+        five = compare_paired([2.0] * 5, [1.0] * 5)
+        six = compare_paired([2.0] * 6, [1.0] * 6)
+        none = compare_paired([None, 1.0], [1.0, None])
+
+        assert five.difference_low is None and five.difference_high is None
+        assert (six.difference_low, six.difference_high) == (1.0, 1.0)
+        assert none.difference_low is None and none.difference_high is None
+
+    def test_pairs_without_a_value_are_left_out_of_the_draws(self) -> None:
+        a = [1.5, None, 2.5, 3.5, float("nan"), 4.5, 5.5, 6.5]
+        b = [1.0, 9.0, 2.0, 3.0, 9.0, 4.0, 5.0, 6.0]
+
+        result = compare_paired(a, b)
+
+        assert result.n == 6
+        assert (result.difference_low, result.difference_high) == (0.5, 0.5)
+
+    def test_number_of_draws_the_level_and_the_seed_are_named(self) -> None:
+        assert metrics.BOOTSTRAP_RESAMPLES == 10_000
+        assert metrics.BOOTSTRAP_CONFIDENCE == 0.95
+        assert metrics.BOOTSTRAP_SEED == 0
+        assert metrics.MIN_PAIRS_FOR_STATISTICS == 6
 
 
 class TestLargeStructureIds:

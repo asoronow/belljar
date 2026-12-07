@@ -54,6 +54,7 @@ WITHOUT_GROUPS: dict[str, tuple[Call, tuple[str, ...]]] = {
 }
 LABEL_PAIRS: dict[str, Call] = {
     "dice_per_structure": metrics.dice_per_structure,
+    "hausdorff95_per_structure": metrics.hausdorff95_per_structure,
     "layer_accuracy": metrics.layer_accuracy,
     "layer_boundary_distances": metrics.layer_boundary_distances,
 }

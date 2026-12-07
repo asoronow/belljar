@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import pickle
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import cv2
 import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+    from pathlib import Path
 
 ROOT = 997
 ISOCORTEX = 315
@@ -190,6 +196,44 @@ def cortex_tissue_mask() -> np.ndarray:
     mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
     mask[PIA_ROW:] = True
     return mask
+
+
+def write_labels(folder: Path, shifts: Mapping[str, int], *, pickled: bool = False) -> Path:
+    """Write an align run without reports: per section, the cortex labels moved by its shift.
+
+    Args:
+        folder: Directory to write into; made when it is not there.
+        shifts: Section name -> rows its labels lie too deep.
+        pickled: Write ``Annotation_<section>.pkl`` as the desktop app does,
+            in place of the ``.npy`` of the align step.
+
+    Returns:
+        The folder.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, shift in shifts.items():
+        if pickled:
+            with open(folder / f"Annotation_{name}.pkl", "wb") as file:
+                pickle.dump(cortex_labels(shift), file)
+        else:
+            np.save(folder / f"Annotation_{name}.npy", cortex_labels(shift))
+    return folder
+
+
+def write_images(folder: Path, names: Iterable[str]) -> Path:
+    """Write :func:`cortex_tissue` as ``<name>.png`` for every name; return the folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        assert cv2.imwrite(str(folder / f"{name}.png"), cortex_tissue())
+    return folder
+
+
+def write_hand_labels(folder: Path, names: Iterable[str]) -> Path:
+    """Write the unmoved cortex labels as ``<name>.npy`` for every name; return the folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        np.save(folder / f"{name}.npy", cortex_labels())
+    return folder
 
 
 # Ids the structure groups look structures up by. A real atlas keeps these small while

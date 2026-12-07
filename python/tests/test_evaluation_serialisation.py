@@ -183,7 +183,11 @@ class TestPairedComparison:
             "mean_b": 0.0,
             "a_wins": 6,
             "p_value": pytest.approx(2 / 64),
+            "difference_low": as_dict["difference_low"],
+            "difference_high": as_dict["difference_high"],
         }
+        # The mean of the six differences, 1 to 6, lies inside its interval.
+        assert 1.0 < as_dict["difference_low"] < 3.5 < as_dict["difference_high"] < 6.0
         _round_trip(as_dict)
 
     def test_too_few_pairs_for_a_p_value(self) -> None:
@@ -203,6 +207,8 @@ class TestPairedComparison:
             "mean_b": None,
             "a_wins": 0,
             "p_value": None,
+            "difference_low": None,
+            "difference_high": None,
         }
         _round_trip(result.to_dict())
 
@@ -215,6 +221,24 @@ class TestPairedComparison:
             p_value=None,
         )
         _round_trip(result.to_dict())
+
+    def test_interval_that_is_not_finite_does_not_survive(self) -> None:
+        untested = compare_paired([2.0, 3.0], [1.0, 1.0])
+        not_finite = PairedComparison(
+            n=6,
+            mean_a=1.0,
+            mean_b=2.0,
+            a_wins=0,
+            p_value=None,
+            difference_low=np.float32("nan"),
+            difference_high=np.float64(1.5),
+        )
+
+        assert untested.to_dict()["difference_low"] is None
+        assert untested.to_dict()["difference_high"] is None
+        assert not_finite.to_dict()["difference_low"] is None
+        assert not_finite.to_dict()["difference_high"] == 1.5
+        _round_trip(not_finite.to_dict())
 
 
 def test_dice_table_is_json_safe(groups: StructureGroups) -> None:

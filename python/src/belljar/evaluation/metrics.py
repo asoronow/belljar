@@ -2,6 +2,9 @@
 
     Dice per structure     Overlap of ten large structures, the five cortical
                            layers and the brain outline.
+    Hausdorff distance     How far the outline of each of those structures
+                           lies from the hand-drawn one at the 95th
+                           percentile, measured both ways.
     Layer accuracy         Share of the hand-drawn cortical layer pixels that
                            the registration puts in the same layer.
     Boundary distance      How far each registered layer interface lies from
@@ -58,6 +61,11 @@ LAYER_INTERFACES: tuple[str, ...] = (
 
 # Layer code of labelled tissue outside the five cortical layers; see ``layer_code_map``.
 _BELOW_CORTEX = 6
+
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_CONFIDENCE = 0.95
+BOOTSTRAP_SEED = 0
+MIN_PAIRS_FOR_STATISTICS = 6
 
 
 @dataclass(frozen=True)
@@ -127,6 +135,10 @@ class PairedComparison:
         a_wins: Number of pairs in which the first run is strictly better.
         p_value: Two-sided Wilcoxon signed-rank p-value; None with fewer than
             six pairs or when no pair differs.
+        difference_low: Lower end of the bootstrap confidence interval of the
+            mean paired difference, first run minus second, whichever way
+            the measure is better; None with fewer than six pairs.
+        difference_high: Upper end of the same interval.
     """
 
     n: int
@@ -134,6 +146,8 @@ class PairedComparison:
     mean_b: float | None
     a_wins: int
     p_value: float | None
+    difference_low: float | None = None
+    difference_high: float | None = None
 
     def to_dict(self) -> dict[str, float | int | None]:
         """Return the fields as JSON-safe values keyed by field name."""
@@ -143,6 +157,8 @@ class PairedComparison:
             "mean_b": plain_number(self.mean_b),
             "a_wins": int(self.a_wins),
             "p_value": plain_number(self.p_value),
+            "difference_low": plain_number(self.difference_low),
+            "difference_high": plain_number(self.difference_high),
         }
 
 
@@ -179,6 +195,42 @@ def dice_per_structure(
         else:
             table[name] = _dice(in_predicted, in_reference)
     table[BRAIN_OUTLINE] = _dice(predicted > 0, reference > 0)
+    return table
+
+
+def hausdorff95_per_structure(
+    predicted: LabelImage,
+    reference: LabelImage,
+    groups: StructureGroups,
+    min_px: int = 300,
+) -> dict[str, float | None]:
+    """95th-percentile Hausdorff distance of each scored structure between two label images.
+
+    The boundary of a structure is every pixel of it that touches a pixel
+    outside it, so the edge of the image is no boundary. The distance from
+    each boundary pixel of one image to the nearest boundary pixel of the
+    other is taken both ways; the 95th percentile of each direction is
+    found, and the larger of the two is the distance of the structure.
+
+    Args:
+        predicted: Registered label image.
+        reference: Hand-drawn label image of the same shape.
+        groups: Structure id groups of the atlas the labels come from.
+        min_px: A structure covering fewer pixels than this in either image
+            is too small to score.
+
+    Returns:
+        Distances in pixels, with the entries of ``dice_per_structure`` in
+        the same order. None marks a structure too small in either image,
+        and one that fills an image and so has no boundary in it.
+    """
+    require_images(predicted=predicted, reference=reference)
+    predicted_masks = LabelMasks(predicted)
+    reference_masks = LabelMasks(reference)
+    table: dict[str, float | None] = {}
+    for name, ids in groups.dice_structures.items():
+        table[name] = _hausdorff95(predicted_masks.of(ids), reference_masks.of(ids), min_px)
+    table[BRAIN_OUTLINE] = _hausdorff95(predicted > 0, reference > 0, min_px)
     return table
 
 
@@ -391,6 +443,13 @@ def compare_paired(
 ) -> PairedComparison:
     """Compare two runs of the same sections on one measure.
 
+    Beside the signed-rank test, the mean paired difference gets a percentile
+    bootstrap interval: the pairs are drawn again with replacement
+    ``BOOTSTRAP_RESAMPLES`` times, and the interval holds the middle
+    ``BOOTSTRAP_CONFIDENCE`` of the means of the differences drawn. The draws
+    start from ``BOOTSTRAP_SEED``, so the same pairs always give the same
+    interval.
+
     Args:
         a: The measure for each section in the first run. None and NaN mark a
             section the measure could not be computed for.
@@ -399,7 +458,9 @@ def compare_paired(
             one.
 
     Returns:
-        The comparison over the pairs that have a value on both sides.
+        The comparison over the pairs that have a value on both sides. With
+        fewer than ``MIN_PAIRS_FOR_STATISTICS`` of them it has neither a
+        p-value nor an interval.
 
     Raises:
         ValueError: If the two sequences differ in length.
@@ -416,16 +477,32 @@ def compare_paired(
 
     difference = first - second if higher_is_better else second - first
     p_value: float | None = None
-    if n > 5 and np.any(first != second):
-        statistic_and_p = np.asarray(stats.wilcoxon(first, second), dtype=np.float64)
-        p_value = plain_number(statistic_and_p[1])
+    interval: tuple[float | None, float | None] = (None, None)
+    if n >= MIN_PAIRS_FOR_STATISTICS:
+        interval = _bootstrap_interval_of_the_mean(first - second)
+        if np.any(first != second):
+            statistic_and_p = np.asarray(stats.wilcoxon(first, second), dtype=np.float64)
+            p_value = plain_number(statistic_and_p[1])
     return PairedComparison(
         n=n,
         mean_a=float(first.mean()),
         mean_b=float(second.mean()),
         a_wins=int((difference > 0).sum()),
         p_value=p_value,
+        difference_low=interval[0],
+        difference_high=interval[1],
     )
+
+
+def _bootstrap_interval_of_the_mean(values: NDArray[np.float64]) -> tuple[float, float]:
+    """Percentile bootstrap interval of the mean of a sample, repeatable from a fixed seed."""
+    draws = np.random.default_rng(BOOTSTRAP_SEED).integers(
+        0, values.size, size=(BOOTSTRAP_RESAMPLES, values.size)
+    )
+    means = values[draws].mean(axis=1)
+    tail = 50 * (1 - BOOTSTRAP_CONFIDENCE)
+    low, high = np.percentile(means, [tail, 100 - tail])
+    return float(low), float(high)
 
 
 def _boundary_amplitude(mask: BoolImage, sigma: float) -> float | None:
@@ -444,6 +521,21 @@ def _dice(first: BoolImage, second: BoolImage) -> float | None:
     if total == 0:
         return None
     return float(2 * (first & second).sum() / total)
+
+
+def _hausdorff95(first: BoolImage, second: BoolImage, min_px: int) -> float | None:
+    if first.sum() < min_px or second.sum() < min_px:
+        return None
+    on_first = first & dilate(~first)
+    on_second = second & dilate(~second)
+    if not on_first.any() or not on_second.any():
+        return None
+    return float(
+        max(
+            np.percentile(_exact_distance_to(on_second)[on_first], 95),
+            np.percentile(_exact_distance_to(on_first)[on_second], 95),
+        )
+    )
 
 
 def _mean_of_present(values: Sequence[float | None]) -> float | None:
