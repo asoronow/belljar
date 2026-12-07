@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from belljar.config import BelljarConfig
+from belljar.config import AtlasCutConfig, BelljarConfig
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
 from belljar.registration.weights import (
@@ -35,6 +35,9 @@ if TYPE_CHECKING:
     from belljar.registration.weights import WeightFile
 
 EXACT_STEMS = ("281", "R219_s010", "R309_s004")
+# The recorded labels come from registrations to the cut atlas that were compared after their
+# polish, so every test that holds an alignment to them has to polish both.
+RECORDED_CUT_SETTINGS = AtlasCutConfig(polish_both_candidates=True)
 
 
 def manifest() -> fixtures.RegistrationManifest:

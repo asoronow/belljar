@@ -187,6 +187,7 @@ def alignment(
         extractor=extractor,
         ventricle_ids=groups.ventricles,
         settings=SETTINGS,
+        cut_settings=recorded_runs.RECORDED_CUT_SETTINGS,
         refine=refiner,
     )
 

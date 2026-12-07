@@ -8,11 +8,12 @@ the labels of each registration to the cut atlas explain, and the
 registration the labels were taken from. One of the sections is intact and
 two are damaged.
 
-The damaged sections are aligned once more with the registrations to the cut
-atlas chosen between before their polish. Where that takes the registration
-the recorded choice took, the labels are those of the first alignment to the
-pixel: the fits run on one thread here, so the same fit gives the same
-transform.
+The recorded choice was made among registrations to the cut atlas that were
+both polished, so the sections are aligned that way. The damaged sections are
+aligned once more with those registrations chosen between before their
+polish. Where that takes the registration the recorded choice took, the
+labels are those of the first alignment to the pixel: the fits run on one
+thread here, so the same fit gives the same transform.
 
 Both models run as this machine's libraries compute them, so the alignment is
 held to bounds. These tests need the fixture folder, the weights of both
@@ -35,7 +36,7 @@ from belljar.registration.atlas_cut import Candidate
 from belljar.registration.section import CutOrigin, SectionAlignment, align_section
 from tests import registration_fixtures as fixtures
 from tests import registration_recorded as recorded_runs
-from tests.registration_recorded import EXACT_STEMS
+from tests.registration_recorded import EXACT_STEMS, RECORDED_CUT_SETTINGS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -132,7 +133,9 @@ def case(
             cut_settings=cut_settings,
         )
 
-    return Case(stem=stem, alignment=align(AtlasCutConfig()), align=align, labels=labels, info=info)
+    return Case(
+        stem=stem, alignment=align(RECORDED_CUT_SETTINGS), align=align, labels=labels, info=info
+    )
 
 
 def test_labels_are_taken_from_the_recorded_registration(case: Case) -> None:
