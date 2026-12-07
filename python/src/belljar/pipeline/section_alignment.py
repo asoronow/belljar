@@ -140,6 +140,7 @@ from belljar.evaluation.measures import (
     tissue_reference_mask,
 )
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
+from belljar.io.atomic import part_path
 from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
@@ -203,7 +204,6 @@ _FILE_KINDS = {
     "Report": "json",
     _LABELS: "npy",
 }
-_PART_SUFFIX = ".part"
 
 
 class Method(str, Enum):
@@ -501,7 +501,7 @@ class SectionFiles:
         """
         for path in self.paths.values():
             path.unlink(missing_ok=True)
-            _part(path).unlink(missing_ok=True)
+            part_path(path).unlink(missing_ok=True)
 
     def write(self, contents: dict[str, bytes]) -> None:
         """Put the files of the section in place, or none of them.
@@ -529,9 +529,9 @@ class SectionFiles:
         complete = False
         try:
             for kind in kinds:
-                _part(self.paths[kind]).write_bytes(contents[kind])
+                part_path(self.paths[kind]).write_bytes(contents[kind])
             for kind in kinds:
-                os.replace(_part(self.paths[kind]), self.paths[kind])
+                os.replace(part_path(self.paths[kind]), self.paths[kind])
             complete = True
         finally:
             if not complete:
@@ -787,11 +787,6 @@ def check_warning(report: dict[str, Any]) -> str | None:
 
 def _file_identity(file: RegisteredFile) -> dict[str, str]:
     return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
-
-
-def _part(path: Path) -> Path:
-    """Where a file is written before it is moved into its place."""
-    return path.with_name(path.name + _PART_SUFFIX)
 
 
 def _png(image: NDArray) -> bytes:
