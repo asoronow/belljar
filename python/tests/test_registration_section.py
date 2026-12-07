@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 VENTRICLE_IDS = np.array([synthetic.VENTRICLE])
+BOTH_POLISHED = AtlasCutConfig(polish_both_candidates=True)
 MIN_DAMAGE = AtlasCutConfig().min_damage
 
 # Enough steps for the fits to settle on a synthetic section.
@@ -169,6 +170,12 @@ def torn(torn_slide: synthetic.SyntheticSlide) -> SectionAlignment:
 
 
 @pytest.fixture(scope="module")
+def torn_polished(torn_slide: synthetic.SyntheticSlide) -> SectionAlignment:
+    """The torn slide aligned with both cut candidates polished before the choice."""
+    return _align(torn_slide, cut_settings=BOTH_POLISHED)
+
+
+@pytest.fixture(scope="module")
 def intact_first(intact_slide: synthetic.SyntheticSlide) -> FirstPass:
     return _first_pass(intact_slide)
 
@@ -249,9 +256,9 @@ class TestTornSection:
         assert report.explained_cut is not None and report.explained_cut_refit is not None
 
     def test_registration_to_the_cut_atlas_that_explains_the_tissue_better_is_used(
-        self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
+        self, torn_polished: SectionAlignment, torn_slide: synthetic.SyntheticSlide
     ) -> None:
-        report = torn.report
+        report = torn_polished.report
 
         assert report.candidate in (Candidate.CUT, Candidate.CUT_REFIT)
         explained = {
@@ -260,11 +267,13 @@ class TestTornSection:
         }
         assert explained[report.candidate] == max(report.explained_cut, report.explained_cut_refit)
         assert explained[report.candidate] == variance_explained(
-            torn_slide.tissue, torn.registration.labels, torn.masks.tissue
+            torn_slide.tissue, torn_polished.registration.labels, torn_polished.masks.tissue
         )
         fits = {Candidate.CUT: report.fit_cut, Candidate.CUT_REFIT: report.fit_cut_refit}
         assert fits[report.candidate] > report.fit_first
-        assert fits[report.candidate] == tissue_fit(torn.registration.labels, torn.masks.tissue)
+        assert fits[report.candidate] == tissue_fit(
+            torn_polished.registration.labels, torn_polished.masks.tissue
+        )
 
     def test_labels_on_the_tear_do_not_count_towards_the_brightness_explained(
         self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
@@ -1100,7 +1109,7 @@ class TestChoiceBeforeThePolish(_ScriptedLabels):
         result = _align(torn_slide, cut_settings=self.BEFORE)
         chosen_first = list(polishes)
         polishes.clear()
-        _align(torn_slide)
+        _align(torn_slide, cut_settings=BOTH_POLISHED)
 
         assert result.report.candidate is not Candidate.FIRST
         assert len(polishes) == 3
@@ -1111,30 +1120,36 @@ class TestChoiceBeforeThePolish(_ScriptedLabels):
         assert chosen_atlas is result.registration.atlas
 
     def test_same_candidate_gives_the_labels_of_the_choice_among_polished_candidates(
-        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+        self, torn_slide: synthetic.SyntheticSlide, torn_polished: SectionAlignment
     ) -> None:
+        polished = torn_polished
         result = _align(torn_slide, cut_settings=self.BEFORE)
 
-        assert result.report.candidate is torn.report.candidate is not Candidate.FIRST
-        assert torn.cut is not None
-        np.testing.assert_array_equal(result.cut, torn.cut)
+        assert result.report.candidate is polished.report.candidate is not Candidate.FIRST
+        assert polished.cut is not None
+        np.testing.assert_array_equal(result.cut, polished.cut)
         assert _stage_parameters(result.registration.transform) == _stage_parameters(
-            torn.registration.transform
+            polished.registration.transform
         )
-        np.testing.assert_array_equal(result.registration.labels, torn.registration.labels)
-        np.testing.assert_array_equal(result.labels, torn.labels)
-        np.testing.assert_array_equal(result.positions, torn.positions)
+        np.testing.assert_array_equal(result.registration.labels, polished.registration.labels)
+        np.testing.assert_array_equal(result.labels, polished.labels)
+        np.testing.assert_array_equal(result.positions, polished.positions)
 
     def test_report_says_whether_the_candidates_were_polished_when_they_were_chosen_between(
-        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment, intact: SectionAlignment
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        torn: SectionAlignment,
+        torn_polished: SectionAlignment,
+        intact: SectionAlignment,
     ) -> None:
         result = _align(torn_slide, cut_settings=self.BEFORE)
 
-        assert torn.report.polished_before_choice is True
+        assert torn_polished.report.polished_before_choice is True
         assert result.report.polished_before_choice is False
+        assert torn.report == result.report
         assert intact.report.polished_before_choice is None
-        assert result.report.fit_first != torn.report.fit_first
-        assert result.report.tissue_coverage == torn.report.tissue_coverage
+        assert result.report.fit_first != torn_polished.report.fit_first
+        assert result.report.tissue_coverage == torn_polished.report.tissue_coverage
 
     def test_with_the_polish_off_both_settings_are_one_computation(
         self, torn_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
@@ -1145,7 +1160,7 @@ class TestChoiceBeforeThePolish(_ScriptedLabels):
         monkeypatch.setattr(section_module, "finish_registration", refuse)
         settings = _settings(polish=False)
 
-        both = _align(torn_slide, settings=settings)
+        both = _align(torn_slide, settings=settings, cut_settings=BOTH_POLISHED)
         before = _align(torn_slide, settings=settings, cut_settings=self.BEFORE)
 
         assert both.report.candidate is not Candidate.FIRST
@@ -1234,7 +1249,7 @@ class TestChoiceBeforeThePolish(_ScriptedLabels):
         }
 
         before, finished_before = align_staged(unpolished, polished, cut_settings=self.BEFORE)
-        both, finished_both = align_staged(unpolished, polished)
+        both, finished_both = align_staged(unpolished, polished, cut_settings=BOTH_POLISHED)
 
         report = before.report
         assert report.polished_before_choice is False
@@ -1334,7 +1349,7 @@ class TestReport:
         assert as_dict["damage"] == torn.report.damage
         assert as_dict["explained_cut"] == torn.report.explained_cut
         assert as_dict["explained_cut_refit"] == torn.report.explained_cut_refit
-        assert as_dict["polished_before_choice"] is True
+        assert as_dict["polished_before_choice"] is False
 
     def test_report_of_an_intact_section_has_no_measures_of_cut_candidates(
         self, intact: SectionAlignment

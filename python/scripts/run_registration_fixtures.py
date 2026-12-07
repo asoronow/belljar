@@ -43,7 +43,7 @@ The groups are ``allen``, ``brains``, ``torn``, ``allen_no_cut`` and
 ``--settings FILE`` names a JSON file of settings that take the place of the
 defaults of the package, nested as the configuration nests them::
 
-    {"atlas_cut": {"polish_both_candidates": false}}
+    {"atlas_cut": {"polish_both_candidates": true}}
 
 A setting there is none of is refused, and so is a value a setting cannot
 take. The home directory, the exact switch, the fetching of weights and the
@@ -1334,7 +1334,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         metavar="FILE",
         help=(
             "JSON file of settings that take the place of the defaults of the package, nested "
-            'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": false}}. '
+            'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": true}}. '
             "A setting there is none of is refused, and so are the home directory, the exact "
             "switch, and the fetching of weights and the classical fallback, which the run "
             "sets itself. The settings are part of what identifies a run, so a resume under "

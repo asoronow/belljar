@@ -1295,7 +1295,7 @@ class TestSettingsFile:
             tmp_path,
             exact=True,
             overrides={
-                "atlas_cut": {"polish_both_candidates": False},
+                "atlas_cut": {"polish_both_candidates": True},
                 "dense_registration": {"polish_iterations": 7},
             },
         )
@@ -1305,7 +1305,7 @@ class TestSettingsFile:
             dense_registration=DenseRegistrationConfig(exact=True),
             align=AlignConfig(fetch_weights=False, classical_fallback=False),
         )
-        assert overridden.atlas_cut.polish_both_candidates is False
+        assert overridden.atlas_cut.polish_both_candidates is True
         assert overridden.atlas_cut.fit_margin == plain.atlas_cut.fit_margin
         assert overridden.dense_registration.polish_iterations == 7
         assert overridden.dense_registration.exact is True
@@ -1349,7 +1349,7 @@ class TestSettingsFile:
         self, script: Any, fixtures: Path, no_alignment: None
     ) -> None:
         plain = _record(script, fixtures)
-        overrides = {"atlas_cut": {"polish_both_candidates": False}}
+        overrides = {"atlas_cut": {"polish_both_candidates": True}}
         overridden = _record(script, fixtures, overrides=overrides)
         to_the_default = _record(script, fixtures, overrides={"atlas_cut": {"enabled": True}})
 
@@ -1372,7 +1372,7 @@ class TestSettingsFile:
         record = json.dumps(_record_of_the_synthetic_run(script, fixtures))
         (output / "settings.json").write_text(record, encoding="utf-8")
         settings = tmp_path / "settings.json"
-        settings.write_text('{"atlas_cut": {"polish_both_candidates": false}}', encoding="utf-8")
+        settings.write_text('{"atlas_cut": {"polish_both_candidates": true}}', encoding="utf-8")
 
         code = script.main(_arguments(fixtures, output, "--resume", "--settings", str(settings)))
 
@@ -1390,7 +1390,7 @@ class TestSettingsFile:
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        overrides = {"atlas_cut": {"polish_both_candidates": False}}
+        overrides = {"atlas_cut": {"polish_both_candidates": True}}
         output = _write_run(tmp_path / "out")
         record = _record_of_the_synthetic_run(script, fixtures, overrides=overrides)
         (output / "settings.json").write_text(json.dumps(record), encoding="utf-8")
@@ -1401,7 +1401,7 @@ class TestSettingsFile:
 
         captured = capsys.readouterr()
         assert code == 0, captured.out
-        stated = 'Settings overridden: {"atlas_cut": {"polish_both_candidates": false}}.'
+        stated = 'Settings overridden: {"atlas_cut": {"polish_both_candidates": true}}.'
         assert stated in captured.err
         assert stated in (output / "floors.md").read_text(encoding="utf-8")
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
@@ -1448,7 +1448,7 @@ class TestSettingsFile:
         said = " ".join(capsys.readouterr().out.split())
 
         assert "--settings FILE" in said
-        assert '{"atlas_cut": {"polish_both_candidates": false}}' in said
+        assert '{"atlas_cut": {"polish_both_candidates": true}}' in said
         assert "a resume under other settings is refused" in said
         assert "``--settings FILE`` names a JSON file of settings" in script.__doc__
         assert "--sets torn" in script.__doc__

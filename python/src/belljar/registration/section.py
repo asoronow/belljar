@@ -21,10 +21,11 @@
                 cannot tell them apart, because a wrong pose can cover the
                 tissue as well as the right one. The one taken replaces the
                 first pass unless it fits the tissue worse than the first
-                pass by more than a margin. The settings of the cut say
-                whether the two are compared as polished, or without their
-                polish and against the first pass without its own, with the
-                polish fitted for the one taken alone.
+                pass by more than a margin. The two are compared without
+                their polish, and against the first pass without its own;
+                the polish is then fitted for the one taken alone. The
+                settings of the cut can have both polished and compared as
+                polished instead.
     labels      The labels of the chosen registration, refined if a refiner
                 is given, come off the gaps. Ventricle labels stay: a
                 ventricle is empty in the section and labelled in the atlas,
@@ -171,12 +172,14 @@ class AlignmentReport:
             pixels, the search found nothing to cut, or a cut that would have
             left no labelled atlas pixel.
         polished_before_choice: Whether the registrations were polished when
-            the choice among them was made. When False, ``fit_first``,
-            ``fit_cut``, ``fit_cut_refit``, ``explained_cut`` and
-            ``explained_cut_refit`` are of registrations without their
-            polish: the choice was made before it and only the registration
-            chosen was polished, or the polish is off. None when the atlas
-            was not cut.
+            the choice among them was made. False as the settings stand by
+            default: ``fit_first``, ``fit_cut``, ``fit_cut_refit``,
+            ``explained_cut`` and ``explained_cut_refit`` are then of
+            registrations without their polish, because the choice was made
+            before it and only the registration chosen was polished, or
+            because the polish is off. True when the settings of the cut ask
+            for both candidates to be polished. None when the atlas was not
+            cut.
         fit_first: Fit of the first pass to the tissue, as the registrations
             to the cut atlas were compared with it.
         fit_cut: Fit of the registration to the cut atlas that kept the first
@@ -294,8 +297,8 @@ def align_section(
             when omitted.
         cut_settings: Settings of the atlas cut; the defaults when omitted.
             With ``enabled`` off no cut is searched for. With
-            ``polish_both_candidates`` off the registrations to the cut atlas
-            are chosen between before their polish.
+            ``polish_both_candidates`` on the registrations to the cut atlas
+            are both polished and chosen between as polished.
         cut: Atlas pixels to erase, of the shape of ``atlas``: a cut drawn or
             edited by hand. When given, no cut is searched for, and the atlas
             is cut along it whatever the damage and whether or not

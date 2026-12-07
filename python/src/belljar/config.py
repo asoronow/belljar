@@ -253,12 +253,13 @@ class AtlasCutConfig(StrictModel):
         ),
     )
     polish_both_candidates: bool = Field(
-        default=True,
+        default=False,
         description=(
             "Polish both registrations to the cut atlas and choose between them as polished. "
             "When off, the choice is made on the registrations without their polish, the first "
-            "pass among them, and only the registration chosen is polished. With the polish of "
-            "the dense registration off this setting changes nothing."
+            "pass among them, and only the registration chosen is polished, which saves the "
+            "polish of the other one. With the polish of the dense registration off this "
+            "setting changes nothing."
         ),
     )
 
