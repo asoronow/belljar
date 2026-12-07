@@ -17,6 +17,7 @@ from belljar.registration.dense import (
     DenseResult,
     Prepared,
     SectionInput,
+    finish_registration,
     load_feature_extractor,
     prepare,
     prepare_section,
@@ -578,6 +579,52 @@ class TestTransformBeforePolish:
         assert _stage_parameters(fallen_back.before_polish) == _stage_parameters(
             transform_before_polish(prepared, settings)
         )
+
+
+class TestFinishRegistration:
+    def test_registration_fitted_without_the_polish_is_finished_to_the_full_one(
+        self, prepared: Prepared, full: DenseResult, field_only: DenseResult
+    ) -> None:
+        finished = finish_registration(prepared, field_only.before_polish, _settings())
+
+        assert _stage_parameters(finished.transform) == _stage_parameters(full.transform)
+        np.testing.assert_array_equal(finished.labels, full.labels)
+        assert finished.folding == full.folding
+        assert finished.before_polish is field_only.before_polish
+
+    def test_no_feature_field_is_fitted(
+        self, prepared: Prepared, field_only: DenseResult, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_: object, **__: object) -> torch.Tensor:
+            raise AssertionError("finishing a registration fits no feature field")
+
+        monkeypatch.setattr(dense, "optimise_field", refuse)
+
+        finished = finish_registration(
+            prepared, field_only.before_polish, _settings(polish_iterations=1)
+        )
+
+        assert _stages(finished.transform) == [AFFINE, FIELD, SPLINE]
+
+    def test_transform_handed_in_is_left_without_the_polish(
+        self, prepared: Prepared, field_only: DenseResult
+    ) -> None:
+        before = _stage_parameters(field_only.before_polish)
+
+        finish_registration(prepared, field_only.before_polish, _settings(polish_iterations=1))
+
+        assert _stages(field_only.before_polish) == [AFFINE, FIELD]
+        assert _stage_parameters(field_only.before_polish) == before
+        assert _stages(field_only.transform) == [AFFINE, FIELD]
+
+    def test_without_the_polish_the_labels_come_through_the_transform_handed_in(
+        self, prepared: Prepared, full: DenseResult, field_only: DenseResult
+    ) -> None:
+        unpolished = finish_registration(prepared, full.before_polish, _settings(polish=False))
+
+        assert _stage_parameters(unpolished.transform) == _stage_parameters(field_only.transform)
+        np.testing.assert_array_equal(unpolished.labels, field_only.labels)
+        assert unpolished.folding == field_only.folding
 
 
 class TestSettingsReachTheStages:

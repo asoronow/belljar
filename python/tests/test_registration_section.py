@@ -825,10 +825,8 @@ class TestRefine:
             )
 
 
-class TestAcceptance:
-    """The choice among registrations whose labels are scripted, so what they measure is known."""
-
-    FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.06}
+class _ScriptedLabels:
+    """Labels made up for a registration, so that what they measure is known."""
 
     @pytest.fixture
     def masks(self, intact_slide: synthetic.SyntheticSlide) -> SectionMasks:
@@ -851,6 +849,25 @@ class TestAcceptance:
             return np.where(area, split, 0).astype(np.uint32)
 
         return labels
+
+    @staticmethod
+    def _blind(area: BoolImage) -> NDArray[np.uint32]:
+        """One label over an area: labels that explain next to none of the tissue's brightness."""
+        return np.where(area, synthetic.CORTEX, 0).astype(np.uint32)
+
+    @staticmethod
+    def _short_of(tissue: BoolImage, rows: int) -> BoolImage:
+        """The tissue without its first rows: labels that fit it worse the more rows are left."""
+        first_row = int(np.flatnonzero(tissue.any(axis=1))[0])
+        shortened = tissue.copy()
+        shortened[: first_row + rows] = False
+        return shortened
+
+
+class TestAcceptance(_ScriptedLabels):
+    """The choice among registrations whose labels are scripted, so what they measure is known."""
+
+    FOLDING = {"first": 0.001, "kept": 0.002, "refit": 0.06}
 
     @pytest.fixture
     def align_scripted(
@@ -882,19 +899,6 @@ class TestAcceptance:
             return _align(intact_slide, extractor=None, cut=drawn, **arguments)
 
         return align
-
-    @staticmethod
-    def _blind(area: BoolImage) -> NDArray[np.uint32]:
-        """One label over an area: labels that explain next to none of the tissue's brightness."""
-        return np.where(area, synthetic.CORTEX, 0).astype(np.uint32)
-
-    @staticmethod
-    def _short_of(tissue: BoolImage, rows: int) -> BoolImage:
-        """The tissue without its first rows: labels that fit it worse the more rows are left."""
-        first_row = int(np.flatnonzero(tissue.any(axis=1))[0])
-        shortened = tissue.copy()
-        shortened[: first_row + rows] = False
-        return shortened
 
     def test_cut_candidates_worse_than_the_first_pass_by_more_than_the_margin_are_rejected(
         self,
@@ -1070,6 +1074,247 @@ class TestAcceptance:
         assert result.report.check_folding is False
 
 
+class TestChoiceBeforeThePolish(_ScriptedLabels):
+    """The cut candidates chosen between without their polish, on a torn slide and scripted."""
+
+    BEFORE = AtlasCutConfig(polish_both_candidates=False)
+
+    @pytest.fixture
+    def polishes(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[BoolImage, NDArray]]:
+        """The section mask and the atlas slice of every polish that is fitted."""
+        real = dense_module.polish_transform
+        fitted: list[tuple[BoolImage, NDArray]] = []
+
+        def recording(*arguments: Any, **settings: Any) -> sitk.Transform:
+            fitted.append((arguments[2], arguments[1]))
+            return real(*arguments, **settings)
+
+        monkeypatch.setattr(dense_module, "polish_transform", recording)
+        return fitted
+
+    def test_only_the_first_pass_and_the_chosen_candidate_are_polished(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        polishes: list[tuple[BoolImage, NDArray]],
+    ) -> None:
+        result = _align(torn_slide, cut_settings=self.BEFORE)
+        chosen_first = list(polishes)
+        polishes.clear()
+        _align(torn_slide)
+
+        assert result.report.candidate is not Candidate.FIRST
+        assert len(polishes) == 3
+        (first_mask, first_atlas), (chosen_mask, chosen_atlas) = chosen_first
+        np.testing.assert_array_equal(first_mask, result.masks.outline)
+        assert first_atlas is torn_slide.atlas
+        np.testing.assert_array_equal(chosen_mask, result.masks.tissue)
+        assert chosen_atlas is result.registration.atlas
+
+    def test_same_candidate_gives_the_labels_of_the_choice_among_polished_candidates(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment
+    ) -> None:
+        result = _align(torn_slide, cut_settings=self.BEFORE)
+
+        assert result.report.candidate is torn.report.candidate is not Candidate.FIRST
+        assert torn.cut is not None
+        np.testing.assert_array_equal(result.cut, torn.cut)
+        assert _stage_parameters(result.registration.transform) == _stage_parameters(
+            torn.registration.transform
+        )
+        np.testing.assert_array_equal(result.registration.labels, torn.registration.labels)
+        np.testing.assert_array_equal(result.labels, torn.labels)
+        np.testing.assert_array_equal(result.positions, torn.positions)
+
+    def test_report_says_whether_the_candidates_were_polished_when_they_were_chosen_between(
+        self, torn_slide: synthetic.SyntheticSlide, torn: SectionAlignment, intact: SectionAlignment
+    ) -> None:
+        result = _align(torn_slide, cut_settings=self.BEFORE)
+
+        assert torn.report.polished_before_choice is True
+        assert result.report.polished_before_choice is False
+        assert intact.report.polished_before_choice is None
+        assert result.report.fit_first != torn.report.fit_first
+        assert result.report.tissue_coverage == torn.report.tissue_coverage
+
+    def test_with_the_polish_off_both_settings_are_one_computation(
+        self, torn_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_: Any) -> DenseResult:
+            raise AssertionError("without a polish no registration is finished apart")
+
+        monkeypatch.setattr(section_module, "finish_registration", refuse)
+        settings = _settings(polish=False)
+
+        both = _align(torn_slide, settings=settings)
+        before = _align(torn_slide, settings=settings, cut_settings=self.BEFORE)
+
+        assert both.report.candidate is not Candidate.FIRST
+        assert both.report.polished_before_choice is False
+        assert before.report == both.report
+        np.testing.assert_array_equal(before.labels, both.labels)
+        np.testing.assert_array_equal(before.positions, both.positions)
+
+    @pytest.fixture
+    def align_staged(
+        self, intact_slide: synthetic.SyntheticSlide, monkeypatch: pytest.MonkeyPatch
+    ) -> Callable[..., tuple[SectionAlignment, list[tuple[str, bool]]]]:
+        drawn = np.zeros(intact_slide.atlas.shape, bool)
+        drawn[20:120, 66:69] = True
+
+        def align(
+            unpolished: dict[str, NDArray[np.uint32]],
+            polished: dict[str, NDArray[np.uint32]],
+            **arguments: Any,
+        ) -> tuple[SectionAlignment, list[tuple[str, bool]]]:
+            """Align with the labels of every registration scripted, without and with its polish.
+
+            Returns the alignment and the registrations that were finished apart from their
+            fit, each with whether it was polished.
+            """
+            order = iter(("first", "kept", "refit"))
+            names: dict[int, str] = {}
+            fitted: dict[str, sitk.Transform] = {}
+            finished: list[tuple[str, bool]] = []
+
+            def result(prepared: Prepared, name: str, polish: bool) -> DenseResult:
+                return DenseResult(
+                    labels=(polished if polish else unpolished)[name],
+                    transform=prepared.affine,
+                    before_polish=fitted[name],
+                    atlas=prepared.atlas,
+                    atlas_labels=prepared.atlas_labels,
+                    folding=0.0,
+                    used_affine_fallback=False,
+                )
+
+            def register(prepared: Prepared, settings: DenseRegistrationConfig) -> DenseResult:
+                name = next(order)
+                names[id(prepared)] = name
+                fitted[name] = sitk.TranslationTransform(2)
+                return result(prepared, name, settings.polish)
+
+            def finish(
+                prepared: Prepared, before_polish: sitk.Transform, settings: DenseRegistrationConfig
+            ) -> DenseResult:
+                name = names[id(prepared)]
+                assert before_polish is fitted[name]
+                finished.append((name, settings.polish))
+                return result(prepared, name, settings.polish)
+
+            monkeypatch.setattr(section_module, "register_dense", register)
+            monkeypatch.setattr(section_module, "finish_registration", finish)
+            alignment = _align(
+                intact_slide,
+                settings=_settings(feature_field=False),
+                extractor=None,
+                cut=drawn,
+                **arguments,
+            )
+            return alignment, finished
+
+        return align
+
+    def test_candidate_is_chosen_on_what_the_registrations_measure_without_their_polish(
+        self,
+        intact_slide: synthetic.SyntheticSlide,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_staged: Callable[..., tuple[SectionAlignment, list[tuple[str, bool]]]],
+    ) -> None:
+        tissue = masks.tissue
+        unpolished = {
+            "first": self._blind(self._short_of(tissue, 30)),
+            "kept": following(self._short_of(tissue, 1)),
+            "refit": self._blind(tissue),
+        }
+        polished = {
+            "first": self._blind(self._short_of(tissue, 20)),
+            "kept": self._blind(self._short_of(tissue, 2)),
+            "refit": following(tissue),
+        }
+
+        before, finished_before = align_staged(unpolished, polished, cut_settings=self.BEFORE)
+        both, finished_both = align_staged(unpolished, polished)
+
+        report = before.report
+        assert report.polished_before_choice is False
+        assert report.candidate is Candidate.CUT
+        assert finished_before == [("first", False), ("kept", True)]
+        assert before.registration.labels is polished["kept"]
+        assert report.fit_first == tissue_fit(unpolished["first"], tissue)
+        assert report.fit_cut == tissue_fit(unpolished["kept"], tissue)
+        assert report.fit_cut_refit == tissue_fit(unpolished["refit"], tissue)
+        assert report.explained_cut == variance_explained(
+            intact_slide.tissue, unpolished["kept"], tissue
+        )
+        assert report.explained_cut_refit == variance_explained(
+            intact_slide.tissue, unpolished["refit"], tissue
+        )
+        assert report.explained_cut > report.explained_cut_refit
+
+        report = both.report
+        assert report.polished_before_choice is True
+        assert report.candidate is Candidate.CUT_REFIT
+        assert finished_both == []
+        assert both.registration.labels is polished["refit"]
+        assert report.fit_first == tissue_fit(polished["first"], tissue)
+        assert report.fit_cut == tissue_fit(polished["kept"], tissue)
+        assert report.explained_cut_refit > report.explained_cut
+
+    def test_first_pass_is_kept_as_it_was_polished_and_no_candidate_is(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_staged: Callable[..., tuple[SectionAlignment, list[tuple[str, bool]]]],
+    ) -> None:
+        tissue = masks.tissue
+        unpolished = {
+            "first": self._blind(tissue),
+            "kept": following(self._short_of(tissue, 30)),
+            "refit": self._blind(self._short_of(tissue, 40)),
+        }
+        polished = {
+            "first": following(tissue),
+            "kept": following(tissue),
+            "refit": unpolished["refit"],
+        }
+
+        result, finished = align_staged(unpolished, polished, cut_settings=self.BEFORE)
+
+        report = result.report
+        assert report.fit_cut < report.fit_first - self.BEFORE.fit_margin
+        assert report.candidate is Candidate.FIRST
+        assert finished == [("first", False)]
+        assert result.registration.labels is polished["first"]
+
+    def test_margin_is_held_against_the_first_pass_without_its_polish(
+        self,
+        masks: SectionMasks,
+        following: Callable[[BoolImage], NDArray[np.uint32]],
+        align_staged: Callable[..., tuple[SectionAlignment, list[tuple[str, bool]]]],
+    ) -> None:
+        tissue = masks.tissue
+        unpolished = {
+            "first": self._blind(self._short_of(tissue, 30)),
+            "kept": following(self._short_of(tissue, 20)),
+            "refit": self._blind(self._short_of(tissue, 40)),
+        }
+        polished = {
+            "first": self._blind(tissue),
+            "kept": following(tissue),
+            "refit": unpolished["refit"],
+        }
+
+        result, finished = align_staged(unpolished, polished, cut_settings=self.BEFORE)
+
+        report = result.report
+        polished_first = tissue_fit(polished["first"], tissue)
+        assert report.fit_first < report.fit_cut < polished_first - self.BEFORE.fit_margin
+        assert report.candidate is Candidate.CUT
+        assert finished == [("first", False), ("kept", True)]
+        assert result.registration.labels is polished["kept"]
+
+
 class TestReport:
     @staticmethod
     def _assert_plain(as_dict: dict[str, Any]) -> None:
@@ -1089,6 +1334,7 @@ class TestReport:
         assert as_dict["damage"] == torn.report.damage
         assert as_dict["explained_cut"] == torn.report.explained_cut
         assert as_dict["explained_cut_refit"] == torn.report.explained_cut_refit
+        assert as_dict["polished_before_choice"] is True
 
     def test_report_of_an_intact_section_has_no_measures_of_cut_candidates(
         self, intact: SectionAlignment
@@ -1098,6 +1344,7 @@ class TestReport:
         self._assert_plain(as_dict)
         assert as_dict["fit_cut"] is None and as_dict["fit_cut_refit"] is None
         assert as_dict["explained_cut"] is None and as_dict["explained_cut_refit"] is None
+        assert as_dict["polished_before_choice"] is None
         assert as_dict["candidate"] == "first" and as_dict["cut_origin"] == "none"
 
     def test_numpy_scalars_and_numbers_json_cannot_hold_become_plain(self) -> None:
@@ -1108,6 +1355,7 @@ class TestReport:
             cut_px=np.int64(12),  # type: ignore[arg-type]
             candidate=Candidate.CUT_REFIT,
             cut_origin=CutOrigin.SUPPLIED,
+            polished_before_choice=np.bool_(False),  # type: ignore[arg-type]
             fit_first=np.float64(0.5),  # type: ignore[arg-type]
             fit_cut=float("inf"),
             fit_cut_refit=None,
@@ -1131,6 +1379,7 @@ class TestReport:
             "cut_px": 12,
             "candidate": "cut_refit",
             "cut_origin": "supplied",
+            "polished_before_choice": False,
             "fit_first": 0.5,
             "fit_cut": None,
             "fit_cut_refit": None,

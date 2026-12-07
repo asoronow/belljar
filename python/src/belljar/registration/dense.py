@@ -37,6 +37,15 @@ another mask and from the affine already found, shares the rest::
         section.with_mask(other_mask), cut_atlas, cut_labels, extractor, settings,
         affine=first.affine,
     )
+
+The registration itself splits at the polish, its costliest fit:
+:func:`transform_before_polish` fits what comes before it and
+:func:`finish_registration` does the rest. A registration carries the
+transform it was given to polish, so that one fitted without the polish can
+be finished with it and no fit is repeated::
+
+    unpolished = register_dense(prepared, settings.model_copy(update={"polish": False}))
+    polished = finish_registration(prepared, unpolished.before_polish, settings)
 """
 
 from __future__ import annotations
@@ -73,6 +82,7 @@ __all__ = [
     "DenseResult",
     "Prepared",
     "SectionInput",
+    "finish_registration",
     "load_feature_extractor",
     "prepare",
     "prepare_section",
@@ -348,18 +358,10 @@ def register_dense(
 ) -> DenseResult:
     """Fit the feature field and the polish on a preparation and carry the labels over.
 
-    ``settings.feature_field`` and ``settings.polish`` switch the two stages
-    on and off independently; with both off the transform is the affine of
-    the preparation.
-
-    A fitted transform may fold the section over itself where the images gave
-    it nothing to hold on to. When it folds on more than
-    ``settings.folding_limit`` of the section mask, it is dropped and the
-    labels are carried over by the affine alone. A transform that folds on
-    less is kept: small folds beside an open ventricle or the midline leave
-    the rest of a registration good, and the affine alone fits such a section
-    far worse. Above ``settings.folding_check`` a warning names the folded
-    share, which the result carries either way.
+    Runs :func:`transform_before_polish` and :func:`finish_registration` in a
+    row. ``settings.feature_field`` and ``settings.polish`` switch the two
+    stages on and off independently; with both off the transform is the
+    affine of the preparation.
 
     Args:
         prepared: What :func:`prepare` returned.
@@ -376,11 +378,45 @@ def register_dense(
     """
     if settings is None:
         settings = DenseRegistrationConfig()
+    return finish_registration(prepared, transform_before_polish(prepared, settings), settings)
+
+
+def finish_registration(
+    prepared: Prepared,
+    before_polish: sitk.Transform,
+    settings: DenseRegistrationConfig | None = None,
+) -> DenseResult:
+    """Polish a transform fitted before the polish and carry the labels over.
+
+    With ``settings.polish`` off the transform is ``before_polish`` as it is.
+
+    A fitted transform may fold the section over itself where the images gave
+    it nothing to hold on to. When it folds on more than
+    ``settings.folding_limit`` of the section mask, it is dropped and the
+    labels are carried over by the affine alone. A transform that folds on
+    less is kept: small folds beside an open ventricle or the midline leave
+    the rest of a registration good, and the affine alone fits such a section
+    far worse. Above ``settings.folding_check`` a warning names the folded
+    share, which the result carries either way.
+
+    Args:
+        prepared: What :func:`prepare` returned.
+        before_polish: What :func:`transform_before_polish` returned for
+            ``prepared``, or the ``before_polish`` of a registration of it.
+            It is left as it is.
+        settings: Registration settings; the defaults when omitted. The
+            settings of the polish, the vote and the two folding shares are
+            read here.
+
+    Returns:
+        The labels on the section grid with the transform they came through.
+    """
+    if settings is None:
+        settings = DenseRegistrationConfig()
     execution = settings.itk_execution()
     section = prepared.section
     shape = _shape(section.tissue)
 
-    before_polish = transform_before_polish(prepared, settings)
     transform = sitk.CompositeTransform(before_polish)
     if settings.polish:
         correction = polish_transform(
@@ -434,9 +470,7 @@ def transform_before_polish(
     """Fit the transform a dense registration hands to its polish.
 
     The affine of the preparation, followed by the feature field when
-    ``settings.feature_field`` is on. The fit is a plain function of the
-    preparation and the settings, so it gives the transform that
-    :func:`register_dense` polished for the same two.
+    ``settings.feature_field`` is on.
 
     Args:
         prepared: What :func:`prepare` returned.

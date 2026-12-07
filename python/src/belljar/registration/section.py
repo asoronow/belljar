@@ -21,7 +21,10 @@
                 cannot tell them apart, because a wrong pose can cover the
                 tissue as well as the right one. The one taken replaces the
                 first pass unless it fits the tissue worse than the first
-                pass by more than a margin.
+                pass by more than a margin. The settings of the cut say
+                whether the two are compared as polished, or without their
+                polish and against the first pass without its own, with the
+                polish fitted for the one taken alone.
     labels      The labels of the chosen registration, refined if a refiner
                 is given, come off the gaps. Ventricle labels stay: a
                 ventricle is empty in the section and labelled in the atlas,
@@ -58,7 +61,12 @@ from belljar.registration.atlas_cut import (
     tissue_fit,
     torn_tissue,
 )
-from belljar.registration.dense import prepare, prepare_section, register_dense
+from belljar.registration.dense import (
+    finish_registration,
+    prepare,
+    prepare_section,
+    register_dense,
+)
 from belljar.registration.labels import dense_map, map_folding_share
 from belljar.registration.section_mask import isolate_section
 
@@ -162,17 +170,28 @@ class AlignmentReport:
         cut_origin: Where the cut came from. With ``AUTOMATIC`` and no cut
             pixels, the search found nothing to cut, or a cut that would have
             left no labelled atlas pixel.
-        fit_first: Fit of the first pass to the tissue.
+        polished_before_choice: Whether the registrations were polished when
+            the choice among them was made. When False, ``fit_first``,
+            ``fit_cut``, ``fit_cut_refit``, ``explained_cut`` and
+            ``explained_cut_refit`` are of registrations without their
+            polish: the choice was made before it and only the registration
+            chosen was polished, or the polish is off. None when the atlas
+            was not cut.
+        fit_first: Fit of the first pass to the tissue, as the registrations
+            to the cut atlas were compared with it.
         fit_cut: Fit of the registration to the cut atlas that kept the first
-            pass's affine; None when the atlas was not cut.
+            pass's affine, as the choice was made on it; None when the atlas
+            was not cut.
         fit_cut_refit: Fit of the registration to the cut atlas with the
-            affine fitted again; None when the atlas was not cut.
+            affine fitted again, as the choice was made on it; None when the
+            atlas was not cut.
         explained_cut: Share of the tissue's brightness variance explained by
             the labels of the registration to the cut atlas that kept the
-            first pass's affine, as registered. The two registrations to the
-            cut atlas are chosen between on this share. None when the atlas
-            was not cut, or when the section has no tissue or tissue of one
-            brightness, which leaves the choice to the fits.
+            first pass's affine, as the choice was made on them. The two
+            registrations to the cut atlas are chosen between on this share.
+            None when the atlas was not cut, or when the section has no
+            tissue or tissue of one brightness, which leaves the choice to
+            the fits.
         explained_cut_refit: The same share for the registration to the cut
             atlas with the affine fitted again.
         tissue_coverage: Share of the tissue that carries a label in the
@@ -199,6 +218,7 @@ class AlignmentReport:
     cut_px: int
     candidate: Candidate
     cut_origin: CutOrigin
+    polished_before_choice: bool | None
     fit_first: float
     fit_cut: float | None
     fit_cut_refit: float | None
@@ -273,7 +293,9 @@ def align_section(
         settings: Settings of every dense registration run here; the defaults
             when omitted.
         cut_settings: Settings of the atlas cut; the defaults when omitted.
-            With ``enabled`` off no cut is searched for.
+            With ``enabled`` off no cut is searched for. With
+            ``polish_both_candidates`` off the registrations to the cut atlas
+            are chosen between before their polish.
         cut: Atlas pixels to erase, of the shape of ``atlas``: a cut drawn or
             edited by hand. When given, no cut is searched for, and the atlas
             is cut along it whatever the damage and whether or not
@@ -332,14 +354,24 @@ def align_section(
     chosen, candidate = first, Candidate.FIRST
     fit_cut = fit_cut_refit = None
     explained_cut = explained_cut_refit = None
+    polished_before_choice = None
     if cut is not None:
+        polish_after_choice = settings.polish and not cut_settings.polish_both_candidates
+        polished_before_choice = settings.polish and cut_settings.polish_both_candidates
+        compared_settings = settings
+        if polish_after_choice:
+            compared_settings = settings.model_copy(update={"polish": False})
+            unpolished_first = finish_registration(whole, first.before_polish, compared_settings)
+            fit_first = tissue_fit(unpolished_first.labels, masks.tissue)
+
         cut_atlas, cut_labels = apply_cut(atlas, whole.atlas_labels, cut)
         solid = section.with_mask(masks.tissue)
-        kept = register_dense(
-            prepare(solid, cut_atlas, cut_labels, extractor, settings, affine=whole.affine),
-            settings,
+        kept_prepared = prepare(
+            solid, cut_atlas, cut_labels, extractor, settings, affine=whole.affine
         )
-        refit = register_dense(prepare(solid, cut_atlas, cut_labels, extractor, settings), settings)
+        kept = register_dense(kept_prepared, compared_settings)
+        refit_prepared = prepare(solid, cut_atlas, cut_labels, extractor, settings)
+        refit = register_dense(refit_prepared, compared_settings)
         fit_cut = tissue_fit(kept.labels, masks.tissue)
         fit_cut_refit = tissue_fit(refit.labels, masks.tissue)
         explained_cut = variance_explained(tissue, kept.labels, masks.tissue)
@@ -352,9 +384,13 @@ def align_section(
             explained_cut_refit=explained_cut_refit,
             margin=cut_settings.fit_margin,
         )
-        chosen = {Candidate.FIRST: first, Candidate.CUT: kept, Candidate.CUT_REFIT: refit}[
-            candidate
-        ]
+        if candidate is not Candidate.FIRST:
+            prepared, chosen = {
+                Candidate.CUT: (kept_prepared, kept),
+                Candidate.CUT_REFIT: (refit_prepared, refit),
+            }[candidate]
+            if polish_after_choice:
+                chosen = finish_registration(prepared, chosen.before_polish, settings)
 
     refined = refine is not None and not chosen.used_affine_fallback
     if refine is None or not refined:
@@ -382,6 +418,7 @@ def align_section(
         cut_px=0 if cut is None else int(cut.sum()),
         candidate=candidate,
         cut_origin=origin,
+        polished_before_choice=polished_before_choice,
         fit_first=fit_first,
         fit_cut=fit_cut,
         fit_cut_refit=fit_cut_refit,
