@@ -74,7 +74,12 @@ one changes its meaning or goes away.
 ``alignment``
     What the dense registration measured and decided, as
     :meth:`belljar.registration.section.AlignmentReport.to_dict` gives it;
-    null for the classical registration.
+    null for the classical registration. Its ``polished_before_choice`` says
+    whether the registrations of a cut section were polished when they were
+    chosen between, and is null for a section that was not cut. When it is
+    false, ``fit_first``, ``fit_cut``, ``fit_cut_refit``, ``explained_cut``
+    and ``explained_cut_refit`` are of registrations without their polish:
+    the values the choice was made on.
 ``classical``
     ``mutual_information`` and ``normalized_cross_correlation`` of the
     classical registration; null for the dense one.
