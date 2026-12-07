@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from belljar.io.atomic import written_whole
+from belljar.io.formats import section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
 from belljar.registration.preprocessing import resize_nearest_neighbor
@@ -38,7 +39,7 @@ class SectionPairingError(ValueError):
 
 
 def _section_stem(path: Path) -> str:
-    """Section key: prefix removed, then everything from the first dot.
+    """Section key: prefix removed, then the stem every step names a section by.
 
     The v1 detector names output from the first dot of the image name while
     the v1 aligner names from the last, so the first-dot stem is the only key
@@ -49,7 +50,7 @@ def _section_stem(path: Path) -> str:
         if name.startswith(prefix):
             name = name[len(prefix) :]
             break
-    return name.split(".")[0]
+    return section_stem(path.with_name(name))
 
 
 def _files_by_stem(directory: Path, suffixes: tuple[str, ...], label: str) -> dict[str, Path]:

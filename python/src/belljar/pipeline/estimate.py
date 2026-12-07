@@ -26,7 +26,7 @@ from belljar.estimation.predictor import (
     predict_with_uncertainty,
 )
 from belljar.io.atomic import written_whole
-from belljar.io.formats import list_images, read_image
+from belljar.io.formats import list_images, read_image, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams
 from belljar.types import StepResult
@@ -106,7 +106,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         for i, img_path in enumerate(files):
             progress.raise_if_cancelled()
             progress.report(
-                i, len(files), f"Estimating {img_path.stem}", section=img_path.stem
+                i, len(files), f"Estimating {img_path.stem}", section=section_stem(img_path)
             )
             try:
                 image = read_image(img_path, grayscale=True)

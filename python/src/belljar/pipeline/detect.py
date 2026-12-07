@@ -18,7 +18,7 @@ from belljar.detection.detector import (
     load_image,
 )
 from belljar.io.atomic import written_whole
-from belljar.io.formats import list_images
+from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams
 from belljar.types import DetectionResult, StepResult
@@ -62,7 +62,7 @@ class DetectStep(PipelineStep[DetectParams]):
         for i, file_path in enumerate(files):
             progress.raise_if_cancelled()
             progress.report(
-                i, len(files), f"Detecting in {file_path.name}", section=file_path.stem
+                i, len(files), f"Detecting in {file_path.name}", section=section_stem(file_path)
             )
             try:
                 img, index_order = load_image(file_path)

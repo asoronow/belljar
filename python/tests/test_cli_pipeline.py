@@ -206,6 +206,27 @@ class TestEstimateStep:
         assert progress.polls == 5
         assert [path.name for path in (tmp_path / "out").iterdir()] == ["estimates.json"]
 
+    def test_section_is_reported_by_the_stem_every_step_names_it_by(self, fake_model, tmp_path):
+        import cv2
+
+        images = tmp_path / "images"
+        images.mkdir()
+        for name in ("first.10x.png", "second.png"):
+            cv2.imwrite(str(images / name), np.zeros((64, 64), dtype=np.uint8))
+        progress = RecordingProgress()
+
+        result = EstimateStep(BelljarConfig()).run(
+            progress,
+            EstimateParams(input_dir=images, output_dir=tmp_path / "out", model_path=fake_model),
+        )
+
+        assert result.success
+        assert progress.sections == [None, "first", "second", None]
+        assert progress.messages[1:3] == ["Estimating first.10x", "Estimating second"]
+        with open(tmp_path / "out" / "estimates.json") as f:
+            written = [row["section_name"] for row in json.load(f)["alignments"]]
+        assert written == ["first.10x", "second"]
+
     def test_cancelled_run_writes_no_estimates(self, section_images, fake_model, tmp_path):
         progress = RecordingProgress(cancel_at="section_001")
 

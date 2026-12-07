@@ -370,6 +370,25 @@ class TestSettings:
         assert progress.sections == ["intact"]
         assert sorted(output_dir.iterdir()) == sorted(finished.paths.values())
 
+    def test_section_is_reported_by_the_stem_every_step_names_it_by(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        output_dir = tmp_path / "aligned"
+        (sections / "intact.png").rename(sections / "intact.10x.png")
+        progress = RecordingProgress()
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            progress, world.params(sections, output_dir, ["intact.10x"])
+        )
+
+        assert result.success, result.warnings
+        assert progress.sections == ["intact", None]
+        assert progress.messages == ["Registering intact.10x", "Done"]
+        written = section_alignment.SectionFiles(output_dir, "intact.10x")
+        assert sorted(output_dir.iterdir()) == sorted(written.paths.values())
+
 
 class TestWeights:
     def test_missing_weights_are_fetched_into_the_models_directory(

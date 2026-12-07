@@ -27,13 +27,14 @@ section stem.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import torch
 
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.evaluation.structures import StructureGroups
-from belljar.io.formats import list_images
+from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import AlignParams
@@ -53,7 +54,6 @@ from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from belljar.atlas.source import AtlasSource
     from belljar.pipeline.progress import Progress
@@ -139,7 +139,7 @@ class AlignStep(PipelineStep[AlignParams]):
         for index, alignment in enumerate(params.alignments):
             name = alignment.section_name
             progress.raise_if_cancelled()
-            progress.report(index, total, f"Registering {name}", section=name)
+            progress.report(index, total, f"Registering {name}", section=section_stem(Path(name)))
             # Whatever goes wrong with one section, the others are still aligned.
             try:
                 SectionFiles(params.output_dir, name).remove()

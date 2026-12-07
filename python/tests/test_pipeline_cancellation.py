@@ -150,11 +150,11 @@ class TestImageSteps:
 class TestDetect:
     @pytest.fixture
     def images(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-        """Three section images, and a detector that finds one cell on each."""
+        """Three section images with a dot in their names, and a detector that finds one cell."""
         folder = tmp_path / "in"
         folder.mkdir()
         for name in SECTIONS:
-            assert cv2.imwrite(str(folder / f"{name}.png"), np.zeros((40, 40), dtype=np.uint8))
+            assert cv2.imwrite(str(folder / f"{name}.10x.png"), np.zeros((40, 40), dtype=np.uint8))
 
         def detect(image: Any, model: Any, config: Any, channel_index: int = 0) -> DetectionResult:
             return DetectionResult(
@@ -174,7 +174,7 @@ class TestDetect:
             input_dir=images, output_dir=tmp_path / "out", model_path=tmp_path / "model.pt"
         )
 
-    def test_each_section_is_reported_and_leaves_its_detections_and_overlays(
+    def test_each_section_is_reported_by_its_stem_and_leaves_its_detections_and_overlays(
         self, images: Path, tmp_path: Path
     ) -> None:
         progress = RecordingProgress()
@@ -183,15 +183,17 @@ class TestDetect:
 
         assert result.success, result.warnings
         assert progress.sections == [*SECTIONS, None]
+        assert progress.messages[0] == "Detecting in s1.10x.png"
         assert progress.polls == 3
         assert _names(tmp_path / "out") == sorted(
-            f"{name}{ending}"
+            f"{name}.10x{ending}"
             for name in SECTIONS
             for ending in (".pkl", *(f"_ch{channel}_detections.png" for channel in range(3)))
         )
-        with open(tmp_path / "out" / "s1.pkl", "rb") as file:
+        with open(tmp_path / "out" / "s1.10x.pkl", "rb") as file:
             assert [found.channel_index for found in pickle.load(file)] == [0, 1, 2]
-        assert cv2.imread(str(tmp_path / "out" / "s1_ch0_detections.png")).shape == (40, 40, 3)
+        overlay = cv2.imread(str(tmp_path / "out" / "s1.10x_ch0_detections.png"))
+        assert overlay.shape == (40, 40, 3)
 
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, images: Path, tmp_path: Path
@@ -203,7 +205,7 @@ class TestDetect:
 
         assert progress.sections == ["s1"]
         assert [name for name in _names(tmp_path / "out") if not name.startswith("s1")] == []
-        assert "s1.pkl" in _names(tmp_path / "out")
+        assert "s1.10x.pkl" in _names(tmp_path / "out")
 
     def test_overlay_that_cannot_be_encoded_is_an_error_and_leaves_no_file(
         self, tmp_path: Path
