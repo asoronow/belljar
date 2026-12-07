@@ -425,9 +425,7 @@ class TestOutput:
     def comparison(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> Any:
-        hand_counts = _write(
-            tmp_path / "hand.csv", "Region Acronym,Count\nTOP,4\nBOT,2.5\nMID,3\n"
-        )
+        hand_counts = _write(tmp_path / "hand.csv", "Region Acronym,Count\nTOP,4\nBOT,2.5\nMID,3\n")
         return compare_counts(count_results, hand_counts, structure_map)
 
     def test_csv_has_a_row_per_region_and_the_total_last(
@@ -455,9 +453,7 @@ class TestOutput:
             ["Total", "", "8", "7", "1", repr(1 / 7), "both", ""],
         ]
 
-    def test_table_lists_the_regions_of_both_files_then_those_of_one(
-        self, comparison: Any
-    ) -> None:
+    def test_table_lists_the_regions_of_both_files_then_those_of_one(self, comparison: Any) -> None:
         lines = format_count_comparison(comparison).splitlines()
 
         assert lines[0].split("  ")[0] == "Region Acronym"

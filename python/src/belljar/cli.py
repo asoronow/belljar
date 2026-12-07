@@ -457,9 +457,7 @@ def _run_evaluate_count(args: argparse.Namespace, config: BelljarConfig) -> int:
     )
 
     try:
-        comparison = compare_counts(
-            args.counts, args.hand_counts, lambda: _structure_map(config)
-        )
+        comparison = compare_counts(args.counts, args.hand_counts, lambda: _structure_map(config))
         if args.output is not None:
             args.output.mkdir(parents=True, exist_ok=True)
             write_count_comparison(comparison, args.output / "count_comparison.csv")
@@ -791,9 +789,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     _add_evaluate_commands(
-        subparsers.add_parser(
-            "evaluate", help="Score an align run, or counts against hand counts."
-        )
+        subparsers.add_parser("evaluate", help="Score an align run, or counts against hand counts.")
     )
 
     return parser

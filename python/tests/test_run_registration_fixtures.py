@@ -80,9 +80,7 @@ def _plate(plate: str, dice: float, previous: float, **more: Any) -> dict[str, A
     }
 
 
-def _brain(
-    brain: str, number: int, outline: float, previous: float, **more: Any
-) -> dict[str, Any]:
+def _brain(brain: str, number: int, outline: float, previous: float, **more: Any) -> dict[str, Any]:
     return {
         "key": f"{brain}_{brain}_s{number:03d}",
         "set": brain,
@@ -198,9 +196,10 @@ class TestCheckFloors:
             "; 0 below by more than the allowance; the largest is that of allen_402"
         )
         tighter = {**FLOORS, "allen_plate_dice_below_v10_max": 0.0005}
-        assert _by_name(script.check_floors(rows, tighter))[
-            "allen_plate_dice_below_v10_max"
-        ].passed is False
+        assert (
+            _by_name(script.check_floors(rows, tighter))["allen_plate_dice_below_v10_max"].passed
+            is False
+        )
 
     def test_jaggedness_is_held_by_its_mean_and_the_largest_plate_is_named(
         self, script: Any
@@ -279,9 +278,10 @@ class TestCheckFloors:
             "; 1 below by more than the allowance; the largest is that of R219_R219_s007"
         )
         allowed = {**FLOORS, "brains_outline_below_v10_max": 0.02}
-        assert _by_name(script.check_floors(rows, allowed))[
-            "brains_outline_below_v10_max"
-        ].passed is True
+        assert (
+            _by_name(script.check_floors(rows, allowed))["brains_outline_below_v10_max"].passed
+            is True
+        )
 
     def test_cut_chosen_on_a_plate_that_is_not_excepted_fails(self, script: Any) -> None:
         rows = [
@@ -356,9 +356,7 @@ class TestCheckFloors:
             assert checks[name].outcome == "not measured"
             assert checks[name].counted == "this script has no rule for it"
 
-    def test_missing_section_makes_the_run_fail_though_every_floor_holds(
-        self, script: Any
-    ) -> None:
+    def test_missing_section_makes_the_run_fail_though_every_floor_holds(self, script: Any) -> None:
         checks = script.check_floors(_passing_rows(), FLOORS)
 
         assert script.exit_code(checks, {"allen_402": "it was not aligned"}) == 1
@@ -520,9 +518,12 @@ class TestOutputDirectory:
 
         code = script.main(
             [
-                "--fixtures", str(fixtures),
-                "--home", str(tmp_path / "home"),
-                "--output", str(fixtures / "out"),
+                "--fixtures",
+                str(fixtures),
+                "--home",
+                str(tmp_path / "home"),
+                "--output",
+                str(fixtures / "out"),
             ]
         )
 
@@ -669,9 +670,7 @@ class TestFloorsThatCouldNotBeMeasured:
         # The value over the sections that have one is still shown.
         assert checks["r309_mean_outline_min"].measured == pytest.approx(0.99)
 
-    def test_plate_missing_from_the_pass_without_the_cut_fails_its_floor(
-        self, script: Any
-    ) -> None:
+    def test_plate_missing_from_the_pass_without_the_cut_fails_its_floor(self, script: Any) -> None:
         rows = [_plate("281", 0.8, 0.7), _plate("301", 0.8, 0.7, mean_dice_no_cut=None)]
 
         check = _by_name(script.check_floors(rows, FLOORS))[
@@ -1136,8 +1135,7 @@ class TestResume:
 
         assert code == 2
         assert (
-            f"{output} holds aligned files of sections its settings.json does not record: "
-            "allen_102"
+            f"{output} holds aligned files of sections its settings.json does not record: allen_102"
         ) in capsys.readouterr().err
 
     def test_resume_of_the_same_run_goes_on_and_keeps_the_sections_recorded_before(
@@ -1166,7 +1164,6 @@ class TestResume:
             name: value for name, value in record.items() if name != "sections"
         }
         assert [floor["outcome"] for floor in floors["floors"]] == ["pass"] * len(FLOORS)
-
 
     def test_manifest_cut_short_ends_with_2_without_a_traceback(
         self, script: Any, fixtures: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1488,7 +1485,7 @@ class TestScoreOnly:
         code = script.main(_arguments(fixtures, output, "--score-only"))
 
         assert code == 0
-        assert "the record of the run: \"not readable: " in capsys.readouterr().err
+        assert 'the record of the run: "not readable: ' in capsys.readouterr().err
 
     def test_sections_without_aligned_files_are_named_and_fail_the_run(
         self,

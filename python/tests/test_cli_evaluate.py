@@ -72,16 +72,25 @@ class TestArguments:
     def test_align_takes_every_input_it_scores_against(self) -> None:
         args = parse_args(
             [
-                "evaluate", "align",
-                "--align-dir", "/a",
-                "--input-dir", "/i",
-                "--ground-truth", "/g",
-                "--tissue-masks", "/m",
-                "--pixel-size-um", "0.65",
-                "--compare", "/b",
+                "evaluate",
+                "align",
+                "--align-dir",
+                "/a",
+                "--input-dir",
+                "/i",
+                "--ground-truth",
+                "/g",
+                "--tissue-masks",
+                "/m",
+                "--pixel-size-um",
+                "0.65",
+                "--compare",
+                "/b",
                 "--recompute",
-                "--polarity", "brightfield",
-                "--output", "/o",
+                "--polarity",
+                "brightfield",
+                "--output",
+                "/o",
             ]
         )
 
@@ -157,10 +166,14 @@ class TestEvaluateAlign:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(synthetic_align_run.output_dir),
-                "--output", str(output),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(synthetic_align_run.output_dir),
+                "--output",
+                str(output),
             ]
         )
 
@@ -189,9 +202,12 @@ class TestEvaluateAlign:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(synthetic_align_run.output_dir),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(synthetic_align_run.output_dir),
             ]
         )
 
@@ -213,15 +229,24 @@ class TestEvaluateAlign:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(here),
-                "--input-dir", str(syn.write_images(tmp_path / "images", names)),
-                "--ground-truth", str(syn.write_hand_labels(tmp_path / "hand", names)),
-                "--pixel-size-um", "2.5",
-                "--compare", str(there),
-                "--polarity", "fluorescence",
-                "--output", str(output),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(here),
+                "--input-dir",
+                str(syn.write_images(tmp_path / "images", names)),
+                "--ground-truth",
+                str(syn.write_hand_labels(tmp_path / "hand", names)),
+                "--pixel-size-um",
+                "2.5",
+                "--compare",
+                str(there),
+                "--polarity",
+                "fluorescence",
+                "--output",
+                str(output),
             ]
         )
 
@@ -254,11 +279,16 @@ class TestEvaluateAlign:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(aligned),
-                "--input-dir", str(images),
-                "--output", str(tmp_path / "scores"),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(aligned),
+                "--input-dir",
+                str(images),
+                "--output",
+                str(tmp_path / "scores"),
             ]
         )
 
@@ -296,9 +326,12 @@ class TestEvaluateAlign:
     ) -> None:
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(synthetic_align_run.output_dir),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(synthetic_align_run.output_dir),
                 f"--pixel-size-um={size}",
             ]
         )
@@ -316,9 +349,12 @@ class TestEvaluateAlign:
     ) -> None:
         code = main(
             [
-                "--config", brainglobe_config,
-                "evaluate", "align",
-                "--align-dir", str(synthetic_align_run.output_dir),
+                "--config",
+                brainglobe_config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(synthetic_align_run.output_dir),
             ]
         )
 
@@ -344,10 +380,14 @@ class TestEvaluateAlign:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "align",
-                "--align-dir", str(aligned),
-                "--output", str(tmp_path / "scores"),
+                "--config",
+                config,
+                "evaluate",
+                "align",
+                "--align-dir",
+                str(aligned),
+                "--output",
+                str(tmp_path / "scores"),
             ]
         )
 
@@ -382,11 +422,16 @@ class TestEvaluateCount:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(hand_counts),
-                "--output", str(tmp_path / "scores"),
+                "--config",
+                config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(hand_counts),
+                "--output",
+                str(tmp_path / "scores"),
             ]
         )
 
@@ -412,10 +457,14 @@ class TestEvaluateCount:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(hand_counts),
+                "--config",
+                config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(hand_counts),
             ]
         )
 
@@ -439,10 +488,14 @@ class TestEvaluateCount:
 
         code = main(
             [
-                "--config", brainglobe_config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(hand_counts),
+                "--config",
+                brainglobe_config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(hand_counts),
             ]
         )
 
@@ -465,11 +518,16 @@ class TestEvaluateCount:
 
         code = main(
             [
-                "--config", brainglobe_config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(hand_counts),
-                "--output", str(tmp_path / "scores"),
+                "--config",
+                brainglobe_config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(hand_counts),
+                "--output",
+                str(tmp_path / "scores"),
             ]
         )
 
@@ -489,11 +547,16 @@ class TestEvaluateCount:
 
         code = main(
             [
-                "--config", config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(hand_counts),
-                "--output", str(tmp_path / "scores"),
+                "--config",
+                config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(hand_counts),
+                "--output",
+                str(tmp_path / "scores"),
             ]
         )
 
@@ -509,10 +572,14 @@ class TestEvaluateCount:
     ) -> None:
         code = main(
             [
-                "--config", config,
-                "evaluate", "count",
-                "--counts", str(counts),
-                "--hand-counts", str(tmp_path / "nowhere.csv"),
+                "--config",
+                config,
+                "evaluate",
+                "count",
+                "--counts",
+                str(counts),
+                "--hand-counts",
+                str(tmp_path / "nowhere.csv"),
             ]
         )
 

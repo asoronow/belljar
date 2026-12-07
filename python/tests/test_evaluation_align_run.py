@@ -338,8 +338,7 @@ class TestPickledAnnotations:
         assert row["labels_resampled"] is True
         assert evaluation.summary["sections"]["labels_resampled"] == ["s1"]
         assert (
-            "labels resampled from another grid, which biases the measures on their "
-            "boundaries: s1"
+            "labels resampled from another grid, which biases the measures on their boundaries: s1"
         ) in format_evaluation(evaluation)
 
     def test_pickles_are_left_unopened_when_the_caller_says_so(
@@ -562,8 +561,7 @@ class TestGroundTruth:
 
         assert [row["section"] for row in evaluation.rows] == ["s1"]
         assert evaluation.skipped == {
-            "s2": "s2.npy has shape (300, 200) but the labels of the section have shape "
-            "(300, 240)"
+            "s2": "s2.npy has shape (300, 200) but the labels of the section have shape (300, 240)"
         }
 
     def test_hand_drawn_file_that_holds_no_structure_ids_is_refused_by_name(
@@ -687,9 +685,7 @@ class TestComparison:
     ) -> dict[str, Any]:
         """Seven sections 2 rows off in one run and 6 in the other, and one in each run alone."""
         tmp_path = tmp_path_factory.mktemp("compared")
-        here = syn.write_labels(
-            tmp_path / "here", {**dict.fromkeys(self.NAMES, 2), "only_here": 2}
-        )
+        here = syn.write_labels(tmp_path / "here", {**dict.fromkeys(self.NAMES, 2), "only_here": 2})
         there = syn.write_labels(
             tmp_path / "there", {**dict.fromkeys(self.NAMES, 6), "only_there": 6}, pickled=True
         )
@@ -997,8 +993,7 @@ class TestFiles:
             "skipped": {"lost": f"no image named lost in {images}"},
         }
         assert list(summary["measures"]) == [
-            column
-            for column in (*SECTION_COLUMNS[8:], *GROUND_TRUTH_COLUMNS[:8])
+            column for column in (*SECTION_COLUMNS[8:], *GROUND_TRUTH_COLUMNS[:8])
         ]
         # Dice of layer 4 is 16 / 20 for the section moved by SHIFT and 1 for the other.
         assert summary["measures"]["mean_layer_dice"]["n"] == 2

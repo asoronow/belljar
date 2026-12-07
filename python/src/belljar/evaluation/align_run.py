@@ -834,8 +834,7 @@ def _hand_labels(path: Path, shape: tuple[int, ...]) -> LabelImage:
     labels = _label_image(stored, path)
     if labels.shape != shape:
         raise ValueError(
-            f"{path.name} has shape {labels.shape} but the labels of the section have shape "
-            f"{shape}"
+            f"{path.name} has shape {labels.shape} but the labels of the section have shape {shape}"
         )
     return labels
 
