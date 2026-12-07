@@ -9,11 +9,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from belljar.registration.weights import WeightFile
 
+HOLD_LIMIT = 20.0
+
 
 @dataclass(frozen=True)
 class _Served:
     body: bytes
     cut_after: int | None
+    held_after: int | None = None
 
 
 class LocalSource:
@@ -22,10 +25,12 @@ class LocalSource:
     Attributes:
         requests: One entry per request received: its path, then its headers
             with their names in lower case.
+        release: Set by a test to let the bodies that are held go on.
     """
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict[str, str]]] = []
+        self.release = threading.Event()
         self._served: dict[str, _Served] = {}
         self._redirects: dict[str, str] = {}
         source = self
@@ -48,9 +53,15 @@ class LocalSource:
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(served.body)))
                 self.end_headers()
+                sent = served.body[: served.cut_after]
                 # A client that has read enough hangs up before the body is out.
                 try:
-                    self.wfile.write(served.body[: served.cut_after])
+                    if served.held_after is not None:
+                        self.wfile.write(sent[: served.held_after])
+                        self.wfile.flush()
+                        source.release.wait(HOLD_LIMIT)
+                        sent = sent[served.held_after :]
+                    self.wfile.write(sent)
                 except OSError:
                     return
 
@@ -91,6 +102,7 @@ class LocalSource:
         file_name: str,
         *,
         cut_after: int | None = None,
+        held_after: int | None = None,
     ) -> str:
         """Serve ``body`` under a file name; return the URL it is served at.
 
@@ -99,8 +111,10 @@ class LocalSource:
             file_name: Name of the file on the server.
             cut_after: Number of bytes after which the server hangs up, having
                 announced the whole length.
+            held_after: Number of bytes after which the server sends nothing
+                more until ``release`` is set.
         """
-        self._served[f"/{file_name}"] = _Served(body, cut_after)
+        self._served[f"/{file_name}"] = _Served(body, cut_after, held_after)
         return self.url(file_name)
 
     def weight(
@@ -110,6 +124,7 @@ class LocalSource:
         *,
         sends: bytes | None = None,
         cut_after: int | None = None,
+        held_after: int | None = None,
     ) -> WeightFile:
         """Register a weight file whose content is ``body`` and serve it.
 
@@ -120,8 +135,15 @@ class LocalSource:
             sends: What the server sends in place of ``body``.
             cut_after: Number of bytes after which the server hangs up, having
                 announced the whole length.
+            held_after: Number of bytes after which the server sends nothing
+                more until ``release`` is set.
         """
-        self.serve(body if sends is None else sends, file_name, cut_after=cut_after)
+        self.serve(
+            body if sends is None else sends,
+            file_name,
+            cut_after=cut_after,
+            held_after=held_after,
+        )
         return self.unserved_weight(body, file_name)
 
     def unserved_weight(self, body: bytes, file_name: str = "small.bin") -> WeightFile:
