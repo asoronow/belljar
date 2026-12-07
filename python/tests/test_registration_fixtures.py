@@ -23,13 +23,13 @@ from tests.registration_fixtures import (
 
 FLOORS = {
     "allen_mean_dice_min": 0.77,
-    "allen_no_plate_below_v10": True,
+    "allen_plate_dice_below_v10_max": 0.005,
     "allen_jaggedness_max_px": 0.2,
     "r309_mean_outline_min": 0.97,
     "r309_damaged_cut_outline_min": 0.98,
     "r309_coverage_min_every_section": 0.9,
     "brains_mean_outline_min": 0.97,
-    "brains_outline_not_below_v10": True,
+    "brains_outline_below_v10_max": 0.0,
     "untouched_plates_cut_on_vs_off_dice_within": 0.003,
     "cut_fires_on_no_untouched_plate_except": ["382"],
 }
@@ -148,13 +148,13 @@ class TestLoadManifest:
 
         assert isinstance(manifest.floors, Floors)
         assert manifest.floors.allen_mean_dice_min == 0.77
-        assert manifest.floors.allen_no_plate_below_v10 is True
+        assert manifest.floors.allen_plate_dice_below_v10_max == 0.005
         assert manifest.floors.allen_jaggedness_max_px == 0.2
         assert manifest.floors.r309_mean_outline_min == 0.97
         assert manifest.floors.r309_damaged_cut_outline_min == 0.98
         assert manifest.floors.r309_coverage_min_every_section == 0.9
         assert manifest.floors.brains_mean_outline_min == 0.97
-        assert manifest.floors.brains_outline_not_below_v10 is True
+        assert manifest.floors.brains_outline_below_v10_max == 0.0
         assert manifest.floors.untouched_plates_cut_on_vs_off_dice_within == 0.003
         assert manifest.floors.cut_fires_on_no_untouched_plate_except == ("382",)
 

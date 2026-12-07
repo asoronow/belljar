@@ -51,6 +51,12 @@ run with another selection leaves behind, are not scored either: the scores
 of a pass hold the selected sections alone, and the others are listed once
 as present and not scored.
 
+The two floors that compare with the previous version state an allowance: the
+most by which the mean Dice of a plate, or the outline Dice of a section of a
+brain, may lie below what the previous version scored on it. What they
+measure is the largest shortfall, the score of the previous version less
+that of this run, which is above zero for a section that came out below.
+
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
@@ -371,8 +377,7 @@ def check_floors(
     Args:
         rows: One row per selected section, as :func:`section_row` makes
             them, the sections that were not scored among them.
-        floors: The ``floors`` block of the manifest. A floor that is a
-            switch is left out when the manifest turns it off with false.
+        floors: The ``floors`` block of the manifest.
         whole_manifest: Whether the rows are every section of the manifest.
 
     Returns:
@@ -414,25 +419,25 @@ def check_floors(
         holds = None if statistic is None else statistic >= floors[name]
         judge(name, statistic, f">= {floors[name]}", holds, counted, _lacking(counting, values))
 
-    def not_below_previous(
+    def below_previous_at_most(
         name: str,
-        margins: Mapping[str, float],
+        shortfalls: Mapping[str, float],
         counted: str,
         counting: Sequence[Mapping[str, Any]],
     ) -> None:
-        lacking = _lacking(counting, margins)
-        if not margins:
-            judge(name, None, ">= 0", None, counted, lacking)
+        allowance = floors[name] + MARGIN_TOLERANCE
+        lacking = _lacking(counting, shortfalls)
+        if not shortfalls:
+            judge(name, None, f"<= {floors[name]}", None, counted, lacking)
             return
-        worst = min(margins, key=lambda key: margins[key])
-        below = sum(margin < -MARGIN_TOLERANCE for margin in margins.values())
-        counted += f"; {below} below; the lowest margin is that of {worst}"
-        judge(name, margins[worst], ">= 0", margins[worst] >= -MARGIN_TOLERANCE, counted, lacking)
+        worst = max(shortfalls, key=lambda key: shortfalls[key])
+        below = sum(shortfall > allowance for shortfall in shortfalls.values())
+        counted += f"; {below} below by more than the allowance; the largest is that of {worst}"
+        holds = shortfalls[worst] <= allowance
+        judge(name, shortfalls[worst], f"<= {floors[name]}", holds, counted, lacking)
 
     for name, stated in floors.items():
         kind = _FLOOR_KINDS.get(name)
-        if stated is False and kind in (_SWITCH, None):
-            continue
         if kind is None:
             judge(name, None, str(stated), None, "this script has no rule for it")
             continue
@@ -444,13 +449,13 @@ def check_floors(
             dice = _values(plates, "mean_dice")
             counted = f"mean of the mean Dice of {_some(len(dice), 'Allen plate')}"
             at_least(name, dice, _mean(dice), counted, plates)
-        elif name == "allen_no_plate_below_v10":
-            margins = _margins(plates, "mean_dice", "previous_dice")
-            not_below_previous(
+        elif name == "allen_plate_dice_below_v10_max":
+            shortfalls = _shortfalls(plates, "mean_dice", "previous_dice")
+            below_previous_at_most(
                 name,
-                margins,
-                "mean Dice less that of the previous version, of "
-                f"{_some(len(margins), 'Allen plate')}",
+                shortfalls,
+                "largest shortfall of the mean Dice below that of the previous version, of "
+                f"{_some(len(shortfalls), 'Allen plate')}",
                 plates,
             )
         elif name == "allen_jaggedness_max_px":
@@ -496,14 +501,14 @@ def check_floors(
                 f"mean outline Dice of {_some(len(outline), 'section')} of {', '.join(BRAINS)}"
             )
             at_least(name, outline, _mean(outline), counted, brains)
-        elif name == "brains_outline_not_below_v10":
+        elif name == "brains_outline_below_v10_max":
             comparable = [row for row in brains if row["region"] == WHOLE_REGION]
-            margins = _margins(comparable, "outline", "previous_outline")
-            not_below_previous(
+            shortfalls = _shortfalls(comparable, "outline", "previous_outline")
+            below_previous_at_most(
                 name,
-                margins,
-                "outline Dice less that of the previous version, of "
-                f"{_some(len(margins), 'section')} of the brains; left out for being "
+                shortfalls,
+                "largest shortfall of the outline Dice below that of the previous version, of "
+                f"{_some(len(shortfalls), 'section')} of the brains; left out for being "
                 f"restricted to a region: {len(brains) - len(comparable)}",
                 comparable,
             )
@@ -628,16 +633,16 @@ def refuse_output_dir(output: Path, fixtures: Path) -> str | None:
     return None
 
 
-_NUMBER, _SWITCH, _NAMES = "a number", "true or false", "a list of names"
+_NUMBER, _NAMES = "a number", "a list of names"
 _FLOOR_KINDS = {
     "allen_mean_dice_min": _NUMBER,
-    "allen_no_plate_below_v10": _SWITCH,
+    "allen_plate_dice_below_v10_max": _NUMBER,
     "allen_jaggedness_max_px": _NUMBER,
     "r309_mean_outline_min": _NUMBER,
     "r309_damaged_cut_outline_min": _NUMBER,
     "r309_coverage_min_every_section": _NUMBER,
     "brains_mean_outline_min": _NUMBER,
-    "brains_outline_not_below_v10": _SWITCH,
+    "brains_outline_below_v10_max": _NUMBER,
     "cut_fires_on_no_untouched_plate_except": _NAMES,
     "untouched_plates_cut_on_vs_off_dice_within": _NUMBER,
 }
@@ -648,8 +653,6 @@ def _is_of_kind(stated: Any, kind: str) -> bool:
 
     True is no number here, though Python would count with it as 1.
     """
-    if kind == _SWITCH:
-        return isinstance(stated, bool)
     if kind == _NAMES:
         return isinstance(stated, list) and all(isinstance(name, str) for name in stated)
     return (
@@ -667,10 +670,13 @@ def _values(rows: Sequence[Mapping[str, Any]], column: str) -> dict[str, float]:
     return {row["key"]: row[column] for row in rows if row[column] is not None}
 
 
-def _margins(rows: Sequence[Mapping[str, Any]], column: str, recorded: str) -> dict[str, float]:
-    """How far a column lies above that of the previous version, per section key that has both."""
+def _shortfalls(rows: Sequence[Mapping[str, Any]], column: str, recorded: str) -> dict[str, float]:
+    """How far a column lies below that of the previous version, per section key that has both.
+
+    Above zero for a section that is below the previous version.
+    """
     return {
-        row["key"]: row[column] - row[recorded]
+        row["key"]: row[recorded] - row[column]
         for row in rows
         if row[column] is not None and row[recorded] is not None
     }

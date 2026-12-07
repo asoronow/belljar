@@ -30,13 +30,13 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_registration_fix
 
 FLOORS: dict[str, Any] = {
     "allen_mean_dice_min": 0.77,
-    "allen_no_plate_below_v10": True,
+    "allen_plate_dice_below_v10_max": 0.005,
     "allen_jaggedness_max_px": 0.2,
     "r309_mean_outline_min": 0.97,
     "r309_damaged_cut_outline_min": 0.98,
     "r309_coverage_min_every_section": 0.9,
     "brains_mean_outline_min": 0.97,
-    "brains_outline_not_below_v10": True,
+    "brains_outline_below_v10_max": 0.0,
     "untouched_plates_cut_on_vs_off_dice_within": 0.003,
     "cut_fires_on_no_untouched_plate_except": ["382"],
 }
@@ -135,9 +135,14 @@ class TestCheckFloors:
 
         assert checks["allen_mean_dice_min"].measured == pytest.approx((0.80 + 0.78 + 0.76) / 3)
         assert checks["allen_mean_dice_min"].bound == ">= 0.77"
-        # The smallest margin over the recorded Dice is that of plate 301.
-        assert checks["allen_no_plate_below_v10"].measured == pytest.approx(0.78 - 0.75)
-        assert "allen_301" in checks["allen_no_plate_below_v10"].counted
+        # No plate is below the previous version: plate 301 is the least above it, and the
+        # largest shortfall is under zero.
+        below = checks["allen_plate_dice_below_v10_max"]
+        assert below.measured == pytest.approx(0.75 - 0.78) and below.bound == "<= 0.005"
+        assert below.counted == (
+            "largest shortfall of the mean Dice below that of the previous version, of 3 Allen "
+            "plates; 0 below by more than the allowance; the largest is that of allen_301"
+        )
         assert checks["allen_jaggedness_max_px"].measured == pytest.approx((0.1 + 0.16 + 0.1) / 3)
         assert "the largest is 0.160 on allen_301" in checks["allen_jaggedness_max_px"].counted
         assert checks["allen_jaggedness_max_px"].bound == "<= 0.2"
@@ -149,7 +154,8 @@ class TestCheckFloors:
         assert checks["brains_mean_outline_min"].measured == pytest.approx(
             (0.975 + 0.980 + 0.985 + 0.970) / 4
         )
-        assert checks["brains_outline_not_below_v10"].measured == pytest.approx(0.970 - 0.95)
+        assert checks["brains_outline_below_v10_max"].measured == pytest.approx(0.95 - 0.970)
+        assert checks["brains_outline_below_v10_max"].bound == "<= 0.0"
         assert checks["untouched_plates_cut_on_vs_off_dice_within"].measured == pytest.approx(
             0.002 / 3
         )
@@ -162,18 +168,39 @@ class TestCheckFloors:
 
         assert checks["allen_mean_dice_min"].passed is False
         assert checks["allen_mean_dice_min"].outcome == "FAIL"
-        assert checks["allen_no_plate_below_v10"].passed is True
+        assert checks["allen_plate_dice_below_v10_max"].passed is True
         assert script.exit_code(list(checks.values()), {}) == 1
 
-    def test_one_plate_below_its_recorded_dice_fails_whatever_the_mean(self, script: Any) -> None:
-        rows = [_plate("281", 0.90, 0.70), _plate("301", 0.74, 0.75)]
+    def test_one_plate_below_the_previous_version_by_more_than_the_allowance_fails(
+        self, script: Any
+    ) -> None:
+        rows = [_plate("281", 0.90, 0.70), _plate("301", 0.74, 0.75), _plate("402", 0.749, 0.75)]
 
         checks = _by_name(script.check_floors(rows, FLOORS))
 
         assert checks["allen_mean_dice_min"].passed is True
-        below = checks["allen_no_plate_below_v10"]
-        assert below.passed is False and below.measured == pytest.approx(-0.01)
-        assert "1 below" in below.counted and "allen_301" in below.counted
+        below = checks["allen_plate_dice_below_v10_max"]
+        assert below.passed is False and below.measured == pytest.approx(0.01)
+        assert below.counted.endswith(
+            "of 3 Allen plates; 1 below by more than the allowance; the largest is that of "
+            "allen_301"
+        )
+
+    def test_plate_below_the_previous_version_within_the_allowance_passes(
+        self, script: Any
+    ) -> None:
+        rows = [_plate("281", 0.90, 0.70), _plate("402", 0.749, 0.75)]
+
+        below = _by_name(script.check_floors(rows, FLOORS))["allen_plate_dice_below_v10_max"]
+
+        assert below.passed is True and below.measured == pytest.approx(0.001)
+        assert below.counted.endswith(
+            "; 0 below by more than the allowance; the largest is that of allen_402"
+        )
+        tighter = {**FLOORS, "allen_plate_dice_below_v10_max": 0.0005}
+        assert _by_name(script.check_floors(rows, tighter))[
+            "allen_plate_dice_below_v10_max"
+        ].passed is False
 
     def test_jaggedness_is_held_by_its_mean_and_the_largest_plate_is_named(
         self, script: Any
@@ -230,8 +257,8 @@ class TestCheckFloors:
 
         checks = _by_name(script.check_floors(rows, FLOORS))
 
-        compared = checks["brains_outline_not_below_v10"]
-        assert compared.passed is True and compared.measured == pytest.approx(0.005)
+        compared = checks["brains_outline_below_v10_max"]
+        assert compared.passed is True and compared.measured == pytest.approx(-0.005)
         assert "of 2 sections of the brains; left out for being restricted to a region: 1" in (
             compared.counted
         )
@@ -240,15 +267,21 @@ class TestCheckFloors:
             (0.980 + 0.900 + 0.975) / 3
         )
 
-    def test_brain_section_below_its_recorded_outline_fails_and_is_named_with_its_margin(
+    def test_brain_section_below_its_previous_outline_fails_and_is_named_with_its_shortfall(
         self, script: Any
     ) -> None:
         rows = [_brain("R236", 1, 0.980, 0.96), _brain("R219", 7, 0.940, 0.952)]
 
-        compared = _by_name(script.check_floors(rows, FLOORS))["brains_outline_not_below_v10"]
+        compared = _by_name(script.check_floors(rows, FLOORS))["brains_outline_below_v10_max"]
 
-        assert compared.passed is False and compared.measured == pytest.approx(-0.012)
-        assert "1 below; the lowest margin is that of R219_R219_s007" in compared.counted
+        assert compared.passed is False and compared.measured == pytest.approx(0.012)
+        assert compared.counted.endswith(
+            "; 1 below by more than the allowance; the largest is that of R219_R219_s007"
+        )
+        allowed = {**FLOORS, "brains_outline_below_v10_max": 0.02}
+        assert _by_name(script.check_floors(rows, allowed))[
+            "brains_outline_below_v10_max"
+        ].passed is True
 
     def test_cut_chosen_on_a_plate_that_is_not_excepted_fails(self, script: Any) -> None:
         rows = [
@@ -300,7 +333,7 @@ class TestCheckFloors:
             "r309_damaged_cut_outline_min",
             "r309_coverage_min_every_section",
             "brains_mean_outline_min",
-            "brains_outline_not_below_v10",
+            "brains_outline_below_v10_max",
             "untouched_plates_cut_on_vs_off_dice_within",
         ):
             assert checks[name].measured is None and checks[name].passed is None, name
@@ -312,16 +345,16 @@ class TestCheckFloors:
             ["not measured"] * len(FLOORS)
         )
 
-    def test_floor_switched_off_is_left_out_and_one_without_a_rule_is_shown(
+    def test_floor_without_a_rule_is_shown_whatever_the_manifest_states_for_it(
         self, script: Any
     ) -> None:
-        floors = {**FLOORS, "allen_no_plate_below_v10": False, "a_floor_added_since": 0.5}
+        floors = {**FLOORS, "a_floor_added_since": 0.5, "another_added_since": False}
 
         checks = _by_name(script.check_floors(_passing_rows(), floors))
 
-        assert "allen_no_plate_below_v10" not in checks
-        assert checks["a_floor_added_since"].outcome == "not measured"
-        assert checks["a_floor_added_since"].counted == "this script has no rule for it"
+        for name in ("a_floor_added_since", "another_added_since"):
+            assert checks[name].outcome == "not measured"
+            assert checks[name].counted == "this script has no rule for it"
 
     def test_missing_section_makes_the_run_fail_though_every_floor_holds(
         self, script: Any
@@ -521,7 +554,7 @@ class TestFloorsThatCouldNotBeMeasured:
             "r309_damaged_cut_outline_min",
             "r309_coverage_min_every_section",
             "brains_mean_outline_min",
-            "brains_outline_not_below_v10",
+            "brains_outline_below_v10_max",
             "untouched_plates_cut_on_vs_off_dice_within",
         ):
             assert checks[name].measured is None and checks[name].passed is False, name
@@ -555,7 +588,7 @@ class TestFloorsThatCouldNotBeMeasured:
         floors = {
             name: bound
             for name, bound in FLOORS.items()
-            if name not in ("allen_mean_dice_min", "brains_outline_not_below_v10")
+            if name not in ("allen_mean_dice_min", "brains_outline_below_v10_max")
         }
 
         whole = script.check_floors(_passing_rows(), floors, whole_manifest=True)
@@ -564,7 +597,7 @@ class TestFloorsThatCouldNotBeMeasured:
         assert [check.name for check in whole] == [
             *floors,
             "allen_mean_dice_min",
-            "brains_outline_not_below_v10",
+            "brains_outline_below_v10_max",
         ]
         for check in whole[-2:]:
             assert (check.measured, check.bound, check.outcome) == (None, "not stated", "FAIL")
@@ -579,7 +612,7 @@ class TestFloorsThatCouldNotBeMeasured:
             assert check.counted == "the manifest does not state this floor"
         assert script.exit_code(part, {}) == 0
         row = script.floors_table(whole)[-1]
-        assert row[:4] == ["brains_outline_not_below_v10", "-", "not stated", "FAIL"]
+        assert row[:4] == ["brains_outline_below_v10_max", "-", "not stated", "FAIL"]
 
     @pytest.mark.parametrize("whole_manifest", [False, True])
     def test_plate_scored_without_dice_fails_the_floors_it_counts_towards(
@@ -598,7 +631,7 @@ class TestFloorsThatCouldNotBeMeasured:
             "mean of the mean Dice of 1 Allen plate; fails for having no value for allen_301"
         )
         for name in (
-            "allen_no_plate_below_v10",
+            "allen_plate_dice_below_v10_max",
             "allen_jaggedness_max_px",
             "untouched_plates_cut_on_vs_off_dice_within",
         ):
@@ -629,7 +662,7 @@ class TestFloorsThatCouldNotBeMeasured:
             "r309_damaged_cut_outline_min",
             "r309_coverage_min_every_section",
             "brains_mean_outline_min",
-            "brains_outline_not_below_v10",
+            "brains_outline_below_v10_max",
         ):
             assert checks[name].passed is False, name
             assert "no value for R309_R309_s009" in checks[name].counted
@@ -664,19 +697,21 @@ class TestFloorsThatCouldNotBeMeasured:
 
 class TestBounds:
     @pytest.mark.parametrize(
-        ("margin", "holds"), [(0.0, True), (-1e-12, True), (-1e-6, False), (1e-6, True)]
+        ("beyond", "holds"), [(0.0, True), (1e-12, True), (1e-6, False), (-1e-6, True)]
     )
-    def test_margin_over_the_previous_version_may_fall_short_by_rounding_alone(
-        self, script: Any, margin: float, holds: bool
+    def test_shortfall_may_pass_its_allowance_by_rounding_alone(
+        self, script: Any, beyond: float, holds: bool
     ) -> None:
-        plates = [_plate("281", 0.75 + margin, 0.75)]
-        brains = [_brain("R236", 1, 0.96 + margin, 0.96)]
+        # The plates may be 0.005 below the previous version and the brains not at all.
+        plates = [_plate("281", 0.75 - 0.005 - beyond, 0.75)]
+        brains = [_brain("R236", 1, 0.96 - beyond, 0.96)]
 
         checks = _by_name(script.check_floors([*plates, *brains], FLOORS))
 
-        assert checks["allen_no_plate_below_v10"].passed is holds
-        assert checks["brains_outline_not_below_v10"].passed is holds
-        assert f"{0 if holds else 1} below" in checks["allen_no_plate_below_v10"].counted
+        for name in ("allen_plate_dice_below_v10_max", "brains_outline_below_v10_max"):
+            assert checks[name].passed is holds, name
+            assert f"; {0 if holds else 1} below by more than the allowance" in checks[name].counted
+        assert checks["allen_plate_dice_below_v10_max"].measured == pytest.approx(0.005 + beyond)
 
     @pytest.mark.parametrize("stated", [True, False])
     def test_bound_stated_as_true_or_false_is_not_read_as_a_number(
@@ -696,8 +731,8 @@ class TestBounds:
     @pytest.mark.parametrize(
         ("name", "stated", "expected"),
         [
-            ("allen_no_plate_below_v10", 1, "true or false"),
-            ("brains_outline_not_below_v10", "yes", "true or false"),
+            ("allen_plate_dice_below_v10_max", True, "a number"),
+            ("brains_outline_below_v10_max", "0.0", "a number"),
             ("cut_fires_on_no_untouched_plate_except", "382", "a list of names"),
             ("r309_mean_outline_min", "0.97", "a number"),
             ("brains_mean_outline_min", float("nan"), "a number"),
@@ -732,8 +767,8 @@ class TestBounds:
 
         assert not [text for text in texts if "v10" in text]
         assert "previous_dice" in script.SECTION_COLUMNS
-        assert "mean Dice less that of the previous version" in page
-        assert "outline Dice less that of the previous version" in page
+        assert "shortfall of the mean Dice below that of the previous version" in page
+        assert "shortfall of the outline Dice below that of the previous version" in page
 
 
 LOADS: list[str] = []

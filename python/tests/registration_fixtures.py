@@ -39,18 +39,19 @@ class Floors:
 
     Each field is the manifest key of the same name, and the key says what it
     bounds: a ``_min`` field is a lowest acceptable score, a ``_max`` field a
-    highest acceptable one, a ``_within`` field a largest acceptable change,
-    and a boolean field switches a comparison against recorded scores on.
+    highest acceptable one, and a ``_within`` field a largest acceptable change.
+    A ``_below_v10_max`` field is the most by which a section may score below
+    what the previous version scored on it.
     """
 
     allen_mean_dice_min: float
-    allen_no_plate_below_v10: bool
+    allen_plate_dice_below_v10_max: float
     allen_jaggedness_max_px: float
     r309_mean_outline_min: float
     r309_damaged_cut_outline_min: float
     r309_coverage_min_every_section: float
     brains_mean_outline_min: float
-    brains_outline_not_below_v10: bool
+    brains_outline_below_v10_max: float
     untouched_plates_cut_on_vs_off_dice_within: float
     cut_fires_on_no_untouched_plate_except: tuple[str, ...]
 
