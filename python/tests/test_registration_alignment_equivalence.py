@@ -9,11 +9,11 @@ registration the labels were taken from. One of the sections is intact and
 two are damaged.
 
 The recorded choice was made among registrations to the cut atlas that were
-both polished, so the sections are aligned that way. The damaged sections are
+both polished, so the sections are aligned that way. One damaged section is
 aligned once more with those registrations chosen between before their
-polish. Where that takes the registration the recorded choice took, the
-labels are those of the first alignment to the pixel: the fits run on one
-thread here, so the same fit gives the same transform.
+polish. On it both ways take the same registration, and the labels are then
+those of the first alignment to the pixel: the fits run on one thread here,
+so the same fit gives the same transform.
 
 Both models run as this machine's libraries compute them, so the alignment is
 held to bounds. These tests need the fixture folder, the weights of both
@@ -61,6 +61,9 @@ MAX_CUT_PX_DIFFERENCE = 0.05
 # A section that keeps its first pass differs as one dense registration does. On a cut
 # section the cut moves as well, and the registrations to the cut atlas start from it.
 MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.07, "R309_s004": 0.09}
+# A damaged section on which the choice before the polish and the choice among polished
+# registrations take the same candidate. On R219_s010 they do not.
+CHOSEN_ALIKE = "R309_s004"
 
 
 @dataclass(frozen=True, eq=False)
@@ -107,15 +110,36 @@ def ventricle_ids() -> NDArray[np.int64]:
     return StructureGroups.from_structure_map(structure_map).ventricles
 
 
+@pytest.fixture(scope="module")
+def aligned(
+    manifest: fixtures.RegistrationManifest,
+    predictor: PointPromptPredictor,
+    extractor: FeatureExtractor,
+    ventricle_ids: NDArray[np.int64],
+) -> Callable[[str], Case]:
+    """The case of a stem, aligned the first time it is asked for."""
+    cases: dict[str, Case] = {}
+
+    def case(stem: str) -> Case:
+        if stem not in cases:
+            cases[stem] = _case(stem, manifest, predictor, extractor, ventricle_ids)
+        return cases[stem]
+
+    return case
+
+
 @pytest.fixture(scope="module", params=EXACT_STEMS)
-def case(
-    request: pytest.FixtureRequest,
+def case(request: pytest.FixtureRequest, aligned: Callable[[str], Case]) -> Case:
+    return aligned(request.param)
+
+
+def _case(
+    stem: str,
     manifest: fixtures.RegistrationManifest,
     predictor: PointPromptPredictor,
     extractor: FeatureExtractor,
     ventricle_ids: NDArray[np.int64],
 ) -> Case:
-    stem = request.param
     with np.load(recorded_runs.recorded_file(stem, "stages.npz")) as stages:
         labels = stages["after_cut"]
     info = json.loads(recorded_runs.recorded_file(stem, "info.json").read_text(encoding="utf-8"))
@@ -175,22 +199,18 @@ def test_recorded_labels_are_reproduced(case: Case) -> None:
     assert differing.sum() <= MAX_DIFFERING_SHARE_OF_LABELLED[case.stem] * labelled.sum()
 
 
-def test_choice_before_the_polish_that_takes_the_same_candidate_gives_the_same_labels(
-    case: Case,
+def test_choice_before_the_polish_takes_the_same_candidate_and_gives_the_same_labels(
+    aligned: Callable[[str], Case],
 ) -> None:
+    case = aligned(CHOSEN_ALIKE)
     polished = case.alignment
-    if polished.cut is None:
-        pytest.skip("the atlas of this section is not cut, so there is no choice to make")
 
     unpolished = case.align(AtlasCutConfig(polish_both_candidates=False))
 
+    assert polished.cut is not None
     assert polished.report.polished_before_choice is True
     assert unpolished.report.polished_before_choice is False
     np.testing.assert_array_equal(unpolished.cut, polished.cut)
-    if unpolished.report.candidate is not polished.report.candidate:
-        pytest.skip(
-            f"chosen before the polish: {unpolished.report.candidate.value}; chosen among "
-            f"polished registrations: {polished.report.candidate.value}"
-        )
+    assert unpolished.report.candidate is polished.report.candidate is not Candidate.FIRST
     np.testing.assert_array_equal(unpolished.labels, polished.labels)
     np.testing.assert_array_equal(unpolished.positions, polished.positions)
