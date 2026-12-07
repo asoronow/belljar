@@ -1,7 +1,11 @@
-"""Tests for JSON-RPC request handling in the server."""
+"""What the methods of the JSON-RPC server take and answer.
+
+How the server reads, queues, cancels and shuts down is in
+``test_server_conformance.py``.
+"""
 
 import dataclasses
-import json
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -13,14 +17,8 @@ from belljar.pipeline.params import AlignParams
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
 from belljar.types import StepResult
+from tests.server_client import Client
 from tests.weights_source import LocalSource
-
-
-def _request(method: str, params=None, request_id: int = 1) -> dict:
-    request = {"jsonrpc": "2.0", "method": method, "id": request_id}
-    if params is not None:
-        request["params"] = params
-    return request
 
 
 @pytest.fixture
@@ -28,125 +26,137 @@ def server() -> BelljarServer:
     return BelljarServer()
 
 
+@pytest.fixture
+def client(server: BelljarServer) -> Iterator[Client]:
+    with Client(server) as client:
+        yield client
+
+
+def _download(file_name: str, received: int, size: int) -> dict:
+    return {
+        "current": received,
+        "total": size,
+        "message": f"Downloading {file_name}",
+        "section": None,
+        "eta_seconds": None,
+    }
+
+
+def _decode(file_name: str, done: int, needed: int) -> dict:
+    return {
+        "current": done,
+        "total": needed,
+        "message": f"Decoding {file_name} into the cache",
+        "section": None,
+        "eta_seconds": None,
+    }
+
+
 class TestInvalidParams:
-    def test_missing_field_is_invalid_params(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request("pipeline.count", {"predictions_dir": "/p", "output_dir": "/o"})
-        )
-        assert response is not None
+    def test_missing_field_is_invalid_params(self, client: Client) -> None:
+        response = client.call("pipeline.count", {"predictions_dir": "/p", "output_dir": "/o"})
         assert response["error"]["code"] == -32602
         assert "annotations_dir" in response["error"]["message"]
         assert "annotations_dir" in response["error"]["data"]
 
-    def test_unknown_field_is_invalid_params(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request(
-                "pipeline.count",
-                {
-                    "predictions_dir": "/p",
-                    "annotations_dir": "/a",
-                    "output_dir": "/o",
-                    "structure_map": {},
-                },
-            )
+    def test_unknown_field_is_invalid_params(self, client: Client) -> None:
+        response = client.call(
+            "pipeline.count",
+            {
+                "predictions_dir": "/p",
+                "annotations_dir": "/a",
+                "output_dir": "/o",
+                "structure_map": {},
+            },
         )
-        assert response is not None
         assert response["error"]["code"] == -32602
         assert "structure_map" in response["error"]["message"]
 
-    def test_non_object_params_is_invalid_params(self, server: BelljarServer) -> None:
-        response = server._handle_request(_request("pipeline.count", ["/p", "/a", "/o"]))
-        assert response is not None
+    def test_non_object_params_is_invalid_params(self, client: Client) -> None:
+        response = client.call("pipeline.count", ["/p", "/a", "/o"])
         assert response["error"]["code"] == -32602
 
-    def test_error_response_is_json_serializable(self, server: BelljarServer) -> None:
-        response = server._handle_request(_request("pipeline.count", {}))
-        json.dumps(response)
+    def test_params_are_refused_when_the_request_is_read_and_no_progress_is_sent(
+        self, client: Client
+    ) -> None:
+        client.call("pipeline.count", {})
+        assert client.notifications == []
 
 
 class TestMethodDispatch:
-    def test_unknown_method(self, server: BelljarServer) -> None:
-        response = server._handle_request(_request("pipeline.nonsense", {}))
-        assert response is not None
+    def test_unknown_method(self, client: Client) -> None:
+        request_id = client.request("pipeline.nonsense", {})
+        response = client.response()
         assert response["error"]["code"] == -32601
-        assert response["id"] == 1
+        assert response["id"] == request_id
 
-    def test_ping(self, server: BelljarServer) -> None:
-        response = server._handle_request(_request("ping"))
-        assert response == {"jsonrpc": "2.0", "result": "pong", "id": 1}
+    def test_ping(self, client: Client) -> None:
+        request_id = client.request("ping")
+        assert client.response() == {"jsonrpc": "2.0", "result": "pong", "id": request_id}
 
-    def test_notification_gets_no_response(self, server: BelljarServer) -> None:
-        assert server._handle_request({"jsonrpc": "2.0", "method": "ping"}) is None
-
-    def test_parse_error(self, server: BelljarServer, capsys) -> None:
-        import io
-        import sys
-
-        sys.stdin = io.StringIO("{not json\n")
-        try:
-            server.run()
-        finally:
-            sys.stdin = sys.__stdin__
-        out = capsys.readouterr().out.strip().splitlines()
-        response = json.loads(out[-1])
-        assert response["error"]["code"] == -32700
-        assert response["id"] is None
+    def test_notification_gets_no_response(self, client: Client) -> None:
+        client.notify("ping")
+        client.notify("pipeline.nonsense")
+        request_id = client.request("ping")
+        assert client.read() == {"jsonrpc": "2.0", "result": "pong", "id": request_id}
 
 
 class TestValidate:
-    def test_validate_reports_model_errors(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request("pipeline.validate", {"step": "count", "params": {"output_dir": "/o"}})
+    def test_validate_reports_model_errors(self, client: Client) -> None:
+        response = client.call(
+            "pipeline.validate", {"step": "count", "params": {"output_dir": "/o"}}
         )
-        assert response is not None
         result = response["result"]
         assert result["valid"] is False
         assert any("annotations_dir" in e for e in result["errors"])
 
-    def test_validate_reports_filesystem_errors(self, server: BelljarServer, tmp_path) -> None:
-        response = server._handle_request(
-            _request(
-                "pipeline.validate",
-                {
-                    "step": "count",
-                    "params": {
-                        "predictions_dir": str(tmp_path / "nope"),
-                        "annotations_dir": str(tmp_path),
-                        "output_dir": str(tmp_path / "out"),
-                    },
+    def test_validate_reports_filesystem_errors(self, client: Client, tmp_path) -> None:
+        response = client.call(
+            "pipeline.validate",
+            {
+                "step": "count",
+                "params": {
+                    "predictions_dir": str(tmp_path / "nope"),
+                    "annotations_dir": str(tmp_path),
+                    "output_dir": str(tmp_path / "out"),
                 },
-            )
+            },
         )
-        assert response is not None
         result = response["result"]
         assert result["valid"] is False
         assert any("does not exist" in e for e in result["errors"])
 
-    def test_validate_unknown_step_is_invalid_params(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request("pipeline.validate", {"step": "nonsense", "params": {}})
+    def test_validate_passes_params_whose_inputs_are_there(self, client: Client, tmp_path) -> None:
+        response = client.call(
+            "pipeline.validate",
+            {
+                "step": "sharpen",
+                "params": {"input_dir": str(tmp_path), "output_dir": str(tmp_path / "out")},
+            },
         )
-        assert response is not None
+        assert response["result"] == {"valid": True, "errors": []}
+
+    def test_validate_unknown_step_is_invalid_params(self, client: Client) -> None:
+        response = client.call("pipeline.validate", {"step": "nonsense", "params": {}})
         assert response["error"]["code"] == -32602
 
 
 class TestConfig:
-    def test_set_partial_update(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request("config.set", {"registration": {"rigid_iterations": 7}})
-        )
-        assert response is not None
+    def test_set_partial_update(self, server: BelljarServer, client: Client) -> None:
+        response = client.call("config.set", {"registration": {"rigid_iterations": 7}})
         assert response["result"]["registration"]["rigid_iterations"] == 7
         assert server.config.registration.rigid_iterations == 7
         assert server.config.registration.affine_iterations == 100
 
-    def test_set_unknown_key_is_invalid_params(self, server: BelljarServer) -> None:
-        response = server._handle_request(
-            _request("config.set", {"registration": {"rigid_learning_rate": 1.0}})
-        )
-        assert response is not None
+    def test_set_unknown_key_is_invalid_params(self, client: Client) -> None:
+        response = client.call("config.set", {"registration": {"rigid_learning_rate": 1.0}})
         assert response["error"]["code"] == -32602
         assert "rigid_learning_rate" in response["error"]["message"]
+
+    def test_get_returns_the_settings_as_they_were_set(self, client: Client) -> None:
+        changed = client.call("config.set", {"align": {"torch_threads": 2}})
+        assert client.call("config.get")["result"] == changed["result"]
+        assert changed["result"]["align"]["torch_threads"] == 2
 
 
 class TestAlign:
@@ -166,16 +176,14 @@ class TestAlign:
         monkeypatch.setattr(AlignStep, "run", run)
         return seen
 
-    def _align(self, server: BelljarServer, **more: object) -> dict:
+    def _align(self, client: Client, **more: object) -> dict:
         params = {"input_dir": "/i", "output_dir": "/o", "alignments": [self.ROW], **more}
-        response = server._handle_request(_request("pipeline.align", params))
-        assert response is not None
-        return response
+        return client.call("pipeline.align", params)
 
     def test_align_with_its_former_params_leaves_the_polarity_to_each_image(
-        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
-        response = self._align(server)
+        response = self._align(client)
 
         assert response["result"]["success"] is True
         ((config, params),) = runs
@@ -184,43 +192,39 @@ class TestAlign:
         assert config.align.fetch_weights is True
 
     def test_align_takes_the_polarity_of_the_project_and_the_tilt_model_of_an_alignment(
-        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
-        response = server._handle_request(
-            _request(
-                "pipeline.align",
-                {
-                    "input_dir": "/i",
-                    "output_dir": "/o",
-                    "alignments": [{**self.ROW, "tilt_model": "linear", "hemisphere": "L"}],
-                    "polarity": "brightfield",
-                },
-            )
+        response = client.call(
+            "pipeline.align",
+            {
+                "input_dir": "/i",
+                "output_dir": "/o",
+                "alignments": [{**self.ROW, "tilt_model": "linear", "hemisphere": "L"}],
+                "polarity": "brightfield",
+            },
         )
 
-        assert response is not None and response["result"]["success"] is True
+        assert response["result"]["success"] is True
         ((_, params),) = runs
         assert params.polarity == "brightfield"
         assert params.alignments[0].tilt_model == "linear"
 
     def test_polarity_that_does_not_exist_is_invalid_params(
-        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
-        response = self._align(server, polarity="darkfield")
+        response = self._align(client, polarity="darkfield")
 
         assert response["error"]["code"] == -32602
         assert "polarity" in response["error"]["message"]
         assert runs == []
 
     def test_fetching_of_the_weights_is_switched_off_through_the_settings(
-        self, server: BelljarServer, runs: list[tuple[BelljarConfig, AlignParams]]
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
-        changed = server._handle_request(
-            _request("config.set", {"align": {"fetch_weights": False}})
-        )
-        self._align(server)
+        changed = client.call("config.set", {"align": {"fetch_weights": False}})
+        self._align(client)
 
-        assert changed is not None and changed["result"]["align"] == {
+        assert changed["result"]["align"] == {
             "fetch_weights": False,
             "classical_fallback": True,
             "torch_threads": 4,
@@ -228,64 +232,88 @@ class TestAlign:
         ((config, _),) = runs
         assert config.align.fetch_weights is False
 
+    def test_step_is_kept_between_runs_and_made_again_when_the_settings_change(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        steps: list[AlignStep] = []
+
+        def run(step: AlignStep, progress: object, params: AlignParams) -> StepResult:
+            steps.append(step)
+            return StepResult(success=True)
+
+        monkeypatch.setattr(AlignStep, "run", run)
+
+        self._align(client)
+        self._align(client)
+        client.call("config.set", {"align": {"torch_threads": 2}})
+        self._align(client)
+
+        assert steps[0] is steps[1]
+        assert steps[2] is not steps[0]
+        assert [step.config.align.torch_threads for step in steps] == [4, 4, 2]
+
+    def test_metrics_that_json_has_no_form_for_are_sent_as_built_in_numbers_and_null(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import numpy as np
+
+        def run(step: AlignStep, progress: object, params: AlignParams) -> StepResult:
+            return StepResult(
+                success=True,
+                metrics={"dice": np.float32(0.5), "offset": float("nan"), "count": np.int64(3)},
+            )
+
+        monkeypatch.setattr(AlignStep, "run", run)
+
+        assert self._align(client)["result"]["metrics"] == {
+            "dice": 0.5,
+            "offset": None,
+            "count": 3,
+        }
+
 
 class TestInvalidRequest:
     def test_non_string_method_is_invalid_request_and_server_survives(
-        self, server: BelljarServer, capsys
+        self, client: Client
     ) -> None:
-        import io
-        import sys
+        refused = client.exchange({"jsonrpc": "2.0", "id": 1, "method": ["x"]})
+        request_id = client.request("ping")
 
-        sys.stdin = io.StringIO(
-            '{"jsonrpc": "2.0", "id": 1, "method": ["x"]}\n'
-            '{"jsonrpc": "2.0", "id": 2, "method": "ping"}\n'
-        )
-        try:
-            server.run()
-        finally:
-            sys.stdin = sys.__stdin__
-        lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
-        assert lines[0]["error"]["code"] == -32600
-        assert lines[0]["id"] == 1
-        assert lines[1] == {"jsonrpc": "2.0", "result": "pong", "id": 2}
+        assert refused["error"]["code"] == -32600
+        assert refused["id"] == 1
+        assert client.response() == {"jsonrpc": "2.0", "result": "pong", "id": request_id}
 
-    def test_missing_method_is_invalid_request(self, server: BelljarServer) -> None:
-        response = server._handle_request({"jsonrpc": "2.0", "id": 1})
-        assert response is not None
+    def test_missing_method_is_invalid_request(self, client: Client) -> None:
+        response = client.exchange({"jsonrpc": "2.0", "id": 1})
         assert response["error"]["code"] == -32600
 
-    def test_scalar_params_is_invalid_request(self, server: BelljarServer) -> None:
-        response = server._handle_request(_request("ping", params=5))
-        assert response is not None
+    def test_scalar_params_is_invalid_request(self, client: Client) -> None:
+        response = client.call("ping", params=5)
         assert response["error"]["code"] == -32600
 
-    def test_non_object_request_is_invalid_request(self, server: BelljarServer, capsys) -> None:
-        import io
-        import sys
-
-        sys.stdin = io.StringIO("[1, 2]\n")
-        try:
-            server.run()
-        finally:
-            sys.stdin = sys.__stdin__
-        response = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    def test_non_object_request_is_invalid_request(self, client: Client) -> None:
+        client.send_line("[1, 2]")
+        response = client.response()
         assert response["error"]["code"] == -32600
+        assert response["id"] is None
 
 
 class TestInternalValidationError:
-    def test_validation_error_inside_run_is_server_error(self, server: BelljarServer) -> None:
+    def test_validation_error_inside_run_is_internal_error(
+        self, server: BelljarServer, client: Client
+    ) -> None:
         from pydantic import BaseModel
 
         class Inner(BaseModel):
             n: int
 
-        def broken(params):
+        def broken(progress: object) -> None:
             Inner(n="not an int")
 
-        server._handlers["pipeline.broken"] = broken
-        response = server._handle_request(_request("pipeline.broken", {}))
-        assert response is not None
-        assert response["error"]["code"] == -32000
+        server.register_job("pipeline.broken", lambda params: broken)
+        response = client.call("pipeline.broken", {})
+        assert response["error"]["code"] == -32603
+        assert response["error"]["data"]["type"] == "ValidationError"
 
 
 class TestModels:
@@ -301,14 +329,13 @@ class TestModels:
         self,
         small_registry: tuple[WeightFile, WeightFile],
         weights_source: LocalSource,
-        server: BelljarServer,
+        client: Client,
         models_dir: Path,
     ) -> None:
         sam, dinov2 = small_registry
 
-        response = server._handle_request(_request("models.status"))
+        response = client.call("models.status")
 
-        assert response is not None
         assert response["result"]["models_dir"] == str(models_dir)
         assert response["result"]["files"][0] == {
             "name": "sam_small",
@@ -327,20 +354,17 @@ class TestModels:
             "dinov2_small",
         ]
         assert weights_source.requests == []
-        json.dumps(response)
 
     def test_fetch_downloads_the_files_and_reports_their_status(
         self,
         small_registry: tuple[WeightFile, WeightFile],
-        server: BelljarServer,
+        client: Client,
         models_dir: Path,
-        capsys: pytest.CaptureFixture[str],
     ) -> None:
         sam, dinov2 = small_registry
 
-        response = server._handle_request(_request("models.fetch"))
+        response = client.call("models.fetch")
 
-        assert response is not None
         result = response["result"]
         assert result["success"] is True
         assert result["errors"] == []
@@ -348,40 +372,32 @@ class TestModels:
         assert [file["state"] for file in result["files"]] == ["verified", "verified"]
         assert [file["size_on_disk"] for file in result["files"]] == [sam.size, dinov2.size]
         assert (models_dir / dinov2.file_name).stat().st_size == dinov2.size
-        json.dumps(response)
 
-    def test_fetch_sends_progress_notifications_counting_bytes(
+    def test_fetch_sends_progress_notifications_counting_bytes_under_the_id_of_the_request(
         self,
         small_registry: tuple[WeightFile, WeightFile],
-        server: BelljarServer,
-        capsys: pytest.CaptureFixture[str],
+        client: Client,
     ) -> None:
         sam, dinov2 = small_registry
 
-        server._handle_request(_request("models.fetch"))
+        response = client.call("models.fetch")
 
-        notifications = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert all(sent["method"] == "progress" and "id" not in sent for sent in notifications)
-        assert [sent["params"] for sent in notifications] == [
-            {"current": 0, "total": sam.size, "message": "Downloading sam_small.pth"},
-            {"current": sam.size, "total": sam.size, "message": "Downloading sam_small.pth"},
-            {
-                "current": 0,
-                "total": dinov2.size,
-                "message": "Downloading dinov2_small.safetensors",
-            },
-            {
-                "current": dinov2.size,
-                "total": dinov2.size,
-                "message": "Downloading dinov2_small.safetensors",
-            },
+        assert all(
+            sent["method"] == "progress" and "id" not in sent for sent in client.notifications
+        )
+        assert len(client.notifications) == 4
+        assert client.progress(response["id"]) == [
+            _download("sam_small.pth", 0, sam.size),
+            _download("sam_small.pth", sam.size, sam.size),
+            _download("dinov2_small.safetensors", 0, dinov2.size),
+            _download("dinov2_small.safetensors", dinov2.size, dinov2.size),
         ]
 
     def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
         self,
         weights_source: LocalSource,
         monkeypatch: pytest.MonkeyPatch,
-        server: BelljarServer,
+        client: Client,
     ) -> None:
         from belljar.registration import weights
 
@@ -389,15 +405,13 @@ class TestModels:
         served = weights_source.weight(b"served", "served.safetensors")
         monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (absent, served))
 
-        response = server._handle_request(_request("models.fetch"))
+        response = client.call("models.fetch")
 
-        assert response is not None
         result = response["result"]
         assert result["success"] is False
         assert len(result["errors"]) == 1
         assert "absent.pth could not be downloaded" in result["errors"][0]
         assert [file["state"] for file in result["files"]] == ["missing", "verified"]
-        json.dumps(response)
 
 
 class TestAtlas:
@@ -421,15 +435,14 @@ class TestAtlas:
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
         weights_source: LocalSource,
-        server: BelljarServer,
+        client: Client,
         atlas_files_dir: Path,
         atlas_cache_dir: Path,
     ) -> None:
         annotation, _, _ = small_atlas_files
 
-        response = server._handle_request(_request("atlas.status"))
+        response = client.call("atlas.status")
 
-        assert response is not None
         result = response["result"]
         assert result["atlas_name"] == "allen_ccfv3_2022_10um"
         assert result["reference_name"] == "default"
@@ -456,13 +469,12 @@ class TestAtlas:
             "averaged_small",
         ]
         assert weights_source.requests == []
-        json.dumps(response)
 
     def test_status_returns_the_credit_of_a_file_that_has_one(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
         monkeypatch: pytest.MonkeyPatch,
-        server: BelljarServer,
+        client: Client,
     ) -> None:
         from belljar.atlas import files as atlas_files
 
@@ -474,9 +486,8 @@ class TestAtlas:
             {"averaged_nissl": credited, "single_brain_nissl": single},
         )
 
-        response = server._handle_request(_request("atlas.status"))
+        response = client.call("atlas.status")
 
-        assert response is not None
         annotation_file, reference_file = response["result"]["files"]
         assert "credit" not in annotation_file
         assert reference_file["credit"] == "Made by A and B, CC BY 4.0, cut to size."
@@ -484,32 +495,24 @@ class TestAtlas:
     def test_status_follows_a_change_of_reference(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
-        server: BelljarServer,
+        client: Client,
     ) -> None:
-        server._handle_request(
-            _request("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
-        )
+        client.call("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
 
-        response = server._handle_request(_request("atlas.status"))
+        response = client.call("atlas.status")
 
-        assert response is not None
         assert [file["name"] for file in response["result"]["files"]] == [
             "annotation_small",
             "single_small",
         ]
 
     def test_setting_only_a_brainglobe_atlas_is_refused_while_a_file_reference_is_chosen(
-        self, server: BelljarServer
+        self, server: BelljarServer, client: Client
     ) -> None:
-        server._handle_request(
-            _request("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
-        )
+        client.call("config.set", {"atlas": {"reference_name": "single_brain_nissl"}})
 
-        response = server._handle_request(
-            _request("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}})
-        )
+        response = client.call("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}})
 
-        assert response is not None
         assert response["error"]["code"] == -32602
         assert "reference_name is 'single_brain_nissl'" in response["error"]["message"]
         assert "or set reference_name to default" in response["error"]["message"]
@@ -517,48 +520,40 @@ class TestAtlas:
         assert server.config.atlas.reference_name == "single_brain_nissl"
 
     def test_setting_only_the_file_atlas_is_refused_while_a_brainglobe_reference_is_chosen(
-        self, server: BelljarServer
+        self, server: BelljarServer, client: Client
     ) -> None:
         brainglobe = {"atlas_name": "allen_mouse_10um", "reference_name": "nissl"}
-        server._handle_request(_request("config.set", {"atlas": brainglobe}))
+        client.call("config.set", {"atlas": brainglobe})
 
-        response = server._handle_request(
-            _request("config.set", {"atlas": {"atlas_name": "allen_ccfv3_2022_10um"}})
-        )
+        response = client.call("config.set", {"atlas": {"atlas_name": "allen_ccfv3_2022_10um"}})
 
-        assert response is not None
         assert response["error"]["code"] == -32602
         assert "reference_name is 'nissl'" in response["error"]["message"]
         assert "Its references are default, averaged_nissl" in response["error"]["message"]
         assert server.config.atlas.atlas_name == "allen_mouse_10um"
         assert server.config.atlas.reference_name == "nissl"
 
-    def test_atlas_and_reference_set_together_are_accepted(
-        self, server: BelljarServer
-    ) -> None:
+    def test_atlas_and_reference_set_together_are_accepted(self, client: Client) -> None:
         brainglobe = {"atlas_name": "allen_mouse_10um", "reference_name": "nissl"}
         files = {"atlas_name": "allen_ccfv3_2022_10um", "reference_name": "single_brain_nissl"}
 
-        there = server._handle_request(_request("config.set", {"atlas": brainglobe}))
-        back = server._handle_request(_request("config.set", {"atlas": files}))
+        there = client.call("config.set", {"atlas": brainglobe})
+        back = client.call("config.set", {"atlas": files})
 
-        assert there is not None and back is not None
         assert there["result"]["atlas"]["reference_name"] == "nissl"
         assert back["result"]["atlas"]["reference_name"] == "single_brain_nissl"
 
     def test_fetch_downloads_and_decodes_the_files_and_reports_their_status(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
-        server: BelljarServer,
+        client: Client,
         atlas_files_dir: Path,
         atlas_cache_dir: Path,
-        capsys: pytest.CaptureFixture[str],
     ) -> None:
         annotation, averaged, _ = small_atlas_files
 
-        response = server._handle_request(_request("atlas.fetch"))
+        response = client.call("atlas.fetch")
 
-        assert response is not None
         result = response["result"]
         assert result["success"] is True
         assert result["errors"] == []
@@ -572,46 +567,33 @@ class TestAtlas:
         assert sorted(file["cache_path"] for file in result["files"]) == sorted(
             str(path) for path in atlas_cache_dir.iterdir()
         )
-        notifications = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert all(sent["method"] == "progress" and "id" not in sent for sent in notifications)
-        assert [sent["params"] for sent in notifications] == [
-            {
-                "current": 0,
-                "total": annotation.size,
-                "message": "Downloading annotation_small.nrrd",
-            },
-            {
-                "current": annotation.size,
-                "total": annotation.size,
-                "message": "Downloading annotation_small.nrrd",
-            },
-            {"current": 0, "total": averaged.size, "message": "Downloading averaged_small.nrrd"},
-            {
-                "current": averaged.size,
-                "total": averaged.size,
-                "message": "Downloading averaged_small.nrrd",
-            },
-            {"current": 0, "total": 1, "message": "Decoding annotation_small.nrrd into the cache"},
-            {"current": 1, "total": 1, "message": "Decoding annotation_small.nrrd into the cache"},
-            {"current": 0, "total": 1, "message": "Decoding averaged_small.nrrd into the cache"},
-            {"current": 1, "total": 1, "message": "Decoding averaged_small.nrrd into the cache"},
+        assert all(
+            sent["method"] == "progress" and "id" not in sent for sent in client.notifications
+        )
+        assert len(client.notifications) == 8
+        assert client.progress(response["id"]) == [
+            _download("annotation_small.nrrd", 0, annotation.size),
+            _download("annotation_small.nrrd", annotation.size, annotation.size),
+            _download("averaged_small.nrrd", 0, averaged.size),
+            _download("averaged_small.nrrd", averaged.size, averaged.size),
+            _decode("annotation_small.nrrd", 0, 1),
+            _decode("annotation_small.nrrd", 1, 1),
+            _decode("averaged_small.nrrd", 0, 1),
+            _decode("averaged_small.nrrd", 1, 1),
         ]
-        json.dumps(response)
 
     def test_fetch_of_a_ready_atlas_sends_no_progress(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
-        server: BelljarServer,
-        capsys: pytest.CaptureFixture[str],
+        client: Client,
     ) -> None:
-        server._handle_request(_request("atlas.fetch"))
-        capsys.readouterr()
+        client.call("atlas.fetch")
+        client.notifications.clear()
 
-        response = server._handle_request(_request("atlas.fetch"))
+        response = client.call("atlas.fetch")
 
-        assert response is not None
         assert response["result"]["success"] is True
-        assert capsys.readouterr().out == ""
+        assert client.notifications == []
 
     def test_fetch_reports_a_file_that_verifies_and_cannot_be_decoded(
         self,
@@ -619,7 +601,7 @@ class TestAtlas:
         weights_source: LocalSource,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
-        server: BelljarServer,
+        client: Client,
     ) -> None:
         import numpy as np
 
@@ -635,23 +617,21 @@ class TestAtlas:
             {"averaged_nissl": undecodable, "single_brain_nissl": single},
         )
 
-        response = server._handle_request(_request("atlas.fetch"))
+        response = client.call("atlas.fetch")
 
-        assert response is not None
         result = response["result"]
         assert result["success"] is False
         assert len(result["errors"]) == 1
         assert "signed.nrrd cannot be decoded: its type is 'int16'" in result["errors"][0]
         assert [file["state"] for file in result["files"]] == ["verified", "verified"]
         assert [file["cache_built"] for file in result["files"]] == [True, False]
-        json.dumps(response)
 
     def test_fetch_reports_a_file_it_could_not_get_and_fetches_the_others(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
         weights_source: LocalSource,
         monkeypatch: pytest.MonkeyPatch,
-        server: BelljarServer,
+        client: Client,
     ) -> None:
         from belljar.atlas import files as atlas_files
         from tests.atlas_source import atlas_file
@@ -659,9 +639,8 @@ class TestAtlas:
         absent = atlas_file(b"not served", "absent.nrrd", weights_source.url("absent.nrrd"))
         monkeypatch.setattr(atlas_files, "ANNOTATION_2022", absent)
 
-        response = server._handle_request(_request("atlas.fetch"))
+        response = client.call("atlas.fetch")
 
-        assert response is not None
         result = response["result"]
         assert result["success"] is False
         assert len(result["errors"]) == 1
@@ -678,9 +657,9 @@ class TestAtlas:
             )
         )
 
-        response = server._handle_request(_request("atlas.fetch"))
+        with Client(server) as client:
+            response = client.call("atlas.fetch")
 
-        assert response is not None
         assert response["result"]["success"] is True
         assert response["result"]["files"] == []
         assert weights_source.requests == []

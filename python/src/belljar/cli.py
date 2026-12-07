@@ -55,7 +55,6 @@ if TYPE_CHECKING:
 
     from belljar.io.verified_files import RegisteredFile
     from belljar.pipeline.base import PipelineStep
-    from belljar.server import BelljarServer
 
 logger = logging.getLogger(__name__)
 
@@ -304,20 +303,16 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     return 0
 
 
-def _build_server(args: argparse.Namespace) -> BelljarServer:
-    from belljar.server import BelljarServer
-
-    return BelljarServer(_load_config(args.config))
-
-
 def _run_server(args: argparse.Namespace) -> int:
-    """Start the JSON-RPC server on stdio."""
+    """Serve JSON-RPC on stdio until the server is shut down or its input ends."""
+    from belljar.server import BelljarServer, serve_stdio
+
     try:
-        server = _build_server(args)
+        config = _load_config(args.config)
     except (OSError, ValidationError) as e:
         logger.error("Could not load config %s: %s", args.config, e)
         return 1
-    server.run()
+    serve_stdio(BelljarServer(config))
     return 0
 
 

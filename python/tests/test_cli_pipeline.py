@@ -544,11 +544,11 @@ class TestOrthogonalityEnforcement:
 
 
 class TestServerIntegration:
-    def test_estimate_handler_registered(self):
+    def test_estimate_is_a_job_of_the_server(self):
         from belljar.server import BelljarServer
 
-        server = BelljarServer()
-        assert "pipeline.estimate" in server._handlers
+        with pytest.raises(ValueError, match="pipeline.estimate is already registered"):
+            BelljarServer().register_job("pipeline.estimate", lambda params: lambda progress: None)
 
     def test_estimate_step_is_registered_with_its_params(self):
         from belljar.pipeline.steps import params_model, step_class
