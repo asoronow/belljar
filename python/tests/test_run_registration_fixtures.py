@@ -583,37 +583,73 @@ class TestFloorsThatCouldNotBeMeasured:
         others = [check for name, check in whole.items() if name != "a_floor_added_since"]
         assert [check.outcome for check in others] == ["pass"] * len(FLOORS)
 
-    def test_floor_the_manifest_does_not_state_fails_over_the_whole_manifest_alone(
+    def test_floor_the_manifest_does_not_state_is_measured_and_fails_over_the_whole_manifest_alone(
+        self, script: Any
+    ) -> None:
+        left_out = ("allen_mean_dice_min", "brains_outline_below_v10_max")
+        floors = {name: bound for name, bound in FLOORS.items() if name not in left_out}
+
+        whole = script.check_floors(_passing_rows(), floors, whole_manifest=True)
+        part = script.check_floors(_passing_rows(), floors)
+
+        assert [check.name for check in whole] == [*floors, *left_out]
+        measured = {
+            "allen_mean_dice_min": (
+                pytest.approx((0.80 + 0.78 + 0.76) / 3),
+                "mean of the mean Dice of 3 Allen plates",
+            ),
+            "brains_outline_below_v10_max": (
+                pytest.approx(0.95 - 0.970),
+                "largest shortfall of the outline Dice below that of the previous version, of 4 "
+                "sections of the brains; left out for being restricted to a region: 0; the "
+                "largest is that of R236_R236_s001",
+            ),
+        }
+        for check in whole[-2:]:
+            value, counted = measured[check.name]
+            assert (check.measured, check.bound, check.outcome) == (value, "not stated", "FAIL")
+            assert check.counted == (
+                f"{counted}; the manifest does not state this floor; fails for not being stated "
+                "over the whole manifest"
+            )
+        assert [check.outcome for check in whole[:-2]] == ["pass"] * len(floors)
+        assert script.exit_code(whole, {}) == 1
+        for check in part[-2:]:
+            value, counted = measured[check.name]
+            assert (check.measured, check.bound, check.outcome) == (
+                value,
+                "not stated",
+                "not judged",
+            )
+            assert check.counted == f"{counted}; the manifest does not state this floor"
+        assert script.exit_code(part, {}) == 0
+        row = script.floors_table(whole)[-1]
+        assert row[:4] == ["brains_outline_below_v10_max", "-0.0200", "not stated", "FAIL"]
+
+    def test_unstated_floor_with_nothing_to_measure_it_on_is_shown_without_a_value(
         self, script: Any
     ) -> None:
         floors = {
             name: bound
             for name, bound in FLOORS.items()
-            if name not in ("allen_mean_dice_min", "brains_outline_below_v10_max")
+            if name not in ("r309_mean_outline_min", "cut_fires_on_no_untouched_plate_except")
         }
 
-        whole = script.check_floors(_passing_rows(), floors, whole_manifest=True)
-        part = script.check_floors(_passing_rows(), floors)
+        checks = _by_name(script.check_floors([_plate("281", 0.8, 0.7)], floors))
 
-        assert [check.name for check in whole] == [
-            *floors,
-            "allen_mean_dice_min",
-            "brains_outline_below_v10_max",
-        ]
-        for check in whole[-2:]:
-            assert (check.measured, check.bound, check.outcome) == (None, "not stated", "FAIL")
-            assert check.counted == (
-                "the manifest does not state this floor; fails for not being measured over the "
-                "whole manifest"
-            )
-        assert [check.outcome for check in whole[:-2]] == ["pass"] * len(floors)
-        assert script.exit_code(whole, {}) == 1
-        for check in part[-2:]:
-            assert (check.bound, check.outcome) == ("not stated", "not measured")
-            assert check.counted == "the manifest does not state this floor"
-        assert script.exit_code(part, {}) == 0
-        row = script.floors_table(whole)[-1]
-        assert row[:4] == ["brains_outline_below_v10_max", "-", "not stated", "FAIL"]
+        outline = checks["r309_mean_outline_min"]
+        assert (outline.measured, outline.bound, outline.outcome) == (
+            None,
+            "not stated",
+            "not measured",
+        )
+        assert outline.counted == (
+            "mean outline Dice of 0 R309 sections; the manifest does not state this floor"
+        )
+        # What this floor counts depends on the plates the manifest excepts.
+        excepted = checks["cut_fires_on_no_untouched_plate_except"]
+        assert (excepted.measured, excepted.outcome) == (None, "not measured")
+        assert excepted.counted == "the manifest does not state this floor"
 
     @pytest.mark.parametrize("whole_manifest", [False, True])
     def test_plate_scored_without_dice_fails_the_floors_it_counts_towards(

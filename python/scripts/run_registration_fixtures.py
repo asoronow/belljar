@@ -62,8 +62,9 @@ that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
 as not measured. A run over the whole manifest with ``--no-cut-pass``
 therefore fails: the floor that compares the plates with the cut and without
-it has nothing to be measured on. So does one over a manifest that does not
-state a floor this script checks. The exit code is 0 when no floor fails and every selected
+it has nothing to be measured on. A floor this script checks and the
+manifest does not state is measured and shown with its value, not judged;
+over the whole manifest it fails. The exit code is 0 when no floor fails and every selected
 section was aligned and scored, 1 when a floor fails or a section is missing,
 and 2 when the run could not start.
 """
@@ -146,10 +147,11 @@ class FloorCheck:
             counts towards it with a value.
         bound: The bound, as it reads in a table: ``>= 0.77``.
         passed: Whether the floor holds. False as well when a section that
-            counts towards it has no value, when the manifest states no
-            usable bound, and, over the whole manifest, when there is no
-            measured value. None when there is none over a part of the
-            manifest.
+            counts towards it has no value, when the manifest states a bound
+            that cannot be used, and, over the whole manifest, when there is
+            no measured value or the manifest does not state the floor. None
+            over a part of the manifest when there is no measured value or
+            no stated bound to hold it to.
         counted: What the value was measured over, the section that decided
             it where one did, and why the floor fails where its value does
             not say.
@@ -163,9 +165,9 @@ class FloorCheck:
 
     @property
     def outcome(self) -> str:
-        """``pass``, ``FAIL`` or ``not measured``."""
+        """``pass``, ``FAIL``, ``not measured``, or ``not judged`` for a value without a bound."""
         if self.passed is None:
-            return "not measured"
+            return "not measured" if self.measured is None else "not judged"
         return "pass" if self.passed else "FAIL"
 
 
@@ -375,6 +377,10 @@ def check_floors(
     covers. A floor no row counts towards with a value is not measured; that
     fails it over the whole manifest and is only shown over a part of it.
 
+    A floor this script has a rule for and the manifest does not state is
+    measured all the same and shown with its value and no bound. Over the
+    whole manifest it fails for not being stated.
+
     Args:
         rows: One row per selected section, as :func:`section_row` makes
             them, the sections that were not scored among them.
@@ -386,7 +392,7 @@ def check_floors(
         script has no rule for is among them, not measured, and so is one
         whose bound in the manifest is not of the kind the floor takes,
         which fails. The floors this script has a rule for and the manifest
-        does not state follow, not measured either.
+        does not state follow.
     """
     plates = [row for row in rows if row["set"] == ALLEN]
     brains = [row for row in rows if row["set"] in BRAINS]
@@ -410,15 +416,35 @@ def check_floors(
             counted += "; fails for not being measured over the whole manifest"
         checks.append(FloorCheck(name, measured, bound, passed, counted))
 
-    def at_least(
+    def not_stated(name: str, measured: float | None, counted: str) -> None:
+        unstated = "the manifest does not state this floor"
+        counted = f"{counted}; {unstated}" if counted else unstated
+        if whole_manifest:
+            counted += "; fails for not being stated over the whole manifest"
+        checks.append(
+            FloorCheck(name, measured, "not stated", False if whole_manifest else None, counted)
+        )
+
+    def hold(
         name: str,
-        values: Mapping[str, float],
-        statistic: float | None,
+        measured: float | None,
+        relation: str,
         counted: str,
-        counting: Sequence[Mapping[str, Any]],
+        lacking: Sequence[str] = (),
+        slack: float = 0.0,
     ) -> None:
-        holds = None if statistic is None else statistic >= floors[name]
-        judge(name, statistic, f">= {floors[name]}", holds, counted, _lacking(counting, values))
+        """Judge a value by the number the manifest states for the floor, where it states one."""
+        if name not in floors:
+            not_stated(name, measured, counted)
+            return
+        stated = floors[name]
+        if measured is None:
+            holds = None
+        elif relation == _AT_LEAST:
+            holds = measured >= stated
+        else:
+            holds = measured <= stated + slack
+        judge(name, measured, f"{relation} {stated}", holds, counted, lacking)
 
     def below_previous_at_most(
         name: str,
@@ -426,30 +452,63 @@ def check_floors(
         counted: str,
         counting: Sequence[Mapping[str, Any]],
     ) -> None:
-        allowance = floors[name] + MARGIN_TOLERANCE
-        lacking = _lacking(counting, shortfalls)
-        if not shortfalls:
-            judge(name, None, f"<= {floors[name]}", None, counted, lacking)
-            return
-        worst = max(shortfalls, key=lambda key: shortfalls[key])
-        below = sum(shortfall > allowance for shortfall in shortfalls.values())
-        counted += f"; {below} below by more than the allowance; the largest is that of {worst}"
-        holds = shortfalls[worst] <= allowance
-        judge(name, shortfalls[worst], f"<= {floors[name]}", holds, counted, lacking)
+        worst = max(shortfalls, key=lambda key: shortfalls[key], default=None)
+        if worst is not None:
+            if name in floors:
+                allowance = floors[name] + MARGIN_TOLERANCE
+                below = sum(shortfall > allowance for shortfall in shortfalls.values())
+                counted += f"; {below} below by more than the allowance"
+            counted += f"; the largest is that of {worst}"
+        hold(
+            name,
+            None if worst is None else shortfalls[worst],
+            _AT_MOST,
+            counted,
+            _lacking(counting, shortfalls),
+            MARGIN_TOLERANCE,
+        )
 
-    for name, stated in floors.items():
+    def with_and_without_cut(
+        counting: Sequence[Mapping[str, Any]],
+    ) -> tuple[int, float | None, float | None, str, list[str]]:
+        """The mean Dice with the cut and without it, over the rows scored in both passes.
+
+        Returns:
+            The number of those rows; the two means, None without such a row;
+            what to add to the text of the floor; and the rows that count
+            and are not in both passes. Without any row of the second pass
+            the floor is not measured and no row is lacking.
+        """
+        both = [
+            row
+            for row in counting
+            if row["mean_dice"] is not None and row["mean_dice_no_cut"] is not None
+        ]
+        second_pass = _values(counting, "mean_dice_no_cut")
+        with_cut = _mean(_values(both, "mean_dice"))
+        without = _mean(_values(both, "mean_dice_no_cut"))
+        said = ""
+        if with_cut is not None and without is not None:
+            said = f"; {with_cut:.4f} with the cut, {without:.4f} without"
+        elif not second_pass:
+            said = "; the pass without the cut was not run or not scored"
+        lacking = [row["key"] for row in counting if row not in both] if second_pass else []
+        return len(both), with_cut, without, said, lacking
+
+    left_out = [name for name in _FLOOR_KINDS if name not in floors]
+    for name in (*floors, *left_out):
         kind = _FLOOR_KINDS.get(name)
         if kind is None:
-            judge(name, None, str(stated), None, "this script has no rule for it")
+            judge(name, None, str(floors[name]), None, "this script has no rule for it")
             continue
-        if not _is_of_kind(stated, kind):
-            unusable = f"the manifest gives {stated!r} where {kind} is expected"
-            checks.append(FloorCheck(name, None, str(stated), False, unusable))
+        if name in floors and not _is_of_kind(floors[name], kind):
+            unusable = f"the manifest gives {floors[name]!r} where {kind} is expected"
+            checks.append(FloorCheck(name, None, str(floors[name]), False, unusable))
             continue
         if name == "allen_mean_dice_min":
             dice = _values(plates, "mean_dice")
             counted = f"mean of the mean Dice of {_some(len(dice), 'Allen plate')}"
-            at_least(name, dice, _mean(dice), counted, plates)
+            hold(name, _mean(dice), _AT_LEAST, counted, _lacking(plates, dice))
         elif name == "allen_plate_dice_below_v10_max":
             shortfalls = _shortfalls(plates, "mean_dice", "previous_dice")
             below_previous_at_most(
@@ -465,13 +524,11 @@ def check_floors(
             if jagged:
                 largest = max(jagged, key=lambda key: jagged[key])
                 counted += f"; the largest is {jagged[largest]:.3f} on {largest}"
-            mean = _mean(jagged)
-            holds = None if mean is None else mean <= stated
-            judge(name, mean, f"<= {stated}", holds, counted, _lacking(plates, jagged))
+            hold(name, _mean(jagged), _AT_MOST, counted, _lacking(plates, jagged))
         elif name == "r309_mean_outline_min":
             outline = _values(damaged_brain, "outline")
             counted = f"mean outline Dice of {_some(len(outline), DAMAGED_BRAIN + ' section')}"
-            at_least(name, outline, _mean(outline), counted, damaged_brain)
+            hold(name, _mean(outline), _AT_LEAST, counted, _lacking(damaged_brain, outline))
         elif name == "r309_damaged_cut_outline_min":
             chosen = [row for row in damaged_brain if row["candidate"] in CUT_CANDIDATES]
             unknown = [row["key"] for row in damaged_brain if row["candidate"] is None]
@@ -481,27 +538,21 @@ def check_floors(
                 f"{_some(len(damaged_brain), DAMAGED_BRAIN + ' section')}: those whose labels "
                 "came from a registration to the cut atlas"
             )
-            holds = None if not outline else _mean(outline) >= stated
-            judge(
-                name,
-                _mean(outline),
-                f">= {stated}",
-                holds,
-                counted,
-                [*unknown, *_lacking(chosen, outline)],
-            )
+            lacking = [*unknown, *_lacking(chosen, outline)]
+            hold(name, _mean(outline), _AT_LEAST, counted, lacking)
         elif name == "r309_coverage_min_every_section":
             coverage = _values(damaged_brain, "coverage")
             counted = f"lowest coverage of {_some(len(coverage), DAMAGED_BRAIN + ' section')}"
             if coverage:
                 counted += f", on {min(coverage, key=lambda key: coverage[key])}"
-            at_least(name, coverage, min(coverage.values(), default=None), counted, damaged_brain)
+            lowest = min(coverage.values(), default=None)
+            hold(name, lowest, _AT_LEAST, counted, _lacking(damaged_brain, coverage))
         elif name == "brains_mean_outline_min":
             outline = _values(brains, "outline")
             counted = (
                 f"mean outline Dice of {_some(len(outline), 'section')} of {', '.join(BRAINS)}"
             )
-            at_least(name, outline, _mean(outline), counted, brains)
+            hold(name, _mean(outline), _AT_LEAST, counted, _lacking(brains, outline))
         elif name == "brains_outline_below_v10_max":
             comparable = [row for row in brains if row["region"] == WHOLE_REGION]
             shortfalls = _shortfalls(comparable, "outline", "previous_outline")
@@ -514,6 +565,10 @@ def check_floors(
                 comparable,
             )
         elif name == "cut_fires_on_no_untouched_plate_except":
+            if name not in floors:
+                not_stated(name, None, "")
+                continue
+            excepted = floors[name]
             judged = [row for row in plates if row["candidate"] is not None]
             chosen = [row["plate"] for row in judged if row["candidate"] in CUT_CANDIDATES]
             only_made = [
@@ -521,11 +576,11 @@ def check_floors(
                 for row in judged
                 if row["candidate"] not in CUT_CANDIDATES and row["cut_px"]
             ]
-            unexpected = [plate for plate in chosen if plate not in stated]
+            unexpected = [plate for plate in chosen if plate not in excepted]
             counted = (
                 f"plates, of {_some(len(judged), 'Allen plate')}, whose labels came from a "
                 f"registration to the cut atlas and are not among "
-                f"{', '.join(sorted(stated)) or 'none'}: "
+                f"{', '.join(sorted(excepted)) or 'none'}: "
                 f"{', '.join(unexpected) or 'none'}; chosen on {', '.join(chosen) or 'none'}; "
                 f"cut and kept to the whole atlas on {', '.join(only_made) or 'none'}"
             )
@@ -535,32 +590,15 @@ def check_floors(
             else:
                 judge(name, None, "= 0", None, counted, lacking)
         elif name == "untouched_plates_cut_on_vs_off_dice_within":
-            without_cut = _values(plates, "mean_dice_no_cut")
-            both = [
-                row
-                for row in plates
-                if row["mean_dice"] is not None and row["mean_dice_no_cut"] is not None
-            ]
-            with_cut = _mean(_values(both, "mean_dice"))
-            without = _mean(_values(both, "mean_dice_no_cut"))
+            number, with_cut, without, said, lacking = with_and_without_cut(plates)
             counted = (
                 "distance between the means of the mean Dice with the cut and without it, over "
-                f"all the Allen plates selected: {_some(len(both), 'plate')}"
+                f"all the Allen plates selected: {_some(number, 'plate')}{said}"
             )
             difference = None
             if with_cut is not None and without is not None:
                 difference = abs(with_cut - without)
-                counted += f"; {with_cut:.4f} with the cut, {without:.4f} without"
-            elif not without_cut:
-                counted += "; the pass without the cut was not run or not scored"
-            holds = None if difference is None else difference <= stated
-            # Without any plate of the second pass the floor is not measured; with some of
-            # them, every plate has to be in both passes.
-            lacking = [row["key"] for row in plates if row not in both] if without_cut else []
-            judge(name, difference, f"<= {stated}", holds, counted, lacking)
-    for name in _FLOOR_KINDS:
-        if name not in floors:
-            judge(name, None, "not stated", None, "the manifest does not state this floor")
+            hold(name, difference, _AT_MOST, counted, lacking)
     return checks
 
 
@@ -635,6 +673,7 @@ def refuse_output_dir(output: Path, fixtures: Path) -> str | None:
 
 
 _NUMBER, _NAMES = "a number", "a list of names"
+_AT_LEAST, _AT_MOST = ">=", "<="
 _FLOOR_KINDS = {
     "allen_mean_dice_min": _NUMBER,
     "allen_plate_dice_below_v10_max": _NUMBER,
