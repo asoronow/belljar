@@ -1,8 +1,8 @@
 """How the JSON-RPC server reads, queues, reports, cancels and shuts down.
 
 The threading tests run a server on a thread of the test and drive it with
-jobs that stop at gates, so that every step of a test waits for a frame or an
-event and none for the clock. The tests of the standard streams and of what
+jobs that are held until the test releases them, so that every step of a test
+waits for a frame or an event and none for the clock. The tests of the standard streams and of what
 the server imports run the real process.
 """
 
@@ -25,7 +25,7 @@ import tifffile as tiff
 import belljar
 from belljar.pipeline import max_projection
 from belljar.server import ETA_WINDOW, BelljarServer, InvalidParams, SectionEta
-from tests.server_client import TIME_LIMIT, Client, GatedJob
+from tests.server_client import TIME_LIMIT, Client, HeldJob
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -60,8 +60,8 @@ def client(server: BelljarServer) -> Iterator[Client]:
         yield client
 
 
-def _gated(server: BelljarServer, method: str, result: Any = "done") -> GatedJob:
-    job = GatedJob(result)
+def _held(server: BelljarServer, method: str, result: Any = "done") -> HeldJob:
+    job = HeldJob(result)
     server.register_job(method, job.accept)
     return job
 
@@ -184,7 +184,7 @@ class TestErrors:
     def test_job_request_without_an_id_is_not_run_and_is_answered_with_a_null_id(
         self, server: BelljarServer, client: Client
     ) -> None:
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
 
         for request in (
             {"jsonrpc": "2.0", "method": "test.job"},
@@ -204,13 +204,13 @@ class TestErrors:
     def test_job_request_under_the_id_of_a_job_in_progress_is_refused_and_the_id_is_free_after(
         self, server: BelljarServer, client: Client
     ) -> None:
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
         client.request("test.job", request_id="a")
-        job.wait_until_at_the_gate()
+        job.wait_until_held()
 
         client.request("test.job", request_id="a")
         refused = client.response()
-        job.gate.set()
+        job.release.set()
         finished = client.response()
         client.request("test.job", request_id="a")
         again = client.response()
@@ -280,10 +280,10 @@ class TestErrors:
             sys.exit(3)
 
         server.register_job("test.exiting", lambda params: exiting)
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
 
         response = client.call("test.exiting")
-        job.gate.set()
+        job.release.set()
 
         assert response["error"]["code"] == -32603
         assert response["error"]["data"]["type"] == "SystemExit"
@@ -335,9 +335,9 @@ class TestReaderAndWorker:
     def test_control_methods_are_answered_while_a_job_runs(
         self, server: BelljarServer, client: Client, tmp_path: Path
     ) -> None:
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
         job_id = client.request("test.job")
-        job.wait_until_at_the_gate()
+        job.wait_until_held()
 
         answers = [
             client.call("ping")["result"],
@@ -351,11 +351,11 @@ class TestReaderAndWorker:
                 {"step": "sharpen", "params": {"input_dir": str(tmp_path), "output_dir": "/o"}},
             )["result"]["valid"],
         ]
-        still_at_the_gate = not job.finished
-        job.gate.set()
+        still_held = not job.finished
+        job.release.set()
 
         assert answers == ["pong", 4, 2, str(server.config.models_dir), True]
-        assert still_at_the_gate
+        assert still_held
         assert client.response() == _result(job_id, "done")
 
     def test_jobs_run_one_at_a_time_in_the_order_their_requests_arrived(
@@ -364,14 +364,14 @@ class TestReaderAndWorker:
         running = 0
         most_at_once = 0
         order: list[str] = []
-        gate = threading.Event()
+        release = threading.Event()
 
         def accept(params: dict[str, str]) -> Any:
             def run(progress: Progress) -> str:
                 nonlocal running, most_at_once
                 running += 1
                 most_at_once = max(most_at_once, running)
-                assert gate.wait(TIME_LIMIT)
+                assert release.wait(TIME_LIMIT)
                 order.append(params["name"])
                 running -= 1
                 return params["name"]
@@ -382,7 +382,7 @@ class TestReaderAndWorker:
         ids = [client.request("test.job", {"name": name}) for name in "abcde"]
         # Every request has been read once the ping sent after them is answered.
         assert client.call("ping")["result"] == "pong"
-        gate.set()
+        release.set()
         responses = [client.response() for _ in ids]
 
         assert responses == [_result(ids[index], name) for index, name in enumerate("abcde")]
@@ -402,15 +402,15 @@ class TestReaderAndWorker:
             return StepResult(success=True)
 
         monkeypatch.setattr(CollateStep, "run", run)
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
         client.request("test.job")
-        job.wait_until_at_the_gate()
+        job.wait_until_held()
         collate = {"input_csv": "/c", "output_dir": "/o"}
 
         first = client.request("pipeline.collate", collate)
         assert client.call("config.set", {"align": {"torch_threads": 2}})["result"]
         second = client.request("pipeline.collate", collate)
-        job.gate.set()
+        job.release.set()
         responses = [client.response() for _ in range(3)]
 
         assert [response["id"] for response in responses[1:]] == [first, second]
@@ -419,12 +419,12 @@ class TestReaderAndWorker:
     def test_params_of_a_job_are_refused_at_once_while_another_job_runs(
         self, server: BelljarServer, client: Client
     ) -> None:
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
         job_id = client.request("test.job")
-        job.wait_until_at_the_gate()
+        job.wait_until_held()
 
         refused = client.call("pipeline.count", {"output_dir": "/o"})
-        job.gate.set()
+        job.release.set()
 
         assert refused["error"]["code"] == -32602
         assert client.response() == _result(job_id, "done")
@@ -655,16 +655,16 @@ class TestCancel:
     def test_cancel_of_a_queued_job_drops_it_and_answers_it_at_once(
         self, server: BelljarServer, client: Client
     ) -> None:
-        running = _gated(server, "test.running")
-        queued = _gated(server, "test.queued")
+        running = _held(server, "test.running")
+        queued = _held(server, "test.queued")
         running_id = client.request("test.running")
-        running.wait_until_at_the_gate()
+        running.wait_until_held()
         queued_id = client.request("test.queued")
 
         cancel_id = client.request("cancel", {"id": queued_id})
         dropped, cancelled = client.response(), client.response()
-        running.gate.set()
-        queued.gate.set()
+        running.release.set()
+        queued.release.set()
         finished = client.response()
 
         assert dropped == _error(queued_id, CANCELLED)
@@ -677,8 +677,8 @@ class TestCancel:
     def test_cancel_of_an_id_that_is_no_job_in_progress_cancels_nothing(
         self, server: BelljarServer, client: Client
     ) -> None:
-        job = _gated(server, "test.job")
-        job.gate.set()
+        job = _held(server, "test.job")
+        job.release.set()
         finished = client.call("test.job")
 
         assert client.call("cancel", {"id": "never sent"})["result"] == {"cancelled": False}
@@ -687,12 +687,12 @@ class TestCancel:
     def test_cancel_takes_the_id_of_a_job_by_its_value_and_not_by_a_look_alike(
         self, server: BelljarServer, client: Client
     ) -> None:
-        job = _gated(server, "test.job")
+        job = _held(server, "test.job")
         client.request("test.job", request_id=1)
-        job.wait_until_at_the_gate()
+        job.wait_until_held()
 
         look_alike = client.call("cancel", {"id": "1"})
-        job.gate.set()
+        job.release.set()
 
         assert look_alike["result"] == {"cancelled": False}
         assert client.response() == _result(1, "done")
@@ -758,17 +758,17 @@ class TestShutdown:
     def test_shutdown_answers_then_cancels_the_running_job_and_drops_the_queued_ones(
         self, server: BelljarServer
     ) -> None:
-        running = _gated(server, "test.running")
-        queued = _gated(server, "test.queued")
+        running = _held(server, "test.running")
+        queued = _held(server, "test.queued")
         client = Client(server).__enter__()
         running_id = client.request("test.running")
-        running.wait_until_at_the_gate()
+        running.wait_until_held()
         queued_ids = [client.request("test.queued"), client.request("test.queued")]
 
         shutdown_id = client.request("shutdown")
         frames = [client.response() for _ in range(3)]
         client.request("ping")
-        running.gate.set()
+        running.release.set()
         last = client.response()
         client.wait_until_stopped()
 
@@ -805,16 +805,16 @@ class TestShutdown:
     def test_end_of_input_cancels_the_running_job_and_drops_the_queued_ones(
         self, server: BelljarServer
     ) -> None:
-        running = _gated(server, "test.running")
-        queued = _gated(server, "test.queued")
+        running = _held(server, "test.running")
+        queued = _held(server, "test.queued")
         client = Client(server).__enter__()
         running_id = client.request("test.running")
-        running.wait_until_at_the_gate()
+        running.wait_until_held()
         queued_id = client.request("test.queued")
 
         client.end_input()
         dropped = client.response()
-        running.gate.set()
+        running.release.set()
         stopped = client.response()
         client.wait_until_stopped()
 
@@ -833,8 +833,8 @@ class TestShutdown:
             def flush(self) -> None:
                 return
 
-        job = _gated(server, "test.job")
-        job.gate.set()
+        job = _held(server, "test.job")
+        job.release.set()
         requests = [
             json.dumps({"jsonrpc": "2.0", "id": index, "method": method}) + "\n"
             for index, method in enumerate(["ping", "test.job", "ping"])

@@ -136,21 +136,21 @@ class Client:
         assert self._frames.empty()
 
 
-class GatedJob:
-    """A job that stops at a gate until the test opens it, then asks whether it was cancelled.
+class HeldJob:
+    """A job that is held until the test releases it, then asks whether it was cancelled.
 
     Attributes:
-        at_the_gate: Set once the job is running and has reported.
-        gate: Opened by the test to let the job go on.
+        held: Set once the job is running and has reported.
+        release: Set by the test to let the job go on.
         ran: Whether the job was ever started.
-        finished: Whether it went on past the gate without having been
+        finished: Whether it went on once released, without having been
             cancelled.
     """
 
     def __init__(self, result: Any = "done") -> None:
         self.result = result
-        self.at_the_gate = threading.Event()
-        self.gate = threading.Event()
+        self.held = threading.Event()
+        self.release = threading.Event()
         self.ran = False
         self.finished = False
 
@@ -159,12 +159,12 @@ class GatedJob:
 
     def run(self, progress: Progress) -> Any:
         self.ran = True
-        progress.report(0, 1, "At the gate")
-        self.at_the_gate.set()
-        assert self.gate.wait(TIME_LIMIT), "the test never opened the gate"
+        progress.report(0, 1, "Held")
+        self.held.set()
+        assert self.release.wait(TIME_LIMIT), "the test never released the job"
         progress.raise_if_cancelled()
         self.finished = True
         return self.result
 
-    def wait_until_at_the_gate(self) -> None:
-        assert self.at_the_gate.wait(TIME_LIMIT), "the job was not started"
+    def wait_until_held(self) -> None:
+        assert self.held.wait(TIME_LIMIT), "the job was not started"
