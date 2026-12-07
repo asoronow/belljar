@@ -11,6 +11,7 @@ import pytest
 from tests.registration_fixtures import (
     FIXTURES_ENV,
     Floors,
+    Tear,
     Tolerances,
     fixtures_dir,
     iter_sections,
@@ -38,6 +39,14 @@ TOLERANCES = {
     "repeat_run_changed_px_damaged_max": 0.05,
     "repeat_run_mean_dice_within": 0.001,
 }
+TORN_ROW = {
+    "set": "torn",
+    "file": "torn/281.npz",
+    "source": "allen_281",
+    "shift": {"dy": 16, "dx": 23, "px": 28},
+    "true_gap_px": 17146,
+    "prototype": {"dice": 0.867, "dice_no_cut": 0.857, "cut_used": "cut_refit"},
+}
 
 
 def _image(value: int, dtype: type = np.uint8) -> np.ndarray:
@@ -46,10 +55,11 @@ def _image(value: int, dtype: type = np.uint8) -> np.ndarray:
 
 @pytest.fixture
 def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fixtures folder with one Allen plate, two brain sections and one exact entry."""
+    """A fixtures folder with one Allen plate, one torn, two brain sections and one exact entry."""
     root = tmp_path / "fixtures"
     registration = root / "registration"
     (registration / "allen").mkdir(parents=True)
+    (registration / "torn").mkdir()
     (registration / "brains" / "R219").mkdir(parents=True)
     (registration / "exact").mkdir()
 
@@ -59,6 +69,14 @@ def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         atlas=_image(2),
         labels=_image(3, np.uint32),
         hand_labels=_image(4, np.uint32),
+    )
+    np.savez_compressed(
+        registration / "torn" / "281.npz",
+        tissue=_image(5),
+        atlas=_image(2),
+        labels=_image(3, np.uint32),
+        hand_labels=_image(6, np.uint32),
+        true_gap=_image(1, np.bool_),
     )
     for stem, value in (("R219_s010", 10), ("R219_s011", 20)):
         np.savez_compressed(
@@ -75,6 +93,7 @@ def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "allen_281": {"set": "allen", "file": "allen/281.npz", "v10": {"dice": 0.7}},
             "R219_R219_s010": {"set": "R219", "file": "brains/R219/R219_s010.npz"},
             "R219_R219_s011": {"set": "R219", "file": "brains/R219/R219_s011.npz"},
+            "torn_281": TORN_ROW,
         },
         "floors": FLOORS,
         "tolerances": TOLERANCES,
@@ -165,9 +184,14 @@ class TestLoadManifest:
 
     def test_sections_and_exact_entries(self, fixture_root: Path) -> None:
         manifest = load_manifest()
-        assert list(manifest.sections) == ["allen_281", "R219_R219_s010", "R219_R219_s011"]
+        assert list(manifest.sections) == [
+            "allen_281",
+            "R219_R219_s010",
+            "R219_R219_s011",
+            "torn_281",
+        ]
         assert manifest.sections["allen_281"]["v10"] == {"dice": 0.7}
-        assert manifest.set_names == ("allen", "R219")
+        assert manifest.set_names == ("allen", "R219", "torn")
         assert list(manifest.exact) == ["281"]
         assert manifest.exact["281"].section == "allen_281"
         assert manifest.exact["281"].scores == {"outline": 0.975}
@@ -196,6 +220,43 @@ class TestSections:
         assert section.hand_labels is not None
         assert np.all(section.hand_labels == 4)
         assert section.tissue_mask is None
+        assert section.true_gap is None and section.tear is None
+
+    def test_torn_plate_carries_hand_labels_its_gap_and_its_tear(self, fixture_root: Path) -> None:
+        section = load_section("torn_281")
+
+        assert section.set_name == "torn"
+        assert section.stem == "281"
+        assert np.all(section.tissue == 5)
+        assert np.all(section.atlas == 2)
+        assert np.all(section.labels == 3)
+        assert section.hand_labels is not None
+        assert np.all(section.hand_labels == 6)
+        assert section.tissue_mask is None
+        assert section.true_gap is not None
+        assert section.true_gap.dtype == bool and section.true_gap.all()
+        assert section.tear == Tear(
+            source="allen_281",
+            shift_rows=16,
+            shift_columns=23,
+            shift_px=28,
+            true_gap_px=17146,
+            recorded_dice=0.867,
+            recorded_dice_no_cut=0.857,
+            recorded_candidate="cut_refit",
+        )
+        assert [section.key for section in iter_sections("torn")] == ["torn_281"]
+
+    def test_torn_plate_whose_row_does_not_state_its_tear_is_refused(
+        self, fixture_root: Path
+    ) -> None:
+        path = fixture_root / "registration" / "manifest.json"
+        manifest = json.loads(path.read_text())
+        del manifest["sections"]["torn_281"]["shift"]
+        path.write_text(json.dumps(manifest))
+
+        with pytest.raises(KeyError, match="shift"):
+            load_section("torn_281")
 
     def test_brain_section_carries_a_tissue_mask(self, fixture_root: Path) -> None:
         section = load_section("R219_R219_s010")
@@ -203,6 +264,7 @@ class TestSections:
         assert section.set_name == "R219"
         assert section.stem == "R219_s010"
         assert section.hand_labels is None
+        assert section.true_gap is None and section.tear is None
         assert section.tissue_mask is not None
         assert section.tissue_mask.dtype == bool
         assert section.tissue_mask.all()
@@ -218,7 +280,7 @@ class TestSections:
         assert [section.key for section in iter_sections("allen")] == ["allen_281"]
 
     def test_unknown_set_lists_the_known_ones(self, fixture_root: Path) -> None:
-        with pytest.raises(ValueError, match=r"R236.*allen.*R219"):
+        with pytest.raises(ValueError, match=r"R236.*allen.*R219.*torn"):
             iter_sections("R236")
 
     def test_missing_section_file_is_named(self, fixture_root: Path) -> None:

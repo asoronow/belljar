@@ -7,7 +7,13 @@ the ``BELLJAR_FIXTURES`` environment variable points elsewhere:
         manifest.json               sections, recorded scores, floors, tolerances
         structure_map.json          structure id -> name, acronym, id_path
         allen/<plate>.npz           tissue, atlas, labels, hand_labels
+        torn/<plate>.npz            tissue, atlas, labels, hand_labels, true_gap
         brains/<brain>/<stem>.npz   tissue, atlas, labels, tissue_mask
+
+A torn plate is an Allen plate of which a piece was cut out and moved aside,
+which leaves an empty channel in the image. Its hand-drawn labels are those
+after the tear, and ``true_gap`` marks the pixels that held tissue before it
+and hold none after.
         exact/<stem>.npz            labels of a single-threaded reference run
 """
 
@@ -27,6 +33,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 FIXTURES_ENV = "BELLJAR_FIXTURES"
+TORN = "torn"
 
 _REGISTRATION = "registration"
 _MANIFEST = "manifest.json"
@@ -105,19 +112,52 @@ class RegistrationManifest:
         return tuple(dict.fromkeys(row["set"] for row in self.sections.values()))
 
 
+@dataclass(frozen=True)
+class Tear:
+    """What the manifest row of a torn plate states about its tear.
+
+    Attributes:
+        source: Manifest key of the Allen plate that was torn.
+        shift_rows: Rows the piece that was cut out was moved down by.
+        shift_columns: Columns it was moved to the right by.
+        shift_px: Length of that shift in pixels.
+        true_gap_px: Number of pixels that held tissue before the tear and
+            hold none after it.
+        recorded_dice: Mean Dice recorded for the plate when the fixtures
+            were made.
+        recorded_dice_no_cut: The same with the atlas cut switched off.
+        recorded_candidate: The registration the recorded labels were taken
+            from: ``"cut"`` or ``"cut_refit"``.
+    """
+
+    source: str
+    shift_rows: int
+    shift_columns: int
+    shift_px: int
+    true_gap_px: int
+    recorded_dice: float
+    recorded_dice_no_cut: float
+    recorded_candidate: str
+
+
 @dataclass(frozen=True, eq=False)
 class FixtureSection:
     """One section of the fixtures with its arrays.
 
     Attributes:
         key: Manifest key of the section.
-        set_name: Set the section belongs to: ``"allen"`` or a brain name.
+        set_name: Set the section belongs to: ``"allen"``, ``"torn"`` or a
+            brain name.
         stem: File stem of the section, the name ``exact/`` files go by.
         tissue: 8-bit grayscale section image.
         atlas: 8-bit atlas reference slice chosen for the section.
         labels: Atlas label slice matching ``atlas``.
-        hand_labels: Hand-drawn labels in tissue space; Allen plates only.
+        hand_labels: Hand-drawn labels in tissue space; Allen plates and torn
+            plates only.
         tissue_mask: Boolean tissue mask for scoring; brain sections only.
+        true_gap: The pixels that held tissue before the tear and hold none
+            after it, in tissue space; torn plates only.
+        tear: What the manifest states about the tear; torn plates only.
         manifest_row: The section's manifest row.
     """
 
@@ -129,6 +169,8 @@ class FixtureSection:
     labels: NDArray[np.uint32]
     hand_labels: NDArray[np.uint32] | None
     tissue_mask: NDArray[np.bool_] | None
+    true_gap: NDArray[np.bool_] | None
+    tear: Tear | None
     manifest_row: dict[str, Any]
 
 
@@ -197,7 +239,8 @@ def load_section(key: str, manifest: RegistrationManifest | None = None) -> Fixt
 
     Raises:
         FileNotFoundError: If the fixtures folder or the section file is missing.
-        KeyError: If the manifest has no such section.
+        KeyError: If the manifest has no such section, or the row of a torn
+            plate lacks what a :class:`Tear` holds.
     """
     if manifest is None:
         manifest = load_manifest()
@@ -215,6 +258,8 @@ def load_section(key: str, manifest: RegistrationManifest | None = None) -> Fixt
             labels=arrays["labels"],
             hand_labels=arrays["hand_labels"] if "hand_labels" in arrays.files else None,
             tissue_mask=arrays["tissue_mask"] if "tissue_mask" in arrays.files else None,
+            true_gap=arrays["true_gap"] if "true_gap" in arrays.files else None,
+            tear=_tear(row) if row["set"] == TORN else None,
             manifest_row=row,
         )
 
@@ -226,7 +271,8 @@ def iter_sections(set_name: str) -> Iterator[FixtureSection]:
     section's arrays are loaded as the iterator reaches it.
 
     Args:
-        set_name: ``"allen"`` or a brain name, as in the manifest rows' ``set``.
+        set_name: ``"allen"``, ``"torn"`` or a brain name, as in the manifest
+            rows' ``set``.
 
     Raises:
         FileNotFoundError: If the fixtures folder is missing.
@@ -248,6 +294,20 @@ def load_exact_labels(stem: str) -> NDArray[np.uint32]:
     """
     with np.load(_fixture_file(f"exact/{stem}.npz")) as arrays:
         return arrays["labels"]
+
+
+def _tear(row: dict[str, Any]) -> Tear:
+    shift, recorded = row["shift"], row["prototype"]
+    return Tear(
+        source=row["source"],
+        shift_rows=shift["dy"],
+        shift_columns=shift["dx"],
+        shift_px=shift["px"],
+        true_gap_px=row["true_gap_px"],
+        recorded_dice=recorded["dice"],
+        recorded_dice_no_cut=recorded["dice_no_cut"],
+        recorded_candidate=recorded["cut_used"],
+    )
 
 
 def _fixture_file(relative: str) -> Path:
