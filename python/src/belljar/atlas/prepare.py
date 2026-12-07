@@ -91,7 +91,7 @@ def prepare_atlas(
     )
     if files and not errors:
         try:
-            FileAtlasProvider(config, progress=decode).prepare()
+            FileAtlasProvider(config).prepare(decode)
         except (RegisteredFileError, ValueError, OSError) as error:
             errors.append(error)
     return errors

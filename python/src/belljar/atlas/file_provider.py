@@ -67,7 +67,9 @@ class FileAtlasProvider(AtlasSource):
     then checked against its registration, decoded into the atlas cache if
     it is not there yet, which takes a while the first time, and
     memory-mapped: ``reference`` and ``annotation`` are read-only arrays of
-    which only the planes that are indexed are read from disk.
+    which only the planes that are indexed are read from disk. A decode that
+    a read sets off reports to nobody; :meth:`prepare` decodes ahead of the
+    first read and reports to the progress it is given.
 
     The provider never downloads. A file that is missing raises
     :class:`belljar.atlas.files.AtlasFileUnavailableError`, and one that is
@@ -77,35 +79,29 @@ class FileAtlasProvider(AtlasSource):
     Args:
         config: Application settings; ``atlas``, ``atlas_files_dir`` and
             ``atlas_cache_dir`` are read here.
-        progress: Called while a volume is decoded into the cache because it
-            was read, with the passes done, the passes needed and a message.
-            A provider that outlives the caller this reports to is prepared
-            with :meth:`prepare` instead, which takes the progress of one
-            call.
 
     Raises:
         ValueError: If the configured atlas is one of BrainGlobe's.
     """
 
-    def __init__(self, config: BelljarConfig, *, progress: DecodeProgress | None = None) -> None:
+    def __init__(self, config: BelljarConfig) -> None:
         self.atlas_name = config.atlas.atlas_name
         self.reference_name = atlas_files.reference_name(config.atlas)
         self._annotation_file = atlas_files.ANNOTATION_2022
         self._reference_file = atlas_files.reference_file(config.atlas)
         self._files_dir = config.atlas_files_dir
         self._cache_dir = config.atlas_cache_dir
-        self._progress = progress
         self._volumes: dict[str, NDArray[Any]] = {}
 
     @property
     def reference(self) -> NDArray[np.uint8]:
         """3D reference image (uint8), memory-mapped from the atlas cache."""
-        return self._reference(self._progress)
+        return self._reference(None)
 
     @property
     def annotation(self) -> NDArray[np.uint32]:
         """3D annotation (uint32 structure ids), memory-mapped from the atlas cache."""
-        return self._annotation(self._progress)
+        return self._annotation(None)
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -134,13 +130,11 @@ class FileAtlasProvider(AtlasSource):
         this does it ahead of that.
 
         Args:
-            progress: Called while a volume is decoded during this call, in
-                place of the progress the provider was made with. An
+            progress: Called while a volume is decoded during this call, with
+                the passes done, the passes needed and a message. An
                 exception it raises ends the decode, and the volume is
                 decoded by the next call or the next read.
         """
-        if progress is None:
-            progress = self._progress
         self._annotation(progress)
         self._reference(progress)
 
