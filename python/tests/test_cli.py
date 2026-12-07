@@ -209,21 +209,26 @@ class TestParamConstruction:
         assert code == 1
 
 class TestServerConfig:
-    def test_server_subcommand_uses_config_file(self, tmp_path: Path) -> None:
-        from belljar.cli import _build_server
-
+    def test_server_subcommand_serves_on_stdio_with_the_config_file(self, tmp_path: Path) -> None:
         config = BelljarConfig()
         config.registration.rigid_iterations = 7
         path = tmp_path / "config.json"
         config.save(path)
+        served: list = []
 
-        server = _build_server(parse_args(["--config", str(path), "server"]))
-        assert server._get_config()["registration"]["rigid_iterations"] == 7
+        with patch("belljar.server.serve_stdio", side_effect=served.append):
+            code = main(["--config", str(path), "server"])
+
+        assert code == 0
+        (server,) = served
+        assert server.config.registration.rigid_iterations == 7
 
     def test_server_subcommand_rejects_bad_config(self, tmp_path: Path) -> None:
         path = tmp_path / "config.json"
         path.write_text(json.dumps({"registration": {"rigid_learning_rate": 1.0}}))
-        assert main(["--config", str(path), "server"]) == 1
+        with patch("belljar.server.serve_stdio") as serve:
+            assert main(["--config", str(path), "server"]) == 1
+        serve.assert_not_called()
 
 
 class TestRunInputErrors:

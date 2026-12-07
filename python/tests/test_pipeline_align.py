@@ -18,9 +18,9 @@ from belljar.atlas.files import ensure_atlas_files
 from belljar.config import AlignConfig, BelljarConfig
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
-from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
+from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.pipeline.section_alignment import section_summary
 from belljar.registration import weights as registration_weights
 from belljar.registration.classical import register_to_atlas
@@ -35,6 +35,7 @@ from tests.alignment_synthetic import (
     THREADS_OF_THE_STEP,
     Run,
 )
+from tests.progress_recording import RecordingProgress
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -212,10 +213,16 @@ class TestRun:
         )
 
     def test_progress_counts_the_alignments(self, run: Run) -> None:
-        assert run.progress == [
+        assert run.progress.plain == [
             *((index, len(NAMES), f"Registering {name}") for index, name in enumerate(NAMES)),
             (len(NAMES), len(NAMES), "Done"),
         ]
+
+    def test_progress_names_each_section_and_the_step_asks_before_each_whether_to_go_on(
+        self, run: Run
+    ) -> None:
+        assert run.progress.sections == [*NAMES, None]
+        assert run.progress.polls == len(NAMES)
 
     def test_torch_computes_on_the_threads_of_the_settings_and_gets_its_own_back(
         self, run: Run
@@ -246,7 +253,7 @@ class TestRun:
                 pickle.dump([detection], file)
 
         result = CountStep(world.config(run.home), atlas_provider=world.atlas()).run(
-            _noop_progress,
+            NoProgress(),
             CountParams(
                 predictions_dir=detections,
                 annotations_dir=run.output_dir,
@@ -273,7 +280,7 @@ class TestSettings:
         )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success, result.warnings
@@ -315,7 +322,7 @@ class TestSettings:
             }
         )
 
-        result = AlignStep(config, atlas_provider=world.atlas()).run(_noop_progress, params)
+        result = AlignStep(config, atlas_provider=world.atlas()).run(NoProgress(), params)
 
         assert result.success, result.warnings
         assert handed == [(160, 140)]
@@ -336,7 +343,7 @@ class TestSettings:
         monkeypatch.setattr(section_alignment, "MIN_OUTLINE_DICE", 0.9999)
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success
@@ -345,6 +352,42 @@ class TestSettings:
         (row,) = result.metrics["per_section"]
         assert row["check_position"] is True and row["check_folding"] is False
         assert _report(tmp_path / "aligned", "intact")["check_position"] is True
+
+    def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        output_dir = tmp_path / "aligned"
+        progress = RecordingProgress(cancel_at="intact")
+
+        with pytest.raises(StepCancelled):
+            AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+                progress, world.params(sections, output_dir, ["intact", "brightfield"])
+            )
+
+        finished = section_alignment.SectionFiles(output_dir, "intact")
+        assert progress.sections == ["intact"]
+        assert sorted(output_dir.iterdir()) == sorted(finished.paths.values())
+
+    def test_section_is_reported_by_the_stem_every_step_names_it_by(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        output_dir = tmp_path / "aligned"
+        (sections / "intact.png").rename(sections / "intact.10x.png")
+        progress = RecordingProgress()
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            progress, world.params(sections, output_dir, ["intact.10x"])
+        )
+
+        assert result.success, result.warnings
+        assert progress.sections == ["intact", None]
+        assert progress.messages == ["Registering intact.10x", "Done"]
+        written = section_alignment.SectionFiles(output_dir, "intact.10x")
+        assert sorted(output_dir.iterdir()) == sorted(written.paths.values())
 
 
 class TestWeights:
@@ -359,12 +402,12 @@ class TestWeights:
         sam, dinov2 = small_registry
         models = world.stand_in_loaders(monkeypatch)
         home = tmp_path / "home"
-        progress: list[tuple[int, int, str]] = []
+        progress = RecordingProgress()
 
         result = AlignStep(
             world.config(home, align=AlignConfig(fetch_weights=True)), atlas_provider=world.atlas()
         ).run(
-            lambda current, total, message: progress.append((current, total, message)),
+            progress,
             world.params(sections, tmp_path / "aligned", ["intact"]),
         )
 
@@ -373,8 +416,8 @@ class TestWeights:
         assert weights_source.paths == [f"/{sam.file_name}", f"/{dinov2.file_name}"]
         assert models.sam_paths == [home / "models" / sam.file_name]
         assert models.dinov2_paths == [home / "models" / dinov2.file_name]
-        assert (0, sam.size, f"Downloading {sam.file_name}") in progress
-        assert (dinov2.size, dinov2.size, f"Downloading {dinov2.file_name}") in progress
+        assert (0, sam.size, f"Downloading {sam.file_name}") in progress.plain
+        assert (dinov2.size, dinov2.size, f"Downloading {dinov2.file_name}") in progress.plain
         assert _report(tmp_path / "aligned", "intact")["weights"][0]["sha256"] == sam.sha256
 
     def test_missing_weights_are_not_fetched_when_the_settings_say_so(
@@ -389,7 +432,7 @@ class TestWeights:
         home = tmp_path / "home"
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success, result.warnings
@@ -421,7 +464,7 @@ class TestWeights:
 
         with caplog.at_level(logging.WARNING, logger="belljar.pipeline.align"):
             result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-                _noop_progress, world.params(sections, tmp_path / "aligned", names)
+                NoProgress(), world.params(sections, tmp_path / "aligned", names)
             )
 
         assert result.success, result.warnings
@@ -488,7 +531,7 @@ class TestWeights:
         )
 
         result = AlignStep(config, atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -529,7 +572,7 @@ class TestWeights:
 
         result = AlignStep(
             world.config(home, align=AlignConfig(fetch_weights=fetch)), atlas_provider=world.atlas()
-        ).run(_noop_progress, world.params(sections, tmp_path / "aligned", ["intact"]))
+        ).run(NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"]))
 
         assert result.success is False
         (error,) = result.errors
@@ -554,7 +597,7 @@ class TestModels:
 
     def _run(self, home: Path, sections: Path, output_dir: Path) -> StepResult:
         return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(sections, output_dir, ["intact", "brightfield"])
+            NoProgress(), world.params(sections, output_dir, ["intact", "brightfield"])
         )
 
     @pytest.mark.parametrize(
@@ -676,7 +719,7 @@ class TestAtlas:
         world.place_weights(home)
 
         result = AlignStep(world.config(home)).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -706,7 +749,7 @@ class TestAtlas:
         ensure_atlas_files(config)
 
         result = AlignStep(config).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -725,15 +768,13 @@ class TestAtlas:
         config = world.config(home)
         ensure_atlas_files(config)
         step = AlignStep(config)
-        messages: list[str] = []
+        progress = RecordingProgress()
 
         for _ in range(2):
-            step.run(
-                lambda current, total, message: messages.append(message),
-                world.params(sections, tmp_path / "aligned", ["intact"]),
-            )
+            step.run(progress, world.params(sections, tmp_path / "aligned", ["intact"]))
 
         assert isinstance(step.atlas_provider, FileAtlasProvider)
+        messages = progress.messages
         decoding = [message for message in messages if message.startswith("Decoding")]
         assert decoding == [
             *[f"Decoding {annotation.file_name} into the cache"] * 2,
@@ -741,6 +782,38 @@ class TestAtlas:
         ]
         assert messages.index("Registering intact") > messages.index(decoding[-1])
         assert messages.count("Registering intact") == 2
+
+    def test_decode_a_cancelled_run_left_undone_is_done_and_reported_by_the_next_run(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        sections: Path,
+        tmp_path: Path,
+    ) -> None:
+        annotation, averaged, _ = small_atlas_files
+        home = tmp_path / "home"
+        config = world.config(home)
+        ensure_atlas_files(config)
+        step = AlignStep(config)
+        params = world.params(sections, tmp_path / "aligned", ["intact"])
+
+        class CancelledBeforeTheDecode(RecordingProgress):
+            def raise_if_cancelled(self) -> None:
+                raise StepCancelled
+
+        cancelled = CancelledBeforeTheDecode()
+        with pytest.raises(StepCancelled):
+            step.run(cancelled, params)
+        left_in_the_cache = list(config.atlas_cache_dir.iterdir())
+        after = RecordingProgress()
+        step.run(after, params)
+
+        assert cancelled.reports == []
+        assert left_in_the_cache == []
+        assert [message for message in after.messages if message.startswith("Decoding")] == [
+            *[f"Decoding {annotation.file_name} into the cache"] * 2,
+            *[f"Decoding {averaged.file_name} into the cache"] * 2,
+        ]
+        assert "Registering intact" in after.messages
 
 
 class TestThreads:
@@ -773,10 +846,10 @@ class TestThreads:
         torch.set_num_threads(THREADS_BEFORE)
         try:
             if isinstance(failure, RuntimeError):
-                assert step.run(_noop_progress, params).success is False
+                assert step.run(NoProgress(), params).success is False
             else:
                 with pytest.raises(KeyError, match="nobody expects"):
-                    step.run(_noop_progress, params)
+                    step.run(NoProgress(), params)
             threads_after = torch.get_num_threads()
         finally:
             torch.set_num_threads(threads_of_the_session)
@@ -795,7 +868,7 @@ class TestInputs:
         (tmp_path / "empty").mkdir()
 
         result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
+            NoProgress(), world.params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
         )
 
         assert result.success is False
@@ -816,7 +889,7 @@ class TestInputs:
         )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success is False
@@ -841,7 +914,7 @@ class TestInputs:
         )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success is False
@@ -860,7 +933,7 @@ class TestInputs:
         world.place_weights(home)
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, world.params(sections, tmp_path / "aligned", ["absent", "intact"])
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["absent", "intact"])
         )
 
         assert result.success and result.errors == []
@@ -911,7 +984,7 @@ class TestInputs:
         )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success
@@ -941,7 +1014,7 @@ class TestInputs:
         )
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success
@@ -990,7 +1063,7 @@ class TestFilesOfARun:
             {"input_dir": sections, "output_dir": output_dir, "alignments": rows}
         )
         return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
     def test_section_that_fails_in_a_later_run_loses_the_files_of_the_earlier_one(
@@ -1106,7 +1179,7 @@ class TestFilesOfARun:
                 pickle.dump([detection], file)
 
         result = CountStep(world.config(home), atlas_provider=world.atlas()).run(
-            _noop_progress,
+            NoProgress(),
             CountParams(
                 predictions_dir=detections,
                 annotations_dir=aligned,

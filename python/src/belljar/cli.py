@@ -47,6 +47,8 @@ from belljar.pipeline.params import (
     SharpenParams,
     StepParams,
 )
+from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.steps import step_class
 from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
@@ -54,19 +56,29 @@ if TYPE_CHECKING:
 
     from belljar.io.verified_files import RegisteredFile
     from belljar.pipeline.base import PipelineStep
-    from belljar.server import BelljarServer
 
 logger = logging.getLogger(__name__)
 
 
-def _progress(current: int, total: int, message: str) -> None:
-    """CLI progress callback — prints to stderr."""
-    if total > 0:
-        pct = current / total * 100
-        sys.stderr.write(f"\r[{pct:5.1f}%] {message}")
-        if current >= total:
-            sys.stderr.write("\n")
-        sys.stderr.flush()
+class _ConsoleProgress(NoProgress):
+    """The progress of a command: a line on stderr, written over as the run goes on.
+
+    A command is stopped from the keyboard, which interrupts it wherever it
+    is, so the progress itself never cancels a run.
+    """
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        if total > 0:
+            pct = current / total * 100
+            sys.stderr.write(f"\r[{pct:5.1f}%] {message}")
+            if current >= total:
+                sys.stderr.write("\n")
+            sys.stderr.flush()
+
+
+_progress = _ConsoleProgress()
 
 
 class InputError(Exception):
@@ -168,14 +180,12 @@ def build_step_params(args: argparse.Namespace) -> StepParams:
 
 
 def _make_step(step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
-    from belljar.server import STEP_CLASSES
-
-    return STEP_CLASSES[step_name](config)
+    return step_class(step_name)(config)
 
 
 def _execute(step: PipelineStep[Any], params: StepParams) -> bool:
     """Validate then run one step, logging the outcome."""
-    errors = step.validate_inputs(params)
+    errors = params.input_errors()
     if errors:
         for err in errors:
             logger.error("Validation error: %s", err)
@@ -291,20 +301,16 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     return 0
 
 
-def _build_server(args: argparse.Namespace) -> BelljarServer:
-    from belljar.server import BelljarServer
-
-    return BelljarServer(_load_config(args.config))
-
-
 def _run_server(args: argparse.Namespace) -> int:
-    """Start the JSON-RPC server on stdio."""
+    """Serve JSON-RPC on stdio until the server is shut down or its input ends."""
+    from belljar.server import BelljarServer, serve_stdio
+
     try:
-        server = _build_server(args)
+        config = _load_config(args.config)
     except (OSError, ValidationError) as e:
         logger.error("Could not load config %s: %s", args.config, e)
         return 1
-    server.run()
+    serve_stdio(BelljarServer(config))
     return 0
 
 
@@ -313,7 +319,7 @@ def _megabytes(size: int) -> str:
 
 
 def _download_progress(file: RegisteredFile, received: int, expected: int) -> None:
-    _progress(
+    _progress.report(
         received, expected, f"{file.file_name} {_megabytes(received)} of {_megabytes(expected)}"
     )
 
@@ -364,7 +370,7 @@ def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
 
     failed = False
     if args.atlas_command == "fetch":
-        errors = prepare_atlas(config, download=_download_progress, decode=_progress)
+        errors = prepare_atlas(config, download=_download_progress, decode=_progress.report)
         for error in errors:
             logger.error("%s", error)
         failed = bool(errors)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -25,10 +25,14 @@ from belljar.estimation.predictor import (
     predict_slice_position,
     predict_with_uncertainty,
 )
-from belljar.io.formats import list_images, read_image
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.io.atomic import written_whole
+from belljar.io.formats import list_images, read_image, section_stem
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams
 from belljar.types import StepResult
+
+if TYPE_CHECKING:
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +66,11 @@ def _direction_uncertainty(per_output_std: list[float]) -> float:
 class EstimateStep(PipelineStep[EstimateParams]):
     """Estimate slice positions and orientations for tissue sections."""
 
-    params_class = EstimateParams
-
     @property
     def name(self) -> str:
         return "Estimate"
 
-    def validate_inputs(self, params: EstimateParams) -> list[str]:
-        errors: list[str] = []
-        if not params.input_dir.is_dir():
-            errors.append(f"Input directory does not exist: {params.input_dir}")
-        # A model given explicitly must exist; otherwise the cache or GCS is tried at run time.
-        if params.model_path is not None and not params.model_path.exists():
-            errors.append(f"Model file not found: {params.model_path}")
-        return errors
-
-    def run(self, progress: ProgressCallback, params: EstimateParams) -> StepResult:
+    def run(self, progress: Progress, params: EstimateParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -104,14 +97,17 @@ class EstimateStep(PipelineStep[EstimateParams]):
                 success=False, errors=["No image files found in input directory"]
             )
 
-        progress(0, len(files), "Starting estimation")
+        progress.report(0, len(files), "Starting estimation")
 
         # Run inference on each section
         predictions: list[dict[str, Any]] = []
         warnings: list[str] = []
 
         for i, img_path in enumerate(files):
-            progress(i, len(files), f"Estimating {img_path.stem}")
+            progress.raise_if_cancelled()
+            progress.report(
+                i, len(files), f"Estimating {img_path.stem}", section=section_stem(img_path)
+            )
             try:
                 image = read_image(img_path, grayscale=True)
 
@@ -174,10 +170,10 @@ class EstimateStep(PipelineStep[EstimateParams]):
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             },
         }
-        with open(output_file, "w") as f:
+        with written_whole(output_file) as part, open(part, "w") as f:
             json.dump(output_data, f, indent=2, default=_json_default)
 
-        progress(len(files), len(files), "Done")
+        progress.report(len(files), len(files), "Done")
 
         return StepResult(
             success=True,

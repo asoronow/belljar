@@ -1610,3 +1610,23 @@ class TestScoreOnly:
         assert code == 2
         assert "--score-only scores an output directory that is there" in capsys.readouterr().err
         assert not (tmp_path / "nowhere").exists()
+
+
+def test_progress_of_the_align_step_is_said_once_per_message_and_numbered_by_section(
+    script: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    progress = script._SaidProgress()
+
+    progress.raise_if_cancelled()
+    progress.report(0, 1, "Decoding annotation.nrrd into the cache")
+    progress.report(1, 1, "Decoding annotation.nrrd into the cache")
+    progress.report(0, 2, "Registering allen_281", section="allen_281")
+    progress.report(1, 2, "Registering allen_382", section="allen_382")
+    progress.report(2, 2, "Done")
+
+    assert capsys.readouterr().err.splitlines() == [
+        "Decoding annotation.nrrd into the cache",
+        "[1/2] Registering allen_281",
+        "[2/2] Registering allen_382",
+        "Done",
+    ]

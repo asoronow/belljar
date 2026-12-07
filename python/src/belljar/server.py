@@ -1,69 +1,776 @@
-"""JSON-RPC 2.0 server communicating over stdin/stdout.
+"""JSON-RPC 2.0 server for the desktop shell, over standard input and output.
 
-Replaces the pattern where each pipeline step spawns a separate PythonShell subprocess.
-A single long-lived server process is started by Electron and handles all RPC requests.
+One long-lived process serves every request of the shell. This module is the
+reference of the protocol.
 
-Protocol:
-    - Requests and responses are newline-delimited JSON objects.
-    - Progress notifications are sent as JSON-RPC notifications (no id).
-    - Stderr is reserved for logging/debugging (not parsed by Electron).
+Frames
+------
+A frame is one JSON object on one line, in UTF-8, ended by a newline. The
+shell writes requests to standard input; the server writes responses and
+notifications to standard output. Nothing else is written there: once the
+server runs, ``print`` and file descriptor 1 lead to standard error, where
+the log goes too. A frame is strict JSON in both directions, without ``NaN``
+or ``Infinity``. Batches (a JSON array of requests) are not taken. A blank
+line is passed over.
+
+Requests
+--------
+``{"jsonrpc": "2.0", "id": ..., "method": ..., "params": {...}}``. The id is
+a string or an integer from -(2**53 - 1) to 2**53 - 1, the integers a
+JavaScript client holds exactly. A number written with a fraction or an
+exponent is not an id, whatever its value. ``params`` is an object and may be
+left out. A request without an id, or with the id ``null``, is a
+notification: a control method is carried out and nothing is answered.
+
+Control methods are answered at once by the thread that reads the requests,
+whatever job is running. That thread answers one request at a time, and
+``pipeline.validate`` and the status methods look at the filesystem on it: a
+mount that stalls holds up the requests behind them, ``cancel`` and
+``shutdown`` among them. The control methods are:
+
+``ping``
+    ``"pong"``.
+``config.get``
+    The settings.
+``config.set``
+    Merges a partial update into the settings, nested objects field by field,
+    and returns the settings. A job runs on the settings in force when its
+    request was read, so a change reaches the jobs requested after it.
+``pipeline.validate``
+    Params ``{"step": <name>, "params": {...}}``; checks the params of a step
+    and that its inputs are there, without running it: ``{"valid": bool,
+    "errors": [str]}``.
+``models.status``, ``atlas.status``
+    The weight files and the atlas files as they stand, without hashing any.
+``cancel``
+    Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
+    that job was queued or running, ``{"cancelled": false}`` otherwise. A
+    queued job is dropped and its request answered with the error -32800 at
+    once. A running job is told to stop and answers its own request: with
+    -32800 when it stopped, which it does before its next section or the next
+    chunk of its download, or with its result when it had nothing left to
+    stop before.
+``shutdown``
+    Answered with the result ``null``. The running job is then cancelled and
+    the queued ones dropped, each answered with -32800, and the process exits
+    with status 0 once the running job has stopped. The end of standard input
+    does the same.
+
+Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
+``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
+``pipeline.count``, ``pipeline.collate``, ``models.fetch`` and
+``atlas.fetch``. Their params are checked when the request is read, and a
+request that passes is queued. One worker thread runs the jobs one at a time
+in the order their requests arrived, so that one atlas and one set of models
+are in memory. A job request needs an id: without one it is not run and is
+answered with -32600 and the id ``null``. So is, with its own id, a job
+request whose id is that of a job still queued or running. Only the ids of
+jobs are held against each other: a control request may carry the id of a
+job in progress, or of another control request.
+
+A cancelled step leaves the files of the sections it finished and no file
+half written under its final name.
+
+A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
+before the next section of a step, the next chunk of a download or the next
+pass of a decode. The section under way is finished first, and some work
+cannot be interrupted at all, such as loading a model or downloading the
+checkpoint of the estimator. The server sets no limit on that wait. A client
+that needs one ends the process after a time of its own choosing; the output
+files written by then are whole, and the files being written have names
+ending in ``.part``.
+
+Progress
+--------
+While a job runs the server sends notifications::
+
+    {"jsonrpc": "2.0", "method": "progress", "params": {"id": <id of the
+     request>, "current": int, "total": int, "message": str,
+     "section": str | null, "eta_seconds": float | null}}
+
+``current`` never exceeds ``total``. While a step works through sections,
+``section`` names the one it is about to start, by the name of its file up to
+the first dot, which is the same from every step, and ``current`` counts the
+sections finished; ``eta_seconds`` is then the time left as
+:class:`SectionEta` estimates it, and null until one section has finished.
+Every other notification has ``section`` and ``eta_seconds`` null:
+a download, which counts bytes, the decoding of an atlas volume, which counts
+passes over its file, and what a step reports before its first section and
+after its last. Every notification of a job precedes its response.
+
+Errors
+------
+-32700
+    The line is not JSON; the id is ``null``.
+-32600
+    The request is not a request object, its ``jsonrpc`` is not ``"2.0"``,
+    its method is not a string, its params are neither an object nor an
+    array, its id is not one a request may have (answered with the id
+    ``null``), or it is a job request without an id or with the id of a job
+    in progress.
+-32601
+    No such method.
+-32602
+    The params do not fit the method; ``data`` holds one line per problem.
+-32603
+    The method raised, or returned what JSON has no form for; ``message`` is
+    the message of the exception and ``data`` its ``type`` and ``traceback``.
+-32800
+    The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
+    standard input.
+
+The server goes on after any of them.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
+import queue
 import sys
+import threading
+import time
 import traceback
-from typing import TYPE_CHECKING, Any
+from collections import deque
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from pydantic import ValidationError
 
-from belljar.atlas.prepare import atlas_status, prepare_atlas
 from belljar.config import BelljarConfig
-from belljar.io.verified_files import ensure_files, file_status
-from belljar.pipeline.align import AlignStep
-from belljar.pipeline.collate import CollateStep
-from belljar.pipeline.count import CountStep
-from belljar.pipeline.detect import DetectStep
-from belljar.pipeline.estimate import EstimateStep
-from belljar.pipeline.max_projection import MaxProjectionStep
-from belljar.pipeline.sharpen import SharpenStep
-from belljar.registration import weights as registration_weights
+from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
+from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Iterable
+    from typing import TextIO
 
-    from belljar.io.verified_files import FileStatus, RegisteredFile
+    from belljar.io.verified_files import FileStatus
     from belljar.pipeline.base import PipelineStep
+    from belljar.pipeline.progress import Progress
     from belljar.types import StepResult
+
+    RequestId = str | int
+    ControlHandler = Callable[[Any], Any]
+    JobRun = Callable[[Progress], Any]
+    JobHandler = Callable[[Any], JobRun]
 
 logger = logging.getLogger(__name__)
 
-INVALID_REQUEST = -32600
-INVALID_PARAMS = -32602
-METHOD_NOT_FOUND = -32601
 PARSE_ERROR = -32700
-SERVER_ERROR = -32000
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+REQUEST_CANCELLED = -32800
 
-STEP_CLASSES: dict[str, type[PipelineStep[Any]]] = {
-    "max_projection": MaxProjectionStep,
-    "sharpen": SharpenStep,
-    "align": AlignStep,
-    "detect": DetectStep,
-    "count": CountStep,
-    "collate": CollateStep,
-    "estimate": EstimateStep,
-}
+ETA_WINDOW = 5
+"""Number of sections whose times the estimate of the time left is averaged over."""
+
+MAX_INTEGER_ID = 2**53 - 1
+"""The largest integer, of either sign, that a request may have as its id."""
+
+_ID_PROBLEM = f"id must be a string, or an integer from -{MAX_INTEGER_ID} to {MAX_INTEGER_ID}"
+
+_RESERVED_METHODS = ("cancel", "shutdown")
 
 
 class InvalidParams(ValueError):
     """Request params do not fit the method; reported as JSON-RPC -32602."""
 
-    def __init__(self, message: str, data: Any = None) -> None:
+    def __init__(self, message: str, data: str | None = None) -> None:
         super().__init__(message)
         self.data = data
+
+
+class FrameSink(Protocol):
+    """Where frames are written: a text stream that can be flushed."""
+
+    def write(self, text: str, /) -> object: ...
+
+    def flush(self) -> object: ...
+
+
+class SectionEta:
+    """Time left in a run of sections, from the time the last of them took.
+
+    The estimate is the mean time of the last ``ETA_WINDOW`` sections that
+    finished, times the number of sections left. There is none until one
+    section has finished. A section's time runs from the report that it
+    starts to the report that the next one does, so what a step does before
+    its first section is not counted.
+    """
+
+    def __init__(self) -> None:
+        self._seconds: deque[float] = deque(maxlen=ETA_WINDOW)
+        self._finished = 0
+        self._since: float | None = None
+
+    def update(self, finished: int, total: int, now: float) -> float | None:
+        """Take in that ``finished`` of ``total`` sections are done at the time ``now``.
+
+        Args:
+            finished: Sections finished so far.
+            total: Sections in all.
+            now: The time in seconds, on a clock that never goes back.
+
+        Returns:
+            Seconds left, to a tenth; None until a section has finished.
+        """
+        if self._since is None or finished < self._finished:
+            self._seconds.clear()
+            self._finished, self._since = finished, now
+        elif finished > self._finished:
+            newly = finished - self._finished
+            self._seconds.extend([(now - self._since) / newly] * min(newly, ETA_WINDOW))
+            self._finished, self._since = finished, now
+        if not self._seconds:
+            return None
+        mean = sum(self._seconds) / len(self._seconds)
+        return round(mean * max(total - finished, 0), 1)
+
+
+class _FrameWriter:
+    """Writes frames to one stream, a whole line at a time, from any thread."""
+
+    def __init__(self, frames: FrameSink) -> None:
+        self._frames = frames
+        self._lock = threading.Lock()
+        self._lost = False
+
+    def write(self, line: str) -> None:
+        """Write one encoded frame.
+
+        A stream that cannot be written has lost its reader. The failure is
+        logged once and the frames after it are dropped, so that the jobs can
+        be stopped and the process can end in order.
+        """
+        with self._lock:
+            if self._lost:
+                return
+            try:
+                self._frames.write(line)
+                self._frames.flush()
+            except (OSError, ValueError) as error:
+                self._lost = True
+                logger.error(
+                    "The frames cannot be written (%s: %s); no more are sent",
+                    type(error).__name__,
+                    error,
+                )
+
+
+class _JobProgress:
+    """The progress of one job: notifications that carry the id of its request."""
+
+    def __init__(
+        self, request_id: RequestId, writer: _FrameWriter, cancelled: threading.Event
+    ) -> None:
+        self._request_id = request_id
+        self._writer = writer
+        self._cancelled = cancelled
+        self._eta = SectionEta()
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        eta = None
+        if section is not None:
+            eta = self._eta.update(current, total, time.monotonic())
+        notification = {
+            "jsonrpc": "2.0",
+            "method": "progress",
+            "params": {
+                "id": self._request_id,
+                "current": min(current, total),
+                "total": total,
+                "message": message,
+                "section": section,
+                "eta_seconds": eta,
+            },
+        }
+        # A report is not worth the run: one that cannot be encoded is left out.
+        try:
+            line = _encode(notification)
+        except (TypeError, ValueError, RecursionError) as error:
+            logger.error("A progress report cannot be encoded and is not sent", exc_info=error)
+            return
+        self._writer.write(line)
+
+    def raise_if_cancelled(self) -> None:
+        if self._cancelled.is_set():
+            raise StepCancelled
+
+
+@dataclass(eq=False)
+class _Job:
+    """A job request that is queued or running.
+
+    Attributes:
+        request_id: The id of the request.
+        method: Its method.
+        run: Does the work, on the worker thread.
+        cancelled: Set when the job is to stop.
+        started: Whether the worker has taken the job up.
+    """
+
+    request_id: RequestId
+    method: str
+    run: JobRun
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    started: bool = False
+
+
+class BelljarServer:
+    """The methods of the Belljar backend and the settings they work on.
+
+    Attributes:
+        config: The settings in force. ``config.set`` replaces the object and
+            never changes it in place, so a job keeps the settings its
+            request was read under.
+    """
+
+    def __init__(self, config: BelljarConfig | None = None) -> None:
+        self.config = config or BelljarConfig()
+        self._controls: dict[str, ControlHandler] = {}
+        self._jobs: dict[str, JobHandler] = {}
+        # The steps are kept from one job to the next for the atlas they hold. Only the worker
+        # thread reads or writes these two.
+        self._steps: dict[str, PipelineStep[Any]] = {}
+        self._steps_config: BelljarConfig | None = None
+
+        self.register_control("ping", self._ping)
+        self.register_control("config.get", self._get_config)
+        self.register_control("config.set", self._set_config)
+        self.register_control("pipeline.validate", self._validate_step)
+        self.register_control("models.status", self._models_status)
+        self.register_control("atlas.status", self._atlas_status)
+        self.register_job("models.fetch", self._models_fetch)
+        self.register_job("atlas.fetch", self._atlas_fetch)
+        for step_name in STEP_NAMES:
+            self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
+
+    def register_control(self, method: str, handler: ControlHandler) -> None:
+        """Add a method that is answered at once, on the thread that reads the requests.
+
+        Args:
+            method: Name of the method.
+            handler: Takes the params of a request and returns its result.
+                It returns within a moment, since no other request is read
+                meanwhile. It raises :class:`InvalidParams` for params it
+                cannot take.
+
+        Raises:
+            ValueError: If the name is taken.
+        """
+        self._check_free(method)
+        self._controls[method] = handler
+
+    def register_job(self, method: str, handler: JobHandler) -> None:
+        """Add a method that is queued and run on the worker thread.
+
+        Args:
+            method: Name of the method.
+            handler: Takes the params of a request, on the thread that reads
+                the requests, and returns the function that does the work.
+                It raises :class:`InvalidParams` for params it cannot take,
+                and the request is then answered without being queued. The
+                function it returns is called on the worker thread with the
+                progress of the job and returns the result of the request.
+
+        Raises:
+            ValueError: If the name is taken.
+        """
+        self._check_free(method)
+        self._jobs[method] = handler
+
+    def run(self, requests: Iterable[str | bytes], frames: FrameSink) -> None:
+        """Serve requests until ``shutdown`` or the end of the requests.
+
+        Returns once the worker thread has ended: the running job has been
+        cancelled and has stopped, and every job request has been answered.
+
+        Args:
+            requests: The lines of the requests; reading the next one may
+                block.
+            frames: Where the responses and notifications are written.
+        """
+        logger.info("Belljar server started")
+        _Session(self._controls, self._jobs, frames).serve(requests)
+        logger.info("Belljar server shut down")
+
+    def _check_free(self, method: str) -> None:
+        if method in self._controls or method in self._jobs or method in _RESERVED_METHODS:
+            raise ValueError(f"the method {method} is already registered")
+
+    def _ping(self, params: Any) -> str:
+        return "pong"
+
+    def _get_config(self, params: Any = None) -> dict[str, Any]:
+        return json.loads(self.config.model_dump_json())
+
+    def _set_config(self, params: Any) -> dict[str, Any]:
+        """Apply a partial update; nested objects merge field by field."""
+        merged = _deep_merge(self._get_config(), _require_object(params))
+        try:
+            self.config = BelljarConfig.model_validate(merged)
+        except ValidationError as e:
+            raise _invalid_params("config.set", e) from e
+        return self._get_config()
+
+    def _validate_step(self, params: Any) -> dict[str, Any]:
+        """Check a step's params and inputs without running it or importing it.
+
+        Params: ``{"step": <name>, "params": {...}}``. Model errors and
+        filesystem errors are both returned in ``errors``.
+        """
+        request = _require_object(params)
+        step_name = request.get("step")
+        if not isinstance(step_name, str):
+            raise InvalidParams("step: field required")
+        try:
+            model_class = params_model(step_name)
+        except KeyError:
+            raise InvalidParams(f"Unknown pipeline step: {step_name}") from None
+        try:
+            model = model_class.model_validate(request.get("params", {}))
+        except ValidationError as e:
+            return {"valid": False, "errors": _validation_messages(e)}
+        errors = model.input_errors()
+        return {"valid": len(errors) == 0, "errors": errors}
+
+    def _pipeline_job(self, step_name: str) -> JobHandler:
+        def accept(params: Any) -> JobRun:
+            try:
+                model = params_model(step_name).model_validate(_require_object(params))
+            except ValidationError as e:
+                raise _invalid_params(f"pipeline.{step_name}", e) from e
+            config = self.config
+
+            def run(progress: Progress) -> dict[str, Any]:
+                return _step_result_to_dict(self._step(step_name, config).run(progress, model))
+
+            return run
+
+        return accept
+
+    def _step(self, step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
+        """Return the step that runs under ``config``, importing and making it on first use.
+
+        The steps are made again, and the atlas they hold let go, only when
+        the settings differ in value from those the steps were made under.
+        """
+        if config != self._steps_config:
+            self._steps = {}
+            self._steps_config = config
+        step = self._steps.get(step_name)
+        if step is None:
+            step = self._steps[step_name] = step_class(step_name)(config)
+        return step
+
+    def _models_status(self, params: Any = None) -> dict[str, Any]:
+        """Report the registration's weight files as they stand, without hashing any.
+
+        Each file's ``state`` is ``verified``, ``unverified``, ``wrong_size``
+        or ``missing``.
+        """
+        return _models_status(self.config)
+
+    def _models_fetch(self, params: Any) -> JobRun:
+        """Download the missing weight files and verify the ones that are there.
+
+        A download is reported through progress notifications counting
+        bytes, and is where a cancelled job stops. A file that fails does
+        not stop the others; its message is in ``errors``, and the status of
+        every file follows as ``models.status`` gives it.
+        """
+        config = self.config
+
+        def run(progress: Progress) -> dict[str, Any]:
+            from belljar.io.verified_files import ensure_files
+            from belljar.registration import weights
+
+            errors = ensure_files(
+                weights.REGISTRATION_WEIGHTS,
+                config.models_dir,
+                progress=download_progress(progress),
+            )
+            return {
+                "success": not errors,
+                "errors": [str(error) for error in errors],
+                **_models_status(config),
+            }
+
+        return run
+
+    def _atlas_status(self, params: Any = None) -> dict[str, Any]:
+        """Report the configured atlas's files and caches as they stand, without hashing any.
+
+        ``files`` lists the annotation and the reference image the
+        configuration selects, each as ``models.status`` describes a weight
+        file, with ``cache_path`` and ``cache_built`` telling whether the
+        volume has been decoded into the atlas cache, and ``credit`` for a
+        file that has one. It is empty for a BrainGlobe atlas, which keeps its
+        own files.
+        """
+        return _atlas_status(self.config)
+
+    def _atlas_fetch(self, params: Any) -> JobRun:
+        """Make the configured atlas ready: fetch and verify its files, then decode them.
+
+        Runs and reports as ``models.fetch`` does. Once every file is
+        verified, each volume that is not in the atlas cache yet is decoded
+        into it, which takes longer than the check; meanwhile the progress
+        notifications say which file is being decoded and count the passes
+        over it, and a cancelled job stops before the next pass. The status
+        of every file follows as ``atlas.status`` gives it.
+        """
+        config = self.config
+
+        def run(progress: Progress) -> dict[str, Any]:
+            from belljar.atlas.prepare import prepare_atlas
+
+            errors = prepare_atlas(
+                config, download=download_progress(progress), decode=decode_progress(progress)
+            )
+            return {
+                "success": not errors,
+                "errors": [str(error) for error in errors],
+                **_atlas_status(config),
+            }
+
+        return run
+
+
+class _Session:
+    """One run of the server: the thread that reads, the worker, and the jobs between them."""
+
+    def __init__(
+        self,
+        controls: dict[str, ControlHandler],
+        jobs: dict[str, JobHandler],
+        frames: FrameSink,
+    ) -> None:
+        self._controls = controls
+        self._jobs = jobs
+        self._writer = _FrameWriter(frames)
+        # Guards the jobs in progress and whether each has started; a job is in the mapping from
+        # the reading of its request until just before its response is written.
+        self._lock = threading.Lock()
+        self._in_progress: dict[RequestId, _Job] = {}
+        self._queue: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
+        self._worker = threading.Thread(target=self._work, name="belljar-worker")
+
+    def serve(self, requests: Iterable[str | bytes]) -> None:
+        self._worker.start()
+        try:
+            for line in requests:
+                if line.strip() and not self._take(line):
+                    break
+        finally:
+            self._stop()
+
+    def _take(self, line: str | bytes) -> bool:
+        """Deal with one request; False when it asks the server to shut down."""
+        try:
+            request = json.loads(line, parse_constant=_not_json)
+        except (ValueError, RecursionError) as error:
+            self._send(_error(None, PARSE_ERROR, f"Parse error: {error}"))
+            return True
+        if not isinstance(request, dict):
+            self._send(_error(None, INVALID_REQUEST, "Invalid Request: must be a JSON object"))
+            return True
+
+        request_id = request.get("id")
+        if request_id is not None and not _is_id(request_id):
+            request_id, problem = None, _ID_PROBLEM
+        else:
+            problem = _request_problem(request)
+        if problem is not None:
+            self._send(_error(request_id, INVALID_REQUEST, f"Invalid Request: {problem}"))
+            return True
+        method: str = request["method"]
+        params = request.get("params", {})
+
+        if method == "shutdown":
+            if request_id is not None:
+                self._send(_result(request_id, None))
+            return False
+        control = self._cancel if method == "cancel" else self._controls.get(method)
+        job = self._jobs.get(method)
+        if control is not None:
+            self._answer(request_id, method, control, params)
+        elif job is not None:
+            self._queue_job(request_id, method, job, params)
+        elif request_id is not None:
+            self._send(_error(request_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
+        return True
+
+    def _answer(
+        self, request_id: RequestId | None, method: str, handler: ControlHandler, params: Any
+    ) -> None:
+        try:
+            response = _result(request_id, handler(params))
+        except Exception as error:
+            response = _failure(request_id, method, error)
+        if request_id is not None:
+            self._send(response, method)
+
+    def _queue_job(
+        self, request_id: RequestId | None, method: str, handler: JobHandler, params: Any
+    ) -> None:
+        if request_id is None:
+            self._send(
+                _error(
+                    None,
+                    INVALID_REQUEST,
+                    f"Invalid Request: {method} runs as a job, and a job request needs an id",
+                )
+            )
+            return
+        # Only this thread adds jobs, so an id that is free here is still free below.
+        with self._lock:
+            taken = request_id in self._in_progress
+        if taken:
+            self._send(
+                _error(
+                    request_id,
+                    INVALID_REQUEST,
+                    f"Invalid Request: a job with the id {request_id!r} is still queued or "
+                    "running",
+                )
+            )
+            return
+        try:
+            run = handler(params)
+        except Exception as error:
+            self._send(_failure(request_id, method, error), method)
+            return
+        job = _Job(request_id, method, run)
+        with self._lock:
+            self._in_progress[request_id] = job
+        self._queue.put(job)
+
+    def _cancel(self, params: Any) -> dict[str, bool]:
+        target = _require_object(params).get("id")
+        if target is None or not _is_id(target):
+            raise InvalidParams(f"id: the id of a job request is required; an {_ID_PROBLEM}")
+        with self._lock:
+            job = self._in_progress.get(target)
+            if job is None:
+                return {"cancelled": False}
+            job.cancelled.set()
+            queued = not job.started
+            if queued:
+                del self._in_progress[target]
+        if queued:
+            self._send(_cancelled(job.request_id))
+        return {"cancelled": True}
+
+    def _stop(self) -> None:
+        """Cancel the running job, drop the queued ones, and wait for the worker to end."""
+        with self._lock:
+            for job in self._in_progress.values():
+                job.cancelled.set()
+            queued = [job for job in self._in_progress.values() if not job.started]
+            for job in queued:
+                del self._in_progress[job.request_id]
+        for job in queued:
+            self._send(_cancelled(job.request_id))
+        self._queue.put(None)
+        self._worker.join()
+
+    def _work(self) -> None:
+        while (job := self._queue.get()) is not None:
+            with self._lock:
+                # A job cancelled while it was queued has been answered already.
+                if job.cancelled.is_set():
+                    continue
+                job.started = True
+            self._run(job)
+
+    def _run(self, job: _Job) -> None:
+        progress = _JobProgress(job.request_id, self._writer, job.cancelled)
+        try:
+            response = _result(job.request_id, job.run(progress))
+        except StepCancelled:
+            response = _cancelled(job.request_id)
+        # A job that exits the interpreter, or fails in any other way, is still answered, and
+        # the worker goes on to the next.
+        except BaseException as error:
+            response = _failure(job.request_id, job.method, error)
+        with self._lock:
+            del self._in_progress[job.request_id]
+        self._send(response, job.method)
+
+    def _send(self, response: dict[str, Any], method: str = "a request") -> None:
+        """Write a response; the thread that sends it goes on whatever the response holds."""
+        line = _response_line(response, method)
+        if line is not None:
+            self._writer.write(line)
+
+
+def serve_stdio(server: BelljarServer) -> None:
+    """Serve on the standard streams of the process, until ``shutdown`` or the end of input.
+
+    From this call on, file descriptor 1 and ``sys.stdout`` lead to standard
+    error, and the frames go to a duplicate of the descriptor the process was
+    started with: a ``print``, or a library that writes to descriptor 1 from
+    C, cannot put a line of its own among the frames. Neither is put back
+    when the server has ended, so that what such a library still holds in a
+    buffer and writes as the process exits does not follow the last frame.
+    """
+    frames = _claim_stdout()
+    try:
+        server.run(sys.stdin.buffer, frames)
+    finally:
+        # A reader that is gone cannot be flushed to, and the process is ending either way.
+        with contextlib.suppress(OSError):
+            frames.close()
+
+
+def _claim_stdout() -> TextIO:
+    """Point descriptor 1 and ``sys.stdout`` at standard error; return the stream they left."""
+    sys.stdout.flush()
+    frames = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return frames
+
+
+def _models_status(config: BelljarConfig) -> dict[str, Any]:
+    from belljar.io.verified_files import file_status
+    from belljar.registration import weights
+
+    models_dir = config.models_dir
+    return {
+        "models_dir": str(models_dir),
+        "files": [
+            _file_status_to_dict(file_status(file, models_dir))
+            for file in weights.REGISTRATION_WEIGHTS
+        ],
+    }
+
+
+def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
+    from belljar.atlas.prepare import atlas_status
+
+    return {
+        "atlas_name": config.atlas.atlas_name,
+        "reference_name": config.atlas.reference_name,
+        "atlas_files_dir": str(config.atlas_files_dir),
+        "atlas_cache_dir": str(config.atlas_cache_dir),
+        "files": [
+            {
+                **_file_status_to_dict(volume.file),
+                "cache_path": str(volume.cache_path),
+                "cache_built": volume.cache_built,
+            }
+            for volume in atlas_status(config)
+        ],
+    }
 
 
 def _validation_messages(error: ValidationError) -> list[str]:
@@ -76,11 +783,17 @@ def _validation_messages(error: ValidationError) -> list[str]:
 
 
 def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
-    """Convert a StepResult to a JSON-serializable dict."""
+    """Describe a StepResult as strict JSON holds it.
+
+    The metrics of a step carry NumPy numbers, and numbers that are not
+    finite, which become built-in numbers and null.
+    """
+    from belljar.io.strict_json import strict
+
     return {
         "success": result.success,
         "output_path": result.output_path,
-        "metrics": result.metrics,
+        "metrics": strict(result.metrics),
         "errors": result.errors,
         "warnings": result.warnings,
     }
@@ -106,10 +819,6 @@ def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
     return described
 
 
-def _files_status(files: Sequence[RegisteredFile], directory: Path) -> list[dict[str, Any]]:
-    return [_file_status_to_dict(file_status(file, directory)) for file in files]
-
-
 def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in updates.items():
@@ -119,225 +828,6 @@ def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]
         else:
             merged[key] = value
     return merged
-
-
-class BelljarServer:
-    """JSON-RPC server for the Belljar Python backend."""
-
-    def __init__(self, config: BelljarConfig | None = None) -> None:
-        self.config = config or BelljarConfig()
-        self._handlers: dict[str, Callable[[Any], Any]] = {}
-        self._steps: dict[str, PipelineStep[Any]] = {}
-        self._register_handlers()
-
-    def _register_handlers(self) -> None:
-        """Register all RPC method handlers; each takes the request params."""
-        self._handlers["config.get"] = self._get_config
-        self._handlers["config.set"] = self._set_config
-        self._handlers["ping"] = self._ping
-        self._handlers["pipeline.validate"] = self._validate_step
-        self._handlers["models.status"] = self._models_status
-        self._handlers["models.fetch"] = self._models_fetch
-        self._handlers["atlas.status"] = self._atlas_status
-        self._handlers["atlas.fetch"] = self._atlas_fetch
-
-        for step_name in STEP_CLASSES:
-            self._handlers[f"pipeline.{step_name}"] = self._pipeline_handler(step_name)
-
-    def _get_step(self, step_name: str) -> PipelineStep[Any]:
-        """Lazily instantiate pipeline steps."""
-        if step_name not in self._steps:
-            cls = STEP_CLASSES.get(step_name)
-            if cls is None:
-                raise InvalidParams(f"Unknown pipeline step: {step_name}")
-            self._steps[step_name] = cls(self.config)
-        return self._steps[step_name]
-
-    def _pipeline_handler(self, step_name: str) -> Callable[[Any], dict[str, Any]]:
-        def handler(params: Any) -> dict[str, Any]:
-            step = self._get_step(step_name)
-            try:
-                model = step.params_class.model_validate(_require_object(params))
-            except ValidationError as e:
-                raise _invalid_params(f"pipeline.{step_name}", e) from e
-            return _step_result_to_dict(step.run(self.send_progress, model))
-
-        return handler
-
-    def _validate_step(self, params: Any) -> dict[str, Any]:
-        """Validate a step's params without running it.
-
-        Params: ``{"step": <name>, "params": {...}}``. Model errors and
-        filesystem errors are both returned in ``errors``.
-        """
-        request = _require_object(params)
-        step_name = request.get("step")
-        if not isinstance(step_name, str):
-            raise InvalidParams("step: field required")
-        step = self._get_step(step_name)
-        try:
-            model = step.params_class.model_validate(request.get("params", {}))
-        except ValidationError as e:
-            return {"valid": False, "errors": _validation_messages(e)}
-        errors = step.validate_inputs(model)
-        return {"valid": len(errors) == 0, "errors": errors}
-
-    def _get_config(self, params: Any = None) -> dict[str, Any]:
-        return json.loads(self.config.model_dump_json())
-
-    def _set_config(self, params: Any) -> dict[str, Any]:
-        """Apply a partial update; nested objects merge field by field."""
-        merged = _deep_merge(self._get_config(), _require_object(params))
-        try:
-            self.config = BelljarConfig.model_validate(merged)
-        except ValidationError as e:
-            raise _invalid_params("config.set", e) from e
-        self._steps.clear()
-        return self._get_config()
-
-    def _models_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the registration's weight files as they stand, without hashing any.
-
-        Each file's ``state`` is ``verified``, ``unverified``, ``wrong_size``
-        or ``missing``.
-        """
-        models_dir = self.config.models_dir
-        return {
-            "models_dir": str(models_dir),
-            "files": _files_status(registration_weights.REGISTRATION_WEIGHTS, models_dir),
-        }
-
-    def _models_fetch(self, params: Any = None) -> dict[str, Any]:
-        """Download the missing weight files and verify the ones that are there.
-
-        Like a pipeline step, the call runs to completion before the server
-        answers anything else, and reports a download meanwhile through
-        progress notifications counting bytes. A file that fails does not
-        stop the others; its message is in ``errors``, and the status of
-        every file follows as ``models.status`` gives it.
-        """
-        errors = self._fetch_files(
-            registration_weights.REGISTRATION_WEIGHTS, self.config.models_dir
-        )
-        return {"success": not errors, "errors": errors, **self._models_status()}
-
-    def _atlas_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the configured atlas's files and caches as they stand, without hashing any.
-
-        ``files`` lists the annotation and the reference image the
-        configuration selects, each as ``models.status`` describes a weight
-        file, with ``cache_path`` and ``cache_built`` telling whether the
-        volume has been decoded into the atlas cache, and ``credit`` for a
-        file that has one. It is empty for a BrainGlobe atlas, which keeps its
-        own files.
-        """
-        return {
-            "atlas_name": self.config.atlas.atlas_name,
-            "reference_name": self.config.atlas.reference_name,
-            "atlas_files_dir": str(self.config.atlas_files_dir),
-            "atlas_cache_dir": str(self.config.atlas_cache_dir),
-            "files": [
-                {
-                    **_file_status_to_dict(volume.file),
-                    "cache_path": str(volume.cache_path),
-                    "cache_built": volume.cache_built,
-                }
-                for volume in atlas_status(self.config)
-            ],
-        }
-
-    def _atlas_fetch(self, params: Any = None) -> dict[str, Any]:
-        """Make the configured atlas ready: fetch and verify its files, then decode them.
-
-        Runs and reports as ``models.fetch`` does. Once every file is
-        verified, each volume that is not in the atlas cache yet is decoded
-        into it, which takes longer than the check; meanwhile the progress
-        notifications say which file is being decoded and count the passes
-        over it. The status of every file follows as ``atlas.status`` gives
-        it.
-        """
-        errors = prepare_atlas(
-            self.config, download=self._send_download_progress, decode=self.send_progress
-        )
-        return {
-            "success": not errors,
-            "errors": [str(error) for error in errors],
-            **self._atlas_status(),
-        }
-
-    def _fetch_files(self, files: Sequence[RegisteredFile], directory: Path) -> list[str]:
-        """Fetch the missing files and check the ones that are there; the messages of failures."""
-        errors = ensure_files(files, directory, progress=self._send_download_progress)
-        return [str(error) for error in errors]
-
-    def _send_download_progress(self, file: RegisteredFile, received: int, expected: int) -> None:
-        self.send_progress(received, expected, f"Downloading {file.file_name}")
-
-    def _ping(self, params: Any = None) -> str:
-        return "pong"
-
-    def send_progress(self, current: int, total: int, message: str) -> None:
-        """Send a progress notification to the frontend."""
-        notification = {
-            "jsonrpc": "2.0",
-            "method": "progress",
-            "params": {"current": current, "total": total, "message": message},
-        }
-        sys.stdout.write(json.dumps(notification) + "\n")
-        sys.stdout.flush()
-
-    def _handle_request(self, request: dict[str, Any]) -> dict[str, Any] | None:
-        """Process a single JSON-RPC request."""
-        method = request.get("method")
-        params = request.get("params", {})
-        request_id = request.get("id")
-
-        # Notifications (no id) don't get responses
-        if request_id is None:
-            return None
-
-        if not isinstance(method, str):
-            return _error(request_id, INVALID_REQUEST, "Invalid Request: method must be a string")
-        if not isinstance(params, (dict, list)):
-            return _error(
-                request_id, INVALID_REQUEST, "Invalid Request: params must be an object or array"
-            )
-
-        handler = self._handlers.get(method)
-        if handler is None:
-            return _error(request_id, METHOD_NOT_FOUND, f"Method not found: {method}")
-
-        try:
-            result = handler(params)
-            return {"jsonrpc": "2.0", "result": result, "id": request_id}
-        except InvalidParams as e:
-            return _error(request_id, INVALID_PARAMS, str(e), data=e.data)
-        except Exception as e:
-            logger.exception("Error handling %s", method)
-            return _error(request_id, SERVER_ERROR, str(e), data=traceback.format_exc())
-
-    def run(self) -> None:
-        """Main loop: read JSON-RPC requests from stdin, write responses to stdout."""
-        logger.info("Belljar server started")
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError as e:
-                _write(_error(None, PARSE_ERROR, f"Parse error: {e}"))
-                continue
-
-            if not isinstance(request, dict):
-                _write(_error(None, INVALID_REQUEST, "Invalid Request: must be a JSON object"))
-                continue
-
-            response = self._handle_request(request)
-            if response is not None:
-                _write(response)
-
-        logger.info("Belljar server shutting down")
 
 
 def _invalid_params(method: str, error: ValidationError) -> InvalidParams:
@@ -353,8 +843,78 @@ def _require_object(params: Any) -> dict[str, Any]:
     return params
 
 
+def _request_problem(request: dict[str, Any]) -> str | None:
+    """Say what keeps an object from being a request; None for a request."""
+    if request.get("jsonrpc") != "2.0":
+        return 'jsonrpc must be "2.0"'
+    if not isinstance(request.get("method"), str):
+        return "method must be a string"
+    if not isinstance(request.get("params", {}), (dict, list)):
+        return "params must be an object or array"
+    return None
+
+
+def _is_id(value: Any) -> bool:
+    """Whether a value can be the id of a request.
+
+    A string can, and an integer that JavaScript holds exactly. No float
+    can, even one that is whole: a response has to carry the id back as it
+    came, which a number that is not finite cannot be, and ``1`` and ``1.0``
+    would name the same job. A boolean is not an integer here.
+    """
+    if isinstance(value, str):
+        return True
+    return type(value) is int and abs(value) <= MAX_INTEGER_ID
+
+
+def _not_json(constant: str) -> NoReturn:
+    raise ValueError(f"{constant} is not JSON")
+
+
+def _encode(frame: dict[str, Any]) -> str:
+    """One frame as its line.
+
+    Raises:
+        TypeError: If the frame holds a value JSON has no form for.
+        ValueError: If it holds a number that is not finite.
+    """
+    return json.dumps(frame, allow_nan=False) + "\n"
+
+
+def _response_line(response: dict[str, Any], method: str) -> str | None:
+    """Encode a response, or an internal error in its place when it cannot be encoded.
+
+    The error is made of the id, which was checked when the request was read,
+    and of text, so it can be encoded whatever the response held. Were it not,
+    that is logged and there is no line: nothing here raises.
+    """
+    try:
+        return _encode(response)
+    except Exception as error:
+        logger.error("The response to %s cannot be encoded", method, exc_info=error)
+        try:
+            return _encode(
+                _error(
+                    response.get("id"),
+                    INTERNAL_ERROR,
+                    f"The response to {method} cannot be sent as JSON: {error}",
+                    data={
+                        "type": type(error).__name__,
+                        "traceback": "".join(traceback.format_exception(error)),
+                    },
+                )
+            )
+        except Exception:
+            logger.exception("No response to %s is sent", method)
+            return None
+
+
+def _result(request_id: RequestId | None, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "result": result, "id": request_id}
+
+
 def _error(
-    request_id: Any, code: int, message: str, data: Any = None
+    request_id: RequestId | None, code: int, message: str, data: Any = None
 ) -> dict[str, Any]:
     error: dict[str, Any] = {"code": code, "message": message}
     if data is not None:
@@ -362,9 +922,24 @@ def _error(
     return {"jsonrpc": "2.0", "error": error, "id": request_id}
 
 
-def _write(response: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(response) + "\n")
-    sys.stdout.flush()
+def _cancelled(request_id: RequestId) -> dict[str, Any]:
+    return _error(request_id, REQUEST_CANCELLED, "Request cancelled")
+
+
+def _failure(request_id: RequestId | None, method: str, error: BaseException) -> dict[str, Any]:
+    """The error response for what a handler raised, logged unless the params were at fault."""
+    if isinstance(error, InvalidParams):
+        return _error(request_id, INVALID_PARAMS, str(error), data=error.data)
+    logger.error("Error handling %s", method, exc_info=error)
+    return _error(
+        request_id,
+        INTERNAL_ERROR,
+        str(error) or type(error).__name__,
+        data={
+            "type": type(error).__name__,
+            "traceback": "".join(traceback.format_exception(error)),
+        },
+    )
 
 
 def main() -> None:
@@ -372,11 +947,9 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        stream=sys.stderr,  # Log to stderr so it doesn't interfere with JSON-RPC on stdout
+        stream=sys.stderr,
     )
-    config = BelljarConfig()
-    server = BelljarServer(config)
-    server.run()
+    serve_stdio(BelljarServer(BelljarConfig()))
 
 
 if __name__ == "__main__":

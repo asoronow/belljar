@@ -1,0 +1,108 @@
+"""How a running step tells how far it is, and how it learns that it was asked to stop.
+
+A step is handed one :class:`Progress` for the length of a run. It reports
+through it, and asks it at every point where stopping leaves nothing half
+done whether to go on. This module imports none of the libraries the steps
+compute with, so that a caller can hold a progress without loading them.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from belljar.io.verified_files import RegisteredFile
+
+__all__ = ["NoProgress", "Progress", "StepCancelled", "decode_progress", "download_progress"]
+
+
+class StepCancelled(BaseException):
+    """A run stopped because it was asked to.
+
+    Not an ``Exception``: a step that catches ``Exception`` around one
+    section, to go on with the next, must not take the end of the run for the
+    failure of that section.
+    """
+
+
+class Progress(Protocol):
+    """What one run of a step reports to and is cancelled through."""
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        """Tell how far the run is.
+
+        Args:
+            current: Units of work done.
+            total: Units of work in all.
+            message: What is being done, for people.
+            section: Name of the section about to be worked on, when the
+                units are sections; ``current`` is then the number of
+                sections finished.
+        """
+        ...
+
+    def raise_if_cancelled(self) -> None:
+        """Stop the run if it was asked to stop.
+
+        A step calls this where stopping leaves nothing half done: before
+        each section, and between the chunks of a download.
+
+        Raises:
+            StepCancelled: If the run was cancelled.
+        """
+        ...
+
+
+class NoProgress:
+    """A progress that reports to nobody and is never cancelled.
+
+    A progress that only shows a run, and has no way to stop one, derives
+    from this and reports in its own way.
+    """
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        return
+
+    def raise_if_cancelled(self) -> None:
+        return
+
+
+def download_progress(progress: Progress) -> Callable[[RegisteredFile, int, int], None]:
+    """Make the callback through which a download reports to the progress of a run.
+
+    The callback is called before a download starts and after each of its
+    chunks, with the file, the bytes received and the bytes expected. A run
+    that was cancelled stops at a call that leaves bytes to come, and the
+    download keeps nothing of the file it did not finish; a file whose last
+    chunk has arrived is kept.
+    """
+
+    def downloading(file: RegisteredFile, received: int, expected: int) -> None:
+        if received < expected:
+            progress.raise_if_cancelled()
+        progress.report(received, expected, f"Downloading {file.file_name}")
+
+    return downloading
+
+
+def decode_progress(progress: Progress) -> Callable[[int, int, str], None]:
+    """Make the callback through which the decoding of an atlas volume reports to a run.
+
+    The callback is called before each pass over the volume and after the
+    last, with the passes done, the passes needed and a message. A run that
+    was cancelled stops before a pass, and nothing of the unfinished cache is
+    kept; a volume whose last pass is done is kept.
+    """
+
+    def decoding(current: int, total: int, message: str) -> None:
+        if current < total:
+            progress.raise_if_cancelled()
+        progress.report(current, total, message)
+
+    return decoding

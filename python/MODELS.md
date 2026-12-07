@@ -58,7 +58,7 @@ The checkpoint of the position estimator, `best_model.pt`, is kept in the same d
 
 `belljar models fetch` downloads the files that are missing, showing progress on the terminal, and hashes the ones that are there and not yet verified. It exits with status 1 when a file could not be made ready.
 
-The JSON-RPC server offers the same two operations as `models.status` and `models.fetch`. While a file downloads, the server sends its usual `progress` notifications with the bytes received as `current` and the size of the file as `total`.
+The JSON-RPC server offers the same two operations as `models.status` and `models.fetch`. `models.status` is answered at once. `models.fetch` is queued as a job, like a pipeline step, and needs a request id. While a file downloads, the server sends its usual `progress` notifications under that id, with the bytes received as `current` and the size of the file as `total`. A `cancel` of the request stops the download between two chunks, and nothing of the unfinished file is kept. The docstring of `belljar.server` describes the protocol.
 
 Code that needs both files calls `belljar.registration.weights.ensure_registration_weights(config)`, which returns their paths once they are verified. It raises `WeightsUnavailableError` when a file is missing and cannot be downloaded, and `WeightsMismatchError` when a file is not the registered one.
 

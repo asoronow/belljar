@@ -13,13 +13,7 @@ from pydantic import ValidationError
 from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig, RegistrationConfig
 from belljar.io.project import migrate_pickle_alignment
-from belljar.pipeline.align import AlignStep
-from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
-from belljar.pipeline.detect import DetectStep
-from belljar.pipeline.estimate import EstimateStep
-from belljar.pipeline.max_projection import MaxProjectionStep
 from belljar.pipeline.params import (
     AlignParams,
     CollateParams,
@@ -29,7 +23,6 @@ from belljar.pipeline.params import (
     MaxProjectionParams,
     SharpenParams,
 )
-from belljar.pipeline.sharpen import SharpenStep
 from belljar.types import SliceAlignment
 
 
@@ -95,22 +88,6 @@ class TestParamsModels:
         assert params.alignments[0].section_name == "s0"
         assert isinstance(params.alignments[0].ap_position, float)
 
-    @pytest.mark.parametrize(
-        "step_cls,params_cls",
-        [
-            (MaxProjectionStep, MaxProjectionParams),
-            (SharpenStep, SharpenParams),
-            (EstimateStep, EstimateParams),
-            (AlignStep, AlignParams),
-            (DetectStep, DetectParams),
-            (CountStep, CountParams),
-            (CollateStep, CollateParams),
-        ],
-    )
-    def test_each_step_declares_its_params_class(self, step_cls, params_cls) -> None:
-        assert issubclass(step_cls, PipelineStep)
-        assert step_cls.params_class is params_cls
-
 
 class TestConfigRejectsUnknownKeys:
     def test_registration_rejects_stale_key(self) -> None:
@@ -174,7 +151,7 @@ def _detections(tmp_path: Path) -> Path:
 
 class TestCountUsesProviderStructureMap:
     def test_counts_with_structure_map_from_provider(self, tmp_path) -> None:
-        from belljar.pipeline.base import _noop_progress
+        from belljar.pipeline.progress import NoProgress
 
         pred_dir = _detections(tmp_path)
         ann_dir = tmp_path / "ann"
@@ -194,7 +171,7 @@ class TestCountUsesProviderStructureMap:
         params = CountParams(
             predictions_dir=pred_dir, annotations_dir=ann_dir, output_dir=tmp_path / "out"
         )
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert result.success, result.errors
         assert result.metrics["total_detections_assigned"] == 2

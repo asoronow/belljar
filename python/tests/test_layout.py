@@ -16,9 +16,9 @@ from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import AlignConfig, BelljarConfig
 from belljar.pipeline.align import AlignStep
-from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
+from belljar.pipeline.progress import NoProgress
 from belljar.registration.classical import register_to_atlas
 from belljar.types import DetectionResult, SliceAlignment
 
@@ -66,7 +66,7 @@ def _count(config, provider, predictions_dir: Path, annotations_dir: Path, out: 
     params = CountParams(
         predictions_dir=predictions_dir, annotations_dir=annotations_dir, output_dir=out
     )
-    return step.run(_noop_progress, params)
+    return step.run(NoProgress(), params)
 
 
 class TestAlignThenCount:
@@ -82,7 +82,7 @@ class TestAlignThenCount:
         params = AlignParams.model_validate(
             {"input_dir": sections, "output_dir": aligned, "alignments": alignments}
         )
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
         assert result.success, result.errors
 
         names = sorted(p.name for p in aligned.iterdir())
@@ -123,7 +123,7 @@ class TestAlignThenCount:
         )
 
         result = AlignStep(fast_config, atlas_provider=structured_provider).run(
-            _noop_progress, params
+            NoProgress(), params
         )
 
         assert result.success, result.errors
@@ -159,7 +159,7 @@ class TestAlignThenCount:
             "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
         ):
             result = AlignStep(fast_config, atlas_provider=structured_provider).run(
-                _noop_progress, params
+                NoProgress(), params
             )
 
         assert result.success, result.errors
@@ -203,7 +203,7 @@ class TestAlignThenCount:
             "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording
         ):
             result = AlignStep(fast_config, atlas_provider=structured_provider).run(
-                _noop_progress, params
+                NoProgress(), params
             )
 
         assert result.success, result.warnings

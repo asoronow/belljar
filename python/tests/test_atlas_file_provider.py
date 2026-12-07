@@ -177,16 +177,41 @@ class TestCache:
         assert provider.annotation is provider.annotation
         assert decodes == ["annotation_small.nrrd"]
 
-    def test_decoding_reports_progress(self, home: Path) -> None:
-        calls: list[tuple[int, int, str]] = []
-        provider = FileAtlasProvider(_config(home), progress=lambda *call: calls.append(call))
+    def test_preparing_reports_each_decode_to_the_progress_of_the_call(self, home: Path) -> None:
+        first: list[tuple[int, int, str]] = []
+        second: list[tuple[int, int, str]] = []
+        provider = FileAtlasProvider(_config(home))
 
-        _ = provider.annotation
+        provider.prepare(lambda *call: first.append(call))
+        provider.prepare(lambda *call: second.append(call))
 
-        assert calls == [
+        assert first == [
             (0, 1, "Decoding annotation_small.nrrd into the cache"),
             (1, 1, "Decoding annotation_small.nrrd into the cache"),
+            (0, 1, "Decoding averaged_small.nrrd into the cache"),
+            (1, 1, "Decoding averaged_small.nrrd into the cache"),
         ]
+        assert second == []
+
+    def test_decode_that_its_progress_stopped_is_done_by_the_next_preparation(
+        self, home: Path, decodes: list[str]
+    ) -> None:
+        class Stopped(BaseException):
+            pass
+
+        def stopping(done: int, needed: int, message: str) -> None:
+            raise Stopped
+
+        provider = FileAtlasProvider(_config(home))
+
+        with pytest.raises(Stopped):
+            provider.prepare(stopping)
+        left_in_the_cache = list(_config(home).atlas_cache_dir.iterdir())
+        provider.prepare()
+
+        assert left_in_the_cache == []
+        assert decodes == ["annotation_small.nrrd", "annotation_small.nrrd", "averaged_small.nrrd"]
+        assert np.array_equal(provider.annotation, ANNOTATION)
 
     def test_annotation_that_changed_is_decoded_again(
         self,
@@ -394,14 +419,6 @@ class TestFactory:
         step = CountStep(BelljarConfig(home_dir=tmp_path))
         assert isinstance(step.atlas_provider, FileAtlasProvider)
 
-    def test_progress_reaches_the_file_provider(self, home: Path) -> None:
-        calls: list[tuple[int, int, str]] = []
-
-        provider = create_atlas_provider(_config(home), progress=lambda *call: calls.append(call))
-        _ = provider.reference
-
-        assert [call[2] for call in calls] == ["Decoding averaged_small.nrrd into the cache"] * 2
-
     @pytest.mark.parametrize(
         ("atlas_name", "reference_name"),
         [
@@ -438,25 +455,9 @@ class TestFactory:
         step = CountStep(_config(tmp_path))
 
         assert step.atlas_provider is step.atlas_provider
-        assert step.open_atlas() is step.atlas_provider
 
-    def test_pipeline_step_opens_its_atlas_with_the_progress_of_the_first_call(
-        self, home: Path
-    ) -> None:
-        first: list[str] = []
-        second: list[str] = []
-        step = CountStep(_config(home))
-
-        provider = step.open_atlas(lambda done, needed, message: first.append(message))
-        again = step.open_atlas(lambda done, needed, message: second.append(message))
-        _ = provider.reference
-
-        assert again is provider is step.atlas_provider
-        assert first == ["Decoding averaged_small.nrrd into the cache"] * 2
-        assert second == []
-
-    def test_pipeline_step_handed_a_provider_opens_that_one(self, tmp_path: Path) -> None:
+    def test_pipeline_step_handed_a_provider_serves_that_one(self, tmp_path: Path) -> None:
         handed = AtlasProvider("allen_mouse_10um")
         step = CountStep(_config(tmp_path), atlas_provider=handed)
 
-        assert step.open_atlas(lambda *_: None) is handed
+        assert step.atlas_provider is handed

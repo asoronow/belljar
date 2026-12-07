@@ -209,7 +209,9 @@ def ensure_file(
         directory: Directory the file is kept in; created for a download.
         progress: Called with the file, the bytes received and the bytes
             expected: once before a download starts and after every chunk of
-            it. Not called for a file that is already there.
+            it. Not called for a file that is already there. Whatever it
+            raises ends the download and is passed on, and nothing of the
+            download is kept.
         fetch: Whether a missing file may be downloaded.
 
     Returns:

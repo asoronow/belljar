@@ -19,10 +19,10 @@ from belljar.evaluation.counts import (
     read_region_counts,
     write_count_comparison,
 )
-from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import CollateParams, CountParams
+from belljar.pipeline.progress import NoProgress
 from belljar.types import DetectionResult
 from tests.atlas_source import ArrayAtlas
 
@@ -90,7 +90,7 @@ def count_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
         with open(detections / f"Predictions_{name}.pkl", "wb") as file:
             pickle.dump(results, file)
     result = CountStep(BelljarConfig(), atlas_provider=_atlas()).run(
-        _noop_progress,
+        NoProgress(),
         CountParams(
             predictions_dir=detections, annotations_dir=annotations, output_dir=root / "out"
         ),
@@ -115,7 +115,7 @@ class TestReadRegionCounts:
         self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:
         result = CollateStep(BelljarConfig(), atlas_provider=_atlas()).run(
-            _noop_progress, CollateParams(input_csv=count_results, output_dir=tmp_path)
+            NoProgress(), CollateParams(input_csv=count_results, output_dir=tmp_path)
         )
         assert result.success, result.errors
         collated = tmp_path / "collated_results.csv"

@@ -94,6 +94,7 @@ from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import NoProgress
 from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment
 
@@ -734,6 +735,24 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+class _SaidProgress(NoProgress):
+    """The progress of the align step, said on stderr once per message.
+
+    The decoding of the atlas reports many times under one message. The run
+    is stopped from the keyboard and never through its progress.
+    """
+
+    def __init__(self) -> None:
+        self._last_message = ""
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        if message != self._last_message:
+            self._last_message = message
+            _say(message if section is None else f"[{current + 1}/{total}] {message}")
+
+
 def _write_inputs(
     fixtures: Path, manifest: Mapping[str, Any], keys: Sequence[str], work: Path
 ) -> None:
@@ -995,23 +1014,13 @@ def _align(
     if not pending:
         return {}
 
-    last_message = ""
-
-    def progress(current: int, total: int, message: str) -> None:
-        # The decoding of the atlas reports many times under one message.
-        nonlocal last_message
-        if message != last_message:
-            last_message = message
-            numbered = message.startswith("Registering")
-            _say(f"[{current + 1}/{total}] {message}" if numbered else message)
-
     params = AlignParams(
         input_dir=sections_dir,
         output_dir=aligned,
         alignments=[alignment_of(key, manifest["sections"][key]) for key in pending],
         polarity=POLARITY,
     )
-    result = AlignStep(config).run(progress, params)
+    result = AlignStep(config).run(_SaidProgress(), params)
     if not result.success and not result.warnings:
         raise RuntimeError("; ".join(result.errors))
     failed: dict[str, str] = {}

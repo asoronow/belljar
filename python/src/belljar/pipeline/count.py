@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.io.atomic import written_whole
+from belljar.io.formats import section_stem
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
 from belljar.registration.preprocessing import resize_nearest_neighbor
 from belljar.types import DetectionResult, StepResult
@@ -23,6 +25,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +39,7 @@ class SectionPairingError(ValueError):
 
 
 def _section_stem(path: Path) -> str:
-    """Section key: prefix removed, then everything from the first dot.
+    """Section key: prefix removed, then the stem every step names a section by.
 
     The v1 detector names output from the first dot of the image name while
     the v1 aligner names from the last, so the first-dot stem is the only key
@@ -46,7 +50,7 @@ def _section_stem(path: Path) -> str:
         if name.startswith(prefix):
             name = name[len(prefix) :]
             break
-    return name.split(".")[0]
+    return section_stem(path.with_name(name))
 
 
 def _files_by_stem(directory: Path, suffixes: tuple[str, ...], label: str) -> dict[str, Path]:
@@ -187,21 +191,11 @@ def _get_parent_acronym(
 class CountStep(PipelineStep[CountParams]):
     """Count detected cells per brain region."""
 
-    params_class = CountParams
-
     @property
     def name(self) -> str:
         return "Count"
 
-    def validate_inputs(self, params: CountParams) -> list[str]:
-        errors: list[str] = []
-        if not params.predictions_dir.is_dir():
-            errors.append(f"Predictions directory does not exist: {params.predictions_dir}")
-        if not params.annotations_dir.is_dir():
-            errors.append(f"Annotations directory does not exist: {params.annotations_dir}")
-        return errors
-
-    def run(self, progress: ProgressCallback, params: CountParams) -> StepResult:
+    def run(self, progress: Progress, params: CountParams) -> StepResult:
         predictions_dir = params.predictions_dir
         annotations_dir = params.annotations_dir
         output_dir = params.output_dir
@@ -227,8 +221,10 @@ class CountStep(PipelineStep[CountParams]):
         colocalized: dict[str, dict[int, dict[int, float]]] = {}
         region_areas: dict[str, dict[str, int]] = {}
 
+        total = len(section_pairs)
         for i, (section_name, pred_path, ann_path) in enumerate(section_pairs):
-            progress(i, len(section_pairs), f"Counting {section_name}")
+            progress.raise_if_cancelled()
+            progress.report(i, total, f"Counting {section_name}", section=section_name)
 
             try:
                 with open(pred_path, "rb") as f:
@@ -291,11 +287,13 @@ class CountStep(PipelineStep[CountParams]):
                 logger.exception("Counting failed for %s", section_name)
 
         # Write CSV output
-        progress(len(section_pairs), len(section_pairs) + 1, "Writing output")
+        progress.raise_if_cancelled()
+        progress.report(total, total, "Writing output")
         csv_path = output_dir / "count_results.csv"
-        _write_count_csv(csv_path, sums, colocalized, region_areas, regions, acronym_to_id)
+        with written_whole(csv_path) as part:
+            _write_count_csv(part, sums, colocalized, region_areas, regions, acronym_to_id)
 
-        progress(len(section_pairs) + 1, len(section_pairs) + 1, "Done")
+        progress.report(total, total, "Done")
 
         # Compute total counts
         total_counts = 0

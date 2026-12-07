@@ -11,11 +11,11 @@ import tifffile as tiff
 
 from belljar.config import BelljarConfig
 from belljar.io.formats import check_unique_stems, list_images, list_tiffs
-from belljar.pipeline.base import _noop_progress
 from belljar.pipeline.collate import collate_counts
 from belljar.pipeline.count import compute_overlaps, iou, load_annotation, percent_colocalized
 from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
 from belljar.pipeline.params import MaxProjectionParams, SharpenParams
+from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.sharpen import SharpenStep, enhance_contrast, sharpen_image
 
 
@@ -32,19 +32,15 @@ def temp_dirs():
 
 
 class TestMaxProjectionStep:
-    def test_validates_nonexistent_dir(self, config: BelljarConfig) -> None:
-        step = MaxProjectionStep(config)
+    def test_validates_nonexistent_dir(self) -> None:
         params = MaxProjectionParams(input_dir="/nonexistent", output_dir="/tmp/out")
-        errors = step.validate_inputs(params)
+        errors = params.input_errors()
         assert any("does not exist" in e for e in errors)
 
-    def test_validates_existing_dir(
-        self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
-    ) -> None:
+    def test_validates_existing_dir(self, temp_dirs: tuple[Path, Path]) -> None:
         input_dir, output_dir = temp_dirs
-        step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        assert step.validate_inputs(params) == []
+        assert params.input_errors() == []
 
     def test_no_files_returns_failure(
         self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
@@ -52,7 +48,7 @@ class TestMaxProjectionStep:
         input_dir, output_dir = temp_dirs
         step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
         assert not result.success
         assert result.errors
 
@@ -66,7 +62,7 @@ class TestMaxProjectionStep:
 
         step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
         assert result.success
         assert result.metrics["files_processed"] == 1
         assert (output_dir / "test.tif").exists()
@@ -180,7 +176,7 @@ class TestMaxProjectionDiscovery:
 
         step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert result.success
         assert result.warnings == []
@@ -195,7 +191,7 @@ class TestMaxProjectionDiscovery:
 
         step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert not result.success
         assert any("a.1.tif" in e and "a.2.tif" in e for e in result.errors)
@@ -211,7 +207,7 @@ class TestMaxProjectionDiscovery:
 
         step = MaxProjectionStep(config)
         params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert result.success
         out = tiff.imread(output_dir / "2704_TH_10x.tif")
@@ -220,11 +216,9 @@ class TestMaxProjectionDiscovery:
 
 
 class TestSharpenStep:
-    def test_validates_inputs(self, config: BelljarConfig) -> None:
-        step = SharpenStep(config)
-        params = SharpenParams(input_dir="/tmp/in", output_dir="/tmp/out")
-        # /tmp/in doesn't exist
-        assert len(step.validate_inputs(params)) > 0
+    def test_validates_inputs(self, tmp_path: Path) -> None:
+        params = SharpenParams(input_dir=tmp_path / "absent", output_dir=tmp_path / "out")
+        assert len(params.input_errors()) > 0
 
     def test_sharpen_image_preserves_dtype(self) -> None:
         img = np.random.randint(0, 255, (50, 50), dtype=np.uint8)
@@ -240,7 +234,7 @@ class TestSharpenStep:
 
         step = SharpenStep(config)
         params = SharpenParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert result.success
         assert sorted(p.name for p in output_dir.iterdir()) == ["a.tif", "b.tif"]
@@ -255,7 +249,7 @@ class TestSharpenStep:
 
         step = SharpenStep(config)
         params = SharpenParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(_noop_progress, params)
+        result = step.run(NoProgress(), params)
 
         assert not result.success
         assert any("a.tif" in e and "a.tiff" in e for e in result.errors)
