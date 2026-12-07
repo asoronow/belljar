@@ -16,9 +16,11 @@ line is passed over.
 Requests
 --------
 ``{"jsonrpc": "2.0", "id": ..., "method": ..., "params": {...}}``. The id is
-a string or a number. ``params`` is an object and may be left out. A request
-without an id, or with the id ``null``, is a notification: a control method
-is carried out and nothing is answered.
+a string or an integer from -(2**53 - 1) to 2**53 - 1, the integers a
+JavaScript client holds exactly. A number written with a fraction or an
+exponent is not an id, whatever its value. ``params`` is an object and may be
+left out. A request without an id, or with the id ``null``, is a
+notification: a control method is carried out and nothing is answered.
 
 Control methods are answered at once by the thread that reads the requests,
 whatever else is running:
@@ -88,8 +90,9 @@ Errors
 -32600
     The request is not a request object, its ``jsonrpc`` is not ``"2.0"``,
     its method is not a string, its params are neither an object nor an
-    array, its id is neither a string nor a number, or it is a job request
-    without an id or with the id of a job in progress.
+    array, its id is not one a request may have (answered with the id
+    ``null``), or it is a job request without an id or with the id of a job
+    in progress.
 -32601
     No such method.
 -32602
@@ -134,7 +137,7 @@ if TYPE_CHECKING:
     from belljar.pipeline.progress import Progress
     from belljar.types import StepResult
 
-    RequestId = str | int | float
+    RequestId = str | int
     ControlHandler = Callable[[Any], Any]
     JobRun = Callable[[Progress], Any]
     JobHandler = Callable[[Any], JobRun]
@@ -150,6 +153,11 @@ REQUEST_CANCELLED = -32800
 
 ETA_WINDOW = 5
 """Number of sections whose times the estimate of the time left is averaged over."""
+
+MAX_INTEGER_ID = 2**53 - 1
+"""The largest integer, of either sign, that a request may have as its id."""
+
+_ID_PROBLEM = f"id must be a string, or an integer from -{MAX_INTEGER_ID} to {MAX_INTEGER_ID}"
 
 _RESERVED_METHODS = ("cancel", "shutdown")
 
@@ -555,7 +563,7 @@ class _Session:
 
         request_id = request.get("id")
         if request_id is not None and not _is_id(request_id):
-            request_id, problem = None, "id must be a string or a number"
+            request_id, problem = None, _ID_PROBLEM
         else:
             problem = _request_problem(request)
         if problem is not None:
@@ -626,7 +634,7 @@ class _Session:
     def _cancel(self, params: Any) -> dict[str, bool]:
         target = _require_object(params).get("id")
         if target is None or not _is_id(target):
-            raise InvalidParams("id: the id of a job request is required, a string or a number")
+            raise InvalidParams(f"id: the id of a job request is required; an {_ID_PROBLEM}")
         with self._lock:
             job = self._in_progress.get(target)
             if job is None:
@@ -822,8 +830,16 @@ def _request_problem(request: dict[str, Any]) -> str | None:
 
 
 def _is_id(value: Any) -> bool:
-    """Whether a value can be the id of a request: a string or a number, and no boolean."""
-    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+    """Whether a value can be the id of a request.
+
+    A string can, and an integer that JavaScript holds exactly. No float
+    can, even one that is whole: a response has to carry the id back as it
+    came, which a number that is not finite cannot be, and ``1`` and ``1.0``
+    would name the same job. A boolean is not an integer here.
+    """
+    if isinstance(value, str):
+        return True
+    return type(value) is int and abs(value) <= MAX_INTEGER_ID
 
 
 def _not_json(constant: str) -> NoReturn:

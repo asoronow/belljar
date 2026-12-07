@@ -163,15 +163,54 @@ class TestErrors:
             1, {"code": -32600, "message": f"Invalid Request: {problem}"}
         )
 
-    @pytest.mark.parametrize("bad_id", [True, [1], {"a": 1}])
-    def test_id_that_is_neither_string_nor_number_is_an_invalid_request_with_a_null_id(
-        self, client: Client, bad_id: Any
+    @pytest.mark.parametrize("method", ["ping", "test.job"])
+    @pytest.mark.parametrize(
+        "bad_id",
+        [
+            "1e999",
+            "-1e999",
+            "1.5",
+            "1.0",
+            "1e2",
+            "true",
+            "123456789012345678901234567890",
+            "9007199254740992",
+            "-9007199254740992",
+            '{"a": 1}',
+            "[1]",
+        ],
+    )
+    def test_id_that_is_no_string_and_no_integer_a_client_holds_exactly_is_an_invalid_request(
+        self, server: BelljarServer, client: Client, bad_id: str, method: str
     ) -> None:
-        response = client.exchange({"jsonrpc": "2.0", "id": bad_id, "method": "ping"})
+        job = _held(server, "test.job")
 
-        assert response == _error(
-            None, {"code": -32600, "message": "Invalid Request: id must be a string or a number"}
+        client.send_line(f'{{"jsonrpc": "2.0", "id": {bad_id}, "method": "{method}"}}')
+        refused = client.response()
+
+        assert refused == _error(
+            None,
+            {
+                "code": -32600,
+                "message": "Invalid Request: id must be a string, or an integer from "
+                "-9007199254740991 to 9007199254740991",
+            },
         )
+        assert client.call("ping")["result"] == "pong"
+        assert job.ran is False
+
+    @pytest.mark.parametrize(
+        "good_id", ["0", "-7", "9007199254740991", "-9007199254740991", '"1e999"', '"1.0"', '""']
+    )
+    def test_string_and_integer_ids_come_back_as_they_were_sent(
+        self, server: BelljarServer, client: Client, good_id: str
+    ) -> None:
+        _held(server, "test.job").release.set()
+
+        for method, result in (("ping", "pong"), ("test.job", "done")):
+            client.send_line(f'{{"jsonrpc": "2.0", "id": {good_id}, "method": "{method}"}}')
+
+            assert client.response() == _result(json.loads(good_id), result)
 
     def test_request_that_is_not_a_request_object_is_answered_even_without_an_id(
         self, client: Client
@@ -697,11 +736,26 @@ class TestCancel:
         assert look_alike["result"] == {"cancelled": False}
         assert client.response() == _result(1, "done")
 
-    @pytest.mark.parametrize("params", [{}, {"id": None}, {"id": True}, {"id": [1]}, [1]])
-    def test_cancel_without_the_id_of_a_request_is_invalid_params(
-        self, client: Client, params: Any
+    @pytest.mark.parametrize(
+        "params",
+        [
+            "{}",
+            '{"id": null}',
+            '{"id": true}',
+            '{"id": [1]}',
+            '{"id": 1.0}',
+            '{"id": 1e999}',
+            '{"id": 123456789012345678901234567890}',
+            "[1]",
+        ],
+    )
+    def test_cancel_without_the_id_a_request_may_have_is_invalid_params(
+        self, client: Client, params: str
     ) -> None:
-        assert client.call("cancel", params)["error"]["code"] == -32602
+        client.send_line(f'{{"jsonrpc": "2.0", "id": 5, "method": "cancel", "params": {params}}}')
+
+        assert client.response()["error"]["code"] == -32602
+        assert client.call("ping")["result"] == "pong"
 
     def test_job_that_had_nothing_left_to_stop_before_answers_with_its_result(
         self, server: BelljarServer, client: Client
