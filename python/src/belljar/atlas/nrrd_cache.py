@@ -190,7 +190,8 @@ def open_volume(
             decode.
         progress: Called while the volume is decoded, with the passes over
             the stream done, the passes needed and a message. Not called
-            when the cache is already there.
+            when the cache is already there. Whatever it raises ends the
+            decode and is passed on, and no cache is left in place.
 
     Raises:
         UnsupportedNrrdError: If the file is not one this reader decodes.
