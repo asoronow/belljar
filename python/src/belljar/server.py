@@ -98,8 +98,8 @@ Errors
 -32602
     The params do not fit the method; ``data`` holds one line per problem.
 -32603
-    The method raised; ``message`` is the message of the exception and
-    ``data`` its ``type`` and ``traceback``.
+    The method raised, or returned what JSON has no form for; ``message`` is
+    the message of the exception and ``data`` its ``type`` and ``traceback``.
 -32800
     The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
     standard input.
@@ -264,22 +264,25 @@ class _JobProgress:
         eta = None
         if section is not None:
             eta = self._eta.update(current, total, time.monotonic())
-        self._writer.write(
-            _encode(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "progress",
-                    "params": {
-                        "id": self._request_id,
-                        "current": min(current, total),
-                        "total": total,
-                        "message": message,
-                        "section": section,
-                        "eta_seconds": eta,
-                    },
-                }
-            )
-        )
+        notification = {
+            "jsonrpc": "2.0",
+            "method": "progress",
+            "params": {
+                "id": self._request_id,
+                "current": min(current, total),
+                "total": total,
+                "message": message,
+                "section": section,
+                "eta_seconds": eta,
+            },
+        }
+        # A report is not worth the run: one that cannot be encoded is left out.
+        try:
+            line = _encode(notification)
+        except (TypeError, ValueError, RecursionError) as error:
+            logger.error("A progress report cannot be encoded and is not sent", exc_info=error)
+            return
+        self._writer.write(line)
 
     def raise_if_cancelled(self) -> None:
         if self._cancelled.is_set():
@@ -590,11 +593,11 @@ class _Session:
         self, request_id: RequestId | None, method: str, handler: ControlHandler, params: Any
     ) -> None:
         try:
-            line = _encode(_result(request_id, handler(params)))
+            response = _result(request_id, handler(params))
         except Exception as error:
-            line = _encode(_failure(request_id, method, error))
+            response = _failure(request_id, method, error)
         if request_id is not None:
-            self._writer.write(line)
+            self._send(response, method)
 
     def _queue_job(
         self, request_id: RequestId | None, method: str, handler: JobHandler, params: Any
@@ -624,7 +627,7 @@ class _Session:
         try:
             run = handler(params)
         except Exception as error:
-            self._send(_failure(request_id, method, error))
+            self._send(_failure(request_id, method, error), method)
             return
         job = _Job(request_id, method, run)
         with self._lock:
@@ -672,19 +675,22 @@ class _Session:
     def _run(self, job: _Job) -> None:
         progress = _JobProgress(job.request_id, self._writer, job.cancelled)
         try:
-            line = _encode(_result(job.request_id, job.run(progress)))
+            response = _result(job.request_id, job.run(progress))
         except StepCancelled:
-            line = _encode(_cancelled(job.request_id))
+            response = _cancelled(job.request_id)
         # A job that exits the interpreter, or fails in any other way, is still answered, and
         # the worker goes on to the next.
         except BaseException as error:
-            line = _encode(_failure(job.request_id, job.method, error))
+            response = _failure(job.request_id, job.method, error)
         with self._lock:
             del self._in_progress[job.request_id]
-        self._writer.write(line)
+        self._send(response, job.method)
 
-    def _send(self, frame: dict[str, Any]) -> None:
-        self._writer.write(_encode(frame))
+    def _send(self, response: dict[str, Any], method: str = "a request") -> None:
+        """Write a response; the thread that sends it goes on whatever the response holds."""
+        line = _response_line(response, method)
+        if line is not None:
+            self._writer.write(line)
 
 
 def serve_stdio(server: BelljarServer) -> None:
@@ -854,6 +860,34 @@ def _encode(frame: dict[str, Any]) -> str:
         ValueError: If it holds a number that is not finite.
     """
     return json.dumps(frame, allow_nan=False) + "\n"
+
+
+def _response_line(response: dict[str, Any], method: str) -> str | None:
+    """Encode a response, or an internal error in its place when it cannot be encoded.
+
+    The error is made of the id, which was checked when the request was read,
+    and of text, so it can be encoded whatever the response held. Were it not,
+    that is logged and there is no line: nothing here raises.
+    """
+    try:
+        return _encode(response)
+    except Exception as error:
+        logger.error("The response to %s cannot be encoded", method, exc_info=error)
+        try:
+            return _encode(
+                _error(
+                    response.get("id"),
+                    INTERNAL_ERROR,
+                    f"The response to {method} cannot be sent as JSON: {error}",
+                    data={
+                        "type": type(error).__name__,
+                        "traceback": "".join(traceback.format_exception(error)),
+                    },
+                )
+            )
+        except Exception:
+            logger.exception("No response to %s is sent", method)
+            return None
 
 
 def _result(request_id: RequestId | None, result: Any) -> dict[str, Any]:

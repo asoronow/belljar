@@ -24,7 +24,13 @@ import tifffile as tiff
 
 import belljar
 from belljar.pipeline import max_projection
-from belljar.server import ETA_WINDOW, BelljarServer, InvalidParams, SectionEta
+from belljar.server import (
+    ETA_WINDOW,
+    BelljarServer,
+    InvalidParams,
+    SectionEta,
+    _response_line,
+)
 from tests.server_client import TIME_LIMIT, Client, HeldJob
 
 if TYPE_CHECKING:
@@ -309,8 +315,43 @@ class TestErrors:
         response = client.call("test.unsendable")
 
         assert response["error"]["code"] == -32603
+        assert response["error"]["message"].startswith(
+            "The response to test.unsendable cannot be sent as JSON: "
+        )
         assert response["error"]["data"]["type"] in ("TypeError", "ValueError")
         assert client.call("ping")["result"] == "pong"
+        assert client.call("cancel", {"id": response["id"]})["result"] == {"cancelled": False}
+
+    @pytest.mark.parametrize("register", ["register_control", "register_job"])
+    def test_error_json_has_no_form_for_is_an_internal_error_made_of_text(
+        self,
+        server: BelljarServer,
+        client: Client,
+        register: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def refusing(params_or_progress: Any) -> None:
+            raise InvalidParams("refused", data={1, 2})
+
+        handlers = {"register_control": refusing, "register_job": lambda params: refusing}
+        getattr(server, register)("test.unsendable", handlers[register])
+
+        response = client.call("test.unsendable")
+
+        assert response["error"]["code"] == -32603
+        assert response["error"]["data"]["type"] == "TypeError"
+        assert "The response to test.unsendable cannot be encoded" in caplog.text
+        assert client.call("ping")["result"] == "pong"
+        assert client.call("cancel", {"id": response["id"]})["result"] == {"cancelled": False}
+
+    def test_response_whose_id_cannot_be_encoded_either_is_logged_and_not_sent(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        line = _response_line({"jsonrpc": "2.0", "result": {1, 2}, "id": float("inf")}, "ping")
+
+        assert line is None
+        assert "The response to ping cannot be encoded" in caplog.text
+        assert "No response to ping is sent" in caplog.text
 
     def test_job_that_exits_the_interpreter_is_answered_and_the_worker_goes_on(
         self, server: BelljarServer, client: Client
@@ -568,6 +609,22 @@ class TestProgress:
             },
             _result(request_id, "done"),
         ]
+
+    def test_report_json_has_no_form_for_is_left_out_and_the_job_goes_on(
+        self, server: BelljarServer, client: Client, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def reporting(progress: Progress) -> str:
+            progress.report(0, 2, "Sent")
+            progress.report(1, float("inf"), "Left out")
+            return "done"
+
+        server.register_job("test.reporting", lambda params: reporting)
+
+        response = client.call("test.reporting")
+
+        assert response["result"] == "done"
+        assert [report["message"] for report in client.progress(response["id"])] == ["Sent"]
+        assert "A progress report cannot be encoded and is not sent" in caplog.text
 
     def test_step_reports_each_section_by_name_with_the_time_left_once_one_has_finished(
         self, client: Client, tmp_path: Path
