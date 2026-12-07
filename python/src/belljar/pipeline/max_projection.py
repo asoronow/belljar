@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import tifffile as tiff
 
+from belljar.io.atomic import written_whole
 from belljar.io.formats import check_unique_stems, list_tiffs, section_stem
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import MaxProjectionParams
 from belljar.types import StepResult
 
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
+
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -68,18 +71,11 @@ def max_project_file(path: Path) -> NDArray:
 class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
     """Collapse z-stack images via max-intensity projection."""
 
-    params_class = MaxProjectionParams
-
     @property
     def name(self) -> str:
         return "Max Projection"
 
-    def validate_inputs(self, params: MaxProjectionParams) -> list[str]:
-        if not params.input_dir.is_dir():
-            return [f"Input directory does not exist: {params.input_dir}"]
-        return []
-
-    def run(self, progress: ProgressCallback, params: MaxProjectionParams) -> StepResult:
+    def run(self, progress: Progress, params: MaxProjectionParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -99,16 +95,19 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
         processed = 0
 
         for i, file_path in enumerate(files):
-            progress(i, len(files), f"Processing {file_path.name}")
+            progress.raise_if_cancelled()
+            section = section_stem(file_path)
+            progress.report(i, len(files), f"Processing {file_path.name}", section=section)
             try:
                 projected = max_project_file(file_path)
-                tiff.imwrite(output_dir / f"{section_stem(file_path)}.tif", projected)
+                with written_whole(output_dir / f"{section}.tif") as part:
+                    tiff.imwrite(part, projected)
                 processed += 1
             except Exception as e:
                 warnings.append(f"Failed to process {file_path.name}: {e}")
                 logger.warning("Failed to process %s: %s", file_path.name, e)
 
-        progress(len(files), len(files), "Done")
+        progress.report(len(files), len(files), "Done")
 
         return StepResult(
             success=processed > 0,

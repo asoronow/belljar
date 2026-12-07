@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import pickle
+from typing import TYPE_CHECKING
 
 from belljar.detection.detector import (
     _prepare_for_detection,
@@ -16,10 +17,14 @@ from belljar.detection.detector import (
     export_bboxes,
     load_image,
 )
+from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams
 from belljar.types import DetectionResult, StepResult
+
+if TYPE_CHECKING:
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -27,21 +32,11 @@ logger = logging.getLogger(__name__)
 class DetectStep(PipelineStep[DetectParams]):
     """Detect cells/neurons in tissue images using YOLO + SAHI."""
 
-    params_class = DetectParams
-
     @property
     def name(self) -> str:
         return "Detect"
 
-    def validate_inputs(self, params: DetectParams) -> list[str]:
-        errors: list[str] = []
-        if not params.input_dir.is_dir():
-            errors.append(f"Input directory does not exist: {params.input_dir}")
-        if not params.model_path.is_file():
-            errors.append(f"Model file does not exist: {params.model_path}")
-        return errors
-
-    def run(self, progress: ProgressCallback, params: DetectParams) -> StepResult:
+    def run(self, progress: Progress, params: DetectParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -65,7 +60,10 @@ class DetectStep(PipelineStep[DetectParams]):
         processed = 0
 
         for i, file_path in enumerate(files):
-            progress(i, len(files), f"Detecting in {file_path.name}")
+            progress.raise_if_cancelled()
+            progress.report(
+                i, len(files), f"Detecting in {file_path.name}", section=file_path.stem
+            )
             try:
                 img, index_order = load_image(file_path)
 
@@ -86,9 +84,8 @@ class DetectStep(PipelineStep[DetectParams]):
                     total_detections += result.count
 
                 # Save results
-                results_path = output_dir / f"{file_path.stem}.pkl"
-                with open(results_path, "wb") as f:
-                    pickle.dump(channel_results, f)
+                with written_whole(output_dir / f"{file_path.stem}.pkl") as part:
+                    part.write_bytes(pickle.dumps(channel_results))
 
                 # Optionally save visualization
                 if save_visualizations and channel_results:
@@ -104,7 +101,7 @@ class DetectStep(PipelineStep[DetectParams]):
                 warnings.append(f"Failed to process {file_path.name}: {e}")
                 logger.exception("Detection failed for %s", file_path.name)
 
-        progress(len(files), len(files), "Done")
+        progress.report(len(files), len(files), "Done")
 
         return StepResult(
             success=processed > 0,

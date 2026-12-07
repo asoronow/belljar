@@ -39,6 +39,7 @@ from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.section_alignment import section_summary
 from belljar.registration.atlas_cut import Candidate, clear_gaps
 from belljar.registration.labels import sample_labels, smooth_labels
@@ -245,7 +246,7 @@ class TestStep:
         threads_before = torch.get_num_threads()
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(section_alignment, "align_section", keeping)
-            result = AlignStep(config).run(lambda current, total, message: None, params)
+            result = AlignStep(config).run(NoProgress(), params)
         atlas = FileAtlasProvider(config)
         slices = {
             row.section_name: slice_for_alignment(atlas, row, config.atlas.cerebrum_parent_ids)

@@ -10,12 +10,15 @@ import csv
 import logging
 from typing import TYPE_CHECKING, Any
 
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.io.atomic import written_whole
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CollateParams
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -114,36 +117,29 @@ def collate_counts(
 class CollateStep(PipelineStep[CollateParams]):
     """Collate counting results across sections into a summary."""
 
-    params_class = CollateParams
-
     @property
     def name(self) -> str:
         return "Collate"
 
-    def validate_inputs(self, params: CollateParams) -> list[str]:
-        if not params.input_csv.is_file():
-            return [f"Input CSV does not exist: {params.input_csv}"]
-        return []
-
-    def run(self, progress: ProgressCallback, params: CollateParams) -> StepResult:
+    def run(self, progress: Progress, params: CollateParams) -> StepResult:
         input_csv = params.input_csv
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
         structure_map = self.atlas_provider.structure_map
         include_layers = params.include_layers
 
-        progress(0, 2, "Collating results")
+        progress.raise_if_cancelled()
+        progress.report(0, 2, "Collating results")
 
         try:
             output_path = output_dir / "collated_results.csv"
-            totals = collate_counts(
-                input_csv, structure_map, output_path, include_layers
-            )
+            with written_whole(output_path) as part:
+                totals = collate_counts(input_csv, structure_map, part, include_layers)
 
             total_count = sum(totals.values())
             num_regions = len(totals)
 
-            progress(2, 2, "Done")
+            progress.report(2, 2, "Done")
 
             return StepResult(
                 success=True,

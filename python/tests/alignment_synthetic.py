@@ -33,6 +33,7 @@ from belljar.registration import weights as registration_weights
 from belljar.registration.weights import WeightFile
 from tests import registration_synthetic as synthetic
 from tests.atlas_source import ArrayAtlas
+from tests.progress_recording import RecordingProgress
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -200,7 +201,7 @@ class Run:
         sections_dir: The directory of the slides.
         output_dir: The directory the step wrote into.
         models: What the step loaded in place of the models.
-        progress: Every call of the progress callback.
+        progress: What the step reported.
         threads_after: The number of threads of torch once the step was done.
     """
 
@@ -209,7 +210,7 @@ class Run:
     sections_dir: Path
     output_dir: Path
     models: StandInModels
-    progress: list[tuple[int, int, str]]
+    progress: RecordingProgress
     threads_after: int
 
 
@@ -224,7 +225,7 @@ def run_step(root: Path) -> Run:
     home = root / "home"
     place_weights(home)
     sections = write_slides(root / "sections", [name for name in NAMES if name != "absent"])
-    progress: list[tuple[int, int, str]] = []
+    progress = RecordingProgress()
     settings = config(
         home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
     )
@@ -235,7 +236,7 @@ def run_step(root: Path) -> Run:
         torch.set_num_threads(THREADS_BEFORE)
         try:
             result = AlignStep(settings, atlas_provider=atlas()).run(
-                lambda current, total, message: progress.append((current, total, message)),
+                progress,
                 params(sections, root / "aligned", NAMES),
             )
             threads_after = torch.get_num_threads()

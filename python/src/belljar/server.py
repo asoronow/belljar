@@ -29,6 +29,7 @@ from belljar.pipeline.detect import DetectStep
 from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.max_projection import MaxProjectionStep
 from belljar.pipeline.sharpen import SharpenStep
+from belljar.pipeline.steps import params_model
 from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
@@ -121,6 +122,21 @@ def _deep_merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]
     return merged
 
 
+class _Notifications:
+    """The progress of a step, sent as notifications; the run is never cancelled."""
+
+    def __init__(self, send: Callable[[int, int, str], None]) -> None:
+        self._send = send
+
+    def report(
+        self, current: int, total: int, message: str, *, section: str | None = None
+    ) -> None:
+        self._send(current, total, message)
+
+    def raise_if_cancelled(self) -> None:
+        return
+
+
 class BelljarServer:
     """JSON-RPC server for the Belljar Python backend."""
 
@@ -157,10 +173,10 @@ class BelljarServer:
         def handler(params: Any) -> dict[str, Any]:
             step = self._get_step(step_name)
             try:
-                model = step.params_class.model_validate(_require_object(params))
+                model = params_model(step_name).model_validate(_require_object(params))
             except ValidationError as e:
                 raise _invalid_params(f"pipeline.{step_name}", e) from e
-            return _step_result_to_dict(step.run(self.send_progress, model))
+            return _step_result_to_dict(step.run(_Notifications(self.send_progress), model))
 
         return handler
 
@@ -174,12 +190,13 @@ class BelljarServer:
         step_name = request.get("step")
         if not isinstance(step_name, str):
             raise InvalidParams("step: field required")
-        step = self._get_step(step_name)
+        if step_name not in STEP_CLASSES:
+            raise InvalidParams(f"Unknown pipeline step: {step_name}")
         try:
-            model = step.params_class.model_validate(request.get("params", {}))
+            model = params_model(step_name).model_validate(request.get("params", {}))
         except ValidationError as e:
             return {"valid": False, "errors": _validation_messages(e)}
-        errors = step.validate_inputs(model)
+        errors = model.input_errors()
         return {"valid": len(errors) == 0, "errors": errors}
 
     def _get_config(self, params: Any = None) -> dict[str, Any]:

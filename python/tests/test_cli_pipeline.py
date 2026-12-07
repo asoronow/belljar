@@ -12,14 +12,12 @@ from belljar.config import BelljarConfig, EstimationConfig
 from belljar.estimation.model_manager import ensure_model
 from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.params import EstimateParams
+from belljar.pipeline.progress import NoProgress, StepCancelled
+from tests.progress_recording import RecordingProgress
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
-
-
-def _noop_progress(current: int, total: int, message: str) -> None:
-    pass
 
 
 @pytest.fixture
@@ -128,30 +126,24 @@ class TestEstimateStep:
         assert step.name == "Estimate"
 
     def test_validate_nonexistent_input_dir(self, tmp_path):
-        config = BelljarConfig()
-        step = EstimateStep(config)
         params = EstimateParams(input_dir=tmp_path / "nope", output_dir=tmp_path / "out")
-        errors = step.validate_inputs(params)
+        errors = params.input_errors()
         assert any("does not exist" in e for e in errors)
 
     def test_validate_nonexistent_model(self, tmp_path):
-        config = BelljarConfig()
-        step = EstimateStep(config)
         params = EstimateParams(
             input_dir=tmp_path,
             output_dir=tmp_path / "out",
             model_path=tmp_path / "no_model.pt",
         )
-        errors = step.validate_inputs(params)
+        errors = params.input_errors()
         assert any("Model file not found" in e for e in errors)
 
     def test_validate_success(self, tmp_path, fake_model):
-        config = BelljarConfig()
-        step = EstimateStep(config)
         params = EstimateParams(
             input_dir=tmp_path, output_dir=tmp_path / "out", model_path=fake_model
         )
-        assert step.validate_inputs(params) == []
+        assert params.input_errors() == []
 
     def test_run_no_images(self, tmp_path, fake_model):
         config = BelljarConfig()
@@ -159,7 +151,7 @@ class TestEstimateStep:
         empty_dir = tmp_path / "empty"
         empty_dir.mkdir()
         result = step.run(
-            _noop_progress,
+            NoProgress(),
             EstimateParams(
                 input_dir=empty_dir, output_dir=tmp_path / "out", model_path=fake_model
             ),
@@ -173,7 +165,7 @@ class TestEstimateStep:
         output_dir = tmp_path / "estimates_out"
 
         result = step.run(
-            _noop_progress,
+            NoProgress(),
             EstimateParams(
                 input_dir=section_images, output_dir=output_dir, model_path=fake_model
             ),
@@ -199,13 +191,42 @@ class TestEstimateStep:
         assert "x_angle" in alignment
         assert "y_angle" in alignment
 
+    def test_each_section_is_reported_by_its_stem(self, section_images, fake_model, tmp_path):
+        progress = RecordingProgress()
+
+        result = EstimateStep(BelljarConfig()).run(
+            progress,
+            EstimateParams(
+                input_dir=section_images, output_dir=tmp_path / "out", model_path=fake_model
+            ),
+        )
+
+        assert result.success
+        assert progress.sections == [None, *(f"section_{i:03d}" for i in range(5)), None]
+        assert progress.polls == 5
+        assert [path.name for path in (tmp_path / "out").iterdir()] == ["estimates.json"]
+
+    def test_cancelled_run_writes_no_estimates(self, section_images, fake_model, tmp_path):
+        progress = RecordingProgress(cancel_at="section_001")
+
+        with pytest.raises(StepCancelled):
+            EstimateStep(BelljarConfig()).run(
+                progress,
+                EstimateParams(
+                    input_dir=section_images, output_dir=tmp_path / "out", model_path=fake_model
+                ),
+            )
+
+        assert progress.sections == [None, "section_000", "section_001"]
+        assert list((tmp_path / "out").iterdir()) == []
+
     def test_run_metrics(self, section_images, fake_model, tmp_path):
         config = BelljarConfig()
         step = EstimateStep(config)
         output_dir = tmp_path / "est_out"
 
         result = step.run(
-            _noop_progress,
+            NoProgress(),
             EstimateParams(
                 input_dir=section_images, output_dir=output_dir, model_path=fake_model
             ),
@@ -224,7 +245,7 @@ class TestEstimateStep:
         output_dir = tmp_path / "est_out"
 
         result = step.run(
-            _noop_progress,
+            NoProgress(),
             EstimateParams(
                 input_dir=section_images, output_dir=output_dir, model_path=fake_model
             ),
@@ -267,7 +288,7 @@ class TestEstimateStepDenormalization:
 
     def _run(self, step, img_dir, out_dir, model_path, **kwargs):
         result = step.run(
-            _noop_progress,
+            NoProgress(),
             EstimateParams(
                 input_dir=img_dir, output_dir=out_dir, model_path=model_path, **kwargs
             ),
@@ -529,9 +550,8 @@ class TestServerIntegration:
         server = BelljarServer()
         assert "pipeline.estimate" in server._handlers
 
-    def test_estimate_step_in_step_classes(self):
-        from belljar.server import BelljarServer
+    def test_estimate_step_is_registered_with_its_params(self):
+        from belljar.pipeline.steps import params_model, step_class
 
-        server = BelljarServer()
-        step = server._get_step("estimate")
-        assert step.name == "Estimate"
+        assert step_class("estimate") is EstimateStep
+        assert params_model("estimate") is EstimateParams

@@ -35,8 +35,9 @@ from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.evaluation.structures import StructureGroups
 from belljar.io.formats import list_images
 from belljar.io.verified_files import RegisteredFileError
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import decode_progress, download_progress
 from belljar.pipeline.section_alignment import (
     ClassicalRegistrar,
     DenseRegistrar,
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from belljar.atlas.source import AtlasSource
+    from belljar.pipeline.progress import Progress
     from belljar.pipeline.section_alignment import Registrar
 
 logger = logging.getLogger(__name__)
@@ -71,21 +73,11 @@ class _CannotRun(Exception):
 class AlignStep(PipelineStep[AlignParams]):
     """Register tissue sections to atlas slices."""
 
-    params_class = AlignParams
-
     @property
     def name(self) -> str:
         return "Align"
 
-    def validate_inputs(self, params: AlignParams) -> list[str]:
-        errors: list[str] = []
-        if not params.input_dir.is_dir():
-            errors.append(f"Input directory does not exist: {params.input_dir}")
-        if not params.alignments:
-            errors.append("alignments list is empty")
-        return errors
-
-    def run(self, progress: ProgressCallback, params: AlignParams) -> StepResult:
+    def run(self, progress: Progress, params: AlignParams) -> StepResult:
         """Align every section that has an alignment and an image.
 
         The result's ``metrics`` hold ``sections_processed`` and
@@ -111,9 +103,7 @@ class AlignStep(PipelineStep[AlignParams]):
         finally:
             torch.set_num_threads(threads_before)
 
-    def _align(
-        self, progress: ProgressCallback, params: AlignParams, images: list[Path]
-    ) -> StepResult:
+    def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
         try:
             atlas = self._ready_atlas(progress)
             groups = StructureGroups.from_structure_map(atlas.structure_map)
@@ -148,7 +138,8 @@ class AlignStep(PipelineStep[AlignParams]):
         failures: list[str] = []
         for index, alignment in enumerate(params.alignments):
             name = alignment.section_name
-            progress(index, total, f"Registering {name}")
+            progress.raise_if_cancelled()
+            progress.report(index, total, f"Registering {name}", section=name)
             # Whatever goes wrong with one section, the others are still aligned.
             try:
                 SectionFiles(params.output_dir, name).remove()
@@ -167,7 +158,7 @@ class AlignStep(PipelineStep[AlignParams]):
             check = check_warning(report)
             if check is not None:
                 warnings.append(check)
-        progress(total, total, "Done")
+        progress.report(total, total, "Done")
 
         return StepResult(
             success=bool(summaries),
@@ -183,7 +174,7 @@ class AlignStep(PipelineStep[AlignParams]):
             warnings=warnings,
         )
 
-    def _ready_atlas(self, progress: ProgressCallback) -> AtlasSource:
+    def _ready_atlas(self, progress: Progress) -> AtlasSource:
         """The atlas of the run, with the volumes of the one kept as files checked and decoded.
 
         Raises:
@@ -192,15 +183,15 @@ class AlignStep(PipelineStep[AlignParams]):
                 section in turn.
         """
         try:
-            atlas = self.open_atlas(progress)
+            atlas = self.atlas_provider
             if isinstance(atlas, FileAtlasProvider):
-                atlas.prepare()
+                atlas.prepare(decode_progress(progress))
         except (RegisteredFileError, ValueError, OSError) as error:
             raise _CannotRun(str(error)) from error
         return atlas
 
     def _registrar(
-        self, atlas: AtlasSource, groups: StructureGroups, progress: ProgressCallback
+        self, atlas: AtlasSource, groups: StructureGroups, progress: Progress
     ) -> Registrar:
         """The registration of the run: the dense one, or the classical one without the weights.
 
@@ -210,13 +201,11 @@ class AlignStep(PipelineStep[AlignParams]):
                 unavailable and the settings forbid the classical
                 registration in their place.
         """
-
-        def downloading(file: registration_weights.WeightFile, received: int, size: int) -> None:
-            progress(received, size, f"Downloading {file.file_name}")
-
         try:
             weights = registration_weights.ensure_registration_weights(
-                self.config, progress=downloading, fetch=self.config.align.fetch_weights
+                self.config,
+                progress=download_progress(progress),
+                fetch=self.config.align.fetch_weights,
             )
         except registration_weights.WeightsUnavailableError as error:
             if not self.config.align.classical_fallback:

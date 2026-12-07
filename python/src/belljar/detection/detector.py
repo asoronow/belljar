@@ -18,6 +18,7 @@ from sahi.predict import get_sliced_prediction
 from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
+from belljar.io.atomic import written_whole
 from belljar.types import DetectionResult
 
 if TYPE_CHECKING:
@@ -154,13 +155,28 @@ def create_detection_model(
 def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -> None:
     """Draw bounding boxes on an image and save to disk.
 
+    The file is in its place whole or not at all, as
+    :func:`belljar.io.atomic.written_whole` puts it there.
+
     Args:
         image: Input image (BGR uint8).
         boxes: List of [x1, y1, x2, y2] bounding boxes.
-        output_path: Path to save the annotated image.
+        output_path: Path to save the annotated image; its extension names
+            the format.
+
+    Raises:
+        ValueError: If the image cannot be encoded in that format.
+        OSError: If the file cannot be written.
     """
     result = image.copy()
     for box in boxes:
         x1, y1, x2, y2 = [int(b) for b in box]
         cv2.rectangle(result, (x1, y1), (x2, y2), (0, 0, 255), 2)
-    cv2.imwrite(str(output_path), result)
+    encoded, data = cv2.imencode(output_path.suffix, result)
+    if not encoded:
+        raise ValueError(
+            f"an image of {result.dtype} with shape {result.shape} has no "
+            f"{output_path.suffix} form"
+        )
+    with written_whole(output_path) as part:
+        part.write_bytes(data.tobytes())

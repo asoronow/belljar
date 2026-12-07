@@ -15,13 +15,16 @@ import tifffile as tiff
 from skimage.filters import unsharp_mask
 from skimage.morphology import disk, white_tophat
 
+from belljar.io.atomic import written_whole
 from belljar.io.formats import check_unique_stems, list_images, section_stem
-from belljar.pipeline.base import PipelineStep, ProgressCallback
+from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import SharpenParams
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+    from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -90,18 +93,11 @@ def sharpen_image(
 class SharpenStep(PipelineStep[SharpenParams]):
     """Sharpen tissue images for better registration and detection."""
 
-    params_class = SharpenParams
-
     @property
     def name(self) -> str:
         return "Sharpen"
 
-    def validate_inputs(self, params: SharpenParams) -> list[str]:
-        if not params.input_dir.is_dir():
-            return [f"Input directory does not exist: {params.input_dir}"]
-        return []
-
-    def run(self, progress: ProgressCallback, params: SharpenParams) -> StepResult:
+    def run(self, progress: Progress, params: SharpenParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -125,17 +121,20 @@ class SharpenStep(PipelineStep[SharpenParams]):
         processed = 0
 
         for i, file_path in enumerate(files):
-            progress(i, len(files), f"Sharpening {file_path.name}")
+            progress.raise_if_cancelled()
+            section = section_stem(file_path)
+            progress.report(i, len(files), f"Sharpening {file_path.name}", section=section)
             try:
                 img = tiff.imread(str(file_path))
                 result = sharpen_image(img, equalize=equalize, radius=radius, amount=amount)
-                tiff.imwrite(output_dir / f"{section_stem(file_path)}.tif", result)
+                with written_whole(output_dir / f"{section}.tif") as part:
+                    tiff.imwrite(part, result)
                 processed += 1
             except Exception as e:
                 warnings.append(f"Failed to process {file_path.name}: {e}")
                 logger.warning("Failed to process %s: %s", file_path.name, e)
 
-        progress(len(files), len(files), "Done")
+        progress.report(len(files), len(files), "Done")
 
         return StepResult(
             success=processed > 0,
