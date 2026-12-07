@@ -58,12 +58,7 @@ from belljar.registration.atlas_cut import (
     tissue_fit,
     torn_tissue,
 )
-from belljar.registration.dense import (
-    prepare,
-    prepare_section,
-    register_dense,
-    transform_before_polish,
-)
+from belljar.registration.dense import prepare, prepare_section, register_dense
 from belljar.registration.labels import dense_map, map_folding_share
 from belljar.registration.section_mask import isolate_section
 
@@ -325,11 +320,7 @@ def align_section(
         origin = CutOrigin.AUTOMATIC
         # The torn pixels were found on the labels of the first pass. When those came through
         # the affine alone, so must the pixels.
-        unpolished = (
-            first.transform
-            if first.used_affine_fallback
-            else transform_before_polish(whole, settings)
-        )
+        unpolished = first.transform if first.used_affine_fallback else first.before_polish
         cut = locate_cut(torn, unpolished, atlas, atlas_labels, ventricle_ids)
         if not _leaves_labelled_atlas(cut, atlas_labels):
             cut = None

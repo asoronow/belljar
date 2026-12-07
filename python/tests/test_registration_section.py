@@ -13,6 +13,7 @@ import SimpleITK as sitk
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import variance_explained
+from belljar.registration import dense as dense_module
 from belljar.registration import section as section_module
 from belljar.registration.atlas_cut import (
     Candidate,
@@ -347,16 +348,17 @@ class TestRegistrationsRun:
         return calls
 
     @pytest.fixture
-    def before_polish(self, monkeypatch: pytest.MonkeyPatch) -> list[Prepared]:
-        real = section_module.transform_before_polish
-        calls: list[Prepared] = []
+    def field_fits(self, monkeypatch: pytest.MonkeyPatch) -> list[BoolImage]:
+        """The section mask of every feature field that is fitted."""
+        real = dense_module.optimise_field
+        masks: list[BoolImage] = []
 
-        def recording(prepared: Prepared, settings: DenseRegistrationConfig) -> sitk.Transform:
-            calls.append(prepared)
-            return real(prepared, settings)
+        def recording(*arguments: Any, **settings: Any) -> Any:
+            masks.append(arguments[2])
+            return real(*arguments, **settings)
 
-        monkeypatch.setattr(section_module, "transform_before_polish", recording)
-        return calls
+        monkeypatch.setattr(dense_module, "optimise_field", recording)
+        return masks
 
     @pytest.fixture
     def located(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[BoolImage, sitk.Transform]]:
@@ -375,7 +377,7 @@ class TestRegistrationsRun:
         torn_slide: synthetic.SyntheticSlide,
         torn: SectionAlignment,
         prepared: list[tuple[Prepared, sitk.Transform | None]],
-        before_polish: list[Prepared],
+        field_fits: list[BoolImage],
     ) -> None:
         extracted: list[NDArray[np.uint8]] = []
 
@@ -399,7 +401,8 @@ class TestRegistrationsRun:
         assert kept.affine.GetParameters() == first.affine.GetParameters()
         assert refit.affine.GetParameters() != first.affine.GetParameters()
 
-        assert before_polish == [first]
+        for fitted, registered in zip(field_fits, (first, kept, refit), strict=True):
+            assert fitted is registered.section.mask
         for candidate in (kept, refit):
             assert candidate.section.raw_features is first.section.raw_features
             assert candidate.section.contrast_tissue is first.section.contrast_tissue
@@ -418,7 +421,6 @@ class TestRegistrationsRun:
         self,
         torn_slide: synthetic.SyntheticSlide,
         torn_first: FirstPass,
-        before_polish: list[Prepared],
         located: list[tuple[BoolImage, sitk.Transform]],
     ) -> None:
         _align(torn_slide)
@@ -427,7 +429,7 @@ class TestRegistrationsRun:
         np.testing.assert_array_equal(
             torn_pixels, torn_tissue(torn_first.result.labels, torn_first.masks, VENTRICLE_IDS)
         )
-        np.testing.assert_array_equal(before_polish[0].section.mask, torn_first.masks.outline)
+        assert _stage_parameters(transform) == _stage_parameters(torn_first.result.before_polish)
         assert _stage_parameters(transform) == _stage_parameters(torn_first.result.transform)[:2]
         assert len(_stage_parameters(torn_first.result.transform)) == 3
 
@@ -435,7 +437,6 @@ class TestRegistrationsRun:
         self,
         torn_slide: synthetic.SyntheticSlide,
         monkeypatch: pytest.MonkeyPatch,
-        before_polish: list[Prepared],
         located: list[tuple[BoolImage, sitk.Transform]],
     ) -> None:
         real = section_module.register_dense
@@ -454,7 +455,7 @@ class TestRegistrationsRun:
 
         assert result.report.cut_origin is CutOrigin.AUTOMATIC
         assert [transform for _, transform in located] == [registered[0].transform]
-        assert before_polish == []
+        assert registered[0].transform is not registered[0].before_polish
 
 
 class TestSwitchedOff:
@@ -869,6 +870,7 @@ class TestAcceptance:
                 return DenseResult(
                     labels=self._blind(labels) if labels.dtype == np.bool_ else labels,
                     transform=prepared.affine,
+                    before_polish=prepared.affine,
                     atlas=prepared.atlas,
                     atlas_labels=prepared.atlas_labels,
                     folding=folding,

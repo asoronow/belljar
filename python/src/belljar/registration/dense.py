@@ -152,6 +152,10 @@ class DenseResult:
         labels: Atlas labels carried onto the section grid.
         transform: Section point -> atlas point; the transform ``labels`` were
             resampled through.
+        before_polish: Section point -> atlas point as it was fitted before
+            the polish: the affine of the preparation, followed by the
+            feature field when it is on. It is the fitted transform whether
+            or not ``transform`` fell back to the affine.
         atlas: Atlas reference slice that ``transform`` maps into.
         atlas_labels: Atlas label slice that ``transform`` maps into.
         folding: Share of the section mask at which the fitted transform folds,
@@ -163,6 +167,7 @@ class DenseResult:
 
     labels: NDArray[np.uint32]
     transform: sitk.Transform
+    before_polish: sitk.Transform
     atlas: GreyImage
     atlas_labels: NDArray[np.uint32]
     folding: float
@@ -375,14 +380,15 @@ def register_dense(
     section = prepared.section
     shape = _shape(section.tissue)
 
-    transform = transform_before_polish(prepared, settings)
+    before_polish = transform_before_polish(prepared, settings)
+    transform = sitk.CompositeTransform(before_polish)
     if settings.polish:
         correction = polish_transform(
             section.contrast_tissue,
             prepared.atlas,
             section.mask,
             prepared.atlas_labels > 0,
-            transform,
+            before_polish,
             sampling=execution.polish_sampling,
             threads=execution.threads,
             mesh=settings.polish_mesh,
@@ -414,6 +420,7 @@ def register_dense(
     return DenseResult(
         labels=smooth_labels(labels, settings.label_vote_sigma),
         transform=transform,
+        before_polish=before_polish,
         atlas=prepared.atlas,
         atlas_labels=prepared.atlas_labels,
         folding=folding,

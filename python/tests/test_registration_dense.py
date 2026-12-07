@@ -553,6 +553,32 @@ class TestTransformBeforePolish:
         assert _stages(before) == [AFFINE]
         assert _stage_parameters(before) == [prepared.affine.GetParameters()]
 
+    def test_registration_carries_it_beside_the_transform_it_polished(
+        self, prepared: Prepared, full: DenseResult, field_only: DenseResult
+    ) -> None:
+        before = _stage_parameters(transform_before_polish(prepared, _settings()))
+
+        assert _stage_parameters(full.before_polish) == before
+        assert _stage_parameters(full.transform)[:2] == before
+        assert len(_stage_parameters(full.transform)) == 3
+        assert _stage_parameters(field_only.before_polish) == before
+        assert _stage_parameters(field_only.transform) == before
+
+    def test_registration_that_fell_back_to_its_affine_carries_what_was_fitted(
+        self, prepared: Prepared, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(dense, "optimise_field", _folding_field)
+        settings = _settings(polish=False, folding_limit=0.01)
+
+        fallen_back = register_dense(prepared, settings)
+
+        assert fallen_back.used_affine_fallback is True
+        assert _stages(fallen_back.transform) == [AFFINE]
+        assert _stages(fallen_back.before_polish) == [AFFINE, FIELD]
+        assert _stage_parameters(fallen_back.before_polish) == _stage_parameters(
+            transform_before_polish(prepared, settings)
+        )
+
 
 class TestSettingsReachTheStages:
     @pytest.fixture
