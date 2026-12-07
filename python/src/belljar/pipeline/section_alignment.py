@@ -75,12 +75,12 @@ one changes its meaning or goes away.
     What the dense registration measured and decided, as
     :meth:`belljar.registration.section.AlignmentReport.to_dict` gives it;
     null for the classical registration. Its ``polished_before_choice`` says
-    whether the registrations of a cut section were polished when they were
-    chosen between, and is null for a section that was not cut. It is false
-    unless the settings of the cut ask for both candidates to be polished,
-    and then ``fit_first``, ``fit_cut``, ``fit_cut_refit``, ``explained_cut``
-    and ``explained_cut_refit`` are of registrations without their polish:
-    the values the choice was made on.
+    when the registrations of a cut section were compared. True: they were
+    compared after their polish, and ``fit_first``, ``fit_cut``,
+    ``fit_cut_refit``, ``explained_cut`` and ``explained_cut_refit`` are of
+    polished registrations. False: they were compared before their polish,
+    or the polish is off, and those five measures are of registrations
+    without a polish. Null: the atlas was not cut.
 ``classical``
     ``mutual_information`` and ``normalized_cross_correlation`` of the
     classical registration; null for the dense one.

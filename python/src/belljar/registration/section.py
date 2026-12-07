@@ -171,15 +171,13 @@ class AlignmentReport:
         cut_origin: Where the cut came from. With ``AUTOMATIC`` and no cut
             pixels, the search found nothing to cut, or a cut that would have
             left no labelled atlas pixel.
-        polished_before_choice: Whether the registrations were polished when
-            the choice among them was made. False as the settings stand by
-            default: ``fit_first``, ``fit_cut``, ``fit_cut_refit``,
-            ``explained_cut`` and ``explained_cut_refit`` are then of
-            registrations without their polish, because the choice was made
-            before it and only the registration chosen was polished, or
-            because the polish is off. True when the settings of the cut ask
-            for both candidates to be polished. None when the atlas was not
-            cut.
+        polished_before_choice: When the registrations of a cut section were
+            compared. True: they were compared after their polish, and
+            ``fit_first``, ``fit_cut``, ``fit_cut_refit``, ``explained_cut``
+            and ``explained_cut_refit`` are of polished registrations. False:
+            they were compared before their polish, or the polish is off, and
+            those five measures are of registrations without a polish. None:
+            the atlas was not cut.
         fit_first: Fit of the first pass to the tissue, as the registrations
             to the cut atlas were compared with it.
         fit_cut: Fit of the registration to the cut atlas that kept the first
