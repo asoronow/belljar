@@ -1076,17 +1076,26 @@ class TestProcess:
         self, launcher: list[str], tmp_path: Path
     ) -> None:
         validate = {"step": "align", "params": {"input_dir": str(tmp_path), "output_dir": "/o"}}
+        requests = [
+            ("ping", None),
+            ("config.get", None),
+            ("config.set", {"align": {"torch_threads": 2}}),
+            ("pipeline.validate", validate),
+            ("pipeline.count", {"output_dir": "/o"}),
+            ("models.status", None),
+            ("atlas.status", None),
+            ("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}}),
+            ("atlas.status", None),
+            ("cancel", {"id": 99}),
+            ("test.loaded", {"names": [*HEAVY_MODULES, "json"]}),
+            ("shutdown", None),
+        ]
         done = subprocess.run(
             launcher,
-            input=_request_line(1, "ping")
-            + _request_line(2, "config.get")
-            + _request_line(3, "config.set", {"align": {"torch_threads": 2}})
-            + _request_line(4, "pipeline.validate", validate)
-            + _request_line(5, "pipeline.count", {"output_dir": "/o"})
-            + _request_line(6, "models.status")
-            + _request_line(7, "cancel", {"id": 99})
-            + _request_line(8, "test.loaded", {"names": [*HEAVY_MODULES, "json"]})
-            + _request_line(9, "shutdown"),
+            input="".join(
+                _request_line(index, method, params)
+                for index, (method, params) in enumerate(requests)
+            ),
             capture_output=True,
             text=True,
             env=_environment(),
@@ -1095,10 +1104,24 @@ class TestProcess:
 
         assert done.returncode == 0, done.stderr
         frames = [json.loads(line) for line in done.stdout.splitlines()]
-        assert [frame["id"] for frame in frames] == list(range(1, 10))
-        assert frames[3]["result"]["valid"] is False
-        assert frames[4]["error"]["code"] == -32602
-        assert frames[7]["result"] == ["json"]
+        assert [frame["id"] for frame in frames] == list(range(len(requests)))
+        answers = {
+            (method, index): frame
+            for index, ((method, _), frame) in enumerate(zip(requests, frames, strict=True))
+        }
+        assert answers["pipeline.validate", 3]["result"]["valid"] is False
+        assert answers["pipeline.count", 4]["error"]["code"] == -32602
+        assert [file["state"] for file in answers["models.status", 5]["result"]["files"]] == [
+            "missing",
+            "missing",
+        ]
+        of_the_file_atlas = answers["atlas.status", 6]["result"]
+        assert of_the_file_atlas["atlas_name"] == "allen_ccfv3_2022_10um"
+        assert [
+            (file["state"], file["cache_built"]) for file in of_the_file_atlas["files"]
+        ] == [("missing", False), ("missing", False)]
+        assert answers["atlas.status", 8]["result"]["files"] == []
+        assert answers["test.loaded", 10]["result"] == ["json"]
 
     def test_importing_the_server_imports_none_of_the_heavy_libraries(self) -> None:
         listing = (

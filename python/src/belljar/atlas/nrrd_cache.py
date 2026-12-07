@@ -33,7 +33,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-import nrrd
 import numpy as np
 
 if TYPE_CHECKING:
@@ -112,6 +111,10 @@ def read_volume_header(path: Path) -> VolumeHeader:
             skipped lines or bytes.
         OSError: If the file cannot be read.
     """
+    # pynrrd is imported here, where a header is read: telling whether a cache is there reads
+    # none, and the server tells that on the thread that answers its control methods.
+    import nrrd
+
     with open(path, "rb") as file:
         try:
             header = nrrd.read_header(file)
