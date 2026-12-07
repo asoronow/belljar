@@ -25,7 +25,7 @@ Usage:
     python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
     python scripts/run_registration_fixtures.py --output OUT --score-only
     python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
-    python scripts/run_registration_fixtures.py --home HOME --sets torn
+    python scripts/run_registration_fixtures.py --home HOME --sets torn --settings FILE
     python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
 Output directory:
@@ -40,9 +40,19 @@ Output directory:
 The groups are ``allen``, ``brains``, ``torn``, ``allen_no_cut`` and
 ``torn_no_cut``.
 
+``--settings FILE`` names a JSON file of settings that take the place of the
+defaults of the package, nested as the configuration nests them::
+
+    {"atlas_cut": {"polish_both_candidates": false}}
+
+A setting there is none of is refused, and so is a value a setting cannot
+take. The home directory, the exact switch, the fetching of weights and the
+classical fallback are set by the run itself and may not be named.
+
 A run is identified by the exact switch, the version of the package, its
 settings (the configuration of the registration without the home directory,
-and the polarity), the weight files and the atlas files it reads, and for
+with what a settings file put in the place of its defaults, and the
+polarity), the weight files and the atlas files it reads, and for
 each section its row of the manifest and its fixture file. ``--resume`` aligns the sections that are
 not in the output directory yet and refuses to go on when any of those differ
 from what ``settings.json`` records, or when the directory holds aligned
@@ -100,10 +110,11 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
+from pydantic import ValidationError
 
 import belljar
 from belljar.atlas.factory import create_atlas_provider
-from belljar.config import AlignConfig, AtlasCutConfig, BelljarConfig, DenseRegistrationConfig
+from belljar.config import BelljarConfig
 from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
@@ -954,22 +965,101 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def run_config(home: Path, exact: bool) -> BelljarConfig:
+def read_overrides(path: Path) -> dict[str, Any]:
+    """The settings a file overrides, as :func:`run_config` takes them.
+
+    Raises:
+        ValueError: If the file cannot be read or does not hold a JSON
+            mapping.
+    """
+    overrides = read_json(path)
+    if not isinstance(overrides, dict):
+        raise ValueError(
+            f"{path} holds {_kind(overrides)}, where a mapping of settings is expected"
+        )
+    return overrides
+
+
+def run_config(
+    home: Path, exact: bool, overrides: Mapping[str, Any] | None = None
+) -> BelljarConfig:
     """The settings of a run: the defaults of the package, with nothing fetched and no fallback.
 
     A run that cannot find its weights fails; it neither downloads them nor
     registers by the classical registration in their place.
+
+    Args:
+        home: The Belljar home directory the run reads its files from.
+        exact: Whether the ITK fits run on one thread.
+        overrides: Settings that take the place of the defaults, nested as
+            :class:`belljar.config.BelljarConfig` nests them:
+            ``{"atlas_cut": {"fit_margin": 0.01}}``.
+
+    Raises:
+        ValueError: If the overrides name a setting there is none of, give
+            one a value it cannot take, or name one of those the run sets
+            itself: the home directory, the exact switch, and the two that
+            keep it from fetching weights and from falling back.
     """
-    return BelljarConfig(
-        home_dir=home,
-        dense_registration=DenseRegistrationConfig(exact=exact),
-        align=AlignConfig(fetch_weights=False, classical_fallback=False),
-    )
+    own = {
+        "home_dir": home,
+        "dense_registration": {"exact": exact},
+        "align": {"fetch_weights": False, "classical_fallback": False},
+    }
+    overrides = overrides or {}
+    taken = _named_in_both(overrides, own)
+    if taken:
+        raise ValueError(f"{', '.join(taken)}: set by the run itself and not to be overridden")
+    try:
+        return BelljarConfig.model_validate(_merged(overrides, own))
+    except ValidationError as error:
+        raise ValueError(
+            "; ".join(_setting_problem(problem) for problem in error.errors())
+        ) from error
+
+
+def _setting_problem(problem: Mapping[str, Any]) -> str:
+    """One problem the validation of the settings found, under the dotted name of its setting."""
+    name = ".".join(str(part) for part in problem["loc"])
+    unknown = problem["type"] == "extra_forbidden"
+    return f"{name}: {'there is no such setting' if unknown else problem['msg']}"
+
+
+def _named_in_both(
+    overrides: Mapping[str, Any], own: Mapping[str, Any], prefix: str = ""
+) -> list[str]:
+    """The settings of ``own``, by their dotted names, that ``overrides`` names as well."""
+    taken = []
+    for name, value in own.items():
+        if name not in overrides:
+            continue
+        if isinstance(value, dict) and isinstance(overrides[name], dict):
+            taken += _named_in_both(overrides[name], value, f"{prefix}{name}.")
+        elif not isinstance(value, dict):
+            taken.append(f"{prefix}{name}")
+    return taken
+
+
+def _merged(overrides: Mapping[str, Any], own: Mapping[str, Any]) -> dict[str, Any]:
+    """``overrides`` with the settings of ``own`` laid into it, mapping by mapping.
+
+    A value of ``overrides`` that is no mapping where ``own`` holds one is
+    kept, for the validation of the settings to name.
+    """
+    merged = dict(overrides)
+    for name, value in own.items():
+        if not isinstance(value, dict):
+            merged[name] = value
+        elif isinstance(merged.get(name, {}), dict):
+            merged[name] = _merged(merged.get(name, {}), value)
+    return merged
 
 
 def without_cut(config: BelljarConfig) -> BelljarConfig:
-    """The settings of the second pass over the Allen plates: the same, with the atlas cut off."""
-    return config.model_copy(update={"atlas_cut": AtlasCutConfig(enabled=False)})
+    """The settings of the second pass over the plates: the same, with the atlas cut off."""
+    return config.model_copy(
+        update={"atlas_cut": config.atlas_cut.model_copy(update={"enabled": False})}
+    )
 
 
 def run_settings(config: BelljarConfig) -> dict[str, Any]:
@@ -997,6 +1087,7 @@ def run_record(
     manifest: Mapping[str, Any],
     keys: Sequence[str],
     exact: bool,
+    overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """What identifies a run, as ``settings.json`` holds it.
 
@@ -1007,7 +1098,9 @@ def run_record(
 
     Returns:
         ``exact``; ``belljar_version``; ``settings``, the SHA-256 of what
-        :func:`run_settings` gives; ``weights``, the name, file name and
+        :func:`run_settings` gives; ``overrides``, the settings a settings
+        file put in the place of the defaults, for a reader: ``settings``
+        covers them; ``weights``, the name, file name and
         SHA-256 of each weight file; ``atlas``, its ``name``, its
         ``reference`` and its ``files``, identified as the weights are; and
         ``sections``, per selected section the SHA-256 of its row of the
@@ -1030,6 +1123,7 @@ def run_record(
         "exact": exact,
         "belljar_version": belljar.__version__,
         "settings": _sha256(settings.encode("utf-8")),
+        "overrides": dict(overrides or {}),
         "weights": [_identity(file) for file in REGISTRATION_WEIGHTS],
         "atlas": {
             "name": atlas.atlas_name,
@@ -1235,6 +1329,20 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help="Run the ITK fits on one thread, so that a repeated run gives the same labels.",
     )
     parser.add_argument(
+        "--settings",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "JSON file of settings that take the place of the defaults of the package, nested "
+            'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": false}}. '
+            "A setting there is none of is refused, and so are the home directory, the exact "
+            "switch, and the fetching of weights and the classical fallback, which the run "
+            "sets itself. The settings are part of what identifies a run, so a resume under "
+            "other settings is refused."
+        ),
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help=(
@@ -1293,7 +1401,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if refusal is not None:
         _say(refusal)
         return 2
-    config = run_config(args.home, args.exact)
+    try:
+        overrides = {} if args.settings is None else read_overrides(args.settings)
+        config = run_config(args.home, args.exact, overrides)
+    except ValueError as error:
+        _say(f"The settings of {args.settings} cannot be used: {error}")
+        return 2
     # Whatever the library of an atlas raises, the run ends with the atlas named.
     try:
         atlas = create_atlas_provider(config)
@@ -1332,7 +1445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection += f"scored without aligning; the record of the run: {recorded}.{unstated}"
     else:
         try:
-            record = run_record(config, atlas, args.fixtures, manifest, keys, args.exact)
+            record = run_record(config, atlas, args.fixtures, manifest, keys, args.exact, overrides)
         except OSError as error:
             _say(f"The fixtures could not be read: {error}")
             return 2
@@ -1342,6 +1455,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         shown = {name: value for name, value in record.items() if name != "sections"}
         selection += f"exact {'on' if args.exact else 'off'}."
+        if overrides:
+            selection += f" Settings overridden: {json.dumps(overrides, sort_keys=True)}."
     _say(f"{selection} Writing into {output}")
 
     passes = [(group, group_keys, config) for group, group_keys in by_group.items()]

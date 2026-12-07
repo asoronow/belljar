@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 
 from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
-from belljar.config import BelljarConfig
+from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.section_alignment import MEASURES_MASK, REPORT_SCHEMA
@@ -1132,11 +1132,13 @@ def _arguments(fixtures: Path, output: Path, *more: str) -> list[str]:
     return ["--fixtures", str(fixtures), "--output", str(output), "--home", home, *more]
 
 
-def _record(script: Any, fixtures: Path, exact: bool = False) -> dict[str, Any]:
+def _record(
+    script: Any, fixtures: Path, exact: bool = False, overrides: dict[str, Any] | None = None
+) -> dict[str, Any]:
     manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
-    config = script.run_config(fixtures.parent / "home", exact)
+    config = script.run_config(fixtures.parent / "home", exact, overrides)
     atlas = script.create_atlas_provider(config)
-    return script.run_record(config, atlas, fixtures, manifest, list(SECTIONS), exact)
+    return script.run_record(config, atlas, fixtures, manifest, list(SECTIONS), exact, overrides)
 
 
 class TestRunRecord:
@@ -1149,11 +1151,12 @@ class TestRunRecord:
             "exact",
             "belljar_version",
             "settings",
+            "overrides",
             "weights",
             "atlas",
             "sections",
         ]
-        assert len(record["settings"]) == 64
+        assert len(record["settings"]) == 64 and record["overrides"] == {}
         assert record["exact"] is True and record["belljar_version"] == script.belljar.__version__
         assert record["weights"] == [
             {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
@@ -1281,6 +1284,174 @@ class TestRunRecord:
         assert script.record_differences([1, 2], record) == [
             "the file does not hold a record of a run"
         ]
+
+
+class TestSettingsFile:
+    def test_overrides_take_the_place_of_the_defaults_they_name(
+        self, script: Any, tmp_path: Path
+    ) -> None:
+        plain = script.run_config(tmp_path, exact=True)
+        overridden = script.run_config(
+            tmp_path,
+            exact=True,
+            overrides={
+                "atlas_cut": {"polish_both_candidates": False},
+                "dense_registration": {"polish_iterations": 7},
+            },
+        )
+
+        assert plain == BelljarConfig(
+            home_dir=tmp_path,
+            dense_registration=DenseRegistrationConfig(exact=True),
+            align=AlignConfig(fetch_weights=False, classical_fallback=False),
+        )
+        assert overridden.atlas_cut.polish_both_candidates is False
+        assert overridden.atlas_cut.fit_margin == plain.atlas_cut.fit_margin
+        assert overridden.dense_registration.polish_iterations == 7
+        assert overridden.dense_registration.exact is True
+        assert overridden.align == plain.align and overridden.home_dir == tmp_path
+        assert script.run_config(tmp_path, exact=True, overrides={}) == plain
+
+    def test_pass_without_the_cut_keeps_the_other_settings_of_the_cut(
+        self, script: Any, tmp_path: Path
+    ) -> None:
+        config = script.run_config(tmp_path, False, {"atlas_cut": {"fit_margin": 0.02}})
+
+        uncut = script.without_cut(config)
+
+        assert uncut.atlas_cut.enabled is False and uncut.atlas_cut.fit_margin == 0.02
+        assert config.atlas_cut.enabled is True
+        assert uncut.model_copy(update={"atlas_cut": config.atlas_cut}) == config
+
+    @pytest.mark.parametrize(
+        ("overrides", "refusal"),
+        [
+            ({"atlas_cut": {"polish_both": False}}, "atlas_cut.polish_both: there is no such"),
+            ({"atlas_cuts": {}}, "atlas_cuts: there is no such setting"),
+            ({"atlas_cut": {"fit_margin": 3}}, "atlas_cut.fit_margin: Input should be less"),
+            ({"atlas_cut": 3}, "atlas_cut: Input should be a valid dictionary"),
+            ({"dense_registration": 3}, "dense_registration: Input should be a valid dict"),
+            ({"home_dir": "/elsewhere"}, "home_dir: set by the run itself"),
+            (
+                {"dense_registration": {"exact": True}, "align": {"fetch_weights": True}},
+                "dense_registration.exact, align.fetch_weights: set by the run itself",
+            ),
+            ({"align": {"classical_fallback": True}}, "align.classical_fallback: set by the"),
+        ],
+    )
+    def test_overrides_that_cannot_be_used_are_refused_by_the_name_of_the_setting(
+        self, script: Any, tmp_path: Path, overrides: dict[str, Any], refusal: str
+    ) -> None:
+        with pytest.raises(ValueError, match=refusal):
+            script.run_config(tmp_path, False, overrides)
+
+    def test_overrides_are_part_of_what_identifies_a_run(
+        self, script: Any, fixtures: Path, no_alignment: None
+    ) -> None:
+        plain = _record(script, fixtures)
+        overrides = {"atlas_cut": {"polish_both_candidates": False}}
+        overridden = _record(script, fixtures, overrides=overrides)
+        to_the_default = _record(script, fixtures, overrides={"atlas_cut": {"enabled": True}})
+
+        assert overridden["overrides"] == overrides
+        assert overridden["settings"] != plain["settings"]
+        (difference,) = script.record_differences(json.loads(json.dumps(plain)), overridden)
+        assert difference.startswith("settings: recorded ")
+        assert to_the_default["settings"] == plain["settings"]
+        assert script.record_differences(json.loads(json.dumps(plain)), to_the_default) == []
+
+    def test_resume_under_other_settings_is_refused(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+        record = json.dumps(_record_of_the_synthetic_run(script, fixtures))
+        (output / "settings.json").write_text(record, encoding="utf-8")
+        settings = tmp_path / "settings.json"
+        settings.write_text('{"atlas_cut": {"polish_both_candidates": false}}', encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume", "--settings", str(settings)))
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert f"{output} holds another run than this one, by its settings.json" in said
+        assert "  settings: recorded " in said
+        assert (output / "settings.json").read_text(encoding="utf-8") == record
+
+    def test_run_under_a_settings_file_records_and_names_what_it_overrides(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        overrides = {"atlas_cut": {"polish_both_candidates": False}}
+        output = _write_run(tmp_path / "out")
+        record = _record_of_the_synthetic_run(script, fixtures, overrides=overrides)
+        (output / "settings.json").write_text(json.dumps(record), encoding="utf-8")
+        settings = tmp_path / "settings.json"
+        settings.write_text(json.dumps(overrides), encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, output, "--resume", "--settings", str(settings)))
+
+        captured = capsys.readouterr()
+        assert code == 0, captured.out
+        stated = 'Settings overridden: {"atlas_cut": {"polish_both_candidates": false}}.'
+        assert stated in captured.err
+        assert stated in (output / "floors.md").read_text(encoding="utf-8")
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        assert floors["record"]["overrides"] == overrides
+        assert floors["record"]["settings"] == record["settings"]
+
+    @pytest.mark.parametrize(
+        ("content", "refusal"),
+        [
+            (None, "could not be read"),
+            ('{"atlas_cut": {"polish_bo', "could not be read"),
+            ("[1, 2]", "holds [1, 2], where a mapping of settings is expected"),
+            ('{"atlas_cut": {"polish_both": false}}', "atlas_cut.polish_both: there is no such"),
+            ('{"dense_registration": {"exact": true}}', "dense_registration.exact: set by the"),
+        ],
+    )
+    def test_settings_file_that_cannot_be_used_ends_with_2_before_anything_is_written(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        content: str | None,
+        refusal: str,
+    ) -> None:
+        settings = tmp_path / "settings.json"
+        if content is not None:
+            settings.write_text(content, encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, tmp_path / "out", "--settings", str(settings)))
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert said.startswith(f"The settings of {settings} cannot be used: ")
+        assert refusal in said
+        assert not (tmp_path / "out").exists()
+
+    def test_help_and_the_description_of_the_script_say_what_a_settings_file_holds(
+        self, script: Any, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            script.main(["--help"])
+        said = " ".join(capsys.readouterr().out.split())
+
+        assert "--settings FILE" in said
+        assert '{"atlas_cut": {"polish_both_candidates": false}}' in said
+        assert "a resume under other settings is refused" in said
+        assert "``--settings FILE`` names a JSON file of settings" in script.__doc__
+        assert "--sets torn" in script.__doc__
 
 
 class TestResume:
@@ -1581,9 +1752,11 @@ class TestManifest:
         assert not (tmp_path / "out" / "settings.json").exists()
 
 
-def _record_of_the_synthetic_run(script: Any, fixtures: Path) -> dict[str, Any]:
+def _record_of_the_synthetic_run(
+    script: Any, fixtures: Path, overrides: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """The record of a run over the fixture folder with the atlas of ``no_alignment``."""
-    return json.loads(json.dumps(_record(script, fixtures)))
+    return json.loads(json.dumps(_record(script, fixtures, overrides=overrides)))
 
 
 class TestScoreOnly:
