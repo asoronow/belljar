@@ -23,7 +23,10 @@ left out. A request without an id, or with the id ``null``, is a
 notification: a control method is carried out and nothing is answered.
 
 Control methods are answered at once by the thread that reads the requests,
-whatever else is running:
+whatever job is running. That thread answers one request at a time, and
+``pipeline.validate`` and the status methods look at the filesystem on it: a
+mount that stalls holds up the requests behind them, ``cancel`` and
+``shutdown`` among them. The control methods are:
 
 ``ping``
     ``"pong"``.
@@ -61,10 +64,21 @@ request that passes is queued. One worker thread runs the jobs one at a time
 in the order their requests arrived, so that one atlas and one set of models
 are in memory. A job request needs an id: without one it is not run and is
 answered with -32600 and the id ``null``. So is, with its own id, a job
-request whose id is that of a job still queued or running.
+request whose id is that of a job still queued or running. Only the ids of
+jobs are held against each other: a control request may carry the id of a
+job in progress, or of another control request.
 
 A cancelled step leaves the files of the sections it finished and no file
 half written under its final name.
+
+A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
+before the next section of a step, the next chunk of a download or the next
+pass of a decode. The section under way is finished first, and some work
+cannot be interrupted at all, such as loading a model or downloading the
+checkpoint of the estimator. The server sets no limit on that wait. A client
+that needs one ends the process after a time of its own choosing; the output
+files written by then are whole, and the files being written have names
+ending in ``.part``.
 
 Progress
 --------
@@ -75,10 +89,11 @@ While a job runs the server sends notifications::
      "section": str | null, "eta_seconds": float | null}}
 
 ``current`` never exceeds ``total``. While a step works through sections,
-``section`` names the one it is about to start, by the stem of its file, and
-``current`` counts the sections finished; ``eta_seconds`` is then the time
-left as :class:`SectionEta` estimates it, and null until one section has
-finished. Every other notification has ``section`` and ``eta_seconds`` null:
+``section`` names the one it is about to start, by the name of its file up to
+the first dot, which is the same from every step, and ``current`` counts the
+sections finished; ``eta_seconds`` is then the time left as
+:class:`SectionEta` estimates it, and null until one section has finished.
+Every other notification has ``section`` and ``eta_seconds`` null:
 a download, which counts bytes, the decoding of an atlas volume, which counts
 passes over its file, and what a step reports before its first section and
 after its last. Every notification of a job precedes its response.

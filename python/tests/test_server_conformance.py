@@ -269,6 +269,20 @@ class TestErrors:
         )
         assert finished == again == _result("a", "done")
 
+    def test_control_request_may_carry_the_id_of_a_job_in_progress(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        job = _held(server, "test.job")
+        client.request("test.job", request_id=7)
+        job.wait_until_held()
+
+        client.request("ping", request_id=7)
+        answered = client.response()
+        job.release.set()
+
+        assert answered == _result(7, "pong")
+        assert client.response() == _result(7, "done")
+
     def test_exception_in_a_job_is_an_internal_error_with_its_type_and_traceback(
         self, server: BelljarServer, client: Client, caplog: pytest.LogCaptureFixture
     ) -> None:
