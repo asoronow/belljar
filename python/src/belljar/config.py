@@ -258,8 +258,10 @@ class AtlasCutConfig(StrictModel):
             "Polish both registrations to the cut atlas and choose between them as polished. "
             "When off, the choice is made on the registrations without their polish, the first "
             "pass among them, and only the registration chosen is polished, which saves the "
-            "polish of the other one. With the polish of the dense registration off this "
-            "setting changes nothing."
+            "polish of the other one. When the registration chosen folds beyond the folding "
+            "limit once polished, it is kept with its labels carried by its affine, and the "
+            "other one is not considered again. With the polish of the dense registration off "
+            "this setting changes nothing."
         ),
     )
 
