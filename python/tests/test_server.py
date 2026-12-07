@@ -252,6 +252,29 @@ class TestAlign:
         assert steps[2] is not steps[0]
         assert [step.config.align.torch_threads for step in steps] == [4, 4, 2]
 
+    def test_step_and_its_atlas_are_kept_when_the_settings_are_set_to_what_they_were(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        steps: list[AlignStep] = []
+
+        def run(step: AlignStep, progress: object, params: AlignParams) -> StepResult:
+            steps.append(step)
+            return StepResult(success=True)
+
+        monkeypatch.setattr(AlignStep, "run", run)
+
+        self._align(client)
+        atlas = steps[0].atlas_provider
+        client.call("config.set", {"align": {"torch_threads": 4}})
+        client.call("config.set", {})
+        self._align(client)
+        client.call("config.set", {"align": {"torch_threads": 2}})
+        client.call("config.set", {"align": {"torch_threads": 4}})
+        self._align(client)
+
+        assert steps[0] is steps[1] is steps[2]
+        assert steps[2].atlas_provider is atlas
+
     def test_metrics_that_json_has_no_form_for_are_sent_as_built_in_numbers_and_null(
         self, client: Client, monkeypatch: pytest.MonkeyPatch
     ) -> None:

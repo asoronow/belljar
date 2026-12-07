@@ -442,8 +442,12 @@ class BelljarServer:
         return accept
 
     def _step(self, step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
-        """Return the step that runs under ``config``, importing and making it on first use."""
-        if config is not self._steps_config:
+        """Return the step that runs under ``config``, importing and making it on first use.
+
+        The steps are made again, and the atlas they hold let go, only when
+        the settings differ in value from those the steps were made under.
+        """
+        if config != self._steps_config:
             self._steps = {}
             self._steps_config = config
         step = self._steps.get(step_name)
