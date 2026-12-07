@@ -6,11 +6,16 @@ that states for each section where it lies in the atlas and what the previous
 version scored on it, and the floors a run has to keep. Each selected section
 is written out as an image, taken through the align step with the real atlas
 and the real models, and scored: an Allen plate against its hand-drawn
-labels, a section of a brain inside the tissue mask stored with it. The Allen
+labels, a section of a brain inside the tissue mask stored with it. A torn
+plate is an Allen plate of which a piece was cut out and moved aside; it is
+scored against its hand-drawn labels as the Allen plates are, and by the
+share of its true gap, the pixels that held tissue before the tear and hold
+none after it, that carries a label. The alignment keeps the labels of
+ventricles on gaps, so that share is not zero. The Allen plates and the torn
 plates are then aligned a second time with the atlas cut switched off, for
-the floor that compares the two.
+the floors that compare the two.
 
-The whole set takes about an hour. Nothing is downloaded: the atlas files and
+The whole set takes over an hour. Nothing is downloaded: the atlas files and
 the weights are read from the Belljar home directory given, the decoded atlas
 is written under it, and everything else is written under the output
 directory.
@@ -20,6 +25,7 @@ Usage:
     python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
     python scripts/run_registration_fixtures.py --output OUT --score-only
     python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
+    python scripts/run_registration_fixtures.py --home HOME --sets torn
     python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
 Output directory:
@@ -31,7 +37,8 @@ Output directory:
     floors.json           every floor with its measured value, its bound and whether it holds
     floors.md             the same as a table, with the check flags and the timing
 
-The groups are ``allen``, ``brains`` and ``allen_no_cut``.
+The groups are ``allen``, ``brains``, ``torn``, ``allen_no_cut`` and
+``torn_no_cut``.
 
 A run is identified by the exact switch, the version of the package, its
 settings (the configuration of the registration without the home directory,
@@ -56,13 +63,19 @@ most by which the mean Dice of a plate, or the outline Dice of a section of a
 brain, may lie below what the previous version scored on it. What they
 measure is the largest shortfall, the score of the previous version less
 that of this run, which is above zero for a section that came out below.
+Neither they nor the floors of the untouched plates count a torn plate.
+
+The torn plates have three floors of their own: the most by which their mean
+Dice with the cut may lie below that without it, the number of them whose
+labels may come from another registration than one to the cut atlas, and the
+largest share of a true gap that may carry a label.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
 as not measured. A run over the whole manifest with ``--no-cut-pass``
-therefore fails: the floor that compares the plates with the cut and without
-it has nothing to be measured on. A floor this script checks and the
+therefore fails: the floors that compare the plates with the cut and without
+it have nothing to be measured on. A floor this script checks and the
 manifest does not state is measured and shown with its value, not judged;
 over the whole manifest it fails. The exit code is 0 when no floor fails and every selected
 section was aligned and scored, 1 when a floor fails or a section is missing,
@@ -106,6 +119,12 @@ if TYPE_CHECKING:
 
 FIXTURES_ENV = "BELLJAR_FIXTURES"
 ALLEN = "allen"
+TORN = "torn"
+# The sets scored against hand-drawn labels. Each is a group of its own and is aligned a second
+# time without the cut; every other set is a brain.
+HAND_LABELLED = (ALLEN, TORN)
+BRAINS_GROUP = "brains"
+NO_CUT_SUFFIX = "_no_cut"
 BRAINS = ("R219", "R236", "R309")
 DAMAGED_BRAIN = "R309"
 CUT_CANDIDATES = ("cut", "cut_refit")
@@ -128,6 +147,7 @@ SECTION_COLUMNS = (
     "coverage",
     "mean_dice",
     "mean_dice_no_cut",
+    "labels_on_gap_share",
     "jaggedness_px",
     "previous_dice",
     "previous_outline",
@@ -328,6 +348,7 @@ def section_row(
     scores: Mapping[str, Any] | None = None,
     report: Mapping[str, Any] | None = None,
     mean_dice_no_cut: float | None = None,
+    labels_on_gap_share: float | None = None,
 ) -> dict[str, Any]:
     """One row of the table of sections, with the columns of ``SECTION_COLUMNS``.
 
@@ -340,6 +361,8 @@ def section_row(
         report: Its report of the align step.
         mean_dice_no_cut: Mean Dice of the plate with the atlas cut switched
             off, when that pass was run.
+        labels_on_gap_share: Share of the true gap of a torn plate that
+            carries a label, as :func:`labelled_share_of_gap` gives it.
     """
     scores = scores or {}
     dense = (report or {}).get("alignment") or {}
@@ -357,6 +380,7 @@ def section_row(
         "coverage": scores.get("coverage"),
         "mean_dice": scores.get("mean_dice"),
         "mean_dice_no_cut": mean_dice_no_cut,
+        "labels_on_gap_share": labels_on_gap_share,
         "jaggedness_px": scores.get("jaggedness_px"),
         "previous_dice": recorded.get("dice"),
         "previous_outline": recorded.get("outline"),
@@ -364,6 +388,30 @@ def section_row(
         "check_position": scores.get("check_position"),
         "seconds": scores.get("seconds"),
     }
+
+
+def labelled_share_of_gap(labels: np.ndarray, true_gap: np.ndarray) -> float:
+    """The share of the pixels of a true gap that carry a label.
+
+    The alignment keeps the labels of ventricles on gaps, so the share of a
+    section whose gap was found whole is above zero where a ventricle lies
+    on it.
+
+    Args:
+        labels: Labels of the aligned section.
+        true_gap: The pixels that held tissue before the section was torn
+            and hold none after, of the shape of ``labels``.
+
+    Raises:
+        ValueError: If the two do not have one shape, or the gap is empty.
+    """
+    if labels.shape != true_gap.shape:
+        raise ValueError(
+            f"the labels have shape {labels.shape} but the true gap has shape {true_gap.shape}"
+        )
+    if not true_gap.any():
+        raise ValueError("the true gap marks no pixel")
+    return float((labels[true_gap] > 0).mean())
 
 
 def check_floors(
@@ -395,6 +443,7 @@ def check_floors(
         does not state follow.
     """
     plates = [row for row in rows if row["set"] == ALLEN]
+    torn = [row for row in rows if row["set"] == TORN]
     brains = [row for row in rows if row["set"] in BRAINS]
     damaged_brain = [row for row in brains if row["set"] == DAMAGED_BRAIN]
     checks: list[FloorCheck] = []
@@ -599,6 +648,35 @@ def check_floors(
             if with_cut is not None and without is not None:
                 difference = abs(with_cut - without)
             hold(name, difference, _AT_MOST, counted, lacking)
+        elif name == "torn_mean_dice_cut_below_no_cut_max":
+            number, with_cut, without, said, lacking = with_and_without_cut(torn)
+            counted = (
+                "mean of the mean Dice without the cut less that with it, over all the torn "
+                f"plates selected: {_some(number, 'plate')}{said}"
+            )
+            shortfall = None
+            if with_cut is not None and without is not None:
+                shortfall = without - with_cut
+            hold(name, shortfall, _AT_MOST, counted, lacking)
+        elif name == "torn_plates_without_cut_max":
+            judged = [row for row in torn if row["candidate"] is not None]
+            whole = [row["key"] for row in judged if row["candidate"] not in CUT_CANDIDATES]
+            counted = (
+                f"torn plates, of {len(judged)}, whose labels did not come from a registration "
+                f"to the cut atlas: {', '.join(whole) or 'none'}"
+            )
+            lacking = [row["key"] for row in torn if row["candidate"] is None]
+            hold(name, float(len(whole)) if judged else None, _AT_MOST, counted, lacking)
+        elif name == "torn_labels_on_gap_share_max":
+            shares = _values(torn, "labels_on_gap_share")
+            counted = (
+                "largest share of the pixels of the true gap that carry a label, of "
+                f"{_some(len(shares), 'torn plate')}"
+            )
+            if shares:
+                counted += f", on {max(shares, key=lambda key: shares[key])}"
+            largest_share = max(shares.values(), default=None)
+            hold(name, largest_share, _AT_MOST, counted, _lacking(torn, shares))
     return checks
 
 
@@ -685,6 +763,9 @@ _FLOOR_KINDS = {
     "brains_outline_below_v10_max": _NUMBER,
     "cut_fires_on_no_untouched_plate_except": _NAMES,
     "untouched_plates_cut_on_vs_off_dice_within": _NUMBER,
+    "torn_mean_dice_cut_below_no_cut_max": _NUMBER,
+    "torn_plates_without_cut_max": _NUMBER,
+    "torn_labels_on_gap_share_max": _NUMBER,
 }
 
 
@@ -759,7 +840,12 @@ def _aligned(table: Sequence[Sequence[str]]) -> str:
 
 def _named(key: str, group: str) -> str:
     """A section as the list of missing sections names it: with the pass, for the second one."""
-    return f"{key} (without the cut)" if group == "allen_no_cut" else key
+    return f"{key} (without the cut)" if group.endswith(NO_CUT_SUFFIX) else key
+
+
+def _group_of(set_name: str) -> str:
+    """The group a set is aligned and scored in, in the passes with the cut."""
+    return set_name if set_name in HAND_LABELLED else BRAINS_GROUP
 
 
 def _csv_cell(value: Any) -> Any:
@@ -806,6 +892,31 @@ def _write_inputs(
                 np.save(work / "hand_labels" / f"{key}.npy", arrays["hand_labels"])
             if "tissue_mask" in arrays.files:
                 np.save(work / "tissue_masks" / f"{key}.npy", arrays["tissue_mask"])
+
+
+def _labels_on_gaps(
+    fixtures: Path, manifest: Mapping[str, Any], keys: Sequence[str], aligned: Path
+) -> dict[str, float]:
+    """The share of its true gap that carries a label, for each of some aligned torn plates.
+
+    Raises:
+        OSError: If a fixture file or the labels of a section cannot be read.
+        ValueError: If a fixture file holds no true gap, or one that the
+            labels of its section cannot be held against.
+    """
+    shares = {}
+    for key in keys:
+        file = fixtures / manifest["sections"][key]["file"]
+        with np.load(file) as arrays:
+            if "true_gap" not in arrays.files:
+                raise ValueError(f"{file} holds no true gap for the torn plate {key}")
+            true_gap = arrays["true_gap"]
+        labels = np.load(aligned / f"Annotation_{key}.npy")
+        try:
+            shares[key] = labelled_share_of_gap(labels, true_gap)
+        except ValueError as error:
+            raise ValueError(f"{key}: {error}") from error
+    return shares
 
 
 def read_json(path: Path) -> Any:
@@ -1100,7 +1211,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
             "(default: a new directory under the scratch directory of the system)."
         ),
     )
-    parser.add_argument("--sets", nargs="+", default=None, help="Sets to run, by name.")
+    parser.add_argument(
+        "--sets",
+        nargs="+",
+        default=None,
+        help=(
+            f"Sets to run, by name: {ALLEN}, {TORN} and the brains, as the rows of the manifest "
+            "name them."
+        ),
+    )
     parser.add_argument(
         "--sections",
         nargs="+",
@@ -1136,9 +1255,9 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--no-cut-pass",
         action="store_true",
         help=(
-            "Skip the second pass over the Allen plates, with the atlas cut switched off. The "
-            "floor that compares the plates with the cut and without it is then not measured, "
-            "which fails a run over the whole manifest."
+            "Skip the second pass over the Allen plates and the torn plates, with the atlas "
+            "cut switched off. The floors that compare the plates with the cut and without it "
+            "are then not measured, which fails a run over the whole manifest."
         ),
     )
     return parser.parse_args(argv)
@@ -1186,12 +1305,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     output.mkdir(parents=True, exist_ok=True)
-    plates = [key for key in keys if sections[key]["set"] == ALLEN]
-    brains = [key for key in keys if sections[key]["set"] != ALLEN]
+    by_group: dict[str, list[str]] = {group: [] for group in (ALLEN, BRAINS_GROUP, TORN)}
+    for key in keys:
+        by_group[_group_of(sections[key]["set"])].append(key)
     whole_manifest = len(keys) == len(sections)
     selection = (
-        f"{len(keys)} of {_some(len(sections), 'section')}: {_some(len(plates), 'Allen plate')} "
-        f"and {_some(len(brains), 'section')} of brains; belljar {belljar.__version__}; "
+        f"{len(keys)} of {_some(len(sections), 'section')}: "
+        f"{_some(len(by_group[ALLEN]), 'Allen plate')}, "
+        f"{_some(len(by_group[TORN]), 'torn plate')} and "
+        f"{_some(len(by_group[BRAINS_GROUP]), 'section')} of brains; "
+        f"belljar {belljar.__version__}; "
     )
     if args.score_only:
         settings_file = output / SETTINGS_FILE
@@ -1221,12 +1344,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection += f"exact {'on' if args.exact else 'off'}."
     _say(f"{selection} Writing into {output}")
 
-    passes = [("allen", plates, config), ("brains", brains, config)]
+    passes = [(group, group_keys, config) for group, group_keys in by_group.items()]
     if not args.no_cut_pass:
-        passes.append(("allen_no_cut", plates, without_cut(config)))
+        passes += [
+            (group + NO_CUT_SUFFIX, by_group[group], without_cut(config)) for group in HAND_LABELLED
+        ]
 
     failed: dict[str, str] = {}
     scored: dict[str, dict[str, dict[str, Any]]] = {}
+    on_gaps: dict[str, float] = {}
     left_over: dict[str, list[str]] = {}
     for group, group_keys, group_config in passes:
         work, aligned = output / "work" / group, output / "aligned" / group
@@ -1248,7 +1374,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if len(not_aligned) == len(group_keys):
                 failed.update({_named(key, group): why for key, why in not_aligned.items()})
                 continue
-            for_plates = group != "brains"
+            for_plates = group != BRAINS_GROUP
             evaluation = evaluate_align(
                 aligned,
                 groups,
@@ -1258,6 +1384,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 read_pickles=False,
                 sections=group_keys,
             )
+            if group == TORN:
+                scored_keys = [row["section"] for row in evaluation.rows]
+                on_gaps = _labels_on_gaps(args.fixtures, manifest, scored_keys, aligned)
         except (OSError, ValueError, RuntimeError) as error:
             _say(f"The pass over {group} could not run: {error}")
             return 2
@@ -1270,10 +1399,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rows = []
     for key in keys:
-        group = "allen" if sections[key]["set"] == ALLEN else "brains"
+        group = _group_of(sections[key]["set"])
         report, _ = aligned_report(output / "aligned" / group, key)
-        no_cut = scored.get("allen_no_cut", {}).get(key, {}).get("mean_dice")
-        rows.append(section_row(key, sections[key], scored.get(group, {}).get(key), report, no_cut))
+        no_cut = scored.get(group + NO_CUT_SUFFIX, {}).get(key, {}).get("mean_dice")
+        scores = scored.get(group, {}).get(key)
+        rows.append(section_row(key, sections[key], scores, report, no_cut, on_gaps.get(key)))
     checks = check_floors(rows, floors, whole_manifest)
     # The align step writes no pickle, and loading one runs the code it holds.
     pickles = sorted(str(path) for path in (output / "aligned").rglob("*.pkl"))

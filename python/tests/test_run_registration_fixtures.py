@@ -8,6 +8,7 @@ cortex of the evaluation tests.
 
 from __future__ import annotations
 
+import csv
 import importlib.util
 import json
 import pickle
@@ -39,7 +40,15 @@ FLOORS: dict[str, Any] = {
     "brains_outline_below_v10_max": 0.0,
     "untouched_plates_cut_on_vs_off_dice_within": 0.003,
     "cut_fires_on_no_untouched_plate_except": ["382"],
+    "torn_mean_dice_cut_below_no_cut_max": 0.0,
+    "torn_plates_without_cut_max": 0,
+    "torn_labels_on_gap_share_max": 0.1,
 }
+TORN_FLOORS = (
+    "torn_mean_dice_cut_below_no_cut_max",
+    "torn_plates_without_cut_max",
+    "torn_labels_on_gap_share_max",
+)
 
 
 @pytest.fixture(scope="module")
@@ -70,12 +79,30 @@ def _plate(plate: str, dice: float, previous: float, **more: Any) -> dict[str, A
         "coverage": 0.97,
         "mean_dice": dice,
         "mean_dice_no_cut": dice,
+        "labels_on_gap_share": None,
         "jaggedness_px": 0.1,
         "previous_dice": previous,
         "previous_outline": None,
         "check_folding": False,
         "check_position": False,
         "seconds": 60.0,
+        **more,
+    }
+
+
+def _torn(plate: str, dice: float | None, without_cut: float | None, **more: Any) -> dict[str, Any]:
+    return {
+        **_plate(plate, 0.0, 0.0),
+        "key": f"torn_{plate}",
+        "set": "torn",
+        "candidate": "cut",
+        "cut_px": 800,
+        "damage": 0.06,
+        "mean_dice": dice,
+        "mean_dice_no_cut": without_cut,
+        "labels_on_gap_share": 0.04,
+        "previous_dice": None,
+        "seconds": 90.0,
         **more,
     }
 
@@ -94,6 +121,7 @@ def _brain(brain: str, number: int, outline: float, previous: float, **more: Any
         "coverage": 0.96,
         "mean_dice": None,
         "mean_dice_no_cut": None,
+        "labels_on_gap_share": None,
         "jaggedness_px": None,
         "previous_dice": None,
         "previous_outline": previous,
@@ -113,6 +141,8 @@ def _passing_rows() -> list[dict[str, Any]]:
         _brain("R236", 1, 0.980, 0.96),
         _brain("R309", 1, 0.985, 0.94, candidate="cut_refit", cut_px=1500, coverage=0.93),
         _brain("R309", 2, 0.970, 0.95, coverage=0.91),
+        _torn("281", 0.84, 0.83),
+        _torn("402", 0.56, 0.55, candidate="cut_refit", labels_on_gap_share=0.07),
     ]
 
 
@@ -362,6 +392,137 @@ class TestCheckFloors:
         assert script.exit_code(checks, {"allen_402": "it was not aligned"}) == 1
 
 
+class TestTornPlates:
+    def test_floors_of_the_torn_plates_measure_the_torn_plates(self, script: Any) -> None:
+        checks = _by_name(script.check_floors(_passing_rows(), FLOORS))
+
+        below = checks["torn_mean_dice_cut_below_no_cut_max"]
+        assert below.measured == pytest.approx((0.83 + 0.55) / 2 - (0.84 + 0.56) / 2)
+        assert (below.bound, below.passed) == ("<= 0.0", True)
+        assert below.counted == (
+            "mean of the mean Dice without the cut less that with it, over all the torn plates "
+            "selected: 2 plates; 0.7000 with the cut, 0.6900 without"
+        )
+        without = checks["torn_plates_without_cut_max"]
+        assert (without.measured, without.bound, without.passed) == (0, "<= 0", True)
+        assert without.counted == (
+            "torn plates, of 2, whose labels did not come from a registration to the cut "
+            "atlas: none"
+        )
+        on_gap = checks["torn_labels_on_gap_share_max"]
+        assert (on_gap.measured, on_gap.bound, on_gap.passed) == (0.07, "<= 0.1", True)
+        assert on_gap.counted == (
+            "largest share of the pixels of the true gap that carry a label, of 2 torn plates, "
+            "on torn_402"
+        )
+
+    def test_torn_plates_that_score_lower_with_the_cut_than_without_it_fail(
+        self, script: Any
+    ) -> None:
+        rows = [_torn("281", 0.84, 0.83), _torn("402", 0.56, 0.60)]
+        name = "torn_mean_dice_cut_below_no_cut_max"
+
+        check = _by_name(script.check_floors(rows, FLOORS))[name]
+        allowed = _by_name(script.check_floors(rows, {**FLOORS, name: 0.02}))[name]
+
+        assert check.measured == pytest.approx(0.015) and check.passed is False
+        assert allowed.passed is True and allowed.bound == "<= 0.02"
+
+    def test_torn_plate_kept_to_the_whole_atlas_is_counted_and_named(self, script: Any) -> None:
+        rows = [
+            _torn("281", 0.84, 0.83),
+            _torn("362", 0.73, 0.72, candidate="first"),
+            _torn("402", 0.56, 0.55, candidate="first", cut_px=0),
+        ]
+        name = "torn_plates_without_cut_max"
+
+        check = _by_name(script.check_floors(rows, FLOORS))[name]
+        allowed = _by_name(script.check_floors(rows, {**FLOORS, name: 2}))[name]
+
+        assert check.measured == 2 and check.passed is False
+        assert check.counted.endswith(
+            "of 3, whose labels did not come from a registration to "
+            "the cut atlas: torn_362, torn_402"
+        )
+        assert allowed.passed is True
+
+    def test_largest_share_of_a_gap_that_carries_labels_decides_and_its_plate_is_named(
+        self, script: Any
+    ) -> None:
+        rows = [_torn("281", 0.84, 0.83), _torn("382", 0.8, 0.79, labels_on_gap_share=0.31)]
+
+        check = _by_name(script.check_floors(rows, FLOORS))["torn_labels_on_gap_share_max"]
+
+        assert check.measured == 0.31 and check.passed is False
+        assert check.counted.endswith("of 2 torn plates, on torn_382")
+
+    def test_torn_plate_without_a_value_fails_the_floor_it_counts_towards(
+        self, script: Any
+    ) -> None:
+        rows = [
+            _torn("281", 0.84, 0.83),
+            _torn("402", None, 0.55, candidate=None, labels_on_gap_share=None),
+        ]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        for name in TORN_FLOORS:
+            assert checks[name].passed is False, name
+            assert checks[name].counted.endswith("; fails for having no value for torn_402")
+        assert checks["torn_mean_dice_cut_below_no_cut_max"].measured == pytest.approx(-0.01)
+
+    def test_torn_plates_without_the_second_pass_leave_its_floor_unmeasured(
+        self, script: Any
+    ) -> None:
+        rows = [_torn("281", 0.84, None), _torn("402", 0.56, None)]
+
+        checks = _by_name(script.check_floors(rows, FLOORS))
+
+        below = checks["torn_mean_dice_cut_below_no_cut_max"]
+        assert below.measured is None and below.outcome == "not measured"
+        assert below.counted.endswith("the pass without the cut was not run or not scored")
+        assert checks["torn_plates_without_cut_max"].passed is True
+
+    def test_torn_plates_count_towards_no_floor_of_the_allen_plates(self, script: Any) -> None:
+        plates = [_plate("281", 0.80, 0.70), _plate("382", 0.76, 0.72, candidate="cut")]
+        # A torn plate that would break every floor of the Allen plates it counted towards.
+        torn = _torn(
+            "281",
+            0.10,
+            0.60,
+            jaggedness_px=5.0,
+            previous_dice=0.9,
+            labels_on_gap_share=0.04,
+        )
+
+        alone = _by_name(script.check_floors(plates, FLOORS))
+        beside = _by_name(script.check_floors([*plates, torn], FLOORS))
+
+        for name in (
+            "allen_mean_dice_min",
+            "allen_plate_dice_below_v10_max",
+            "allen_jaggedness_max_px",
+            "cut_fires_on_no_untouched_plate_except",
+            "untouched_plates_cut_on_vs_off_dice_within",
+        ):
+            assert beside[name] == alone[name], name
+            assert beside[name].passed is True, name
+        assert "selected: 2 plates" in beside["untouched_plates_cut_on_vs_off_dice_within"].counted
+
+    def test_share_of_a_gap_that_carries_labels(self, script: Any) -> None:
+        labels = np.zeros((6, 8), np.uint32)
+        labels[:, :3] = 315
+        true_gap = np.zeros((6, 8), bool)
+        true_gap[2:4, 1:7] = True
+
+        assert script.labelled_share_of_gap(labels, true_gap) == pytest.approx(4 / 12)
+        assert script.labelled_share_of_gap(np.zeros_like(labels), true_gap) == 0.0
+        with pytest.raises(ValueError, match=r"shape \(6, 8\) but the true gap has shape \(6, 7\)"):
+            script.labelled_share_of_gap(labels, true_gap[:, :7])
+        with pytest.raises(ValueError, match="marks no pixel"):
+            script.labelled_share_of_gap(labels, np.zeros((6, 8), bool))
+
+
 class TestTables:
     def test_markdown_has_a_row_per_floor_the_flags_the_timing_and_the_sections(
         self, script: Any
@@ -370,17 +531,17 @@ class TestTables:
         rows[3]["check_position"] = True
         checks = script.check_floors(rows, FLOORS)
 
-        page = script.markdown(checks, rows, {"allen_402": "it was not aligned"}, "7 of 89.")
+        page = script.markdown(checks, rows, {"allen_402": "it was not aligned"}, "9 of 98.")
 
         lines = page.splitlines()
-        assert lines[0] == "# Registration fixtures" and lines[2] == "7 of 89."
+        assert lines[0] == "# Registration fixtures" and lines[2] == "9 of 98."
         assert "| floor | measured | bound | outcome | counted |" in lines
         for name in FLOORS:
             assert sum(line.startswith(f"| {name} |") for line in lines) == 1, name
         assert "| allen_mean_dice_min | 0.7800 | >= 0.77 | pass |" in page
-        assert "- `check_folding`: 0 of 7" in lines
-        assert "- `check_position`: 1 of 7 (R219_R219_s001)" in lines
-        assert "340 s over 7 sections: 48.6 s a section on average, 60.0 s at most." in lines
+        assert "- `check_folding`: 0 of 9" in lines
+        assert "- `check_position`: 1 of 9 (R219_R219_s001)" in lines
+        assert "520 s over 9 sections: 57.8 s a section on average, 90.0 s at most." in lines
         assert "- `allen_402`: it was not aligned" in lines
         table = lines[lines.index("## Sections") + 2 :]
         assert table[0] == "| " + " | ".join(script.SECTION_COLUMNS) + " |"
@@ -420,6 +581,7 @@ class TestTables:
             "coverage": 0.98,
             "mean_dice": None,
             "mean_dice_no_cut": None,
+            "labels_on_gap_share": None,
             "jaggedness_px": None,
             "previous_dice": None,
             "previous_outline": 0.95,
@@ -427,6 +589,25 @@ class TestTables:
             "check_position": True,
             "seconds": 71.5,
         }
+
+    def test_row_of_a_torn_plate_has_no_previous_scores_and_the_share_of_its_gap(
+        self, script: Any
+    ) -> None:
+        manifest_row = {
+            "set": "torn",
+            "file": "torn/281.npz",
+            "source": "allen_281",
+            "slice": {"ap": 702, "x_angle": 0.0, "y_angle": 0.0, "region": "A"},
+        }
+        scores = {"candidate": "cut_refit", "mean_dice": 0.86}
+
+        row = script.section_row("torn_281", manifest_row, scores, None, 0.85, 0.04)
+
+        assert list(row) == list(script.SECTION_COLUMNS)
+        assert (row["key"], row["set"], row["plate"]) == ("torn_281", "torn", "281")
+        assert (row["mean_dice"], row["mean_dice_no_cut"]) == (0.86, 0.85)
+        assert row["labels_on_gap_share"] == 0.04
+        assert row["previous_dice"] is None and row["previous_outline"] is None
 
 
 class TestSelection:
@@ -796,7 +977,7 @@ class TestBounds:
     ) -> None:
         rows = _passing_rows()
         checks = script.check_floors(rows, FLOORS)
-        page = script.markdown(checks, rows, {}, "7 of 89.")
+        page = script.markdown(checks, rows, {}, "9 of 98.")
 
         texts = [check.counted for check in checks] + list(script.SECTION_COLUMNS)
 
@@ -823,6 +1004,10 @@ class _RaisesWhenLoaded:
 
 PLATES = ("allen_101", "allen_102")
 BRAIN_SECTIONS = ("R309_R309_s001", "R309_R309_s002")
+TORN_PLATES = ("torn_101",)
+SECTIONS = (*PLATES, *BRAIN_SECTIONS, *TORN_PLATES)
+# Labels two rows deeper than the hand-drawn ones lie on the last two of these rows.
+TRUE_GAP_ROWS = slice(2, 24)
 
 
 def _slice(ap: int, region: str = "A") -> dict[str, Any]:
@@ -838,10 +1023,14 @@ def _slice(ap: int, region: str = "A") -> dict[str, Any]:
 
 
 def _write_fixtures(root: Path) -> Path:
-    """A fixture folder of two plates and two sections of a brain, all the synthetic cortex."""
+    """A fixture folder of two plates, two sections of a brain and a torn plate.
+
+    All are the synthetic cortex.
+    """
     folder = root / "registration"
     (folder / "allen").mkdir(parents=True)
     (folder / "brains" / "R309").mkdir(parents=True)
+    (folder / "torn").mkdir()
     sections: dict[str, Any] = {}
     for index, key in enumerate(PLATES):
         file = f"allen/{key.removeprefix('allen_')}.npz"
@@ -861,6 +1050,17 @@ def _write_fixtures(root: Path) -> Path:
             "v10": {"outline": 0.9},
             "slice": _slice(700 + index),
         }
+    true_gap = np.zeros(syn.cortex_tissue().shape, bool)
+    true_gap[TRUE_GAP_ROWS] = True
+    for index, key in enumerate(TORN_PLATES):
+        file = f"torn/{key.removeprefix('torn_')}.npz"
+        np.savez(
+            folder / file,
+            tissue=syn.cortex_tissue(),
+            hand_labels=syn.cortex_labels(),
+            true_gap=true_gap,
+        )
+        sections[key] = {"set": "torn", "file": file, "slice": _slice(400 + index)}
     manifest = {"sections": sections, "floors": FLOORS, "tolerances": {}}
     (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return folder
@@ -900,6 +1100,10 @@ def _write_run(output: Path, leave_out: tuple[str, ...] = ()) -> Path:
     for key in BRAIN_SECTIONS:
         if key not in leave_out:
             _write_aligned(output, "brains", key, candidate="cut")
+    for key in TORN_PLATES:
+        if key not in leave_out:
+            _write_aligned(output, "torn", key, shift=2, candidate="cut")
+            _write_aligned(output, "torn_no_cut", key, shift=2)
     return output
 
 
@@ -932,7 +1136,7 @@ def _record(script: Any, fixtures: Path, exact: bool = False) -> dict[str, Any]:
     manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
     config = script.run_config(fixtures.parent / "home", exact)
     atlas = script.create_atlas_provider(config)
-    return script.run_record(config, atlas, fixtures, manifest, [*PLATES, *BRAIN_SECTIONS], exact)
+    return script.run_record(config, atlas, fixtures, manifest, list(SECTIONS), exact)
 
 
 class TestRunRecord:
@@ -960,7 +1164,7 @@ class TestRunRecord:
             {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
             for file in (ANNOTATION_2022, AVERAGED_NISSL)
         ]
-        assert list(record["sections"]) == [*PLATES, *BRAIN_SECTIONS]
+        assert list(record["sections"]) == list(SECTIONS)
         for identity in record["sections"].values():
             assert list(identity) == ["row", "file"]
             assert all(len(digest) == 64 for digest in identity.values())
@@ -1192,8 +1396,9 @@ class TestResume:
         captured = capsys.readouterr()
         assert code == 0, captured.out
         assert captured.err.count("there already: 2 of 2 sections") == 3
+        assert captured.err.count("there already: 1 of 1 section") == 2
         record = json.loads((output / "settings.json").read_text(encoding="utf-8"))
-        assert sorted(record["sections"]) == sorted([*PLATES, *BRAIN_SECTIONS, "allen_777"])
+        assert sorted(record["sections"]) == sorted([*SECTIONS, "allen_777"])
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
         assert floors["whole_manifest"] is True
         assert floors["record"] == {
@@ -1220,7 +1425,7 @@ class TestResume:
 
         assert code == 2
         assert capsys.readouterr().err == (
-            "no set named R999 in the manifest; it has allen, R309\n"
+            "no set named R999 in the manifest; it has allen, R309, torn\n"
         )
         assert not (tmp_path / "out").exists()
 
@@ -1232,7 +1437,7 @@ class TestManifest:
         manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
 
         assert script.manifest_problems(manifest) == []
-        assert script.manifest_problems(manifest, [*PLATES, *BRAIN_SECTIONS]) == []
+        assert script.manifest_problems(manifest, list(SECTIONS)) == []
 
     @pytest.mark.parametrize(
         ("manifest", "problems"),
@@ -1401,7 +1606,7 @@ class TestScoreOnly:
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
         assert floors["score_only"] is True and floors["record"] is None
         assert floors["whole_manifest"] is True and floors["failed"] == {}
-        assert floors["sections_scored"] == 4
+        assert floors["sections_scored"] == 5
         by_name = {floor["name"]: floor for floor in floors["floors"]}
         assert [floor["outcome"] for floor in by_name.values()] == ["pass"] * len(FLOORS)
         # Labels two rows off the hand-drawn ones, with the cut and without it.
@@ -1410,9 +1615,91 @@ class TestScoreOnly:
         assert by_name["r309_damaged_cut_outline_min"]["measured"] == pytest.approx(1.0)
         lines = (output / "sections.csv").read_text(encoding="utf-8").splitlines()
         assert lines[0].split(",") == list(script.SECTION_COLUMNS)
-        assert [line.split(",")[0] for line in lines[1:]] == [*PLATES, *BRAIN_SECTIONS]
+        assert [line.split(",")[0] for line in lines[1:]] == list(SECTIONS)
         assert (output / "floors.md").is_file()
         assert (output / "scores" / "brains" / "summary.json").is_file()
+
+    def test_torn_plate_is_scored_with_the_cut_and_without_it_and_by_the_labels_on_its_gap(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--score-only", "--sets", "torn"))
+
+        captured = capsys.readouterr()
+        assert code == 0, captured.out
+        assert "1 of 5 sections: 0 Allen plates, 1 torn plate and 0 sections of brains" in (
+            captured.err
+        )
+        with (output / "sections.csv").open(encoding="utf-8", newline="") as file:
+            (row,) = csv.DictReader(file)
+        assert (row["key"], row["set"], row["candidate"]) == ("torn_101", "torn", "cut")
+        assert float(row["mean_dice"]) == float(row["mean_dice_no_cut"]) > 0.9
+        assert float(row["labels_on_gap_share"]) == pytest.approx(2 / 22)
+        assert row["previous_dice"] == ""
+        for group in ("torn", "torn_no_cut"):
+            summary = json.loads((output / "scores" / group / "summary.json").read_text())
+            assert summary["sections"]["scored"] == 1
+        floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
+        by_name = {floor["name"]: floor for floor in floors["floors"]}
+        assert by_name["torn_mean_dice_cut_below_no_cut_max"]["measured"] == 0
+        assert by_name["torn_plates_without_cut_max"]["measured"] == 0
+        assert by_name["torn_labels_on_gap_share_max"]["measured"] == pytest.approx(2 / 22)
+        assert by_name["torn_labels_on_gap_share_max"]["counted"].endswith(", on torn_101")
+        outcomes = {name: floor["outcome"] for name, floor in by_name.items()}
+        assert [outcomes.pop(name) for name in TORN_FLOORS] == ["pass"] * 3
+        assert set(outcomes.values()) == {"not measured"}
+
+    def test_floors_of_the_torn_plates_the_manifest_does_not_state_are_printed_with_their_values(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        for name in TORN_FLOORS:
+            del manifest["floors"][name]
+        (fixtures / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--score-only", "--sets", "torn"))
+
+        printed = capsys.readouterr().out
+        assert code == 0, printed
+        table = {line.split()[0]: line.split()[1:5] for line in printed.splitlines() if line}
+        assert table["torn_mean_dice_cut_below_no_cut_max"] == ["0.0000", "not", "stated", "not"]
+        assert table["torn_plates_without_cut_max"] == ["0.0000", "not", "stated", "not"]
+        assert table["torn_labels_on_gap_share_max"] == ["0.0909", "not", "stated", "not"]
+        page = (output / "floors.md").read_text(encoding="utf-8")
+        assert "| torn_labels_on_gap_share_max | 0.0909 | not stated | not judged |" in page
+        assert script.main(_arguments(fixtures, output, "--score-only")) == 1
+
+    def test_torn_plate_without_its_true_gap_ends_the_run_and_names_the_file(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        file = fixtures / "torn" / "101.npz"
+        np.savez(file, tissue=syn.cortex_tissue(), hand_labels=syn.cortex_labels())
+        output = _write_run(tmp_path / "out")
+
+        code = script.main(_arguments(fixtures, output, "--score-only", "--sets", "torn"))
+
+        assert code == 2
+        assert (
+            f"The pass over torn could not run: {file} holds no true gap for the torn plate "
+            "torn_101"
+        ) in capsys.readouterr().err
 
     @pytest.mark.parametrize("mode", ["--score-only", "--resume"])
     def test_pickle_in_the_directory_is_named_and_never_loaded(
@@ -1446,7 +1733,7 @@ class TestScoreOnly:
         assert f"not read, a pickle: {alone}" in printed.splitlines()
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
         assert floors["unread_pickles"] == [str(beside), str(alone)]
-        assert floors["failed"] == {} and floors["sections_scored"] == 4
+        assert floors["failed"] == {} and floors["sections_scored"] == 5
 
     def test_sections_left_by_another_selection_are_listed_and_kept_out_of_the_scores(
         self,
@@ -1482,7 +1769,7 @@ class TestScoreOnly:
             "brains": ["R309_R309_s777"],
             "allen_no_cut": ["allen_old"],
         }
-        assert floors["sections_scored"] == 4
+        assert floors["sections_scored"] == 5
 
     def test_recorded_settings_are_printed_and_compared_with_nothing(
         self,
@@ -1555,8 +1842,8 @@ class TestScoreOnly:
             "; fails for having no value for R309_R309_s002"
         )
         lines = (output / "sections.csv").read_text(encoding="utf-8").splitlines()
-        assert [line.split(",")[0] for line in lines[1:]] == [*PLATES, *BRAIN_SECTIONS]
-        assert lines[2].startswith("allen_102,allen,102,A,,,,,,,,,,0.5,,,,")
+        assert [line.split(",")[0] for line in lines[1:]] == list(SECTIONS)
+        assert lines[2].startswith("allen_102,allen,102,A,,,,,,,,,,,0.5,,,,")
 
     def test_whole_pass_that_is_not_there_is_reported_section_by_section(
         self,
@@ -1618,15 +1905,16 @@ class TestScoreOnly:
         assert code == 1
         floors = json.loads((output / "floors.json").read_text(encoding="utf-8"))
         outcomes = {floor["name"]: floor["outcome"] for floor in floors["floors"]}
-        cut = "untouched_plates_cut_on_vs_off_dice_within"
-        assert outcomes.pop(cut) == "FAIL" and set(outcomes.values()) == {"pass"}
+        for cut in ("untouched_plates_cut_on_vs_off_dice_within", TORN_FLOORS[0]):
+            assert outcomes.pop(cut) == "FAIL"
+        assert set(outcomes.values()) == {"pass"}
         assert floors["failed"] == {} and floors["cut_pass"] is False
         capsys.readouterr()
         with pytest.raises(SystemExit):
             script.main(["--help"])
         said = " ".join(capsys.readouterr().out.split())
         assert (
-            "The floor that compares the plates with the cut and without it is then not "
+            "The floors that compare the plates with the cut and without it are then not "
             "measured, which fails a run over the whole manifest."
         ) in said
         assert "A run over the whole manifest with ``--no-cut-pass`` therefore fails" in (
