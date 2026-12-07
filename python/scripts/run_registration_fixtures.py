@@ -94,6 +94,7 @@ from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import NoProgress
 from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment
 
@@ -734,7 +735,7 @@ def _say(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-class _SaidProgress:
+class _SaidProgress(NoProgress):
     """The progress of the align step, said on stderr once per message.
 
     The decoding of the atlas reports many times under one message. The run
@@ -750,9 +751,6 @@ class _SaidProgress:
         if message != self._last_message:
             self._last_message = message
             _say(message if section is None else f"[{current + 1}/{total}] {message}")
-
-    def raise_if_cancelled(self) -> None:
-        return
 
 
 def _write_inputs(

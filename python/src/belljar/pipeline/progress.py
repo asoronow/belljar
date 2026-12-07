@@ -58,7 +58,11 @@ class Progress(Protocol):
 
 
 class NoProgress:
-    """A progress that reports to nobody and is never cancelled."""
+    """A progress that reports to nobody and is never cancelled.
+
+    A progress that only shows a run, and has no way to stop one, derives
+    from this and reports in its own way.
+    """
 
     def report(
         self, current: int, total: int, message: str, *, section: str | None = None

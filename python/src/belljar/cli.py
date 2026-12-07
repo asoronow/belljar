@@ -47,6 +47,7 @@ from belljar.pipeline.params import (
     SharpenParams,
     StepParams,
 )
+from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.steps import step_class
 from belljar.registration import weights as registration_weights
 
@@ -59,11 +60,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class _ConsoleProgress:
+class _ConsoleProgress(NoProgress):
     """The progress of a command: a line on stderr, written over as the run goes on.
 
     A command is stopped from the keyboard, which interrupts it wherever it
-    is, so the progress itself never asks a step to stop.
+    is, so the progress itself never cancels a run.
     """
 
     def report(
@@ -75,9 +76,6 @@ class _ConsoleProgress:
             if current >= total:
                 sys.stderr.write("\n")
             sys.stderr.flush()
-
-    def raise_if_cancelled(self) -> None:
-        return
 
 
 _progress = _ConsoleProgress()
