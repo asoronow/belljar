@@ -94,6 +94,8 @@ from belljar.types import SliceAlignment
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from belljar.atlas.source import AtlasSource
+
 FIXTURES_ENV = "BELLJAR_FIXTURES"
 ALLEN = "allen"
 BRAINS = ("R219", "R236", "R309")
@@ -211,6 +213,86 @@ def select_sections(
             if row["set"] in (sets or ()) or key in (sections or ())
         ]
     return selected[:limit]
+
+
+def manifest_problems(manifest: Any, keys: Sequence[str] | None = None) -> list[str]:
+    """Name what in a manifest this script cannot read.
+
+    Args:
+        manifest: What ``manifest.json`` holds.
+        keys: The selected sections. Without them, the shape every run reads
+            is checked: ``sections``, a mapping of rows that each name their
+            ``set``, and ``floors``, a mapping. With them, the rows of those
+            sections: ``file``, ``v10`` where there is one, and under
+            ``slice`` every key :func:`alignment_of` reads, each of its type.
+
+    Returns:
+        One line per problem, naming the section and the key; empty when the
+        manifest can be read.
+    """
+    if keys is None:
+        if not isinstance(manifest, dict):
+            return ["it does not hold a mapping"]
+        problems = [
+            f"{name} is {_kind(manifest.get(name))}, where a mapping is expected"
+            for name in ("sections", "floors")
+            if not isinstance(manifest.get(name), dict)
+        ]
+        rows = manifest.get("sections")
+        for key, row in rows.items() if isinstance(rows, dict) else ():
+            if not isinstance(row, dict):
+                problems.append(f"section {key} is {_kind(row)}, where a mapping is expected")
+            elif not _is_a(row.get("set"), "a name"):
+                problems.append(
+                    f"section {key}: set is {_kind(row.get('set'))}, where a name is expected"
+                )
+        return problems
+    problems = []
+    for key in keys:
+        row = manifest["sections"][key]
+        stated = row.get("slice")
+        read = [
+            ("file", row.get("file"), "a file name"),
+            ("v10", row.get("v10", {}), "a mapping"),
+            ("slice", stated, "a mapping"),
+        ]
+        if isinstance(stated, dict):
+            read += [
+                (f"slice.{name}", stated.get(name, default), expected)
+                for name, expected, default in _SLICE_KEYS
+            ]
+        problems += [
+            f"section {key}: {name} is {_kind(value)}, where {expected} is expected"
+            for name, value, expected in read
+            if not _is_a(value, expected)
+        ]
+    return problems
+
+
+# The keys of a slice, what each holds, and what stands in for one the manifest may leave out.
+_SLICE_KEYS = (
+    ("ap", "a number", None),
+    ("x_angle", "a number", None),
+    ("y_angle", "a number", None),
+    ("region", "a name", None),
+    ("hemisphere", "a name", None),
+    ("tilt", "rotation or linear", "linear"),
+)
+
+
+def _is_a(value: Any, expected: str) -> bool:
+    if expected == "a number":
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    if expected == "a mapping":
+        return isinstance(value, dict)
+    if expected == "rotation or linear":
+        return value in ("rotation", "linear")
+    return isinstance(value, str) and value != ""
+
+
+def _kind(value: Any) -> str:
+    """A value as a message names it: missing, or itself."""
+    return "missing" if value is None else repr(value)
 
 
 def alignment_of(key: str, row: Mapping[str, Any]) -> SliceAlignment:
@@ -735,6 +817,7 @@ def run_settings(config: BelljarConfig) -> dict[str, Any]:
 
 def run_record(
     config: BelljarConfig,
+    atlas: AtlasSource,
     fixtures: Path,
     manifest: Mapping[str, Any],
     keys: Sequence[str],
@@ -759,7 +842,6 @@ def run_record(
     Raises:
         OSError: If a fixture file cannot be read.
     """
-    atlas = create_atlas_provider(config)
     sections = {}
     for key in keys:
         row = manifest["sections"][key]
@@ -1013,11 +1095,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     started = time.perf_counter()
     try:
         manifest = read_json(args.fixtures / "manifest.json")
-        sections, floors = manifest["sections"], manifest["floors"]
-        keys = select_sections(manifest, args.sets, args.sections, args.limit)
-    except (ValueError, KeyError, TypeError) as error:
-        _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
+    except ValueError as error:
+        _say(f"The fixtures could not be read: {error}")
         return 2
+    problems = manifest_problems(manifest)
+    if not problems:
+        try:
+            keys = select_sections(manifest, args.sets, args.sections, args.limit)
+        except ValueError as error:
+            _say(str(error))
+            return 2
+        problems = manifest_problems(manifest, keys)
+    if problems:
+        _say(f"{args.fixtures / 'manifest.json'} cannot be used:\n  " + "\n  ".join(problems))
+        return 2
+    sections, floors = manifest["sections"], manifest["floors"]
     output = args.output
     if args.score_only and (output is None or not output.is_dir()):
         _say("--score-only scores an output directory that is there: name it with --output")
@@ -1028,9 +1120,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if refusal is not None:
         _say(refusal)
         return 2
-    output.mkdir(parents=True, exist_ok=True)
-
     config = run_config(args.home, args.exact)
+    # Whatever the library of an atlas raises, the run ends with the atlas named.
+    try:
+        atlas = create_atlas_provider(config)
+        groups = StructureGroups.from_structure_map(atlas.structure_map)
+    except Exception as error:
+        _say(
+            f"The atlas {config.atlas.atlas_name} could not be opened: "
+            f"{type(error).__name__}: {error}"
+        )
+        return 2
+    output.mkdir(parents=True, exist_ok=True)
     plates = [key for key in keys if sections[key]["set"] == ALLEN]
     brains = [key for key in keys if sections[key]["set"] != ALLEN]
     whole_manifest = len(keys) == len(sections)
@@ -1054,9 +1155,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection += f"scored without aligning; the record of the run: {recorded}.{unstated}"
     else:
         try:
-            record = run_record(config, args.fixtures, manifest, keys, args.exact)
-        except (OSError, KeyError, TypeError) as error:
-            _say(f"The fixtures could not be read: {type(error).__name__}: {error}")
+            record = run_record(config, atlas, args.fixtures, manifest, keys, args.exact)
+        except OSError as error:
+            _say(f"The fixtures could not be read: {error}")
             return 2
         refusal = _settle_record(output, record, args.resume)
         if refusal is not None:
@@ -1066,7 +1167,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection += f"exact {'on' if args.exact else 'off'}."
     _say(f"{selection} Writing into {output}")
 
-    groups = StructureGroups.from_structure_map(create_atlas_provider(config).structure_map)
     passes = [("allen", plates, config), ("brains", brains, config)]
     if not args.no_cut_pass:
         passes.append(("allen_no_cut", plates, without_cut(config)))

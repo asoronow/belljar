@@ -480,8 +480,9 @@ class TestOutputDirectory:
     ) -> None:
         fixtures = tmp_path / "registration"
         fixtures.mkdir()
+        row = {"set": "allen", "file": "allen/181.npz", "slice": _slice(452)}
         (fixtures / "manifest.json").write_text(
-            '{"sections": {"allen_181": {"set": "allen"}}, "floors": {}}', encoding="utf-8"
+            json.dumps({"sections": {"allen_181": row}, "floors": {}}), encoding="utf-8"
         )
 
         code = script.main(
@@ -860,7 +861,8 @@ def _arguments(fixtures: Path, output: Path, *more: str) -> list[str]:
 def _record(script: Any, fixtures: Path, exact: bool = False) -> dict[str, Any]:
     manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
     config = script.run_config(fixtures.parent / "home", exact)
-    return script.run_record(config, fixtures, manifest, [*PLATES, *BRAIN_SECTIONS], exact)
+    atlas = script.create_atlas_provider(config)
+    return script.run_record(config, atlas, fixtures, manifest, [*PLATES, *BRAIN_SECTIONS], exact)
 
 
 class TestRunRecord:
@@ -955,7 +957,9 @@ class TestRunRecord:
         manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
 
         def settings(config: BelljarConfig) -> str:
-            return script.run_record(config, fixtures, manifest, list(PLATES), False)["settings"]
+            atlas = script.create_atlas_provider(config)
+            record = script.run_record(config, atlas, fixtures, manifest, list(PLATES), False)
+            return record["settings"]
 
         here = BelljarConfig(home_dir=tmp_path / "one")
         elsewhere = BelljarConfig(home_dir=tmp_path / "another")
@@ -1136,9 +1140,172 @@ class TestResume:
 
         code = script.main(_arguments(fixtures, tmp_path / "out"))
 
+        said = capsys.readouterr().err
         assert code == 2
-        assert "The fixtures could not be read: ValueError" in capsys.readouterr().err
+        assert f"The fixtures could not be read: {fixtures / 'manifest.json'} could not be" in said
         assert not (tmp_path / "out").exists()
+
+    def test_name_the_manifest_does_not_have_ends_with_2_and_says_which(
+        self, script: Any, fixtures: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        code = script.main(_arguments(fixtures, tmp_path / "out", "--sets", "R999"))
+
+        assert code == 2
+        assert capsys.readouterr().err == (
+            "no set named R999 in the manifest; it has allen, R309\n"
+        )
+        assert not (tmp_path / "out").exists()
+
+
+class TestManifest:
+    def test_manifest_of_the_fixture_folder_has_no_problem(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+
+        assert script.manifest_problems(manifest) == []
+        assert script.manifest_problems(manifest, [*PLATES, *BRAIN_SECTIONS]) == []
+
+    @pytest.mark.parametrize(
+        ("manifest", "problems"),
+        [
+            ([1, 2], ["it does not hold a mapping"]),
+            (
+                {"sections": [], "tolerances": {}},
+                [
+                    "sections is [], where a mapping is expected",
+                    "floors is missing, where a mapping is expected",
+                ],
+            ),
+            (
+                {
+                    "sections": {"a": 3, "b": {}, "c": {"set": 7}, "d": {"set": "allen"}},
+                    "floors": [],
+                },
+                [
+                    "floors is [], where a mapping is expected",
+                    "section a is 3, where a mapping is expected",
+                    "section b: set is missing, where a name is expected",
+                    "section c: set is 7, where a name is expected",
+                ],
+            ),
+        ],
+    )
+    def test_manifest_of_another_shape_is_refused_with_what_is_wrong(
+        self, script: Any, manifest: Any, problems: list[str]
+    ) -> None:
+        assert script.manifest_problems(manifest) == problems
+
+    def test_selected_section_with_a_slice_that_cannot_be_read_is_named_with_the_key(
+        self, script: Any, fixtures: Path
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        rows = manifest["sections"]
+        del rows["allen_101"]["slice"]["ap"]
+        rows["allen_101"]["slice"]["x_angle"] = "0.5"
+        rows["allen_101"]["slice"]["tilt"] = "curved"
+        rows["allen_102"]["slice"]["y_angle"] = True
+        rows["allen_102"]["slice"]["region"] = 3
+        del rows["allen_102"]["slice"]["tilt"]
+        rows["R309_R309_s001"]["slice"] = "coronal"
+        del rows["R309_R309_s001"]["file"]
+        rows["R309_R309_s002"]["v10"] = 0.9
+        rows["R309_R309_s002"]["slice"]["hemisphere"] = None
+
+        problems = script.manifest_problems(manifest, [*PLATES, *BRAIN_SECTIONS])
+
+        assert problems == [
+            "section allen_101: slice.ap is missing, where a number is expected",
+            "section allen_101: slice.x_angle is '0.5', where a number is expected",
+            "section allen_101: slice.tilt is 'curved', where rotation or linear is expected",
+            "section allen_102: slice.y_angle is True, where a number is expected",
+            "section allen_102: slice.region is 3, where a name is expected",
+            "section R309_R309_s001: file is missing, where a file name is expected",
+            "section R309_R309_s001: slice is 'coronal', where a mapping is expected",
+            "section R309_R309_s002: v10 is 0.9, where a mapping is expected",
+            "section R309_R309_s002: slice.hemisphere is missing, where a name is expected",
+        ]
+        # A section that is not selected is not read, and neither are its faults.
+        assert script.manifest_problems(manifest, []) == []
+
+    def test_run_over_a_manifest_that_cannot_be_read_ends_with_2_before_anything_is_written(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        del manifest["sections"]["allen_102"]["slice"]["ap"]
+        (fixtures / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, tmp_path / "out"))
+        only_the_other_set = script.main(
+            _arguments(fixtures, _write_run(tmp_path / "scored"), "--score-only", "--sets", "R309")
+        )
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert (
+            f"{fixtures / 'manifest.json'} cannot be used:\n"
+            "  section allen_102: slice.ap is missing, where a number is expected\n"
+        ) in said
+        assert not (tmp_path / "out").exists()
+        assert only_the_other_set == 0
+
+    def test_manifest_without_its_floors_ends_with_2(
+        self, script: Any, fixtures: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        manifest = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
+        manifest["floors"] = [0.77]
+        (fixtures / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+        code = script.main(_arguments(fixtures, tmp_path / "out"))
+
+        assert code == 2
+        assert "floors is [0.77], where a mapping is expected" in capsys.readouterr().err
+        assert not (tmp_path / "out").exists()
+
+    def test_atlas_that_cannot_be_opened_ends_with_2_and_is_named_as_the_atlas(
+        self,
+        script: Any,
+        fixtures: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def unreachable(config: Any) -> None:
+            raise ConnectionError("no route to the atlas server")
+
+        monkeypatch.setattr(script, "create_atlas_provider", unreachable)
+
+        code = script.main(_arguments(fixtures, tmp_path / "out"))
+
+        said = capsys.readouterr().err
+        assert code == 2
+        assert said == (
+            f"The atlas {BelljarConfig().atlas.atlas_name} could not be opened: "
+            "ConnectionError: no route to the atlas server\n"
+        )
+        assert "fixtures" not in said.split(":")[0]
+        assert not (tmp_path / "out").exists()
+
+    def test_fixture_file_that_is_gone_is_reported_as_the_fixtures(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (fixtures / "allen" / "102.npz").unlink()
+
+        code = script.main(_arguments(fixtures, tmp_path / "out"))
+
+        assert code == 2
+        assert "The fixtures could not be read: " in capsys.readouterr().err
+        assert not (tmp_path / "out" / "settings.json").exists()
 
 
 def _record_of_the_synthetic_run(script: Any, fixtures: Path) -> dict[str, Any]:
