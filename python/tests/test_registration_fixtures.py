@@ -33,6 +33,9 @@ FLOORS = {
     "brains_outline_below_v10_max": 0.0,
     "untouched_plates_cut_on_vs_off_dice_within": 0.003,
     "cut_fires_on_no_untouched_plate_except": ["382"],
+    "torn_mean_dice_cut_below_no_cut_max": 0.003,
+    "torn_plates_without_cut_max": 0,
+    "torn_labels_on_channel_share_max": 0.2,
 }
 TOLERANCES = {
     "repeat_run_changed_px_intact_max": 0.02,
@@ -44,8 +47,7 @@ TORN_ROW = {
     "file": "torn/281.npz",
     "source": "allen_281",
     "shift": {"dy": 16, "dx": 23, "px": 28},
-    "true_gap_px": 17146,
-    "prototype": {"dice": 0.867, "dice_no_cut": 0.857, "cut_used": "cut_refit"},
+    "channel_px": 3667,
 }
 
 
@@ -76,7 +78,7 @@ def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         atlas=_image(2),
         labels=_image(3, np.uint32),
         hand_labels=_image(6, np.uint32),
-        true_gap=_image(1, np.bool_),
+        channel=_image(1, np.bool_),
     )
     for stem, value in (("R219_s010", 10), ("R219_s011", 20)):
         np.savez_compressed(
@@ -176,6 +178,9 @@ class TestLoadManifest:
         assert manifest.floors.brains_outline_below_v10_max == 0.0
         assert manifest.floors.untouched_plates_cut_on_vs_off_dice_within == 0.003
         assert manifest.floors.cut_fires_on_no_untouched_plate_except == ("382",)
+        assert manifest.floors.torn_mean_dice_cut_below_no_cut_max == 0.003
+        assert manifest.floors.torn_plates_without_cut_max == 0
+        assert manifest.floors.torn_labels_on_channel_share_max == 0.2
 
         assert isinstance(manifest.tolerances, Tolerances)
         assert manifest.tolerances.repeat_run_changed_px_intact_max == 0.02
@@ -220,9 +225,11 @@ class TestSections:
         assert section.hand_labels is not None
         assert np.all(section.hand_labels == 4)
         assert section.tissue_mask is None
-        assert section.true_gap is None and section.tear is None
+        assert section.channel is None and section.tear is None
 
-    def test_torn_plate_carries_hand_labels_its_gap_and_its_tear(self, fixture_root: Path) -> None:
+    def test_torn_plate_carries_hand_labels_its_channel_and_its_tear(
+        self, fixture_root: Path
+    ) -> None:
         section = load_section("torn_281")
 
         assert section.set_name == "torn"
@@ -233,17 +240,14 @@ class TestSections:
         assert section.hand_labels is not None
         assert np.all(section.hand_labels == 6)
         assert section.tissue_mask is None
-        assert section.true_gap is not None
-        assert section.true_gap.dtype == bool and section.true_gap.all()
+        assert section.channel is not None
+        assert section.channel.dtype == bool and section.channel.all()
         assert section.tear == Tear(
             source="allen_281",
             shift_rows=16,
             shift_columns=23,
             shift_px=28,
-            true_gap_px=17146,
-            recorded_dice=0.867,
-            recorded_dice_no_cut=0.857,
-            recorded_candidate="cut_refit",
+            channel_px=3667,
         )
         assert [section.key for section in iter_sections("torn")] == ["torn_281"]
 
@@ -264,7 +268,7 @@ class TestSections:
         assert section.set_name == "R219"
         assert section.stem == "R219_s010"
         assert section.hand_labels is None
-        assert section.true_gap is None and section.tear is None
+        assert section.channel is None and section.tear is None
         assert section.tissue_mask is not None
         assert section.tissue_mask.dtype == bool
         assert section.tissue_mask.all()

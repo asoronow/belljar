@@ -7,13 +7,13 @@ the ``BELLJAR_FIXTURES`` environment variable points elsewhere:
         manifest.json               sections, recorded scores, floors, tolerances
         structure_map.json          structure id -> name, acronym, id_path
         allen/<plate>.npz           tissue, atlas, labels, hand_labels
-        torn/<plate>.npz            tissue, atlas, labels, hand_labels, true_gap
+        torn/<plate>.npz            tissue, atlas, labels, hand_labels, channel
         brains/<brain>/<stem>.npz   tissue, atlas, labels, tissue_mask
 
 A torn plate is an Allen plate of which a piece was cut out and moved aside,
-which leaves an empty channel in the image. Its hand-drawn labels are those
-after the tear, and ``true_gap`` marks the pixels that held tissue before it
-and hold none after.
+which leaves an empty channel in the image between the piece and the rest.
+Its hand-drawn labels are those after the tear, and ``channel`` marks the
+pixels of that channel.
         exact/<stem>.npz            labels of a single-threaded reference run
 """
 
@@ -49,6 +49,13 @@ class Floors:
     highest acceptable one, and a ``_within`` field a largest acceptable change.
     A ``_below_v10_max`` field is the most by which a section may score below
     what the previous version scored on it.
+
+    Of the fields of the torn plates, ``torn_mean_dice_cut_below_no_cut_max``
+    is the most by which their mean Dice with the atlas cut may lie below
+    that without it, ``torn_plates_without_cut_max`` the number of them whose
+    labels may come from a registration to the whole atlas, and
+    ``torn_labels_on_channel_share_max`` the largest share of a channel that
+    may carry a label after the alignment.
     """
 
     allen_mean_dice_min: float
@@ -61,6 +68,9 @@ class Floors:
     brains_outline_below_v10_max: float
     untouched_plates_cut_on_vs_off_dice_within: float
     cut_fires_on_no_untouched_plate_except: tuple[str, ...]
+    torn_mean_dice_cut_below_no_cut_max: float
+    torn_plates_without_cut_max: int
+    torn_labels_on_channel_share_max: float
 
 
 @dataclass(frozen=True)
@@ -121,23 +131,14 @@ class Tear:
         shift_rows: Rows the piece that was cut out was moved down by.
         shift_columns: Columns it was moved to the right by.
         shift_px: Length of that shift in pixels.
-        true_gap_px: Number of pixels that held tissue before the tear and
-            hold none after it.
-        recorded_dice: Mean Dice recorded for the plate when the fixtures
-            were made.
-        recorded_dice_no_cut: The same with the atlas cut switched off.
-        recorded_candidate: The registration the recorded labels were taken
-            from: ``"cut"`` or ``"cut_refit"``.
+        channel_px: Number of pixels of the channel the tear left.
     """
 
     source: str
     shift_rows: int
     shift_columns: int
     shift_px: int
-    true_gap_px: int
-    recorded_dice: float
-    recorded_dice_no_cut: float
-    recorded_candidate: str
+    channel_px: int
 
 
 @dataclass(frozen=True, eq=False)
@@ -155,8 +156,9 @@ class FixtureSection:
         hand_labels: Hand-drawn labels in tissue space; Allen plates and torn
             plates only.
         tissue_mask: Boolean tissue mask for scoring; brain sections only.
-        true_gap: The pixels that held tissue before the tear and hold none
-            after it, in tissue space; torn plates only.
+        channel: The empty channel the tear left between the piece that
+            was moved and the rest of the section, in tissue space; torn
+            plates only.
         tear: What the manifest states about the tear; torn plates only.
         manifest_row: The section's manifest row.
     """
@@ -169,7 +171,7 @@ class FixtureSection:
     labels: NDArray[np.uint32]
     hand_labels: NDArray[np.uint32] | None
     tissue_mask: NDArray[np.bool_] | None
-    true_gap: NDArray[np.bool_] | None
+    channel: NDArray[np.bool_] | None
     tear: Tear | None
     manifest_row: dict[str, Any]
 
@@ -258,7 +260,7 @@ def load_section(key: str, manifest: RegistrationManifest | None = None) -> Fixt
             labels=arrays["labels"],
             hand_labels=arrays["hand_labels"] if "hand_labels" in arrays.files else None,
             tissue_mask=arrays["tissue_mask"] if "tissue_mask" in arrays.files else None,
-            true_gap=arrays["true_gap"] if "true_gap" in arrays.files else None,
+            channel=arrays["channel"] if "channel" in arrays.files else None,
             tear=_tear(row) if row["set"] == TORN else None,
             manifest_row=row,
         )
@@ -297,16 +299,13 @@ def load_exact_labels(stem: str) -> NDArray[np.uint32]:
 
 
 def _tear(row: dict[str, Any]) -> Tear:
-    shift, recorded = row["shift"], row["prototype"]
+    shift = row["shift"]
     return Tear(
         source=row["source"],
         shift_rows=shift["dy"],
         shift_columns=shift["dx"],
         shift_px=shift["px"],
-        true_gap_px=row["true_gap_px"],
-        recorded_dice=recorded["dice"],
-        recorded_dice_no_cut=recorded["dice_no_cut"],
-        recorded_candidate=recorded["cut_used"],
+        channel_px=row["channel_px"],
     )
 
 
