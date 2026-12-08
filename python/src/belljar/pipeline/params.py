@@ -28,6 +28,24 @@ tissue on a bright one, the values of
 image by image, from the metadata of the file and its pixels.
 """
 
+ColocalizationMethod = Literal["centroid_distance", "centroid_in_box", "iou"]
+"""The rule by which a cell of one channel and a cell of another are the same cell.
+
+:mod:`belljar.detection.colocalization` describes the three.
+"""
+
+COLOCALIZATION_THRESHOLDS: dict[ColocalizationMethod, float] = {
+    "centroid_distance": 10.0,
+    "iou": 0.5,
+}
+"""The threshold of each rule that has one, when a request gives none.
+
+Micrometres between the centres for ``centroid_distance``; the overlap of the
+boxes over the area both cover for ``iou``, which earlier versions fixed at
+this value. That overlap says nothing of a distance without the size of the
+boxes, so the distance is not derived from it.
+"""
+
 
 class StepParams(BaseModel):
     """Base for step parameter models; unknown fields are an error."""
