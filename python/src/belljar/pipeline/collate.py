@@ -84,8 +84,14 @@ def collate_counts(
 
     Raises:
         OSError: If a file cannot be read.
+        ValueError: If a file is given twice, whichever way its path is
+            written.
         belljar.io.count_tables.CountTableError: If a file is refused.
     """
+    resolved = [path.resolve() for path in inputs]
+    twice = sorted({str(path) for path in resolved if resolved.count(path) > 1})
+    if twice:
+        raise ValueError("A count file is given twice: " + ", ".join(twice))
     hierarchy = RegionHierarchy(structure_map, include_layers)
     sums: dict[tuple[Rollup, int | str, int], _Sum] = {}
     for index, path in enumerate(inputs):

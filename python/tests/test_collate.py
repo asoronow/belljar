@@ -147,7 +147,10 @@ class TestTableOfTheCountStep:
     def test_two_files_are_added_up_and_their_sections_counted_apart(
         self, counted: Path, tmp_path: Path
     ) -> None:
-        _collate(tmp_path, [counted, counted])
+        again = tmp_path / "second_run.csv"
+        again.write_bytes(counted.read_bytes())
+
+        _collate(tmp_path, [counted, again])
 
         rows = _collated(tmp_path)
         assert {row["sections"] for row in rows} == {"4"}
@@ -253,6 +256,17 @@ class TestRefusals:
 
         assert result.success is False
         assert result.errors == ["No region has a row in count_results.csv"]
+        assert list((tmp_path / "results").iterdir()) == []
+
+    def test_file_given_twice_fails_the_step_however_its_path_is_written(
+        self, counted: Path, tmp_path: Path
+    ) -> None:
+        roundabout = counted.parent / ".." / counted.parent.name / counted.name
+
+        result = _collate(tmp_path, [counted, roundabout])
+
+        assert result.success is False
+        assert result.errors == [f"A count file is given twice: {counted.resolve()}"]
         assert list((tmp_path / "results").iterdir()) == []
 
     def test_missing_files_are_named_before_the_step_runs(self, tmp_path: Path) -> None:
