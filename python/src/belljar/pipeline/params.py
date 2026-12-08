@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from belljar.types import SliceAlignment
 
@@ -129,10 +129,53 @@ class DetectParams(StepParams):
 
 
 class CountParams(StepParams):
+    """What the count step is asked for.
+
+    Attributes:
+        predictions_dir: Directory of the prediction files, one per section.
+        annotations_dir: Directory of the annotation files of the same
+            sections.
+        output_dir: Where the tables are written.
+        pixel_size_um: Size in micrometres of one pixel of the images the
+            cells were detected on.
+        include_layers: Whether layers are counted as regions of their own
+            or as part of the area above them.
+        colocalization_method: The rule by which cells of two channels are
+            the same cell.
+        colocalization_threshold: The threshold of that rule: micrometres for
+            ``centroid_distance``, a share above 0 and below 1 for ``iou``.
+            None takes the one of ``COLOCALIZATION_THRESHOLDS``;
+            ``centroid_in_box`` has none.
+    """
+
     predictions_dir: Path
     annotations_dir: Path
     output_dir: Path
+    pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
     include_layers: bool = False
+    colocalization_method: ColocalizationMethod = "centroid_distance"
+    colocalization_threshold: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @field_validator("colocalization_threshold")
+    @classmethod
+    def _threshold_fits_the_method(
+        cls, threshold: float | None, info: ValidationInfo
+    ) -> float | None:
+        method = info.data.get("colocalization_method")
+        if threshold is None:
+            return None
+        if method == "centroid_in_box":
+            raise ValueError("centroid_in_box has no threshold")
+        if method == "iou" and threshold >= 1:
+            raise ValueError("an iou threshold is below 1")
+        return threshold
+
+    @property
+    def colocalization_threshold_in_use(self) -> float | None:
+        """The threshold given, or the one the rule has without; None for a rule with none."""
+        if self.colocalization_threshold is not None:
+            return self.colocalization_threshold
+        return COLOCALIZATION_THRESHOLDS.get(self.colocalization_method)
 
     def input_errors(self) -> list[str]:
         errors: list[str] = []
@@ -144,11 +187,26 @@ class CountParams(StepParams):
 
 
 class CollateParams(StepParams):
-    input_csv: Path
+    """What the collate step is asked for.
+
+    Attributes:
+        input_csv: The count file to collate, or several of them.
+        output_dir: Where the table is written.
+        include_layers: Whether layers keep rows of their own.
+    """
+
+    input_csv: Path | list[Path]
     output_dir: Path
     include_layers: bool = False
 
+    @property
+    def input_csvs(self) -> list[Path]:
+        """The count files, in the order given."""
+        return self.input_csv if isinstance(self.input_csv, list) else [self.input_csv]
+
     def input_errors(self) -> list[str]:
-        if self.input_csv.is_file():
-            return []
-        return [f"Input CSV does not exist: {self.input_csv}"]
+        if not self.input_csvs:
+            return ["No input CSV was given"]
+        return [
+            f"Input CSV does not exist: {path}" for path in self.input_csvs if not path.is_file()
+        ]

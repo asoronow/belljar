@@ -9,10 +9,11 @@ Usage:
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
         [--polarity brightfield] [--no-fetch] [--no-fallback]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
-    belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT
-    belljar collate --input-csv OUT/count_results.csv --output-dir OUT
+    belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
+        --pixel-size-um UM
+    belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
     belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
-        --detection-model yolo.pt
+        --detection-model yolo.pt --pixel-size-um UM
     belljar server
     belljar models status
     belljar models fetch
@@ -147,11 +148,32 @@ def _detect_params(args: argparse.Namespace) -> StepParams:
 
 
 def _count_params(args: argparse.Namespace) -> StepParams:
-    return CountParams(
-        predictions_dir=args.predictions_dir,
-        annotations_dir=args.annotations_dir,
-        output_dir=args.output_dir,
-        include_layers=args.include_layers,
+    return _count_params_from(
+        args.predictions_dir,
+        args.annotations_dir,
+        args.output_dir,
+        args.pixel_size_um,
+        args.include_layers,
+    )
+
+
+def _count_params_from(
+    predictions_dir: Path,
+    annotations_dir: Path,
+    output_dir: Path,
+    pixel_size_um: float | None,
+    include_layers: bool,
+) -> CountParams:
+    # A size that was not given is left out, so that the model reports the field as missing.
+    stated = {} if pixel_size_um is None else {"pixel_size_um": pixel_size_um}
+    return CountParams.model_validate(
+        {
+            "predictions_dir": predictions_dir,
+            "annotations_dir": annotations_dir,
+            "output_dir": output_dir,
+            "include_layers": include_layers,
+            **stated,
+        }
     )
 
 
@@ -246,6 +268,10 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     detections_dir: Path = args.detections_dir or output_dir / "detections"
     counts_dir = output_dir / "counts"
     results_dir = output_dir / "results"
+    # Built before the first step, so that a run without a pixel size is refused at once.
+    count = _count_params_from(
+        detections_dir, aligned_dir, counts_dir, args.pixel_size_um, args.include_layers
+    )
 
     logger.info("=== Step 1/5: Estimate ===")
     estimate = EstimateParams(
@@ -278,12 +304,6 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
         logger.info("=== Step 3/5: Detect (using %s) ===", detections_dir)
 
     logger.info("=== Step 4/5: Count ===")
-    count = CountParams(
-        predictions_dir=detections_dir,
-        annotations_dir=aligned_dir,
-        output_dir=counts_dir,
-        include_layers=args.include_layers,
-    )
     if not _execute(_make_step("count", config), count):
         return 1
 
@@ -606,9 +626,10 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         required=True,
         metavar="CSV",
         help=(
-            "count_results.csv of the count step, of which the Totals table is read: every "
-            "channel of every section added up per region. A CSV table like the hand counts "
-            "is read as well, such as collated_results.csv of the collate step."
+            "count_results.csv of the count step, or collated_results.csv of the collate "
+            "step: the rows of a region are added up over its sections and channels. A "
+            "count_results.csv in the layout of earlier versions is read by its Totals table, "
+            "and a CSV table like the hand counts is read as well."
         ),
     )
     count.add_argument(
@@ -621,7 +642,7 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
             "or 'Region ID' for the region as the atlas names it, and 'Count' or 'Total "
             "Count' for the cells counted in it. The names of the columns are matched "
             "whatever their case, other columns are ignored, and no region may have two "
-            "rows. A file laid out as count_results.csv is read by its Totals table."
+            "rows. A file laid out as count_results.csv is read as the counts are."
         ),
     )
     count.add_argument(
@@ -630,6 +651,20 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         default=None,
         metavar="DIR",
         help="Directory to write count_comparison.csv into (default: write nothing).",
+    )
+
+
+def _add_pixel_size(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--pixel-size-um",
+        type=float,
+        default=None,
+        metavar="UM",
+        help=(
+            "Size in micrometres of one pixel of the images the cells were detected on, a "
+            "finite number above zero. Areas and densities are computed from it, and "
+            "counting is refused without it."
+        ),
     )
 
 
@@ -732,10 +767,20 @@ def _build_parser() -> argparse.ArgumentParser:
     cnt.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
     )
+    _add_pixel_size(cnt)
 
     col = subparsers.add_parser("collate", help="Collate counts into summary CSV.")
     col.add_argument(
-        "--input-csv", type=Path, required=True, help="count_results.csv from the count step."
+        "--input-csv",
+        type=Path,
+        required=True,
+        nargs="+",
+        metavar="CSV",
+        help=(
+            "count_results.csv from the count step; several files are added up into one "
+            "table. A file in the layout of earlier versions is read as well, and its rows "
+            "are marked one_level in the rollup column."
+        ),
     )
     col.add_argument(
         "--output-dir", type=Path, required=True, help="Output directory for summary CSV."
@@ -767,6 +812,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
     )
+    _add_pixel_size(run)
     _add_align_options(run)
 
     subparsers.add_parser("server", help="Start the JSON-RPC server (for Electron frontend).")

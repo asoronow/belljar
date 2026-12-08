@@ -226,18 +226,25 @@ class TestCount:
         result = CountStep(BelljarConfig(), atlas_provider=_provider()).run(
             progress,
             CountParams(
-                predictions_dir=detections, annotations_dir=labels, output_dir=tmp_path / "out"
+                predictions_dir=detections,
+                annotations_dir=labels,
+                output_dir=tmp_path / "out",
+                pixel_size_um=0.65,
             ),
         )
 
         assert result.success
-        assert result.metrics == {"sections_counted": 3, "total_detections_assigned": 3}
+        assert result.metrics == {
+            "sections_counted": 3,
+            "total_detections_assigned": 3,
+            "detections_outside_tissue": 0,
+        }
         assert progress.reports == [
             *(Report(index, 3, f"Counting {name}", name) for index, name in enumerate(SECTIONS)),
             Report(3, 3, "Writing output"),
             Report(3, 3, "Done"),
         ]
-        assert _names(tmp_path / "out") == ["count_results.csv"]
+        assert _names(tmp_path / "out") == ["colocalization.csv", "count_results.csv"]
 
     def test_cancelled_run_writes_no_results(self, tmp_path: Path) -> None:
         detections, labels = _detections_and_labels(tmp_path)
@@ -247,7 +254,10 @@ class TestCount:
             CountStep(BelljarConfig(), atlas_provider=_provider()).run(
                 progress,
                 CountParams(
-                    predictions_dir=detections, annotations_dir=labels, output_dir=tmp_path / "out"
+                    predictions_dir=detections,
+                    annotations_dir=labels,
+                    output_dir=tmp_path / "out",
+                    pixel_size_um=0.65,
                 ),
             )
 

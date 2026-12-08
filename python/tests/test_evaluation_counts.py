@@ -19,6 +19,7 @@ from belljar.evaluation.counts import (
     read_region_counts,
     write_count_comparison,
 )
+from belljar.io.count_tables import COLLATED_COLUMNS, COUNT_TABLE_COLUMNS
 from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import CollateParams, CountParams
@@ -57,20 +58,35 @@ def structure_map() -> dict[int, dict[str, Any]]:
     return _atlas().structure_map
 
 
-@pytest.fixture(scope="module")
-def count_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """``count_results.csv`` as the count step writes it for two sections of two channels.
+EARLIER_LAYOUT = (
+    "s1\nRegion Acronym,Region Name,Area (px),Channel #0,Channel #1\n"
+    "MID,Middle region,2400,1,0\nTOP,Top region,1200,2,1\n\n"
+    "s2\nRegion Acronym,Region Name,Area (px),Channel #0,Channel #1\n"
+    "MID,Middle region,2400,0,2\nTOP,Top region,1200,1,1\n\n"
+    "Totals\nRegion Acronym,Region Name,Count\nMID,Middle region,3\nTOP,Top region,5\n\n"
+    "Colocalization Matrix (by Section)\n"
+    "s1,Channel #0,Channel #1\nChannel #0,100.0,0.0\nChannel #1,0.0,100.0\n"
+    "s2,Channel #0,Channel #1\nChannel #0,100.0,0.0\nChannel #1,0.0,100.0\n"
+)
+"""The counts of the ``count_results`` fixture in the layout of earlier versions."""
 
-    The top third of each section is ``TOP``, the middle ``MID`` and the
-    bottom ``BOT``. Over both sections and channels the step finds 5 cells in
-    ``TOP`` and 3 in ``MID``, and none in ``BOT``.
+
+@pytest.fixture(scope="module", params=["table", "layout of earlier versions"])
+def count_results(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """``count_results.csv`` of two sections of two channels, in each of its two layouts.
+
+    The top third of each section is ``TOP`` and the rest ``MID``; no pixel
+    is ``BOT``. Over both sections and channels there are 5 cells in ``TOP``
+    and 3 in ``MID``.
     """
     root = tmp_path_factory.mktemp("counts")
+    if request.param != "table":
+        return _write(root / "count_results.csv", EARLIER_LAYOUT)
     annotations, detections = root / "aligned", root / "detections"
     annotations.mkdir()
     detections.mkdir()
     labels = np.zeros((SIZE, SIZE), dtype=np.uint32)
-    labels[:20], labels[20:40], labels[40:] = TOP, MIDDLE, BOTTOM
+    labels[:20], labels[20:] = TOP, MIDDLE
     cells = {
         "s1": ([_box(10, 5), _box(30, 10), _box(20, 30)], [_box(50, 15)]),
         "s2": ([_box(10, 5)], [_box(40, 8), _box(10, 25), _box(30, 35)]),
@@ -92,7 +108,10 @@ def count_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
     result = CountStep(BelljarConfig(), atlas_provider=_atlas()).run(
         NoProgress(),
         CountParams(
-            predictions_dir=detections, annotations_dir=annotations, output_dir=root / "out"
+            predictions_dir=detections,
+            annotations_dir=annotations,
+            output_dir=root / "out",
+            pixel_size_um=0.65,
         ),
     )
     assert result.success, result.errors
@@ -101,17 +120,15 @@ def count_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 class TestReadRegionCounts:
-    def test_totals_of_the_count_step_are_read_from_its_own_file(
+    def test_counts_of_the_count_step_are_read_from_its_own_file(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]]
     ) -> None:
-        text = count_results.read_text()
-        assert text.splitlines()[0] == "s1"
-        assert "Totals\nRegion Acronym,Region Name,Count\n" in text
-        assert "Colocalization Matrix (by Section)" in text
+        first_line = count_results.read_text().splitlines()[0]
+        assert first_line in ("s1", ",".join(COUNT_TABLE_COLUMNS))
 
         assert read_region_counts(count_results, structure_map) == {"MID": 3, "TOP": 5}
 
-    def test_output_of_the_collate_step_is_read_as_a_table(
+    def test_output_of_the_collate_step_is_read(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:
         result = CollateStep(BelljarConfig(), atlas_provider=_atlas()).run(
@@ -119,7 +136,48 @@ class TestReadRegionCounts:
         )
         assert result.success, result.errors
         collated = tmp_path / "collated_results.csv"
-        assert collated.read_text().splitlines()[0] == "Region Acronym,Region Name,Total Count"
+        assert collated.read_text().splitlines()[0] == ",".join(COLLATED_COLUMNS)
+
+        assert read_region_counts(collated, structure_map) == {"MID": 3, "TOP": 5}
+
+    def test_rows_of_a_region_are_added_up_and_the_cells_outside_the_tissue_left_out(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(
+            tmp_path / "count_results.csv",
+            ",".join(COUNT_TABLE_COLUMNS) + "\n"
+            "s1,997,root,root,,0,false,0,4,3600,1521,2629.8\n"
+            "s1,997,root,root,,0,false,1,1,3600,1521,657.5\n"
+            "s1,5,TOP,Top region,root,1,true,0,4,1200,507,7889.5\n"
+            "s1,5,TOP,Top region,root,1,true,1,1,1200,507,1972.4\n"
+            "s1,7,BOT,Bottom region,root,1,true,0,0,2400,1014,0\n"
+            "s1,7,BOT,Bottom region,root,1,true,1,0,2400,1014,0\n"
+            "s1,0,outside,Outside tissue,,,,0,9,0,0,\n"
+            "s2,997.0,root,root,,0,false,0,2,3600,1521,1314.9\n"
+            "s2,5.0,TOP,Top region,root,1,true,0,2,3600,1521,1314.9\n"
+            "s2,0.0,outside,Outside tissue,,,,0,3,0,0,\n",
+        )
+
+        assert read_region_counts(table, structure_map) == {"root": 7, "TOP": 7, "BOT": 0}
+
+    def test_region_of_a_table_of_the_step_without_a_count_is_refused_with_its_line(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        table = _write(
+            tmp_path / "count_results.csv",
+            ",".join(COUNT_TABLE_COLUMNS) + "\ns1,5,TOP,Top region,,1,true,0,,1200,507,\n",
+        )
+
+        with pytest.raises(CountTableError, match=r"count_results\.csv, line 2: the count ''"):
+            read_region_counts(table, structure_map)
+
+    def test_collated_table_of_earlier_versions_is_read_as_a_table_of_one_row_per_region(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        collated = _write(
+            tmp_path / "collated_results.csv",
+            "Region Acronym,Region Name,Total Count\nMID,Middle region,3\nTOP,Top region,5\n",
+        )
 
         assert read_region_counts(collated, structure_map) == {"MID": 3, "TOP": 5}
 

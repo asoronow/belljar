@@ -64,7 +64,10 @@ def detections(tmp_path: Path) -> Path:
 def _count(config, provider, predictions_dir: Path, annotations_dir: Path, out: Path):
     step = CountStep(config, atlas_provider=provider)
     params = CountParams(
-        predictions_dir=predictions_dir, annotations_dir=annotations_dir, output_dir=out
+        predictions_dir=predictions_dir,
+        annotations_dir=annotations_dir,
+        output_dir=out,
+        pixel_size_um=0.65,
     )
     return step.run(NoProgress(), params)
 

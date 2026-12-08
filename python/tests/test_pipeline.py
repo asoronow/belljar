@@ -11,8 +11,7 @@ import tifffile as tiff
 
 from belljar.config import BelljarConfig
 from belljar.io.formats import check_unique_stems, list_images, list_tiffs
-from belljar.pipeline.collate import collate_counts
-from belljar.pipeline.count import compute_overlaps, iou, load_annotation, percent_colocalized
+from belljar.pipeline.count import load_annotation
 from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
 from belljar.pipeline.params import MaxProjectionParams, SharpenParams
 from belljar.pipeline.progress import NoProgress
@@ -262,37 +261,6 @@ class TestSharpenStep:
         assert result.dtype == img.dtype
 
 
-class TestIoU:
-    def test_identical_boxes(self) -> None:
-        box = [10, 10, 50, 50]
-        assert abs(iou(box, box) - 1.0) < 1e-6
-
-    def test_no_overlap(self) -> None:
-        box_a = [0, 0, 10, 10]
-        box_b = [20, 20, 30, 30]
-        assert iou(box_a, box_b) == 0.0
-
-    def test_partial_overlap(self) -> None:
-        box_a = [0, 0, 10, 10]
-        box_b = [5, 5, 15, 15]
-        result = iou(box_a, box_b)
-        assert 0 < result < 1
-
-    def test_compute_overlaps_shape(self) -> None:
-        boxes1 = [[0, 0, 10, 10], [20, 20, 30, 30]]
-        boxes2 = [[5, 5, 15, 15]]
-        overlaps = compute_overlaps(boxes1, boxes2)
-        assert overlaps.shape == (2, 1)
-
-    def test_percent_colocalized_empty(self) -> None:
-        assert percent_colocalized([], [[0, 0, 10, 10]]) == 0.0
-        assert percent_colocalized([[0, 0, 10, 10]], []) == 0.0
-
-    def test_percent_colocalized_full(self) -> None:
-        boxes = [[0, 0, 10, 10], [20, 20, 30, 30]]
-        assert percent_colocalized(boxes, boxes) == 100.0
-
-
 class TestLoadAnnotation:
     LABELS = np.array([[0, 5], [2**24 + 1, 6]], dtype=np.uint32)
 
@@ -309,28 +277,3 @@ class TestLoadAnnotation:
             pickle.dump(self.LABELS, file)
 
         np.testing.assert_array_equal(load_annotation(tmp_path / "Annotation_s01.pkl"), self.LABELS)
-
-
-class TestCollate:
-    def test_collate_empty_csv(self, temp_dirs: tuple[Path, Path]) -> None:
-        _, output_dir = temp_dirs
-        csv_path = output_dir / "empty.csv"
-        csv_path.write_text("")
-        result = collate_counts(csv_path, {}, output_dir / "out.csv")
-        assert result == {}
-
-    def test_collate_basic(self, temp_dirs: tuple[Path, Path]) -> None:
-        _, output_dir = temp_dirs
-        csv_path = output_dir / "counts.csv"
-        csv_path.write_text(
-            "section_001\n"
-            "Region Acronym,Region Name,Area (px),Channel #0\n"
-            "VISp,Primary visual area,500,10\n"
-            "\n"
-        )
-        structure_map = {
-            1: {"name": "Primary visual area", "acronym": "VISp", "id_path": "997/8/1"}
-        }
-        result = collate_counts(csv_path, structure_map, output_dir / "out.csv")
-        assert "VISp" in result
-        assert result["VISp"] == 10

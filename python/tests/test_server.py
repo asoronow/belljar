@@ -59,6 +59,18 @@ class TestInvalidParams:
         assert "annotations_dir" in response["error"]["message"]
         assert "annotations_dir" in response["error"]["data"]
 
+    @pytest.mark.parametrize("stated", [{}, {"pixel_size_um": 0}, {"pixel_size_um": None}])
+    def test_count_without_a_pixel_size_above_zero_is_invalid_params(
+        self, client: Client, stated: dict
+    ) -> None:
+        response = client.call(
+            "pipeline.count",
+            {"predictions_dir": "/p", "annotations_dir": "/a", "output_dir": "/o", **stated},
+        )
+        assert response["error"]["code"] == -32602
+        assert response["error"]["data"].startswith("pixel_size_um: ")
+        assert client.notifications == []
+
     def test_unknown_field_is_invalid_params(self, client: Client) -> None:
         response = client.call(
             "pipeline.count",
@@ -66,6 +78,7 @@ class TestInvalidParams:
                 "predictions_dir": "/p",
                 "annotations_dir": "/a",
                 "output_dir": "/o",
+                "pixel_size_um": 0.65,
                 "structure_map": {},
             },
         )
@@ -119,6 +132,7 @@ class TestValidate:
                     "predictions_dir": str(tmp_path / "nope"),
                     "annotations_dir": str(tmp_path),
                     "output_dir": str(tmp_path / "out"),
+                    "pixel_size_um": 0.65,
                 },
             },
         )

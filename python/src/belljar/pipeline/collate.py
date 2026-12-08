@@ -1,117 +1,150 @@
 """Results collation pipeline step.
 
-Merges per-section count CSV files or count results across an experiment
-into a single summary output. Replaces the old Tkinter-based collate.py.
+Adds the count files of an experiment up over their sections into
+``collated_results.csv``, one row per region and channel, which
+:mod:`belljar.io.count_tables` describes.
+
+A count file in the layout of earlier versions is read as well. Its regions
+hold their own cells but not those of the regions below them, so its rows are
+kept apart from the others under the ``rollup`` ``one_level``, they have no
+area in square micrometres and no density, and their region columns are
+looked up in the atlas by acronym.
 """
 
 from __future__ import annotations
 
-import csv
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from belljar.atlas.hierarchy import RegionHierarchy
 from belljar.io.atomic import written_whole
+from belljar.io.count_tables import (
+    OUTSIDE_ID,
+    CollatedRow,
+    read_count_table,
+    write_collated_table,
+)
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CollateParams
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
+    from belljar.atlas.hierarchy import Region
+    from belljar.io.count_tables import CountRow, Rollup
     from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
+COLLATED_RESULTS_NAME = "collated_results.csv"
+
+_ROLLUPS: tuple[Rollup, ...] = ("full", "one_level")
+
+
+@dataclass
+class _Sum:
+    """One row of the collated table while the count rows are added to it."""
+
+    row: CountRow
+    region: Region | None
+    sections: set[tuple[int, str]] = field(default_factory=set)
+    count: int = 0
+    areas_px: list[int] = field(default_factory=list)
+    areas_um2: list[float | None] = field(default_factory=list)
+
 
 def collate_counts(
-    input_csv: Path,
-    structure_map: dict[int, dict[str, Any]],
-    output_path: Path,
+    inputs: Sequence[Path],
+    structure_map: Mapping[int, Mapping[str, Any]],
     include_layers: bool = False,
-) -> dict[str, int]:
-    """Collate counts from a per-section CSV into region totals.
+) -> list[CollatedRow]:
+    """Add count files up over their sections, per region and channel.
+
+    The region columns of a row are those of the atlas where it has the
+    region, by id or, for a file in the layout of earlier versions, by
+    acronym; otherwise they are the ones the file gives.
 
     Args:
-        input_csv: Path to the count_results.csv from the Count step.
-        structure_map: Region ID -> metadata dict.
-        output_path: Path for the collated output CSV.
-        include_layers: Whether to include layer-level regions.
+        inputs: ``count_results.csv`` files of the count step, in either
+            layout. Sections of the same name in two files are two sections.
+        structure_map: Structure id -> entry with ``name``, ``acronym`` and
+            ``id_path``, of the atlas the regions are named in.
+        include_layers: Whether layers keep rows of their own. When False,
+            the row of a layer is left out of a table whose regions include
+            the regions below them, and in the layout of earlier versions
+            its cells, but not its area, are added to the area above it.
 
     Returns:
-        Dict of region acronym -> total count.
+        The rows: those of ``rollup`` ``full`` first, the regions of the
+        atlas from the root down, then the regions it does not have by
+        acronym and the cells outside the tissue.
+
+    Raises:
+        OSError: If a file cannot be read.
+        belljar.io.count_tables.CountTableError: If a file is refused.
     """
-    # Read the count results
-    section_data: dict[str, dict[str, list[int]]] = {}
-    current_section: str | None = None
-    header_seen = False
+    hierarchy = RegionHierarchy(structure_map, include_layers)
+    sums: dict[tuple[Rollup, int | str, int], _Sum] = {}
+    for index, path in enumerate(inputs):
+        table = read_count_table(path)
+        for row in table.rows:
+            folded = False
+            if row.region_id == OUTSIDE_ID:
+                region = None
+            elif row.region_id is not None:
+                region = hierarchy.region_of_label(row.region_id)
+                if region is not None and region.region_id != row.region_id:
+                    continue
+            else:
+                region = hierarchy.region_of_acronym(row.acronym)
+                folded = region is not None and region.acronym != row.acronym
+            if region is not None:
+                key: int | str = region.region_id
+            else:
+                key = row.acronym if row.region_id is None else row.region_id
+            total = sums.setdefault((table.rollup, key, row.channel), _Sum(row, region))
+            total.sections.add((index, row.section))
+            total.count += row.count
+            if not folded:
+                if row.area_px is not None:
+                    total.areas_px.append(row.area_px)
+                total.areas_um2.append(row.area_um2)
 
-    with open(input_csv) as f:
-        reader = csv.reader(f)
-        for row in reader:
-            if not row:
-                current_section = None
-                header_seen = False
-                continue
+    ordered = sorted(
+        sums.items(), key=lambda item: (_ROLLUPS.index(item[0][0]), *_place(item[1]), item[0][2])
+    )
+    return [_collated(rollup, channel, total) for (rollup, _, channel), total in ordered]
 
-            # Stop at totals/colocalization sections
-            if row[0] in ("Totals", "Colocalization Matrix (by Section)"):
-                break
 
-            if not header_seen and row[0] not in ("Region Acronym",):
-                # This is a section name row
-                current_section = row[0]
-                section_data[current_section] = {}
-                continue
+def _place(total: _Sum) -> tuple[int, tuple[int, ...], str]:
+    """Where a row stands among those of its rollup: atlas regions, other regions, outside."""
+    if total.region is not None:
+        return (0, total.region.path, "")
+    return (2 if total.row.region_id == OUTSIDE_ID else 1, (), total.row.acronym)
 
-            if row[0] == "Region Acronym":
-                header_seen = True
-                continue
 
-            if current_section and header_seen:
-                acronym = row[0]
-                counts = [int(x) for x in row[3:] if x]
-                section_data[current_section][acronym] = counts
-
-    # Aggregate
-    totals: dict[str, int] = {}
-    for section_counts in section_data.values():
-        for acronym, counts in section_counts.items():
-            if not include_layers:
-                # Check if this is a layer region and skip
-                region_id = None
-                for rid, info in structure_map.items():
-                    if info["acronym"] == acronym:
-                        region_id = rid
-                        break
-                if region_id is not None and "layer" in structure_map[region_id]["name"].lower():
-                    # Roll up to parent
-                    id_path = structure_map[region_id].get("id_path", "").split("/")
-                    if len(id_path) >= 2:
-                        parent_id = int(id_path[-2])
-                        if parent_id in structure_map:
-                            acronym = structure_map[parent_id]["acronym"]
-
-            total = sum(counts)
-            totals[acronym] = totals.get(acronym, 0) + total
-
-    # Write collated output
-    with open(output_path, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(["Region Acronym", "Region Name", "Total Count"])
-
-        # Build reverse lookup
-        acronym_to_id: dict[str, int] = {}
-        for k, v in structure_map.items():
-            acronym_to_id[v["acronym"]] = k
-
-        for acronym in sorted(totals):
-            region_id = acronym_to_id.get(acronym)
-            region_name = (
-                structure_map[region_id]["name"] if region_id in structure_map else "Unknown"
-            )
-            writer.writerow([acronym, region_name, totals[acronym]])
-
-    return totals
+def _collated(rollup: Rollup, channel: int, total: _Sum) -> CollatedRow:
+    region, row = total.region, total.row
+    stated_um2 = [area for area in total.areas_um2 if area is not None]
+    return CollatedRow(
+        region_id=region.region_id if region else row.region_id,
+        acronym=region.acronym if region else row.acronym,
+        name=region.name if region else row.name,
+        parent_acronym=region.parent_acronym if region else row.parent_acronym,
+        depth=region.depth if region else row.depth,
+        is_leaf=region.is_leaf if region else row.is_leaf,
+        channel=channel,
+        sections=len(total.sections),
+        count=total.count,
+        area_px=sum(total.areas_px) if total.areas_px else None,
+        area_um2=(
+            sum(stated_um2) if stated_um2 and len(stated_um2) == len(total.areas_um2) else None
+        ),
+        rollup=rollup,
+    )
 
 
 class CollateStep(PipelineStep[CollateParams]):
@@ -122,33 +155,43 @@ class CollateStep(PipelineStep[CollateParams]):
         return "Collate"
 
     def run(self, progress: Progress, params: CollateParams) -> StepResult:
-        input_csv = params.input_csv
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
         structure_map = self.atlas_provider.structure_map
-        include_layers = params.include_layers
 
         progress.raise_if_cancelled()
         progress.report(0, 2, "Collating results")
 
         try:
-            output_path = output_dir / "collated_results.csv"
+            rows = collate_counts(params.input_csvs, structure_map, params.include_layers)
+            output_path = output_dir / COLLATED_RESULTS_NAME
             with written_whole(output_path) as part:
-                totals = collate_counts(input_csv, structure_map, part, include_layers)
-
-            total_count = sum(totals.values())
-            num_regions = len(totals)
-
-            progress.report(2, 2, "Done")
-
-            return StepResult(
-                success=True,
-                output_path=str(output_path),
-                metrics={
-                    "total_count": total_count,
-                    "regions_with_counts": num_regions,
-                },
-            )
+                write_collated_table(part, rows)
         except Exception as e:
             logger.exception("Collation failed")
             return StepResult(success=False, errors=[str(e)])
+
+        progress.report(2, 2, "Done")
+
+        in_regions = [row for row in rows if row.region_id != OUTSIDE_ID]
+        warnings: list[str] = []
+        if len({row.rollup for row in rows}) > 1:
+            warnings.append(
+                "The count files are of two layouts. The rows of the layout of earlier "
+                "versions have the rollup one_level and are not added to the others."
+            )
+        return StepResult(
+            success=True,
+            output_path=str(output_path),
+            metrics={
+                "total_count": sum(
+                    row.count
+                    for row in in_regions
+                    if row.rollup == "one_level" or not row.parent_acronym
+                ),
+                "regions_with_counts": len(
+                    {(row.rollup, row.acronym) for row in in_regions if row.count > 0}
+                ),
+            },
+            warnings=warnings,
+        )

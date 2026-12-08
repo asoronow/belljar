@@ -1,5 +1,6 @@
 """Tests for the belljar command-line interface."""
 
+import csv
 import dataclasses
 import json
 import pickle
@@ -9,11 +10,12 @@ from unittest.mock import patch
 import cv2
 import pytest
 import torch
+from pydantic import ValidationError
 
 from belljar.atlas.files import AtlasFile
 from belljar.cli import build_step_params, main, parse_args
 from belljar.config import AtlasConfig, BelljarConfig
-from belljar.pipeline.params import AlignParams, CountParams, DetectParams
+from belljar.pipeline.params import AlignParams, CollateParams, CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult, SliceAlignment, StepResult
 from tests.weights_source import LocalSource
@@ -81,12 +83,38 @@ class TestParamConstruction:
                 "--predictions-dir", "/p",
                 "--annotations-dir", "/a",
                 "--output-dir", "/o",
+                "--pixel-size-um", "0.65",
                 "--include-layers",
             ]
         )
         params = build_step_params(args)
         assert params == CountParams(
-            predictions_dir="/p", annotations_dir="/a", output_dir="/o", include_layers=True
+            predictions_dir="/p",
+            annotations_dir="/a",
+            output_dir="/o",
+            pixel_size_um=0.65,
+            include_layers=True,
+        )
+
+    def test_count_without_a_pixel_size_is_refused_by_the_params_model(self) -> None:
+        args = parse_args(
+            ["count", "--predictions-dir", "/p", "--annotations-dir", "/a", "--output-dir", "/o"]
+        )
+
+        with pytest.raises(ValidationError) as refused:
+            build_step_params(args)
+
+        assert [(error["loc"], error["type"]) for error in refused.value.errors()] == [
+            (("pixel_size_um",), "missing")
+        ]
+
+    def test_collate_takes_one_count_file_or_several(self) -> None:
+        one = parse_args(["collate", "--input-csv", "/a.csv", "--output-dir", "/o"])
+        two = parse_args(["collate", "--input-csv", "/a.csv", "/b.csv", "--output-dir", "/o"])
+
+        assert build_step_params(one) == CollateParams(input_csv=["/a.csv"], output_dir="/o")
+        assert build_step_params(two) == CollateParams(
+            input_csv=["/a.csv", "/b.csv"], output_dir="/o"
         )
 
     def test_detect_args_build_detect_params(self) -> None:
@@ -257,10 +285,34 @@ class TestRunInputErrors:
                     "--output-dir", str(output_dir),
                     "--model-path", str(model_path),
                     "--detections-dir", str(detections),
+                    "--pixel-size-um", "0.65",
                 ]
             )
         assert code == 1
         assert any("estimates.json" in record.getMessage() for record in caplog.records)
+
+    def test_run_without_a_pixel_size_exits_1_before_any_step(
+        self, tmp_path: Path, sections, detections, caplog
+    ) -> None:
+        with patch("belljar.pipeline.estimate.EstimateStep.run") as estimate:
+            code = main(
+                [
+                    "run",
+                    "--input-dir",
+                    str(sections),
+                    "--output-dir",
+                    str(tmp_path / "run_out"),
+                    "--model-path",
+                    str(tmp_path / "model.pt"),
+                    "--detections-dir",
+                    str(detections),
+                ]
+            )
+
+        assert code == 1
+        estimate.assert_not_called()
+        assert any("pixel_size_um" in record.getMessage() for record in caplog.records)
+
 
 class TestRunPipeline:
     def test_run_end_to_end_with_prepared_detections(
@@ -278,6 +330,7 @@ class TestRunPipeline:
                     "--output-dir", str(output_dir),
                     "--model-path", str(constant_model),
                     "--detections-dir", str(detections),
+                    "--pixel-size-um", "0.65",
                     "--no-fetch",
                 ]
             )
@@ -291,14 +344,16 @@ class TestRunPipeline:
             assert "no download was asked for" in report["method"]["fallback_reason"]
         assert not (tmp_path / "home").exists()
 
-        counts = (output_dir / "counts" / "count_results.csv").read_text()
-        for stem in STEMS:
-            assert stem in counts
+        with open(output_dir / "counts" / "count_results.csv", newline="") as file:
+            counts = list(csv.DictReader(file))
+        assert {row["section"] for row in counts} == set(STEMS)
+        assert (output_dir / "counts" / "colocalization.csv").is_file()
 
-        collated = (output_dir / "results" / "collated_results.csv").read_text().splitlines()
-        assert collated[0] == "Region Acronym,Region Name,Total Count"
-        assert len(collated) > 1
-        total = sum(int(line.split(",")[-1]) for line in collated[1:])
+        with open(output_dir / "results" / "collated_results.csv", newline="") as file:
+            collated = list(csv.DictReader(file))
+        assert {row["rollup"] for row in collated} == {"full"}
+        assert {row["sections"] for row in collated} == {str(len(STEMS))}
+        total = sum(int(row["count"]) for row in collated)
         assert total == 2 * len(STEMS)
 
 

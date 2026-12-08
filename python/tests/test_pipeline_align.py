@@ -258,6 +258,7 @@ class TestRun:
                 predictions_dir=detections,
                 annotations_dir=run.output_dir,
                 output_dir=tmp_path / "counts",
+                pixel_size_um=0.65,
             ),
         )
 
@@ -1184,6 +1185,7 @@ class TestFilesOfARun:
                 predictions_dir=detections,
                 annotations_dir=aligned,
                 output_dir=tmp_path / "counts",
+                pixel_size_um=0.65,
             ),
         )
 
