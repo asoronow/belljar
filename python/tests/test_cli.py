@@ -291,7 +291,7 @@ class TestRunInputErrors:
         assert code == 1
         assert any("estimates.json" in record.getMessage() for record in caplog.records)
 
-    def test_run_without_a_pixel_size_exits_1_before_any_step(
+    def test_run_without_a_pixel_size_exits_1_before_any_step_and_writes_nothing(
         self, tmp_path: Path, sections, detections, caplog
     ) -> None:
         with patch("belljar.pipeline.estimate.EstimateStep.run") as estimate:
@@ -312,6 +312,7 @@ class TestRunInputErrors:
         assert code == 1
         estimate.assert_not_called()
         assert any("pixel_size_um" in record.getMessage() for record in caplog.records)
+        assert not (tmp_path / "run_out").exists()
 
 
 class TestRunPipeline:

@@ -261,17 +261,17 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     """``--detections-dir`` reuses existing detection results in place of detect."""
     input_dir: Path = args.input_dir
     output_dir: Path = args.output_dir
-    output_dir.mkdir(parents=True, exist_ok=True)
 
     estimates_dir = output_dir / "estimates"
     aligned_dir = output_dir / "aligned"
     detections_dir: Path = args.detections_dir or output_dir / "detections"
     counts_dir = output_dir / "counts"
     results_dir = output_dir / "results"
-    # Built before the first step, so that a run without a pixel size is refused at once.
+    # Built before anything is written, so that a run without a pixel size leaves no trace.
     count = _count_params_from(
         detections_dir, aligned_dir, counts_dir, args.pixel_size_um, args.include_layers
     )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("=== Step 1/5: Estimate ===")
     estimate = EstimateParams(
