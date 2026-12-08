@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from tests.registration_fixtures import (
     FIXTURES_ENV,
     Floors,
+    Tear,
     Tolerances,
     fixtures_dir,
     iter_sections,
@@ -32,11 +34,21 @@ FLOORS = {
     "brains_outline_below_v10_max": 0.0,
     "untouched_plates_cut_on_vs_off_dice_within": 0.003,
     "cut_fires_on_no_untouched_plate_except": ["382"],
+    "torn_mean_dice_cut_below_no_cut_max": 0.003,
+    "torn_plates_without_cut_max": 0,
+    "torn_labels_on_channel_share_max": 0.2,
 }
 TOLERANCES = {
     "repeat_run_changed_px_intact_max": 0.02,
     "repeat_run_changed_px_damaged_max": 0.05,
     "repeat_run_mean_dice_within": 0.001,
+}
+TORN_ROW = {
+    "set": "torn",
+    "file": "torn/281.npz",
+    "source": "allen_281",
+    "shift": {"dy": 16, "dx": 23, "px": 28},
+    "channel_px": 3667,
 }
 
 
@@ -46,10 +58,11 @@ def _image(value: int, dtype: type = np.uint8) -> np.ndarray:
 
 @pytest.fixture
 def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fixtures folder with one Allen plate, two brain sections and one exact entry."""
+    """A fixtures folder with one Allen plate, one torn, two brain sections and one exact entry."""
     root = tmp_path / "fixtures"
     registration = root / "registration"
     (registration / "allen").mkdir(parents=True)
+    (registration / "torn").mkdir()
     (registration / "brains" / "R219").mkdir(parents=True)
     (registration / "exact").mkdir()
 
@@ -59,6 +72,14 @@ def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         atlas=_image(2),
         labels=_image(3, np.uint32),
         hand_labels=_image(4, np.uint32),
+    )
+    np.savez_compressed(
+        registration / "torn" / "281.npz",
+        tissue=_image(5),
+        atlas=_image(2),
+        labels=_image(3, np.uint32),
+        hand_labels=_image(6, np.uint32),
+        channel=_image(1, np.bool_),
     )
     for stem, value in (("R219_s010", 10), ("R219_s011", 20)):
         np.savez_compressed(
@@ -75,6 +96,7 @@ def fixture_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             "allen_281": {"set": "allen", "file": "allen/281.npz", "v10": {"dice": 0.7}},
             "R219_R219_s010": {"set": "R219", "file": "brains/R219/R219_s010.npz"},
             "R219_R219_s011": {"set": "R219", "file": "brains/R219/R219_s011.npz"},
+            "torn_281": TORN_ROW,
         },
         "floors": FLOORS,
         "tolerances": TOLERANCES,
@@ -157,6 +179,9 @@ class TestLoadManifest:
         assert manifest.floors.brains_outline_below_v10_max == 0.0
         assert manifest.floors.untouched_plates_cut_on_vs_off_dice_within == 0.003
         assert manifest.floors.cut_fires_on_no_untouched_plate_except == ("382",)
+        assert manifest.floors.torn_mean_dice_cut_below_no_cut_max == 0.003
+        assert manifest.floors.torn_plates_without_cut_max == 0
+        assert manifest.floors.torn_labels_on_channel_share_max == 0.2
 
         assert isinstance(manifest.tolerances, Tolerances)
         assert manifest.tolerances.repeat_run_changed_px_intact_max == 0.02
@@ -165,20 +190,78 @@ class TestLoadManifest:
 
     def test_sections_and_exact_entries(self, fixture_root: Path) -> None:
         manifest = load_manifest()
-        assert list(manifest.sections) == ["allen_281", "R219_R219_s010", "R219_R219_s011"]
+        assert list(manifest.sections) == [
+            "allen_281",
+            "R219_R219_s010",
+            "R219_R219_s011",
+            "torn_281",
+        ]
         assert manifest.sections["allen_281"]["v10"] == {"dice": 0.7}
-        assert manifest.set_names == ("allen", "R219")
+        assert manifest.set_names == ("allen", "R219", "torn")
         assert list(manifest.exact) == ["281"]
         assert manifest.exact["281"].section == "allen_281"
         assert manifest.exact["281"].scores == {"outline": 0.975}
 
-    def test_a_missing_floor_is_named(self, fixture_root: Path) -> None:
+    @staticmethod
+    def _restate(fixture_root: Path, block: str, change: dict[str, Any]) -> None:
+        """Write the manifest again with keys of a block changed, or left out where None."""
         path = fixture_root / "registration" / "manifest.json"
         manifest = json.loads(path.read_text())
-        del manifest["floors"]["allen_mean_dice_min"]
+        for name, value in change.items():
+            if value is None:
+                del manifest[block][name]
+            else:
+                manifest[block][name] = value
         path.write_text(json.dumps(manifest))
-        with pytest.raises(KeyError, match="allen_mean_dice_min"):
+
+    @pytest.mark.parametrize(
+        ("block", "name"),
+        [
+            ("floors", "allen_mean_dice_min"),
+            ("floors", "cut_fires_on_no_untouched_plate_except"),
+            ("floors", "torn_labels_on_channel_share_max"),
+            ("tolerances", "repeat_run_mean_dice_within"),
+        ],
+    )
+    def test_a_missing_floor_or_tolerance_is_refused_by_its_name(
+        self, fixture_root: Path, block: str, name: str
+    ) -> None:
+        self._restate(fixture_root, block, {name: None})
+
+        with pytest.raises(ValueError, match=f"the manifest states no {name} under {block}"):
             load_manifest()
+
+    @pytest.mark.parametrize(
+        ("block", "name", "stated", "expected"),
+        [
+            ("floors", "torn_plates_without_cut_max", 1.0, "a whole number"),
+            ("floors", "torn_plates_without_cut_max", True, "a whole number"),
+            ("floors", "allen_mean_dice_min", True, "a finite number"),
+            ("floors", "allen_mean_dice_min", "0.77", "a finite number"),
+            ("floors", "brains_outline_below_v10_max", float("nan"), "a finite number"),
+            ("floors", "cut_fires_on_no_untouched_plate_except", "382", "a list of names"),
+            ("floors", "cut_fires_on_no_untouched_plate_except", [382], "a list of names"),
+            ("tolerances", "repeat_run_mean_dice_within", False, "a finite number"),
+        ],
+    )
+    def test_a_floor_or_tolerance_of_another_kind_than_its_field_is_refused(
+        self, fixture_root: Path, block: str, name: str, stated: Any, expected: str
+    ) -> None:
+        self._restate(fixture_root, block, {name: stated})
+
+        with pytest.raises(ValueError) as raised:
+            load_manifest()
+
+        assert str(raised.value).startswith(f"{block}.{name} of the manifest is ")
+        assert str(raised.value).endswith(f", where {expected} is expected")
+
+    def test_whole_numbers_are_numbers_and_the_count_stays_whole(self, fixture_root: Path) -> None:
+        self._restate(fixture_root, "floors", {"brains_outline_below_v10_max": 0})
+
+        floors = load_manifest().floors
+
+        assert floors.brains_outline_below_v10_max == 0
+        assert type(floors.torn_plates_without_cut_max) is int
 
 
 class TestSections:
@@ -196,6 +279,42 @@ class TestSections:
         assert section.hand_labels is not None
         assert np.all(section.hand_labels == 4)
         assert section.tissue_mask is None
+        assert section.channel is None and section.tear is None
+
+    def test_torn_plate_carries_hand_labels_its_channel_and_its_tear(
+        self, fixture_root: Path
+    ) -> None:
+        section = load_section("torn_281")
+
+        assert section.set_name == "torn"
+        assert section.stem == "281"
+        assert np.all(section.tissue == 5)
+        assert np.all(section.atlas == 2)
+        assert np.all(section.labels == 3)
+        assert section.hand_labels is not None
+        assert np.all(section.hand_labels == 6)
+        assert section.tissue_mask is None
+        assert section.channel is not None
+        assert section.channel.dtype == bool and section.channel.all()
+        assert section.tear == Tear(
+            source="allen_281",
+            shift_rows=16,
+            shift_columns=23,
+            shift_px=28,
+            channel_px=3667,
+        )
+        assert [section.key for section in iter_sections("torn")] == ["torn_281"]
+
+    def test_torn_plate_whose_row_does_not_state_its_tear_is_refused(
+        self, fixture_root: Path
+    ) -> None:
+        path = fixture_root / "registration" / "manifest.json"
+        manifest = json.loads(path.read_text())
+        del manifest["sections"]["torn_281"]["shift"]
+        path.write_text(json.dumps(manifest))
+
+        with pytest.raises(KeyError, match="shift"):
+            load_section("torn_281")
 
     def test_brain_section_carries_a_tissue_mask(self, fixture_root: Path) -> None:
         section = load_section("R219_R219_s010")
@@ -203,6 +322,7 @@ class TestSections:
         assert section.set_name == "R219"
         assert section.stem == "R219_s010"
         assert section.hand_labels is None
+        assert section.channel is None and section.tear is None
         assert section.tissue_mask is not None
         assert section.tissue_mask.dtype == bool
         assert section.tissue_mask.all()
@@ -218,7 +338,7 @@ class TestSections:
         assert [section.key for section in iter_sections("allen")] == ["allen_281"]
 
     def test_unknown_set_lists_the_known_ones(self, fixture_root: Path) -> None:
-        with pytest.raises(ValueError, match=r"R236.*allen.*R219"):
+        with pytest.raises(ValueError, match=r"R236.*allen.*R219.*torn"):
             iter_sections("R236")
 
     def test_missing_section_file_is_named(self, fixture_root: Path) -> None:

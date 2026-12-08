@@ -18,6 +18,7 @@ def test_defaults() -> None:
         "enabled": True,
         "min_damage": 0.02,
         "fit_margin": 0.005,
+        "polish_both_candidates": False,
     }
 
 

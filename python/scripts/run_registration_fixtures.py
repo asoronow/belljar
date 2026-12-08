@@ -6,11 +6,16 @@ that states for each section where it lies in the atlas and what the previous
 version scored on it, and the floors a run has to keep. Each selected section
 is written out as an image, taken through the align step with the real atlas
 and the real models, and scored: an Allen plate against its hand-drawn
-labels, a section of a brain inside the tissue mask stored with it. The Allen
-plates are then aligned a second time with the atlas cut switched off, for
-the floor that compares the two.
+labels, a section of a brain inside the tissue mask stored with it. A torn
+plate is an Allen plate of which a piece was cut out and moved aside; it is
+scored against its hand-drawn labels as the Allen plates are, and by the
+share of its channel, the empty strip the tear left between the piece and
+the rest of the section, that carries a label after the alignment. The
+alignment keeps the labels of ventricles on gaps, so that share need not be
+zero. The Allen plates and the torn plates are then aligned a second time
+with the atlas cut switched off, for the floors that compare the two.
 
-The whole set takes about an hour. Nothing is downloaded: the atlas files and
+The whole set takes over an hour. Nothing is downloaded: the atlas files and
 the weights are read from the Belljar home directory given, the decoded atlas
 is written under it, and everything else is written under the output
 directory.
@@ -20,6 +25,7 @@ Usage:
     python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
     python scripts/run_registration_fixtures.py --output OUT --score-only
     python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
+    python scripts/run_registration_fixtures.py --home HOME --sets torn --settings FILE
     python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
 Output directory:
@@ -31,11 +37,22 @@ Output directory:
     floors.json           every floor with its measured value, its bound and whether it holds
     floors.md             the same as a table, with the check flags and the timing
 
-The groups are ``allen``, ``brains`` and ``allen_no_cut``.
+The groups are ``allen``, ``brains``, ``torn``, ``allen_no_cut`` and
+``torn_no_cut``.
+
+``--settings FILE`` names a JSON file of settings that take the place of the
+defaults of the package, nested as the configuration nests them::
+
+    {"atlas_cut": {"polish_both_candidates": true}}
+
+A setting there is none of is refused, and so is a value a setting cannot
+take. The home directory, the exact switch, the fetching of weights and the
+classical fallback are set by the run itself and may not be named.
 
 A run is identified by the exact switch, the version of the package, its
 settings (the configuration of the registration without the home directory,
-and the polarity), the weight files and the atlas files it reads, and for
+with what a settings file put in the place of its defaults, and the
+polarity), the weight files and the atlas files it reads, and for
 each section its row of the manifest and its fixture file. ``--resume`` aligns the sections that are
 not in the output directory yet and refuses to go on when any of those differ
 from what ``settings.json`` records, or when the directory holds aligned
@@ -56,14 +73,21 @@ most by which the mean Dice of a plate, or the outline Dice of a section of a
 brain, may lie below what the previous version scored on it. What they
 measure is the largest shortfall, the score of the previous version less
 that of this run, which is above zero for a section that came out below.
+Neither they nor the floors of the untouched plates count a torn plate.
+
+The torn plates have three floors of their own: the most by which their mean
+Dice with the cut may lie below that without it, the number of them whose
+labels may come from another registration than one to the cut atlas, and the
+largest share of a channel that may carry a label.
 
 A floor fails when its value breaks its bound, and when a selected section
 that counts towards it has no value. Over the whole manifest a floor that
 could not be measured fails as well; over a part of it such a floor is shown
 as not measured. A run over the whole manifest with ``--no-cut-pass``
-therefore fails: the floor that compares the plates with the cut and without
-it has nothing to be measured on. So does one over a manifest that does not
-state a floor this script checks. The exit code is 0 when no floor fails and every selected
+therefore fails: the floors that compare the plates with the cut and without
+it have nothing to be measured on. A floor this script checks and the
+manifest does not state is measured and shown with its value, not judged;
+over the whole manifest it fails. The exit code is 0 when no floor fails and every selected
 section was aligned and scored, 1 when a floor fails or a section is missing,
 and 2 when the run could not start.
 """
@@ -86,10 +110,11 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
+from pydantic import ValidationError
 
 import belljar
 from belljar.atlas.factory import create_atlas_provider
-from belljar.config import AlignConfig, AtlasCutConfig, BelljarConfig, DenseRegistrationConfig
+from belljar.config import BelljarConfig
 from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
@@ -105,6 +130,12 @@ if TYPE_CHECKING:
 
 FIXTURES_ENV = "BELLJAR_FIXTURES"
 ALLEN = "allen"
+TORN = "torn"
+# The sets scored against hand-drawn labels. Each is a group of its own and is aligned a second
+# time without the cut; every other set is a brain.
+HAND_LABELLED = (ALLEN, TORN)
+BRAINS_GROUP = "brains"
+NO_CUT_SUFFIX = "_no_cut"
 BRAINS = ("R219", "R236", "R309")
 DAMAGED_BRAIN = "R309"
 CUT_CANDIDATES = ("cut", "cut_refit")
@@ -127,6 +158,7 @@ SECTION_COLUMNS = (
     "coverage",
     "mean_dice",
     "mean_dice_no_cut",
+    "labels_on_channel_share",
     "jaggedness_px",
     "previous_dice",
     "previous_outline",
@@ -146,10 +178,11 @@ class FloorCheck:
             counts towards it with a value.
         bound: The bound, as it reads in a table: ``>= 0.77``.
         passed: Whether the floor holds. False as well when a section that
-            counts towards it has no value, when the manifest states no
-            usable bound, and, over the whole manifest, when there is no
-            measured value. None when there is none over a part of the
-            manifest.
+            counts towards it has no value, when the manifest states a bound
+            that cannot be used, and, over the whole manifest, when there is
+            no measured value or the manifest does not state the floor. None
+            over a part of the manifest when there is no measured value or
+            no stated bound to hold it to.
         counted: What the value was measured over, the section that decided
             it where one did, and why the floor fails where its value does
             not say.
@@ -163,9 +196,9 @@ class FloorCheck:
 
     @property
     def outcome(self) -> str:
-        """``pass``, ``FAIL`` or ``not measured``."""
+        """``pass``, ``FAIL``, ``not measured``, or ``not judged`` for a value without a bound."""
         if self.passed is None:
-            return "not measured"
+            return "not measured" if self.measured is None else "not judged"
         return "pass" if self.passed else "FAIL"
 
 
@@ -326,6 +359,7 @@ def section_row(
     scores: Mapping[str, Any] | None = None,
     report: Mapping[str, Any] | None = None,
     mean_dice_no_cut: float | None = None,
+    labels_on_channel_share: float | None = None,
 ) -> dict[str, Any]:
     """One row of the table of sections, with the columns of ``SECTION_COLUMNS``.
 
@@ -338,6 +372,8 @@ def section_row(
         report: Its report of the align step.
         mean_dice_no_cut: Mean Dice of the plate with the atlas cut switched
             off, when that pass was run.
+        labels_on_channel_share: Share of the channel of a torn plate that
+            carries a label, as :func:`labelled_share_of_channel` gives it.
     """
     scores = scores or {}
     dense = (report or {}).get("alignment") or {}
@@ -355,6 +391,7 @@ def section_row(
         "coverage": scores.get("coverage"),
         "mean_dice": scores.get("mean_dice"),
         "mean_dice_no_cut": mean_dice_no_cut,
+        "labels_on_channel_share": labels_on_channel_share,
         "jaggedness_px": scores.get("jaggedness_px"),
         "previous_dice": recorded.get("dice"),
         "previous_outline": recorded.get("outline"),
@@ -362,6 +399,31 @@ def section_row(
         "check_position": scores.get("check_position"),
         "seconds": scores.get("seconds"),
     }
+
+
+def labelled_share_of_channel(labels: np.ndarray, channel: np.ndarray) -> float:
+    """The share of the pixels of a channel that carry a label.
+
+    The alignment keeps the labels of ventricles on gaps, so the share of a
+    section whose channel was found whole is above zero where a ventricle
+    lies on it.
+
+    Args:
+        labels: Labels of the aligned section.
+        channel: The empty channel a tear left in the section, of the shape
+            of ``labels``.
+
+    Raises:
+        ValueError: If the two do not have one shape, or the channel is
+            empty.
+    """
+    if labels.shape != channel.shape:
+        raise ValueError(
+            f"the labels have shape {labels.shape} but the channel has shape {channel.shape}"
+        )
+    if not channel.any():
+        raise ValueError("the channel marks no pixel")
+    return float((labels[channel] > 0).mean())
 
 
 def check_floors(
@@ -375,6 +437,10 @@ def check_floors(
     covers. A floor no row counts towards with a value is not measured; that
     fails it over the whole manifest and is only shown over a part of it.
 
+    A floor this script has a rule for and the manifest does not state is
+    measured all the same and shown with its value and no bound. Over the
+    whole manifest it fails for not being stated.
+
     Args:
         rows: One row per selected section, as :func:`section_row` makes
             them, the sections that were not scored among them.
@@ -386,9 +452,10 @@ def check_floors(
         script has no rule for is among them, not measured, and so is one
         whose bound in the manifest is not of the kind the floor takes,
         which fails. The floors this script has a rule for and the manifest
-        does not state follow, not measured either.
+        does not state follow.
     """
     plates = [row for row in rows if row["set"] == ALLEN]
+    torn = [row for row in rows if row["set"] == TORN]
     brains = [row for row in rows if row["set"] in BRAINS]
     damaged_brain = [row for row in brains if row["set"] == DAMAGED_BRAIN]
     checks: list[FloorCheck] = []
@@ -410,15 +477,35 @@ def check_floors(
             counted += "; fails for not being measured over the whole manifest"
         checks.append(FloorCheck(name, measured, bound, passed, counted))
 
-    def at_least(
+    def not_stated(name: str, measured: float | None, counted: str) -> None:
+        unstated = "the manifest does not state this floor"
+        counted = f"{counted}; {unstated}" if counted else unstated
+        if whole_manifest:
+            counted += "; fails for not being stated over the whole manifest"
+        checks.append(
+            FloorCheck(name, measured, "not stated", False if whole_manifest else None, counted)
+        )
+
+    def hold(
         name: str,
-        values: Mapping[str, float],
-        statistic: float | None,
+        measured: float | None,
+        relation: str,
         counted: str,
-        counting: Sequence[Mapping[str, Any]],
+        lacking: Sequence[str] = (),
+        slack: float = 0.0,
     ) -> None:
-        holds = None if statistic is None else statistic >= floors[name]
-        judge(name, statistic, f">= {floors[name]}", holds, counted, _lacking(counting, values))
+        """Judge a value by the number the manifest states for the floor, where it states one."""
+        if name not in floors:
+            not_stated(name, measured, counted)
+            return
+        stated = floors[name]
+        if measured is None:
+            holds = None
+        elif relation == _AT_LEAST:
+            holds = measured >= stated
+        else:
+            holds = measured <= stated + slack
+        judge(name, measured, f"{relation} {stated}", holds, counted, lacking)
 
     def below_previous_at_most(
         name: str,
@@ -426,30 +513,63 @@ def check_floors(
         counted: str,
         counting: Sequence[Mapping[str, Any]],
     ) -> None:
-        allowance = floors[name] + MARGIN_TOLERANCE
-        lacking = _lacking(counting, shortfalls)
-        if not shortfalls:
-            judge(name, None, f"<= {floors[name]}", None, counted, lacking)
-            return
-        worst = max(shortfalls, key=lambda key: shortfalls[key])
-        below = sum(shortfall > allowance for shortfall in shortfalls.values())
-        counted += f"; {below} below by more than the allowance; the largest is that of {worst}"
-        holds = shortfalls[worst] <= allowance
-        judge(name, shortfalls[worst], f"<= {floors[name]}", holds, counted, lacking)
+        worst = max(shortfalls, key=lambda key: shortfalls[key], default=None)
+        if worst is not None:
+            if name in floors:
+                allowance = floors[name] + MARGIN_TOLERANCE
+                below = sum(shortfall > allowance for shortfall in shortfalls.values())
+                counted += f"; {below} below by more than the allowance"
+            counted += f"; the largest is that of {worst}"
+        hold(
+            name,
+            None if worst is None else shortfalls[worst],
+            _AT_MOST,
+            counted,
+            _lacking(counting, shortfalls),
+            MARGIN_TOLERANCE,
+        )
 
-    for name, stated in floors.items():
+    def with_and_without_cut(
+        counting: Sequence[Mapping[str, Any]],
+    ) -> tuple[int, float | None, float | None, str, list[str]]:
+        """The mean Dice with the cut and without it, over the rows scored in both passes.
+
+        Returns:
+            The number of those rows; the two means, None without such a row;
+            what to add to the text of the floor; and the rows that count
+            and are not in both passes. Without any row of the second pass
+            the floor is not measured and no row is lacking.
+        """
+        both = [
+            row
+            for row in counting
+            if row["mean_dice"] is not None and row["mean_dice_no_cut"] is not None
+        ]
+        second_pass = _values(counting, "mean_dice_no_cut")
+        with_cut = _mean(_values(both, "mean_dice"))
+        without = _mean(_values(both, "mean_dice_no_cut"))
+        said = ""
+        if with_cut is not None and without is not None:
+            said = f"; {with_cut:.4f} with the cut, {without:.4f} without"
+        elif not second_pass:
+            said = "; the pass without the cut was not run or not scored"
+        lacking = [row["key"] for row in counting if row not in both] if second_pass else []
+        return len(both), with_cut, without, said, lacking
+
+    left_out = [name for name in _FLOOR_KINDS if name not in floors]
+    for name in (*floors, *left_out):
         kind = _FLOOR_KINDS.get(name)
         if kind is None:
-            judge(name, None, str(stated), None, "this script has no rule for it")
+            judge(name, None, str(floors[name]), None, "this script has no rule for it")
             continue
-        if not _is_of_kind(stated, kind):
-            unusable = f"the manifest gives {stated!r} where {kind} is expected"
-            checks.append(FloorCheck(name, None, str(stated), False, unusable))
+        if name in floors and not _is_of_kind(floors[name], kind):
+            unusable = f"the manifest gives {floors[name]!r} where {kind} is expected"
+            checks.append(FloorCheck(name, None, str(floors[name]), False, unusable))
             continue
         if name == "allen_mean_dice_min":
             dice = _values(plates, "mean_dice")
             counted = f"mean of the mean Dice of {_some(len(dice), 'Allen plate')}"
-            at_least(name, dice, _mean(dice), counted, plates)
+            hold(name, _mean(dice), _AT_LEAST, counted, _lacking(plates, dice))
         elif name == "allen_plate_dice_below_v10_max":
             shortfalls = _shortfalls(plates, "mean_dice", "previous_dice")
             below_previous_at_most(
@@ -465,13 +585,11 @@ def check_floors(
             if jagged:
                 largest = max(jagged, key=lambda key: jagged[key])
                 counted += f"; the largest is {jagged[largest]:.3f} on {largest}"
-            mean = _mean(jagged)
-            holds = None if mean is None else mean <= stated
-            judge(name, mean, f"<= {stated}", holds, counted, _lacking(plates, jagged))
+            hold(name, _mean(jagged), _AT_MOST, counted, _lacking(plates, jagged))
         elif name == "r309_mean_outline_min":
             outline = _values(damaged_brain, "outline")
             counted = f"mean outline Dice of {_some(len(outline), DAMAGED_BRAIN + ' section')}"
-            at_least(name, outline, _mean(outline), counted, damaged_brain)
+            hold(name, _mean(outline), _AT_LEAST, counted, _lacking(damaged_brain, outline))
         elif name == "r309_damaged_cut_outline_min":
             chosen = [row for row in damaged_brain if row["candidate"] in CUT_CANDIDATES]
             unknown = [row["key"] for row in damaged_brain if row["candidate"] is None]
@@ -481,27 +599,21 @@ def check_floors(
                 f"{_some(len(damaged_brain), DAMAGED_BRAIN + ' section')}: those whose labels "
                 "came from a registration to the cut atlas"
             )
-            holds = None if not outline else _mean(outline) >= stated
-            judge(
-                name,
-                _mean(outline),
-                f">= {stated}",
-                holds,
-                counted,
-                [*unknown, *_lacking(chosen, outline)],
-            )
+            lacking = [*unknown, *_lacking(chosen, outline)]
+            hold(name, _mean(outline), _AT_LEAST, counted, lacking)
         elif name == "r309_coverage_min_every_section":
             coverage = _values(damaged_brain, "coverage")
             counted = f"lowest coverage of {_some(len(coverage), DAMAGED_BRAIN + ' section')}"
             if coverage:
                 counted += f", on {min(coverage, key=lambda key: coverage[key])}"
-            at_least(name, coverage, min(coverage.values(), default=None), counted, damaged_brain)
+            lowest = min(coverage.values(), default=None)
+            hold(name, lowest, _AT_LEAST, counted, _lacking(damaged_brain, coverage))
         elif name == "brains_mean_outline_min":
             outline = _values(brains, "outline")
             counted = (
                 f"mean outline Dice of {_some(len(outline), 'section')} of {', '.join(BRAINS)}"
             )
-            at_least(name, outline, _mean(outline), counted, brains)
+            hold(name, _mean(outline), _AT_LEAST, counted, _lacking(brains, outline))
         elif name == "brains_outline_below_v10_max":
             comparable = [row for row in brains if row["region"] == WHOLE_REGION]
             shortfalls = _shortfalls(comparable, "outline", "previous_outline")
@@ -514,6 +626,10 @@ def check_floors(
                 comparable,
             )
         elif name == "cut_fires_on_no_untouched_plate_except":
+            if name not in floors:
+                not_stated(name, None, "")
+                continue
+            excepted = floors[name]
             judged = [row for row in plates if row["candidate"] is not None]
             chosen = [row["plate"] for row in judged if row["candidate"] in CUT_CANDIDATES]
             only_made = [
@@ -521,11 +637,11 @@ def check_floors(
                 for row in judged
                 if row["candidate"] not in CUT_CANDIDATES and row["cut_px"]
             ]
-            unexpected = [plate for plate in chosen if plate not in stated]
+            unexpected = [plate for plate in chosen if plate not in excepted]
             counted = (
                 f"plates, of {_some(len(judged), 'Allen plate')}, whose labels came from a "
                 f"registration to the cut atlas and are not among "
-                f"{', '.join(sorted(stated)) or 'none'}: "
+                f"{', '.join(sorted(excepted)) or 'none'}: "
                 f"{', '.join(unexpected) or 'none'}; chosen on {', '.join(chosen) or 'none'}; "
                 f"cut and kept to the whole atlas on {', '.join(only_made) or 'none'}"
             )
@@ -535,32 +651,44 @@ def check_floors(
             else:
                 judge(name, None, "= 0", None, counted, lacking)
         elif name == "untouched_plates_cut_on_vs_off_dice_within":
-            without_cut = _values(plates, "mean_dice_no_cut")
-            both = [
-                row
-                for row in plates
-                if row["mean_dice"] is not None and row["mean_dice_no_cut"] is not None
-            ]
-            with_cut = _mean(_values(both, "mean_dice"))
-            without = _mean(_values(both, "mean_dice_no_cut"))
+            number, with_cut, without, said, lacking = with_and_without_cut(plates)
             counted = (
                 "distance between the means of the mean Dice with the cut and without it, over "
-                f"all the Allen plates selected: {_some(len(both), 'plate')}"
+                f"all the Allen plates selected: {_some(number, 'plate')}{said}"
             )
             difference = None
             if with_cut is not None and without is not None:
                 difference = abs(with_cut - without)
-                counted += f"; {with_cut:.4f} with the cut, {without:.4f} without"
-            elif not without_cut:
-                counted += "; the pass without the cut was not run or not scored"
-            holds = None if difference is None else difference <= stated
-            # Without any plate of the second pass the floor is not measured; with some of
-            # them, every plate has to be in both passes.
-            lacking = [row["key"] for row in plates if row not in both] if without_cut else []
-            judge(name, difference, f"<= {stated}", holds, counted, lacking)
-    for name in _FLOOR_KINDS:
-        if name not in floors:
-            judge(name, None, "not stated", None, "the manifest does not state this floor")
+            hold(name, difference, _AT_MOST, counted, lacking)
+        elif name == "torn_mean_dice_cut_below_no_cut_max":
+            number, with_cut, without, said, lacking = with_and_without_cut(torn)
+            counted = (
+                "mean of the mean Dice without the cut less that with it, over all the torn "
+                f"plates selected: {_some(number, 'plate')}{said}"
+            )
+            shortfall = None
+            if with_cut is not None and without is not None:
+                shortfall = without - with_cut
+            hold(name, shortfall, _AT_MOST, counted, lacking)
+        elif name == "torn_plates_without_cut_max":
+            judged = [row for row in torn if row["candidate"] is not None]
+            whole = [row["key"] for row in judged if row["candidate"] not in CUT_CANDIDATES]
+            counted = (
+                f"torn plates, of {len(judged)}, whose labels did not come from a registration "
+                f"to the cut atlas: {', '.join(whole) or 'none'}"
+            )
+            lacking = [row["key"] for row in torn if row["candidate"] is None]
+            hold(name, float(len(whole)) if judged else None, _AT_MOST, counted, lacking)
+        elif name == "torn_labels_on_channel_share_max":
+            shares = _values(torn, "labels_on_channel_share")
+            counted = (
+                "largest share of the pixels of the channel that carry a label, of "
+                f"{_some(len(shares), 'torn plate')}"
+            )
+            if shares:
+                counted += f", on {max(shares, key=lambda key: shares[key])}"
+            largest_share = max(shares.values(), default=None)
+            hold(name, largest_share, _AT_MOST, counted, _lacking(torn, shares))
     return checks
 
 
@@ -635,6 +763,7 @@ def refuse_output_dir(output: Path, fixtures: Path) -> str | None:
 
 
 _NUMBER, _NAMES = "a number", "a list of names"
+_AT_LEAST, _AT_MOST = ">=", "<="
 _FLOOR_KINDS = {
     "allen_mean_dice_min": _NUMBER,
     "allen_plate_dice_below_v10_max": _NUMBER,
@@ -646,6 +775,9 @@ _FLOOR_KINDS = {
     "brains_outline_below_v10_max": _NUMBER,
     "cut_fires_on_no_untouched_plate_except": _NAMES,
     "untouched_plates_cut_on_vs_off_dice_within": _NUMBER,
+    "torn_mean_dice_cut_below_no_cut_max": _NUMBER,
+    "torn_plates_without_cut_max": _NUMBER,
+    "torn_labels_on_channel_share_max": _NUMBER,
 }
 
 
@@ -720,7 +852,12 @@ def _aligned(table: Sequence[Sequence[str]]) -> str:
 
 def _named(key: str, group: str) -> str:
     """A section as the list of missing sections names it: with the pass, for the second one."""
-    return f"{key} (without the cut)" if group == "allen_no_cut" else key
+    return f"{key} (without the cut)" if group.endswith(NO_CUT_SUFFIX) else key
+
+
+def _group_of(set_name: str) -> str:
+    """The group a set is aligned and scored in, in the passes with the cut."""
+    return set_name if set_name in HAND_LABELLED else BRAINS_GROUP
 
 
 def _csv_cell(value: Any) -> Any:
@@ -745,9 +882,7 @@ class _SaidProgress(NoProgress):
     def __init__(self) -> None:
         self._last_message = ""
 
-    def report(
-        self, current: int, total: int, message: str, *, section: str | None = None
-    ) -> None:
+    def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         if message != self._last_message:
             self._last_message = message
             _say(message if section is None else f"[{current + 1}/{total}] {message}")
@@ -767,6 +902,31 @@ def _write_inputs(
                 np.save(work / "hand_labels" / f"{key}.npy", arrays["hand_labels"])
             if "tissue_mask" in arrays.files:
                 np.save(work / "tissue_masks" / f"{key}.npy", arrays["tissue_mask"])
+
+
+def _labels_on_channels(
+    fixtures: Path, manifest: Mapping[str, Any], keys: Sequence[str], aligned: Path
+) -> dict[str, float]:
+    """The share of its channel that carries a label, for each of some aligned torn plates.
+
+    Raises:
+        OSError: If a fixture file or the labels of a section cannot be read.
+        ValueError: If a fixture file holds no channel, or one that the
+            labels of its section cannot be held against.
+    """
+    shares = {}
+    for key in keys:
+        file = fixtures / manifest["sections"][key]["file"]
+        with np.load(file) as arrays:
+            if "channel" not in arrays.files:
+                raise ValueError(f"{file} holds no channel for the torn plate {key}")
+            channel = arrays["channel"]
+        labels = np.load(aligned / f"Annotation_{key}.npy")
+        try:
+            shares[key] = labelled_share_of_channel(labels, channel)
+        except ValueError as error:
+            raise ValueError(f"{key}: {error}") from error
+    return shares
 
 
 def read_json(path: Path) -> Any:
@@ -804,22 +964,101 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def run_config(home: Path, exact: bool) -> BelljarConfig:
+def read_overrides(path: Path) -> dict[str, Any]:
+    """The settings a file overrides, as :func:`run_config` takes them.
+
+    Raises:
+        ValueError: If the file cannot be read or does not hold a JSON
+            mapping.
+    """
+    overrides = read_json(path)
+    if not isinstance(overrides, dict):
+        raise ValueError(
+            f"{path} holds {_kind(overrides)}, where a mapping of settings is expected"
+        )
+    return overrides
+
+
+def run_config(
+    home: Path, exact: bool, overrides: Mapping[str, Any] | None = None
+) -> BelljarConfig:
     """The settings of a run: the defaults of the package, with nothing fetched and no fallback.
 
     A run that cannot find its weights fails; it neither downloads them nor
     registers by the classical registration in their place.
+
+    Args:
+        home: The Belljar home directory the run reads its files from.
+        exact: Whether the ITK fits run on one thread.
+        overrides: Settings that take the place of the defaults, nested as
+            :class:`belljar.config.BelljarConfig` nests them:
+            ``{"atlas_cut": {"fit_margin": 0.01}}``.
+
+    Raises:
+        ValueError: If the overrides name a setting there is none of, give
+            one a value it cannot take, or name one of those the run sets
+            itself: the home directory, the exact switch, and the two that
+            keep it from fetching weights and from falling back.
     """
-    return BelljarConfig(
-        home_dir=home,
-        dense_registration=DenseRegistrationConfig(exact=exact),
-        align=AlignConfig(fetch_weights=False, classical_fallback=False),
-    )
+    own = {
+        "home_dir": home,
+        "dense_registration": {"exact": exact},
+        "align": {"fetch_weights": False, "classical_fallback": False},
+    }
+    overrides = overrides or {}
+    taken = _named_in_both(overrides, own)
+    if taken:
+        raise ValueError(f"{', '.join(taken)}: set by the run itself and not to be overridden")
+    try:
+        return BelljarConfig.model_validate(_merged(overrides, own))
+    except ValidationError as error:
+        raise ValueError(
+            "; ".join(_setting_problem(problem) for problem in error.errors())
+        ) from error
+
+
+def _setting_problem(problem: Mapping[str, Any]) -> str:
+    """One problem the validation of the settings found, under the dotted name of its setting."""
+    name = ".".join(str(part) for part in problem["loc"])
+    unknown = problem["type"] == "extra_forbidden"
+    return f"{name}: {'there is no such setting' if unknown else problem['msg']}"
+
+
+def _named_in_both(
+    overrides: Mapping[str, Any], own: Mapping[str, Any], prefix: str = ""
+) -> list[str]:
+    """The settings of ``own``, by their dotted names, that ``overrides`` names as well."""
+    taken = []
+    for name, value in own.items():
+        if name not in overrides:
+            continue
+        if isinstance(value, dict) and isinstance(overrides[name], dict):
+            taken += _named_in_both(overrides[name], value, f"{prefix}{name}.")
+        elif not isinstance(value, dict):
+            taken.append(f"{prefix}{name}")
+    return taken
+
+
+def _merged(overrides: Mapping[str, Any], own: Mapping[str, Any]) -> dict[str, Any]:
+    """``overrides`` with the settings of ``own`` laid into it, mapping by mapping.
+
+    A value of ``overrides`` that is no mapping where ``own`` holds one is
+    kept, for the validation of the settings to name.
+    """
+    merged = dict(overrides)
+    for name, value in own.items():
+        if not isinstance(value, dict):
+            merged[name] = value
+        elif isinstance(merged.get(name, {}), dict):
+            merged[name] = _merged(merged.get(name, {}), value)
+    return merged
 
 
 def without_cut(config: BelljarConfig) -> BelljarConfig:
-    """The settings of the second pass over the Allen plates: the same, with the atlas cut off."""
-    return config.model_copy(update={"atlas_cut": AtlasCutConfig(enabled=False)})
+    """The settings of the second pass over the plates: the same, with the atlas cut off."""
+    return config.model_copy(
+        update={"atlas_cut": config.atlas_cut.model_copy(update={"enabled": False})}
+    )
 
 
 def run_settings(config: BelljarConfig) -> dict[str, Any]:
@@ -847,6 +1086,7 @@ def run_record(
     manifest: Mapping[str, Any],
     keys: Sequence[str],
     exact: bool,
+    overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """What identifies a run, as ``settings.json`` holds it.
 
@@ -857,7 +1097,9 @@ def run_record(
 
     Returns:
         ``exact``; ``belljar_version``; ``settings``, the SHA-256 of what
-        :func:`run_settings` gives; ``weights``, the name, file name and
+        :func:`run_settings` gives; ``overrides``, the settings a settings
+        file put in the place of the defaults, for a reader: ``settings``
+        covers them; ``weights``, the name, file name and
         SHA-256 of each weight file; ``atlas``, its ``name``, its
         ``reference`` and its ``files``, identified as the weights are; and
         ``sections``, per selected section the SHA-256 of its row of the
@@ -880,6 +1122,7 @@ def run_record(
         "exact": exact,
         "belljar_version": belljar.__version__,
         "settings": _sha256(settings.encode("utf-8")),
+        "overrides": dict(overrides or {}),
         "weights": [_identity(file) for file in REGISTRATION_WEIGHTS],
         "atlas": {
             "name": atlas.atlas_name,
@@ -1061,7 +1304,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
             "(default: a new directory under the scratch directory of the system)."
         ),
     )
-    parser.add_argument("--sets", nargs="+", default=None, help="Sets to run, by name.")
+    parser.add_argument(
+        "--sets",
+        nargs="+",
+        default=None,
+        help=(
+            f"Sets to run, by name: {ALLEN}, {TORN} and the brains, as the rows of the manifest "
+            "name them."
+        ),
+    )
     parser.add_argument(
         "--sections",
         nargs="+",
@@ -1075,6 +1326,20 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--exact",
         action="store_true",
         help="Run the ITK fits on one thread, so that a repeated run gives the same labels.",
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "JSON file of settings that take the place of the defaults of the package, nested "
+            'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": true}}. '
+            "A setting there is none of is refused, and so are the home directory, the exact "
+            "switch, and the fetching of weights and the classical fallback, which the run "
+            "sets itself. The settings are part of what identifies a run, so a resume under "
+            "other settings is refused."
+        ),
     )
     parser.add_argument(
         "--resume",
@@ -1097,9 +1362,9 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--no-cut-pass",
         action="store_true",
         help=(
-            "Skip the second pass over the Allen plates, with the atlas cut switched off. The "
-            "floor that compares the plates with the cut and without it is then not measured, "
-            "which fails a run over the whole manifest."
+            "Skip the second pass over the Allen plates and the torn plates, with the atlas "
+            "cut switched off. The floors that compare the plates with the cut and without it "
+            "are then not measured, which fails a run over the whole manifest."
         ),
     )
     return parser.parse_args(argv)
@@ -1135,7 +1400,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if refusal is not None:
         _say(refusal)
         return 2
-    config = run_config(args.home, args.exact)
+    try:
+        overrides = {} if args.settings is None else read_overrides(args.settings)
+        config = run_config(args.home, args.exact, overrides)
+    except ValueError as error:
+        _say(f"The settings of {args.settings} cannot be used: {error}")
+        return 2
     # Whatever the library of an atlas raises, the run ends with the atlas named.
     try:
         atlas = create_atlas_provider(config)
@@ -1147,12 +1417,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 2
     output.mkdir(parents=True, exist_ok=True)
-    plates = [key for key in keys if sections[key]["set"] == ALLEN]
-    brains = [key for key in keys if sections[key]["set"] != ALLEN]
+    by_group: dict[str, list[str]] = {group: [] for group in (ALLEN, BRAINS_GROUP, TORN)}
+    for key in keys:
+        by_group[_group_of(sections[key]["set"])].append(key)
     whole_manifest = len(keys) == len(sections)
     selection = (
-        f"{len(keys)} of {_some(len(sections), 'section')}: {_some(len(plates), 'Allen plate')} "
-        f"and {_some(len(brains), 'section')} of brains; belljar {belljar.__version__}; "
+        f"{len(keys)} of {_some(len(sections), 'section')}: "
+        f"{_some(len(by_group[ALLEN]), 'Allen plate')}, "
+        f"{_some(len(by_group[TORN]), 'torn plate')} and "
+        f"{_some(len(by_group[BRAINS_GROUP]), 'section')} of brains; "
+        f"belljar {belljar.__version__}; "
     )
     if args.score_only:
         settings_file = output / SETTINGS_FILE
@@ -1170,7 +1444,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         selection += f"scored without aligning; the record of the run: {recorded}.{unstated}"
     else:
         try:
-            record = run_record(config, atlas, args.fixtures, manifest, keys, args.exact)
+            record = run_record(config, atlas, args.fixtures, manifest, keys, args.exact, overrides)
         except OSError as error:
             _say(f"The fixtures could not be read: {error}")
             return 2
@@ -1180,14 +1454,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         shown = {name: value for name, value in record.items() if name != "sections"}
         selection += f"exact {'on' if args.exact else 'off'}."
+        if overrides:
+            selection += f" Settings overridden: {json.dumps(overrides, sort_keys=True)}."
     _say(f"{selection} Writing into {output}")
 
-    passes = [("allen", plates, config), ("brains", brains, config)]
+    passes = [(group, group_keys, config) for group, group_keys in by_group.items()]
     if not args.no_cut_pass:
-        passes.append(("allen_no_cut", plates, without_cut(config)))
+        passes += [
+            (group + NO_CUT_SUFFIX, by_group[group], without_cut(config)) for group in HAND_LABELLED
+        ]
 
     failed: dict[str, str] = {}
     scored: dict[str, dict[str, dict[str, Any]]] = {}
+    on_channels: dict[str, float] = {}
     left_over: dict[str, list[str]] = {}
     for group, group_keys, group_config in passes:
         work, aligned = output / "work" / group, output / "aligned" / group
@@ -1209,7 +1488,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if len(not_aligned) == len(group_keys):
                 failed.update({_named(key, group): why for key, why in not_aligned.items()})
                 continue
-            for_plates = group != "brains"
+            for_plates = group != BRAINS_GROUP
             evaluation = evaluate_align(
                 aligned,
                 groups,
@@ -1219,6 +1498,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 read_pickles=False,
                 sections=group_keys,
             )
+            if group == TORN:
+                scored_keys = [row["section"] for row in evaluation.rows]
+                on_channels = _labels_on_channels(args.fixtures, manifest, scored_keys, aligned)
         except (OSError, ValueError, RuntimeError) as error:
             _say(f"The pass over {group} could not run: {error}")
             return 2
@@ -1231,10 +1513,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rows = []
     for key in keys:
-        group = "allen" if sections[key]["set"] == ALLEN else "brains"
+        group = _group_of(sections[key]["set"])
         report, _ = aligned_report(output / "aligned" / group, key)
-        no_cut = scored.get("allen_no_cut", {}).get(key, {}).get("mean_dice")
-        rows.append(section_row(key, sections[key], scored.get(group, {}).get(key), report, no_cut))
+        no_cut = scored.get(group + NO_CUT_SUFFIX, {}).get(key, {}).get("mean_dice")
+        scores = scored.get(group, {}).get(key)
+        rows.append(section_row(key, sections[key], scores, report, no_cut, on_channels.get(key)))
     checks = check_floors(rows, floors, whole_manifest)
     # The align step writes no pickle, and loading one runs the code it holds.
     pickles = sorted(str(path) for path in (output / "aligned").rglob("*.pkl"))

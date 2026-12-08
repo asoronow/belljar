@@ -28,12 +28,7 @@ import torch
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
 from belljar.atlas.section_slice import slice_for_alignment
-from belljar.config import (
-    AlignConfig,
-    AtlasCutConfig,
-    BelljarConfig,
-    DenseRegistrationConfig,
-)
+from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline import section_alignment
@@ -67,7 +62,7 @@ MAX_GREY_DIFFERENCE = 5
 INTACT, DAMAGED = "281", "R219_s010"
 STEMS = (INTACT, DAMAGED)
 SETTINGS = DenseRegistrationConfig(exact=True)
-SETTINGS_OF_THE_CUT = AtlasCutConfig()
+SETTINGS_OF_THE_CUT = recorded_runs.RECORDED_CUT_SETTINGS
 
 # The step registers against the slice it cuts from the 8-bit file, a few grey levels off the
 # slice the labels were recorded with, and builds of torch round the features of the model in
@@ -231,6 +226,7 @@ class TestStep:
         config = BelljarConfig(
             home_dir=real_atlas_home,
             dense_registration=SETTINGS,
+            atlas_cut=SETTINGS_OF_THE_CUT,
             align=AlignConfig(fetch_weights=False),
         )
 
