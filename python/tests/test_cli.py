@@ -108,6 +108,123 @@ class TestParamConstruction:
             (("pixel_size_um",), "missing")
         ]
 
+    def test_count_takes_the_colocalization_rule_and_its_threshold(self) -> None:
+        args = parse_args(
+            [
+                "count",
+                "--predictions-dir",
+                "/p",
+                "--annotations-dir",
+                "/a",
+                "--output-dir",
+                "/o",
+                "--pixel-size-um",
+                "0.65",
+                "--colocalization",
+                "iou",
+                "--colocalization-threshold",
+                "0.3",
+            ]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, CountParams)
+        assert (params.colocalization_method, params.colocalization_threshold) == ("iou", 0.3)
+
+    def test_count_without_a_colocalization_rule_takes_that_of_the_params_model(self) -> None:
+        args = parse_args(
+            [
+                "count",
+                "--predictions-dir",
+                "/p",
+                "--annotations-dir",
+                "/a",
+                "--output-dir",
+                "/o",
+                "--pixel-size-um",
+                "0.65",
+            ]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, CountParams)
+        assert params.colocalization_method == "centroid_distance"
+        assert params.colocalization_threshold is None
+        assert params.colocalization_threshold_in_use == 10.0
+
+    @pytest.mark.parametrize(
+        ("options", "field"),
+        [
+            (["--colocalization", "nearest"], "colocalization_method"),
+            (
+                ["--colocalization", "iou", "--colocalization-threshold", "0.01"],
+                "colocalization_threshold",
+            ),
+            (
+                ["--colocalization", "centroid_in_box", "--colocalization-threshold", "3"],
+                "colocalization_threshold",
+            ),
+        ],
+    )
+    def test_colocalization_options_are_checked_by_the_params_model(
+        self, options: list[str], field: str, caplog
+    ) -> None:
+        code = main(
+            [
+                "count",
+                "--predictions-dir",
+                "/p",
+                "--annotations-dir",
+                "/a",
+                "--output-dir",
+                "/o",
+                "--pixel-size-um",
+                "0.65",
+                *options,
+            ]
+        )
+
+        assert code == 1
+        assert any(
+            "Invalid arguments" in record.getMessage() and field in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_run_passes_the_colocalization_options_to_the_count_step(self, tmp_path: Path) -> None:
+        counted: list[CountParams] = []
+
+        def execute(step, params) -> bool:
+            if isinstance(params, CountParams):
+                counted.append(params)
+            return True
+
+        with (
+            patch("belljar.cli._execute", side_effect=execute),
+            patch("belljar.cli._load_alignments", return_value=[]),
+        ):
+            code = main(
+                [
+                    "run",
+                    "--input-dir",
+                    str(tmp_path),
+                    "--output-dir",
+                    str(tmp_path / "out"),
+                    "--detections-dir",
+                    str(tmp_path),
+                    "--pixel-size-um",
+                    "0.65",
+                    "--colocalization",
+                    "centroid_in_box",
+                ]
+            )
+
+        assert code == 0
+        (params,) = counted
+        assert params.colocalization_method == "centroid_in_box"
+        assert params.colocalization_threshold_in_use is None
+
     def test_collate_takes_one_count_file_or_several(self) -> None:
         one = parse_args(["collate", "--input-csv", "/a.csv", "--output-dir", "/o"])
         two = parse_args(["collate", "--input-csv", "/a.csv", "/b.csv", "--output-dir", "/o"])

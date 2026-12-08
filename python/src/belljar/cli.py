@@ -10,7 +10,7 @@ Usage:
         [--polarity brightfield] [--no-fetch] [--no-fallback]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
-        --pixel-size-um UM
+        --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
     belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
     belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
         --detection-model yolo.pt --pixel-size-um UM
@@ -38,8 +38,11 @@ from pydantic import ValidationError
 from belljar.config import BelljarConfig
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
+    COLOCALIZATION_THRESHOLDS,
+    IOU_THRESHOLD_FLOOR,
     AlignParams,
     CollateParams,
+    ColocalizationMethod,
     CountParams,
     DetectParams,
     EstimateParams,
@@ -148,31 +151,26 @@ def _detect_params(args: argparse.Namespace) -> StepParams:
 
 
 def _count_params(args: argparse.Namespace) -> StepParams:
-    return _count_params_from(
-        args.predictions_dir,
-        args.annotations_dir,
-        args.output_dir,
-        args.pixel_size_um,
-        args.include_layers,
-    )
+    return _count_params_from(args.predictions_dir, args.annotations_dir, args.output_dir, args)
 
 
 def _count_params_from(
-    predictions_dir: Path,
-    annotations_dir: Path,
-    output_dir: Path,
-    pixel_size_um: float | None,
-    include_layers: bool,
+    predictions_dir: Path, annotations_dir: Path, output_dir: Path, args: argparse.Namespace
 ) -> CountParams:
-    # A size that was not given is left out, so that the model reports the field as missing.
-    stated = {} if pixel_size_um is None else {"pixel_size_um": pixel_size_um}
+    # An option that was not given is left out, so that the model reports a pixel size as
+    # missing and takes its own colocalization rule and threshold.
+    options = {
+        "pixel_size_um": args.pixel_size_um,
+        "colocalization_method": args.colocalization,
+        "colocalization_threshold": args.colocalization_threshold,
+    }
     return CountParams.model_validate(
         {
             "predictions_dir": predictions_dir,
             "annotations_dir": annotations_dir,
             "output_dir": output_dir,
-            "include_layers": include_layers,
-            **stated,
+            "include_layers": args.include_layers,
+            **{name: value for name, value in options.items() if value is not None},
         }
     )
 
@@ -268,9 +266,7 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     counts_dir = output_dir / "counts"
     results_dir = output_dir / "results"
     # Built before anything is written, so that a run without a pixel size leaves no trace.
-    count = _count_params_from(
-        detections_dir, aligned_dir, counts_dir, args.pixel_size_um, args.include_layers
-    )
+    count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger.info("=== Step 1/5: Estimate ===")
@@ -654,7 +650,7 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_pixel_size(parser: argparse.ArgumentParser) -> None:
+def _add_count_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--pixel-size-um",
         type=float,
@@ -664,6 +660,29 @@ def _add_pixel_size(parser: argparse.ArgumentParser) -> None:
             "Size in micrometres of one pixel of the images the cells were detected on, a "
             "finite number above zero. Areas and densities are computed from it, and "
             "counting is refused without it."
+        ),
+    )
+    parser.add_argument(
+        "--colocalization",
+        default=None,
+        metavar="{" + ",".join(get_args(ColocalizationMethod)) + "}",
+        help=(
+            "Rule by which a cell of one channel and a cell of another are the same cell: "
+            "their centres lie within the threshold, the centre of either lies in the box "
+            "of the other, or their boxes overlap above the threshold (default: "
+            f"{CountParams.model_fields['colocalization_method'].default})."
+        ),
+    )
+    parser.add_argument(
+        "--colocalization-threshold",
+        type=float,
+        default=None,
+        metavar="THRESHOLD",
+        help=(
+            "Threshold of the rule: micrometres for centroid_distance (default: "
+            f"{COLOCALIZATION_THRESHOLDS['centroid_distance']:g}), a share of "
+            f"{IOU_THRESHOLD_FLOOR:g} to below 1 for iou (default: "
+            f"{COLOCALIZATION_THRESHOLDS['iou']:g}). centroid_in_box takes none."
         ),
     )
 
@@ -767,7 +786,7 @@ def _build_parser() -> argparse.ArgumentParser:
     cnt.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
     )
-    _add_pixel_size(cnt)
+    _add_count_options(cnt)
 
     col = subparsers.add_parser("collate", help="Collate counts into summary CSV.")
     col.add_argument(
@@ -812,7 +831,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
     )
-    _add_pixel_size(run)
+    _add_count_options(run)
     _add_align_options(run)
 
     subparsers.add_parser("server", help="Start the JSON-RPC server (for Electron frontend).")
