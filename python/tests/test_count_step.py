@@ -486,6 +486,42 @@ class TestRun:
         ]
         assert {row["section"] for row in _counts(sections)} == {"s1", "s3"}
 
+    def test_run_that_counts_no_section_fails_and_leaves_the_tables_of_an_earlier_run(
+        self, sections: Path
+    ) -> None:
+        assert _run(sections).success
+        tables = {path.name: path.read_bytes() for path in (sections / "out").iterdir()}
+        for name in ("s1", "s2", "s3"):
+            results = synthetic.detections()
+            results[1].image_width = synthetic.WIDTH * 2
+            with open(sections / "detections" / f"Predictions_{name}.pkl", "wb") as file:
+                pickle.dump(results, file)
+        (sections / "detections" / "Predictions_s4.pkl").write_bytes(pickle.dumps([]))
+        np.save(sections / "aligned" / "Annotation_s4.npy", synthetic.labels())
+
+        result = _run(sections)
+
+        assert result.success is False
+        assert result.errors == [
+            "No section could be counted. "
+            "s1: the channels do not state one image size: 300x100, 600x100; "
+            "s2: the channels do not state one image size: 300x100, 600x100; "
+            "s3: the channels do not state one image size: 300x100, 600x100; and 1 more"
+        ]
+        assert len(result.warnings) == 4
+        assert {path.name: path.read_bytes() for path in (sections / "out").iterdir()} == tables
+
+    def test_run_that_counts_no_section_writes_no_table(self, tmp_path: Path) -> None:
+        synthetic.write_section(tmp_path, "s1", results=[])
+
+        result = _run(tmp_path)
+
+        assert result.success is False
+        assert result.errors == [
+            "No section could be counted. s1: the channels do not state one image size: none"
+        ]
+        assert list((tmp_path / "out").iterdir()) == []
+
     def test_section_without_a_channel_is_left_out_with_a_warning(self, sections: Path) -> None:
         with open(sections / "detections" / "Predictions_s1.pkl", "wb") as file:
             pickle.dump(list[DetectionResult](), file)

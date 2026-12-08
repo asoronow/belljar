@@ -74,6 +74,7 @@ COLOCALIZATION_NAME = "colocalization.csv"
 _SECTION_PREFIXES = ("Predictions_", "Annotation_")
 
 _LABELS_LISTED = 10
+_FAILURES_LISTED = 3
 
 
 class SectionPairingError(ValueError):
@@ -376,6 +377,7 @@ class CountStep(PipelineStep[CountParams]):
 
         hierarchy = RegionHierarchy(self.atlas_provider.structure_map, params.include_layers)
         warnings: list[str] = []
+        failures: list[str] = []
         counted: list[SectionCounts] = []
 
         total = len(section_pairs)
@@ -396,12 +398,25 @@ class CountStep(PipelineStep[CountParams]):
                     params.colocalization_threshold_in_use,
                 )
             except Exception as e:
+                failures.append(f"{section_name}: {e}")
                 warnings.append(f"Failed to count {section_name}: {e}")
                 logger.exception("Counting failed for %s", section_name)
                 continue
             counted.append(counts)
             if counts.unnamed_labels:
                 warnings.append(_unnamed_warning(section_name, counts))
+
+        if not counted:
+            more = len(failures) - _FAILURES_LISTED
+            return StepResult(
+                success=False,
+                errors=[
+                    "No section could be counted. "
+                    + "; ".join(failures[:_FAILURES_LISTED])
+                    + (f"; and {more} more" if more > 0 else "")
+                ],
+                warnings=warnings,
+            )
 
         progress.raise_if_cancelled()
         progress.report(total, total, "Writing output")

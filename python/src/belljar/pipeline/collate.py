@@ -164,6 +164,9 @@ class CollateStep(PipelineStep[CollateParams]):
 
         try:
             rows = collate_counts(params.input_csvs, structure_map, params.include_layers)
+            if not rows:
+                names = ", ".join(path.name for path in params.input_csvs)
+                return StepResult(success=False, errors=[f"No region has a row in {names}"])
             output_path = output_dir / COLLATED_RESULTS_NAME
             with written_whole(output_path) as part:
                 write_collated_table(part, rows)

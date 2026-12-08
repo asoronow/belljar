@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from belljar.config import BelljarConfig
-from belljar.io.count_tables import COLLATED_COLUMNS
+from belljar.io.count_tables import COLLATED_COLUMNS, COUNT_TABLE_COLUMNS
 from belljar.pipeline.collate import CollateStep, collate_counts
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import CollateParams, CountParams
@@ -241,6 +241,18 @@ class TestRefusals:
 
         assert result.success is False
         assert result.errors[0].startswith("other.csv is not a count file")
+        assert list((tmp_path / "results").iterdir()) == []
+
+    def test_count_file_without_a_row_fails_the_step_and_leaves_no_table(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "count_results.csv"
+        path.write_text(",".join(COUNT_TABLE_COLUMNS) + "\n", encoding="utf-8")
+
+        result = _collate(tmp_path, [path])
+
+        assert result.success is False
+        assert result.errors == ["No region has a row in count_results.csv"]
         assert list((tmp_path / "results").iterdir()) == []
 
     def test_missing_files_are_named_before_the_step_runs(self, tmp_path: Path) -> None:
