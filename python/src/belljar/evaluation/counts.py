@@ -43,10 +43,15 @@ A region in both files has its two counts, the absolute error
 hand count, which is undefined for a hand count of zero. A region in one file
 alone is listed with the count it has and no error: the count step lists only
 the regions of the sections it counted, and a hand count seldom covers every
-region, so neither absence is a count of zero. The total adds up the regions
-in both files and is compared the same way; where both files list a region
-and a region below it, the total holds the cells of the lower one twice on
-either side.
+region, so neither absence is a count of zero.
+
+The total adds up regions in both files and is compared the same way. Where
+the count of a region includes the regions below it, as in a table of the
+count step, a region compared that lies below another region compared is left
+out of the total, so that no cell is in it twice: the total is that of the
+outermost regions compared. Which region lies below which is read from the
+``parent_acronym`` column of the table. In the other forms a region holds its
+own cells alone, and every region compared is in the total.
 """
 
 from __future__ import annotations
@@ -165,7 +170,8 @@ class CountComparison:
         regions: Every region of either file: those in both by acronym, then
             those in one file alone by acronym.
         total: The regions in both files added up, under the acronym
-            ``Total``.
+            ``Total``; where counts include the regions below, the outermost
+            of those regions alone, as the module describes.
     """
 
     regions: tuple[RegionCounts, ...]
@@ -196,6 +202,25 @@ class CountComparison:
             "only_counted": list(self.only_counted),
             "only_hand_counted": list(self.only_hand_counted),
         }
+
+
+@dataclass(frozen=True)
+class _Table:
+    """What a file of counts says.
+
+    Attributes:
+        counts: Acronym of each region -> its count, in the order of the file.
+        names: Acronym -> name, for the regions the file names.
+        parents: Acronym -> acronym of the region above it, for the regions
+            the file places in the atlas.
+        includes_regions_below: Whether the count of a region holds the
+            cells of the regions below it.
+    """
+
+    counts: dict[str, float]
+    names: dict[str, str]
+    parents: dict[str, str]
+    includes_regions_below: bool
 
 
 class _Structures:
@@ -236,11 +261,10 @@ def read_region_counts(
             atlas does not have, or a region in two rows. The message names
             the file and what is wrong.
     """
-    return _read_table(path, _Structures(structure_map))[0]
+    return _read_table(path, _Structures(structure_map)).counts
 
 
-def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], dict[str, str]]:
-    """The count of each region of a file, and the name the file gives each region it names."""
+def _read_table(path: Path, structures: _Structures) -> _Table:
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
     numbered = list(enumerate(rows, start=1))
@@ -287,21 +311,25 @@ def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], 
         counts[acronym] = _count(stated, path, line)
         if name_column is not None and name_column < len(row) and row[name_column]:
             names[acronym] = row[name_column]
-    return counts, names
+    return _Table(counts, names, parents={}, includes_regions_below=False)
 
 
-def _read_step_table(
-    path: Path, table: list[tuple[int, list[str]]]
-) -> tuple[dict[str, float], dict[str, str]]:
+def _read_step_table(path: Path, table: list[tuple[int, list[str]]]) -> _Table:
     """The rows of each region of a table of the count or the collate step, added up."""
     header = [cell.lower() for cell in table[0][1]]
     id_column, region_column, _, count_column = (header.index(name) for name in _STEP_TABLE_COLUMNS)
     name_column = _first_of(("name",), header)
+    parent_column = _first_of(("parent_acronym",), header)
+    rollup_column = _first_of(("rollup",), header)
 
     counts: dict[str, float] = {}
     names: dict[str, str] = {}
+    parents: dict[str, str] = {}
+    rollups: set[str] = set()
     for line, row in table[1:]:
         cells = row + [""] * (len(header) - len(row))
+        if rollup_column is not None:
+            rollups.add(cells[rollup_column])
         if _is_outside(cells[id_column]):
             continue
         acronym = cells[region_column]
@@ -310,7 +338,9 @@ def _read_step_table(
         counts[acronym] = counts.get(acronym, 0) + _count(cells[count_column], path, line)
         if name_column is not None and cells[name_column]:
             names[acronym] = cells[name_column]
-    return counts, names
+        if parent_column is not None and cells[parent_column]:
+            parents[acronym] = cells[parent_column]
+    return _Table(counts, names, parents, includes_regions_below=rollups <= {"full"})
 
 
 def _is_outside(stated_id: str) -> bool:
@@ -350,9 +380,10 @@ def compare_counts(
             tells.
     """
     structures = _Structures(structure_map)
-    counted, names_of_the_counts = _read_table(counts_csv, structures)
-    by_hand, names_by_hand = _read_table(hand_counts_csv, structures)
-    names = {**names_by_hand, **names_of_the_counts}
+    counts_table = _read_table(counts_csv, structures)
+    hand_table = _read_table(hand_counts_csv, structures)
+    counted, by_hand = counts_table.counts, hand_table.counts
+    names = {**hand_table.names, **counts_table.names}
     if structures.loaded is not None:
         names.update(
             {str(entry["acronym"]): str(entry["name"]) for entry in structures.loaded.values()}
@@ -383,13 +414,35 @@ def compare_counts(
         RegionCounts(acronym, names.get(acronym), counted.get(acronym), by_hand.get(acronym))
         for acronym in in_one
     ]
+    in_total = in_both
+    if counts_table.includes_regions_below or hand_table.includes_regions_below:
+        as_counted = {by_its_hand: acronym for acronym, by_its_hand in written_by_hand.items()}
+        parents = {
+            as_counted.get(acronym, acronym): as_counted.get(parent, parent)
+            for acronym, parent in hand_table.parents.items()
+        }
+        parents.update(counts_table.parents)
+        in_total = [
+            region
+            for region in in_both
+            if not any(above in written_by_hand for above in _above(region.acronym, parents))
+        ]
     total = RegionCounts(
         acronym=_TOTAL,
         name=None,
-        counted=math.fsum(region.counted or 0 for region in in_both),
-        hand_counted=math.fsum(region.hand_counted or 0 for region in in_both),
+        counted=math.fsum(region.counted or 0 for region in in_total),
+        hand_counted=math.fsum(region.hand_counted or 0 for region in in_total),
     )
     return CountComparison(regions=(*in_both, *alone), total=total)
+
+
+def _above(acronym: str, parents: Mapping[str, str]) -> list[str]:
+    """The regions above a region, the nearest first, as far as the parents are known."""
+    above: list[str] = []
+    while acronym in parents and parents[acronym] not in above and parents[acronym] != acronym:
+        acronym = parents[acronym]
+        above.append(acronym)
+    return above
 
 
 def write_count_comparison(comparison: CountComparison, path: Path) -> None:

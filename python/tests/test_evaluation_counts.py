@@ -13,6 +13,7 @@ import pytest
 from belljar.config import BelljarConfig
 from belljar.evaluation.counts import (
     COMPARISON_COLUMNS,
+    CountComparison,
     CountTableError,
     compare_counts,
     format_count_comparison,
@@ -170,6 +171,20 @@ class TestReadRegionCounts:
 
         with pytest.raises(CountTableError, match=r"count_results\.csv, line 2: the count ''"):
             read_region_counts(table, structure_map)
+
+    @pytest.mark.parametrize("rollup", ["full", "one_level"])
+    def test_collated_table_of_one_rollup_is_read(
+        self, rollup: str, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        collated = _write(
+            tmp_path / "collated_results.csv",
+            ",".join(COLLATED_COLUMNS) + "\n"
+            f"5,TOP,Top region,,1,true,0,2,4,2400,1014,3944.8,{rollup}\n"
+            f"5,TOP,Top region,,1,true,1,2,1,2400,1014,986.2,{rollup}\n"
+            f"0,outside,Outside tissue,,,,0,2,9,0,0,,{rollup}\n",
+        )
+
+        assert read_region_counts(collated, structure_map) == {"TOP": 5}
 
     def test_collated_table_of_earlier_versions_is_read_as_a_table_of_one_row_per_region(
         self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
@@ -476,6 +491,82 @@ class TestCompareCounts:
             "hand_acronym": None,
         }
         assert as_dict["only_hand_counted"] == ["BOT"]
+
+
+class TestTotalOfCountsThatIncludeTheRegionsBelow:
+    COUNTS = (
+        ",".join(COUNT_TABLE_COLUMNS) + "\n"
+        "s1,997,root,root,,0,false,0,100,4000,1690,59171.6\n"
+        "s1,10,A,Area A,root,1,false,0,60,2400,1014,59171.6\n"
+        "s1,11,A1,Area A layer 1,A,2,true,0,30,1200,507,59171.6\n"
+        "s1,20,B,Area B,root,1,true,0,40,1600,676,59171.6\n"
+        "s1,0,outside,Outside tissue,,,,0,7,100,42.25,165680\n"
+    )
+
+    def _compare(self, tmp_path: Path, hand_counts: str, counts: str = COUNTS) -> CountComparison:
+        def refuse() -> dict[int, dict[str, Any]]:
+            raise AssertionError("the regions above a region are read from the table")
+
+        return compare_counts(
+            _write(tmp_path / "count_results.csv", counts),
+            _write(tmp_path / "hand.csv", hand_counts),
+            refuse,
+        )
+
+    def test_regions_beside_each_other_are_all_in_the_total(self, tmp_path: Path) -> None:
+        total = self._compare(tmp_path, "Region Acronym,Count\nA1,30\nB,40\n").total
+
+        assert (total.counted, total.hand_counted) == (70, 70)
+
+    def test_area_counted_by_hand_without_its_layers_is_in_the_total(self, tmp_path: Path) -> None:
+        total = self._compare(tmp_path, "Region Acronym,Count\nA,60\nB,40\n").total
+
+        assert (total.counted, total.hand_counted) == (100, 100)
+
+    def test_regions_below_a_region_compared_are_left_out_of_the_total(
+        self, tmp_path: Path
+    ) -> None:
+        comparison = self._compare(tmp_path, "Region Acronym,Count\nroot,95\nA1,28\nB,41\n")
+
+        assert [region.acronym for region in comparison.regions if region.present_in == "both"] == [
+            "A1",
+            "B",
+            "root",
+        ]
+        assert (comparison.total.counted, comparison.total.hand_counted) == (100, 95)
+
+    def test_region_is_left_out_whatever_the_case_the_hand_counts_write_it_in(
+        self, tmp_path: Path
+    ) -> None:
+        total = self._compare(tmp_path, "Region Acronym,Count\na,58\na1,28\nB,41\n").total
+
+        assert (total.counted, total.hand_counted) == (100, 99)
+
+    def test_hand_counts_typed_into_a_copy_of_the_table_place_their_regions_too(
+        self, tmp_path: Path
+    ) -> None:
+        counts = "Region Acronym,Count\nroot,100\nA1,30\nB,40\n"
+
+        comparison = compare_counts(
+            _write(tmp_path / "counts.csv", counts),
+            _write(tmp_path / "hand.csv", self.COUNTS.replace(",100,4000", ",95,4000")),
+            {},
+        )
+
+        assert (comparison.total.counted, comparison.total.hand_counted) == (100, 95)
+
+    def test_regions_that_hold_their_own_cells_alone_are_all_in_the_total(
+        self, tmp_path: Path
+    ) -> None:
+        collated = (
+            ",".join(COLLATED_COLUMNS) + "\n"
+            "10,A,Area A,root,1,false,0,1,30,1200,,,one_level\n"
+            "11,A1,Area A layer 1,A,2,true,0,1,30,1200,,,one_level\n"
+        )
+
+        total = self._compare(tmp_path, "Region Acronym,Count\nA,28\nA1,31\n", collated).total
+
+        assert (total.counted, total.hand_counted) == (60, 59)
 
 
 class TestOutput:
