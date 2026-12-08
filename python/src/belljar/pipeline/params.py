@@ -46,6 +46,9 @@ this value. That overlap says nothing of a distance without the size of the
 boxes, so the distance is not derived from it.
 """
 
+IOU_THRESHOLD_FLOOR = 0.05
+"""The smallest ``iou`` threshold a request may give."""
+
 
 class StepParams(BaseModel):
     """Base for step parameter models; unknown fields are an error."""
@@ -143,9 +146,9 @@ class CountParams(StepParams):
         colocalization_method: The rule by which cells of two channels are
             the same cell.
         colocalization_threshold: The threshold of that rule: micrometres for
-            ``centroid_distance``, a share above 0 and below 1 for ``iou``.
-            None takes the one of ``COLOCALIZATION_THRESHOLDS``;
-            ``centroid_in_box`` has none.
+            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
+            below 1 for ``iou``. None takes the one of
+            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
     """
 
     predictions_dir: Path
@@ -154,7 +157,17 @@ class CountParams(StepParams):
     pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
     include_layers: bool = False
     colocalization_method: ColocalizationMethod = "centroid_distance"
-    colocalization_threshold: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    colocalization_threshold: float | None = Field(
+        default=None,
+        gt=0,
+        allow_inf_nan=False,
+        description=(
+            "Micrometres between the centres for centroid_distance. For iou the overlap of "
+            f"the boxes over the area both cover, from {IOU_THRESHOLD_FLOOR} to below 1, "
+            "since a smaller one makes nearly every pair of boxes a candidate. Not given for "
+            "centroid_in_box."
+        ),
+    )
 
     @field_validator("colocalization_threshold")
     @classmethod
@@ -166,8 +179,8 @@ class CountParams(StepParams):
             return None
         if method == "centroid_in_box":
             raise ValueError("centroid_in_box has no threshold")
-        if method == "iou" and threshold >= 1:
-            raise ValueError("an iou threshold is below 1")
+        if method == "iou" and not IOU_THRESHOLD_FLOOR <= threshold < 1:
+            raise ValueError(f"an iou threshold is from {IOU_THRESHOLD_FLOOR} to below 1")
         return threshold
 
     @property

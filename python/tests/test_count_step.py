@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from belljar.config import BelljarConfig
 from belljar.io.count_tables import COLOCALIZATION_COLUMNS, COUNT_TABLE_COLUMNS
 from belljar.pipeline.count import CountStep
-from belljar.pipeline.params import CountParams
+from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CountParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.types import DetectionResult, StepResult
 from tests import count_synthetic as synthetic
@@ -357,6 +357,7 @@ class TestColocalizationTable:
             {"colocalization_method": "nearest"},
             {"colocalization_method": "centroid_in_box", "colocalization_threshold": 3},
             {"colocalization_method": "iou", "colocalization_threshold": 1},
+            {"colocalization_method": "iou", "colocalization_threshold": 0.049},
             {"colocalization_threshold": 0},
             {"colocalization_threshold": float("nan")},
         ],
@@ -374,6 +375,18 @@ class TestColocalizationTable:
                     **request_,
                 }
             )
+
+    def test_iou_threshold_at_its_floor_is_taken(self) -> None:
+        params = CountParams(
+            predictions_dir="/p",
+            annotations_dir="/a",
+            output_dir="/o",
+            pixel_size_um=0.65,
+            colocalization_method="iou",
+            colocalization_threshold=IOU_THRESHOLD_FLOOR,
+        )
+
+        assert params.colocalization_threshold_in_use == 0.05
 
 
 class TestRun:
