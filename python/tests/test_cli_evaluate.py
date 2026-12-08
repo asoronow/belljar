@@ -407,11 +407,18 @@ class TestEvaluateCount:
         "Totals\nRegion Acronym,Region Name,Count\nMO,Somatomotor,3\nSS,Somatosensory,5\n\n"
         "Colocalization Matrix (by Section)\ns1,Channel #0\nChannel #0,100.0\n"
     )
+    COUNT_TABLE = (
+        "section,region_id,acronym,name,parent_acronym,depth,is_leaf,channel,count,area_px,"
+        "area_um2,density_per_mm2\n"
+        "s1,453,SS,Somatosensory,,1,true,0,5,900,380.25,13149.2\n"
+        "s1,500,MO,Somatomotor,,1,true,0,3,400,169,17751.5\n"
+        "s1,0,outside,Outside tissue,,,,0,7,100,42.25,165680\n"
+    )
 
-    @pytest.fixture
-    def counts(self, tmp_path: Path) -> Path:
+    @pytest.fixture(params=[COUNTS, COUNT_TABLE], ids=["layout of earlier versions", "table"])
+    def counts(self, request: pytest.FixtureRequest, tmp_path: Path) -> Path:
         path = tmp_path / "count_results.csv"
-        path.write_text(self.COUNTS, encoding="utf-8")
+        path.write_text(request.param, encoding="utf-8")
         return path
 
     def test_counts_are_compared_printed_and_written(

@@ -2,30 +2,39 @@
 
 Files
 -----
-Either side is a CSV file read by :func:`read_region_counts`, in one of two
+Either side is a CSV file read by :func:`read_region_counts`, in one of three
 forms:
 
-``count_results.csv`` of the count step
+a table of the count or the collate step
+    The first row names the columns, ``region_id``, ``acronym``, ``channel``
+    and ``count`` among them, as in ``count_results.csv`` and
+    ``collated_results.csv``. A region has a row per section and channel
+    there, and its rows are added up. The count of a region includes the
+    regions below it, and a region that a section shows without a cell in it
+    is listed with a count of 0. The row of the cells outside the tissue is
+    left out.
+``count_results.csv`` in the layout of earlier versions
     The file holds a row that says ``Totals`` and nothing else. The table
     below that row is read, down to the next empty row: the cells of every
     channel of every section, added up per region.
-a table
+a table of one row per region
     The first row names the columns. One of them is ``Region Acronym`` or
     ``Region ID``, the acronym or the id of the region in the atlas, and one
     is ``Count`` or ``Total Count``, the number of cells in it. An id may be
     written as a spreadsheet writes a whole number, ``315.0``. The names are
     matched whatever their case, other columns are ignored, and so are empty
     rows. With both region columns the acronym is read. The ``Totals`` table
-    of the count step and ``collated_results.csv`` of the collate step are
-    such tables, so hand counts can be typed into a copy of either.
+    and ``collated_results.csv`` of earlier versions are such tables, so
+    hand counts can be typed into a copy of either.
 
 A region named by its id is looked up in the structure map of the atlas, which
 is asked for only when a file names a region that way, and the two sides are
 matched by acronym: first as the acronyms are written, then
 whatever their case where that pairs one region of each file and no more, and
 a region matched the second way says so. A file without one of the columns, with
-a count that is not a number, or with a region in two rows, is refused with
-the name of the file and of what is wrong in it.
+a count that is not a number, or, in a table of one row per region, with a
+region in two rows, is refused with the name of the file and of what is wrong
+in it.
 
 Comparison
 ----------
@@ -33,9 +42,11 @@ A region in both files has its two counts, the absolute error
 ``|count - hand count|`` and the relative error, the absolute error over the
 hand count, which is undefined for a hand count of zero. A region in one file
 alone is listed with the count it has and no error: the count step lists only
-the regions it found a cell in, and a hand count seldom covers every region,
-so neither absence is a count of zero. The total adds up the regions in both
-files and is compared the same way.
+the regions of the sections it counted, and a hand count seldom covers every
+region, so neither absence is a count of zero. The total adds up the regions
+in both files and is compared the same way; where both files list a region
+and a region below it, the total holds the cells of the lower one twice on
+either side.
 """
 
 from __future__ import annotations
@@ -45,6 +56,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from belljar.io.count_tables import OUTSIDE_ID, CountTableError
 from belljar.io.strict_json import strict
 
 if TYPE_CHECKING:
@@ -82,10 +94,7 @@ COMPARISON_COLUMNS = (
 _TOTALS = "Totals"
 _TOTAL = "Total"
 _REGION_NAME = "Region Name"
-
-
-class CountTableError(ValueError):
-    """A file of counts does not hold a table of regions and their counts."""
+_STEP_TABLE_COLUMNS = ("region_id", "acronym", "channel", "count")
 
 
 @dataclass(frozen=True)
@@ -208,7 +217,7 @@ class _Structures:
 def read_region_counts(
     path: Path, structure_map: StructureMap | Callable[[], StructureMap]
 ) -> dict[str, float]:
-    """Read the count of each region from a file of either form the module describes.
+    """Read the count of each region from a file of any form the module describes.
 
     Args:
         path: The CSV file.
@@ -235,6 +244,9 @@ def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], 
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
     numbered = list(enumerate(rows, start=1))
+    first = next((row for row in rows if any(row)), [])
+    if set(_STEP_TABLE_COLUMNS) <= {cell.lower() for cell in first}:
+        return _read_step_table(path, [(line, row) for line, row in numbered if any(row)])
     totals = [index for index, row in enumerate(rows) if list(filter(None, row)) == [_TOTALS]]
     if totals:
         numbered = numbered[totals[0] + 1 :]
@@ -278,6 +290,36 @@ def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], 
     return counts, names
 
 
+def _read_step_table(
+    path: Path, table: list[tuple[int, list[str]]]
+) -> tuple[dict[str, float], dict[str, str]]:
+    """The rows of each region of a table of the count or the collate step, added up."""
+    header = [cell.lower() for cell in table[0][1]]
+    id_column, region_column, _, count_column = (header.index(name) for name in _STEP_TABLE_COLUMNS)
+    name_column = _first_of(("name",), header)
+
+    counts: dict[str, float] = {}
+    names: dict[str, str] = {}
+    for line, row in table[1:]:
+        cells = row + [""] * (len(header) - len(row))
+        if _is_outside(cells[id_column]):
+            continue
+        acronym = cells[region_column]
+        if not acronym:
+            raise CountTableError(f"{path.name}, line {line}: the row names no region")
+        counts[acronym] = counts.get(acronym, 0) + _count(cells[count_column], path, line)
+        if name_column is not None and cells[name_column]:
+            names[acronym] = cells[name_column]
+    return counts, names
+
+
+def _is_outside(stated_id: str) -> bool:
+    try:
+        return float(stated_id) == OUTSIDE_ID
+    except ValueError:
+        return False
+
+
 def compare_counts(
     counts_csv: Path,
     hand_counts_csv: Path,
@@ -292,7 +334,7 @@ def compare_counts(
     Args:
         counts_csv: ``count_results.csv`` of the count step, or a table of
             its counts.
-        hand_counts_csv: The hand counts, in either form as well.
+        hand_counts_csv: The hand counts, in any of the forms as well.
         structure_map: Structure id -> entry with ``acronym`` and ``name``,
             of the atlas the regions are named in, or a function that
             returns it. The function is called only when a file names its
