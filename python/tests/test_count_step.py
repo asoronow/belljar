@@ -193,6 +193,36 @@ class TestRollUp:
             "detections_outside_tissue": 3,
         }
 
+    @pytest.mark.parametrize(
+        ("centre", "on_image"),
+        [
+            ((synthetic.WIDTH - 0.5, 50.0), True),
+            ((synthetic.WIDTH - 1.0, synthetic.HEIGHT - 0.25), True),
+            ((0.0, 0.0), True),
+            ((float(synthetic.WIDTH), 50.0), False),
+            ((50.0, float(synthetic.HEIGHT)), False),
+            ((synthetic.WIDTH + 40.0, 50.0), False),
+            ((-0.5, 50.0), False),
+            ((50.0, -3.0), False),
+        ],
+    )
+    def test_cell_is_on_the_image_when_its_centre_rounds_down_onto_a_pixel_and_outside_otherwise(
+        self, tmp_path: Path, centre: tuple[float, float], on_image: bool
+    ) -> None:
+        image = np.full((synthetic.HEIGHT, synthetic.WIDTH), synthetic.AREA_B, dtype=np.uint32)
+        results = synthetic.detections(({synthetic.AREA_B: 2},))
+        results[0].boxes.append(synthetic.box(*centre))
+        synthetic.write_section(tmp_path, "s1", results, image)
+
+        result = _run(tmp_path)
+
+        count = _by_region(_counts(tmp_path), 0, "count")
+        assert (count["B"], count["root"], count["outside"]) == (
+            ("3", "3", "0") if on_image else ("2", "2", "1")
+        )
+        assert _by_region(_counts(tmp_path), 0, "area_px")["outside"] == "0"
+        assert result.metrics["detections_outside_tissue"] == (0 if on_image else 1)
+
     def test_cells_on_a_label_the_atlas_does_not_name_are_warned_of(self, tmp_path: Path) -> None:
         image = synthetic.labels()
         image[image == synthetic.AREA_B] = 4242

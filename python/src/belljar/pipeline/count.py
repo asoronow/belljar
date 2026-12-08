@@ -8,13 +8,18 @@ the cells that two channels of a section share.
 
 Regions
 -------
-A cell belongs to the label under the centre of its box. The cell, like a
-pixel of that label, counts for the region of the label and for every region
-above it in the atlas, so the count of a region is that of the regions below
-it plus the cells on pixels labelled with the region itself. A cell on label
-0 is outside the tissue: it counts for no region and is reported in a row of
-its own. A section has a row for every region with at least one pixel or one
-cell in it.
+A cell belongs to the label under the centre of its box: the pixel whose
+column and row are the coordinates of the centre rounded down. The cell, like
+a pixel of that label, counts for the region of the label and for every
+region above it in the atlas, so the count of a region is that of the regions
+below it plus the cells on pixels labelled with the region itself. A section
+has a row for every region with at least one pixel or one cell in it.
+
+A cell on label 0 is outside the tissue: it counts for no region and is
+reported in a row of its own. So is a cell whose centre is not on the image.
+A centre that rounds down onto the last column or row is on the image; one at
+the right or bottom edge or past it, or left of or above the first pixel, is
+not.
 
 Grid
 ----
@@ -311,13 +316,18 @@ def count_section(
 def _cells_per_label(boxes: NDArray[np.float64], labels: NDArray) -> dict[int, int]:
     """Label under the centre of each box -> cells.
 
-    A centre off the image takes the label of the nearest pixel.
+    A centre that is not on the image, as the module tells it, is on label 0.
     """
-    centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0).astype(np.intp)
-    columns = np.clip(centres[:, 0], 0, labels.shape[1] - 1)
-    rows = np.clip(centres[:, 1], 0, labels.shape[0] - 1)
-    present, cells = np.unique(labels[rows, columns], return_counts=True)
-    return dict(zip(present.tolist(), cells.tolist(), strict=True))
+    centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
+    columns, rows = centres[:, 0], centres[:, 1]
+    on_image = (columns >= 0) & (columns < labels.shape[1]) & (rows >= 0) & (rows < labels.shape[0])
+    under = labels[rows[on_image].astype(np.intp), columns[on_image].astype(np.intp)]
+    present, cells = np.unique(under, return_counts=True)
+    per_label = dict(zip(present.tolist(), cells.tolist(), strict=True))
+    off_image = int(len(boxes) - on_image.sum())
+    if off_image:
+        per_label[LOST_IN_WARP_ID] = per_label.get(LOST_IN_WARP_ID, 0) + off_image
+    return per_label
 
 
 def _rolled_up(per_label: Mapping[int, int], hierarchy: RegionHierarchy) -> _Tally:
