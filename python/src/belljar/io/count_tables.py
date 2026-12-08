@@ -324,9 +324,10 @@ def read_count_table(path: Path) -> CountTable:
 
     Raises:
         OSError: If the file cannot be read.
-        CountTableError: If the file is in neither layout, or a cell that
-            has to hold a number does not. The message names the file and
-            the line.
+        CountTableError: If the file is in neither layout, a cell that has
+            to hold a number does not, a row names no region, or two rows
+            have the same section, region and channel. The message names the
+            file and the line.
     """
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
@@ -348,12 +349,14 @@ def read_count_table(path: Path) -> CountTable:
 
 def _table_rows(path: Path, numbered: list[tuple[int, list[str]]]) -> tuple[CountRow, ...]:
     header = numbered[0][1]
-    read: list[CountRow] = []
+    read = _Rows()
     for line, row in numbered[1:]:
         cells = {column: "" for column in COUNT_TABLE_COLUMNS}
         cells.update(zip(header, row, strict=False))
         where = f"{path.name}, line {line}"
-        read.append(
+        read.add(
+            line,
+            where,
             CountRow(
                 section=cells["section"],
                 region_id=_whole(cells["region_id"], where, "region_id"),
@@ -366,13 +369,13 @@ def _table_rows(path: Path, numbered: list[tuple[int, list[str]]]) -> tuple[Coun
                 count=_from_zero(_whole(cells["count"], where, "count"), where, "count"),
                 area_px=_whole(cells["area_px"], where, "area_px"),
                 area_um2=_number(cells["area_um2"], where, "area_um2"),
-            )
+            ),
         )
-    return tuple(read)
+    return tuple(read.rows)
 
 
 def _earlier_rows(path: Path, rows: list[list[str]]) -> tuple[CountRow, ...]:
-    read: list[CountRow] = []
+    read = _Rows()
     section: str | None = None
     in_regions = False
     for line, row in enumerate(rows, start=1):
@@ -389,7 +392,9 @@ def _earlier_rows(path: Path, rows: list[list[str]]) -> tuple[CountRow, ...]:
             area = _whole(row[2] if len(row) > 2 else "", where, "Area (px)")
             for channel, stated in enumerate(cell for cell in row[3:] if cell):
                 column = f"Channel #{channel}"
-                read.append(
+                read.add(
+                    line,
+                    where,
                     CountRow(
                         section=section,
                         region_id=None,
@@ -402,9 +407,26 @@ def _earlier_rows(path: Path, rows: list[list[str]]) -> tuple[CountRow, ...]:
                         count=_from_zero(_whole(stated, where, column), where, column),
                         area_px=area,
                         area_um2=None,
-                    )
+                    ),
                 )
-    return tuple(read)
+    return tuple(read.rows)
+
+
+class _Rows:
+    """The rows read from one file so far, each of another section, region and channel."""
+
+    def __init__(self) -> None:
+        self.rows: list[CountRow] = []
+        self._lines: dict[tuple[str, int | str, int], int] = {}
+
+    def add(self, line: int, where: str, row: CountRow) -> None:
+        if row.region_id is None and not row.acronym:
+            raise CountTableError(f"{where}: the row names no region")
+        region = row.acronym if row.region_id is None else row.region_id
+        first = self._lines.setdefault((row.section, region, row.channel), line)
+        if first != line:
+            raise CountTableError(f"{where}: line {first} has the same section, region and channel")
+        self.rows.append(row)
 
 
 def _from_zero(value: int | None, where: str, column: str) -> int:

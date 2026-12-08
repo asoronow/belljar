@@ -212,6 +212,41 @@ class TestReading:
         with pytest.raises(CountTableError, match="line 2: the row has no count"):
             read_count_table(path)
 
+    def test_second_row_of_a_section_region_and_channel_is_refused_with_both_lines(
+        self, tmp_path: Path
+    ) -> None:
+        other_channel = CountRow(**{**REGION.__dict__, "channel": 0})
+        write_count_table(tmp_path / "counts.csv", [REGION, OUTSIDE, other_channel, REGION])
+
+        with pytest.raises(CountTableError) as refused:
+            read_count_table(tmp_path / "counts.csv")
+
+        assert str(refused.value) == (
+            "counts.csv, line 5: line 2 has the same section, region and channel"
+        )
+
+    def test_second_row_of_a_region_in_a_block_of_an_earlier_layout_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "count_results.csv"
+        path.write_text(synthetic.EARLIER_LAYOUT.replace("B,Area B,5000,4,1", "A,Area A,5000,4,1"))
+
+        with pytest.raises(CountTableError, match="line 5: line 3 has the same section, region"):
+            read_count_table(path)
+
+    def test_row_with_neither_the_id_nor_the_acronym_of_a_region_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        nameless = CountRow(**{**REGION.__dict__, "region_id": None, "acronym": ""})
+        by_id = CountRow(**{**REGION.__dict__, "acronym": ""})
+        by_acronym = CountRow(**{**REGION.__dict__, "region_id": None, "channel": 0})
+        write_count_table(tmp_path / "named.csv", [by_id, by_acronym])
+        write_count_table(tmp_path / "counts.csv", [by_id, nameless])
+
+        assert len(read_count_table(tmp_path / "named.csv").rows) == 2
+        with pytest.raises(CountTableError, match=r"counts\.csv, line 3: the row names no region"):
+            read_count_table(tmp_path / "counts.csv")
+
     def test_count_below_zero_is_refused(self, tmp_path: Path) -> None:
         write_count_table(tmp_path / "counts.csv", [REGION])
         path = tmp_path / "counts.csv"
