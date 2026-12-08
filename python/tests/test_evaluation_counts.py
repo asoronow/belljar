@@ -186,6 +186,23 @@ class TestReadRegionCounts:
 
         assert read_region_counts(collated, structure_map) == {"TOP": 5}
 
+    def test_collated_table_of_two_rollups_is_refused_and_both_are_named(
+        self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
+    ) -> None:
+        collated = _write(
+            tmp_path / "collated_results.csv",
+            ",".join(COLLATED_COLUMNS) + "\n"
+            "5,TOP,Top region,,1,true,0,2,4,2400,1014,3944.8,full\n"
+            "5,TOP,Top region,,1,true,0,1,3,1200,,,one_level\n",
+        )
+
+        with pytest.raises(CountTableError) as refused:
+            read_region_counts(collated, structure_map)
+
+        assert str(refused.value).startswith(
+            "collated_results.csv mixes counts rolled up in two ways, full and one_level"
+        )
+
     def test_collated_table_of_earlier_versions_is_read_as_a_table_of_one_row_per_region(
         self, structure_map: dict[int, dict[str, Any]], tmp_path: Path
     ) -> None:

@@ -12,7 +12,9 @@ a table of the count or the collate step
     there, and its rows are added up. The count of a region includes the
     regions below it, and a region that a section shows without a cell in it
     is listed with a count of 0. The row of the cells outside the tissue is
-    left out.
+    left out. A ``collated_results.csv`` whose ``rollup`` column holds two
+    values is refused: its rows count the regions in two ways and are not to
+    be added up.
 ``count_results.csv`` in the layout of earlier versions
     The file holds a row that says ``Totals`` and nothing else. The table
     below that row is read, down to the next empty row: the cells of every
@@ -340,6 +342,12 @@ def _read_step_table(path: Path, table: list[tuple[int, list[str]]]) -> _Table:
             names[acronym] = cells[name_column]
         if parent_column is not None and cells[parent_column]:
             parents[acronym] = cells[parent_column]
+    if len(rollups) > 1:
+        raise CountTableError(
+            f"{path.name} mixes counts rolled up in {'two' if len(rollups) == 2 else 'several'} "
+            f"ways, {' and '.join(sorted(value or '(none)' for value in rollups))}; collate "
+            "the count files of one layout to compare them"
+        )
     return _Table(counts, names, parents, includes_regions_below=rollups <= {"full"})
 
 
