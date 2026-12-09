@@ -8,6 +8,7 @@ import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset
 import { invoke } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
 import { serverCommand } from "./server-command.mjs";
+import { windowPreferences } from "./window.mjs";
 
 const SHELL_ROOT = join(import.meta.dirname, "..");
 const RENDERER_ROOT = join(SHELL_ROOT, "renderer");
@@ -43,12 +44,7 @@ function createWindow(): BrowserWindow {
     backgroundColor: GROUND,
     autoHideMenuBar: true,
     show: false,
-    webPreferences: {
-      preload: PRELOAD,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
+    webPreferences: windowPreferences(PRELOAD, app.isPackaged),
   });
   window.once("ready-to-show", () => {
     window.show();
@@ -157,6 +153,7 @@ export function startShell(): void {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => {
       decide(false);
     });
+    session.defaultSession.setPermissionCheckHandler(() => false);
     client.start();
     window = createWindow();
     window.on("closed", () => {
