@@ -10,8 +10,17 @@ What the steps produce goes into fixed folders of the project::
 ``project.json`` is replaced whole on every change: the new content is
 written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
 flushed to the disk, and moved into place, so a reader finds the state before
-the change or after it. It holds one section per line. A line of the history
-is flushed to the disk before the change it records is reported as made.
+the change or after it. It holds one section per line. A process that is
+killed while it writes can leave such a file behind, which nothing reads.
+
+The state is written first and its line of the history after it, flushed to
+the disk before the change is reported as made. A process that is killed
+between the two leaves a state whose last change the history lacks: the
+history can lag the state by one entry, and the state is the one to trust.
+Killed while it appends, it leaves a last line that is cut short. Whoever
+reads the history skips a line that is not JSON; the next line appended
+starts on a line of its own.
+
 Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 
 No file of the project is indexed. An output has a fixed name made from the
@@ -675,8 +684,15 @@ class Project:
         self._token = _write_whole(self.folder / PROJECT_FILE, self._content())
 
     def _record(self, event: str, **details: Any) -> None:
-        with open(self.folder / HISTORY_FILE, "ab") as history:
-            _append(history, _history_line(event, **details))
+        line = _history_line(event, **details)
+        with open(self.folder / HISTORY_FILE, "ab+") as history:
+            # A line cut short by a process that was killed is closed, so that this one does
+            # not run on from it.
+            if history.seek(0, os.SEEK_END) > 0:
+                history.seek(-1, os.SEEK_END)
+                if history.read(1) != b"\n":
+                    line = b"\n" + line
+            _append(history, line)
 
 
 def _history_line(event: str, **details: Any) -> bytes:

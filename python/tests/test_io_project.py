@@ -867,6 +867,36 @@ class TestSaving:
             "order",
         ]
 
+    def test_line_of_the_history_cut_short_does_not_take_the_next_one_with_it(
+        self, project: Project
+    ) -> None:
+        with open(project.folder / HISTORY_FILE, "ab") as history:
+            history.write(b'{"time": "2026-01-01T00:00:00+00:00", "event": "st')
+
+        project.mark("align", "s2", "done")
+        project.mark("align", "s1", "done")
+
+        lines = (project.folder / HISTORY_FILE).read_text().splitlines()
+        assert len(lines) == 4
+        assert lines[1] == '{"time": "2026-01-01T00:00:00+00:00", "event": "st'
+        assert [json.loads(line)["section"] for line in lines[2:]] == ["s2", "s1"]
+
+    def test_history_whose_last_change_is_missing_is_appended_to_as_it_is(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def killed(history: object, line: bytes) -> None:
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as patched:
+            patched.setattr(project_module, "_append", killed)
+            with pytest.raises(KeyboardInterrupt):
+                project.mark("align", "s2", "done")
+        Project.open(project.folder).mark("align", "s1", "done")
+
+        assert Project.open(project.folder).step_counts()["align"]["done"] == 2
+        assert [line["event"] for line in _history(project.folder)] == ["created", "step"]
+        assert _history(project.folder)[-1]["section"] == "s1"
+
     def test_saving_looks_at_no_output(
         self, project: Project, monkeypatch: pytest.MonkeyPatch
     ) -> None:
