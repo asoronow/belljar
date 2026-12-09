@@ -492,6 +492,56 @@ class TestSetSettings:
         assert (folder / PROJECT_FILE).read_bytes() == before
 
 
+class TestAbsolutePaths:
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "project.create",
+            "project.open",
+            "project.status",
+            "project.set_order",
+            "project.set_settings",
+            "project.check",
+        ],
+    )
+    @pytest.mark.parametrize("given", ["", ".", "project", "../project"])
+    def test_folder_that_is_empty_or_relative_is_invalid_params(
+        self,
+        client: Client,
+        folder: Path,
+        images: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        method: str,
+        given: str,
+    ) -> None:
+        monkeypatch.chdir(folder.parent)
+        params = {
+            "project.create": {"images": str(images)},
+            "project.set_order": {"order": ["s10", "s2", "s1"]},
+            "project.set_settings": {"settings": {"hemispheres": "one"}},
+        }.get(method, {})
+        before = (folder / PROJECT_FILE).read_bytes()
+
+        error = _refused(client, method, {"folder": given, **params})
+
+        assert "folder: Value error, an absolute path is required" in error["data"]
+        assert (folder / PROJECT_FILE).read_bytes() == before
+
+    @pytest.mark.parametrize("images", ["", "raw", ["raw/s1.png"], ["/raw/s1.png", "s2.png"]])
+    def test_images_that_are_empty_or_relative_are_invalid_params(
+        self, client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, images: Any
+    ) -> None:
+        write_folder(tmp_path / "raw", ["s1.png", "s2.png"])
+        monkeypatch.chdir(tmp_path)
+
+        error = _refused(
+            client, "project.create", {"folder": str(tmp_path / "p"), "images": images}
+        )
+
+        assert "an absolute path is required" in error["data"]
+        assert not (tmp_path / "p").exists()
+
+
 class TestCheckOfSharedOutputs:
     def test_missing_output_that_sections_share_is_one_mismatch_without_a_section(
         self, client: Client, folder: Path

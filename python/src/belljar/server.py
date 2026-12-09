@@ -150,7 +150,8 @@ Errors
     No such method.
 -32602
     The params do not fit the method; ``data`` holds one line per problem.
-    For a project method this takes in a folder that holds no project the
+    A project method takes absolute paths only. For a project method this
+    also takes in a folder that holds no project the
     server can read, one written under a newer schema among them, and a
     change that does not fit the project; ``data`` is then left out.
     ``project.create`` answers so from the worker thread, when it finds that
@@ -179,9 +180,9 @@ import traceback
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, Protocol, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from belljar.config import BelljarConfig
 from belljar.io.project import (
@@ -866,14 +867,24 @@ def _free_disk(directory: Path) -> dict[str, Any]:
     return described
 
 
+def _absolute(path: Path) -> Path:
+    # A relative path would be taken from the folder the server happened to be started in.
+    if not path.is_absolute():
+        raise ValueError("an absolute path is required")
+    return path
+
+
+_AbsolutePath = Annotated[Path, AfterValidator(_absolute)]
+
+
 class _ProjectParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    folder: Path
+    folder: _AbsolutePath
 
 
 class _ProjectCreateParams(_ProjectParams):
-    images: Path | list[Path]
+    images: _AbsolutePath | list[_AbsolutePath]
     name: str | None = None
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
 
