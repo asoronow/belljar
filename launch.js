@@ -6,6 +6,7 @@ exports.parseJsonObject = parseJsonObject;
 exports.hashRequirements = hashRequirements;
 exports.requirementsNeedInstall = requirementsNeedInstall;
 exports.hasInstalledRequirements = hasInstalledRequirements;
+exports.usesShell = usesShell;
 exports.environmentAction = environmentAction;
 exports.brokenEnvName = brokenEnvName;
 exports.resourcesToDownload = resourcesToDownload;
@@ -40,6 +41,11 @@ function requirementsNeedInstall(hash, state) {
 }
 function hasInstalledRequirements(state) {
     return isJsonObject(state) && typeof state.requirementsHash === "string";
+}
+// The one-window shell is a switch of a development run; a packaged app
+// always opens the pages, whatever its environment says.
+function usesShell(env, isPackaged) {
+    return !isPackaged && env.BELLJAR_SHELL === "1";
 }
 // A venv links back to the interpreter it was created from, so its directory
 // can outlive a usable python: the env is only trusted when its own

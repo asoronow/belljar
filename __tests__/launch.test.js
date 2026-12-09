@@ -118,3 +118,11 @@ const OUT = "/out/my results ";
     strict_1.default.equal(name, "benv.broken-20261111T190405Z");
     strict_1.default.doesNotMatch(name, /[:\\/]/);
 });
+(0, node_test_1.test)("usesShell takes BELLJAR_SHELL=1 in a development run only", () => {
+    strict_1.default.equal((0, launch_1.usesShell)({ BELLJAR_SHELL: "1" }, false), true);
+    strict_1.default.equal((0, launch_1.usesShell)({ BELLJAR_SHELL: "1" }, true), false);
+    strict_1.default.equal((0, launch_1.usesShell)({}, false), false);
+    strict_1.default.equal((0, launch_1.usesShell)({ BELLJAR_SHELL: "0" }, false), false);
+    strict_1.default.equal((0, launch_1.usesShell)({ BELLJAR_SHELL: "true" }, false), false);
+    strict_1.default.equal((0, launch_1.usesShell)({}, true), false);
+});

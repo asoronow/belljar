@@ -18,6 +18,7 @@ import {
   requirementsNeedInstall,
   resourcesToDownload,
   sharpenArgs,
+  usesShell,
 } from "../launch";
 
 const HASH = hashRequirements("numpy<2.0.0\n");
@@ -182,4 +183,13 @@ test("brokenEnvName is a sortable name without characters Windows rejects", () =
   const name = brokenEnvName(new Date("2026-11-11T19:04:05.678Z"));
   assert.equal(name, "benv.broken-20261111T190405Z");
   assert.doesNotMatch(name, /[:\\/]/);
+});
+
+test("usesShell takes BELLJAR_SHELL=1 in a development run only", () => {
+  assert.equal(usesShell({ BELLJAR_SHELL: "1" }, false), true);
+  assert.equal(usesShell({ BELLJAR_SHELL: "1" }, true), false);
+  assert.equal(usesShell({}, false), false);
+  assert.equal(usesShell({ BELLJAR_SHELL: "0" }, false), false);
+  assert.equal(usesShell({ BELLJAR_SHELL: "true" }, false), false);
+  assert.equal(usesShell({}, true), false);
 });
