@@ -330,13 +330,19 @@ class Project:
             as it was. A change may replace the object with one read anew.
     """
 
-    def __init__(self, folder: Path, state: ProjectFile, token: _Token | None = None) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        state: ProjectFile,
+        token: _Token | None = None,
+        lines: dict[str, str] | None = None,
+    ) -> None:
         self.folder = folder
         self.state = state
         self._by_stem = {section.stem: section for section in state.sections}
         # The line of each section as project.json holds it, kept so that a save encodes only
         # the sections that changed since the last one.
-        self._lines: dict[str, str] = {}
+        self._lines: dict[str, str] = {} if lines is None else lines
         self._token = token
         self._lock = project_lock(folder)
 
@@ -443,8 +449,7 @@ class Project:
                 under a newer schema, holding a field it does not know, or
                 not fitting the schema otherwise.
         """
-        state, token = _load(folder)
-        return cls(folder, state, token)
+        return cls(folder, *_load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
         """Where ``step`` leaves its output for the section ``stem``."""
@@ -653,9 +658,8 @@ class Project:
         except OSError:
             current = None
         if current is None or current != self._token:
-            self.state, self._token = _load(self.folder)
+            self.state, self._token, self._lines = _load(self.folder)
             self._by_stem = {section.stem: section for section in self.state.sections}
-            self._lines = {}
 
     def _content(self) -> bytes:
         """The state as ``project.json`` holds it."""
@@ -716,8 +720,13 @@ _REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
 """Seconds waited after each refusal to move a file into place, before the last try."""
 
 
-def _load(folder: Path) -> tuple[ProjectFile, _Token]:
-    """Read the ``project.json`` of a folder, and what tells it from the next one written."""
+def _load(folder: Path) -> tuple[ProjectFile, _Token, dict[str, str]]:
+    """Read the ``project.json`` of a folder.
+
+    Returns:
+        The state, what tells the file from the next one written, and the
+        lines of the sections as :func:`_section_lines` finds them.
+    """
     path = folder / PROJECT_FILE
     try:
         with open(path, "rb") as file:
@@ -731,7 +740,49 @@ def _load(folder: Path) -> tuple[ProjectFile, _Token]:
         state = ProjectFile.model_validate_json(content)
     except ValidationError as error:
         raise _unreadable(path, content, error) from error
-    return state, token
+    return state, token, _section_lines(content, state)
+
+
+def _section_lines(content: bytes, state: ProjectFile) -> dict[str, str]:
+    """The line of each section in a ``project.json`` laid out one section per line.
+
+    A save then writes these lines back and encodes only the sections that
+    changed, the first save after a reading too. A file laid out otherwise,
+    by hand or by another program, gives no lines, and its first save encodes
+    every section.
+
+    Args:
+        content: The file, which was valid and gave ``state``.
+        state: The state read from it.
+
+    Returns:
+        The JSON of every section by its stem, or nothing unless every line
+        between the first and the last two is one section.
+    """
+    sections = state.sections
+    lines = content.split(b"\n")
+    if (
+        len(lines) != len(sections) + 3
+        or not lines[0].endswith(b'"sections":[')
+        or lines[-2:] != [b"]}", b""]
+    ):
+        return {}
+    found: dict[str, str] = {}
+    last = len(sections) - 1
+    for index, section in enumerate(sections):
+        line = lines[index + 1]
+        if index != last:
+            if not line.endswith(b"},"):
+                return {}
+            line = line[:-1]
+        # A line that opens with the stem of its section opens that section, since a line
+        # break stands only between values. When every line opens its own section, each line
+        # also ends it.
+        opening = f'{{"stem":{json.dumps(section.stem, ensure_ascii=False)},'.encode()
+        if not line.startswith(opening) or not line.endswith(b"}"):
+            return {}
+        found[section.stem] = line.decode()
+    return found
 
 
 def _write_whole(path: Path, content: bytes, *, new: bool = False) -> _Token:

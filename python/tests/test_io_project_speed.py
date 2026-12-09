@@ -6,12 +6,20 @@ one of them does not fail the test.
 
 from __future__ import annotations
 
+import shutil
 import time
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belljar.io.project import STEPS, Project, ProjectFile, Section, StepState
+from belljar.io.project import (
+    PROJECT_FILE,
+    STEPS,
+    Project,
+    ProjectFile,
+    Section,
+    StepState,
+)
 from belljar.server import BelljarServer
 from tests.server_client import Client
 
@@ -35,9 +43,12 @@ def _best(action: Callable[[], object], repeats: int = REPEATS) -> float:
 
 
 @pytest.fixture(scope="module")
-def large(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A project of 2,000 sections with every step done, the largest its file gets."""
-    folder = tmp_path_factory.mktemp("large")
+def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project of 2,000 sections with every step done, the largest its file gets.
+
+    No test changes it: each takes a copy.
+    """
+    folder = tmp_path_factory.mktemp("written")
     sections = [
         Section(
             stem=f"mouse7_slide{index // 6:03d}_section{index:04d}",
@@ -60,10 +71,32 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder
 
 
+@pytest.fixture
+def large(written: Path, tmp_path: Path) -> Path:
+    """A copy of the large project that the test may change."""
+    shutil.copy(written / PROJECT_FILE, tmp_path / PROJECT_FILE)
+    return tmp_path
+
+
 def test_project_of_2000_sections_opens_in_under_a_fifth_of_a_second(large: Path) -> None:
     assert len(Project.open(large).state.sections) == SECTIONS
 
     assert _best(lambda: Project.open(large)) < OPEN_SECONDS
+
+
+def test_first_mark_after_an_opening_takes_under_20_ms(large: Path) -> None:
+    stems = iter(section.stem for section in Project.open(large).state.sections)
+    times: list[float] = []
+
+    for _ in range(REPEATS):
+        project = Project.open(large)
+        stem = next(stems)
+        started = time.perf_counter()
+        project.mark("align", stem, "failed", {"error": "no tissue found"})
+        times.append(time.perf_counter() - started)
+
+    assert min(times) < MARK_SECONDS
+    assert Project.open(large).step_counts()["align"]["failed"] == REPEATS
 
 
 def test_server_answers_the_opening_of_2000_sections_in_under_a_fifth_of_a_second(

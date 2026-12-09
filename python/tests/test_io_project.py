@@ -8,7 +8,7 @@ import os
 import threading
 import warnings
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import numpy as np
 import pytest
@@ -881,6 +881,125 @@ class TestSaving:
         project.mark("align", "s2", "done")
 
         assert not [path for path in looked if any(f"/{folder}/" in path for folder in FOLDERS)]
+
+
+class TestLinesKeptFromTheFile:
+    @pytest.fixture
+    def encoded(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """The stems of the sections encoded since the fixture was asked for."""
+        stems: list[str] = []
+        encode = Section.model_dump_json
+
+        def recording(self: Section, **kwargs: Any) -> str:
+            stems.append(self.stem)
+            return encode(self, **kwargs)
+
+        monkeypatch.setattr(Section, "model_dump_json", recording)
+        return stems
+
+    def test_first_save_after_an_opening_encodes_the_changed_section_alone(
+        self, project: Project, encoded: list[str]
+    ) -> None:
+        opened = Project.open(project.folder)
+        opened.mark("align", "s2", "done", {"overlap": 0.5})
+        opened.set_order(["s10", "s2", "s1"])
+
+        assert encoded == ["s2"]
+        assert Project.open(project.folder).state == opened.state
+
+    def test_held_object_that_reads_the_file_again_encodes_the_changed_section_alone(
+        self, project: Project, encoded: list[str]
+    ) -> None:
+        Project.open(project.folder).set_order(["s10", "s2", "s1"])
+        del encoded[:]
+
+        project.mark("align", "s1", "done")
+
+        assert encoded == ["s1"]
+        assert _stems(Project.open(project.folder)) == ["s10", "s2", "s1"]
+
+    def test_file_laid_out_by_hand_is_encoded_whole_at_its_first_save(
+        self, project: Project, encoded: list[str]
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        path.write_text(json.dumps(json.loads(path.read_text()), indent=2))
+
+        opened = Project.open(project.folder)
+        opened.mark("align", "s2", "done")
+
+        assert sorted(encoded) == ["s1", "s10", "s2"]
+        assert Project.open(project.folder).state == opened.state
+
+    def test_file_with_as_many_lines_as_sections_and_sections_laid_out_otherwise_is_encoded_whole(
+        self, project: Project, encoded: list[str]
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        head, first, second, third, tail, _ = path.read_text().split("\n")
+        halves = third.replace(',"source"', ',\n"source"', 1)
+        path.write_text("\n".join([head, first + second, halves, tail, ""]))
+        before = Project.open(project.folder).state.model_copy(deep=True)
+
+        opened = Project.open(project.folder)
+        opened.mark("align", "s1", "done")
+        opened.mark("align", "s1", "pending")
+
+        assert sorted(encoded) == ["s1", "s1", "s10", "s2"]
+        assert Project.open(project.folder).state == before
+
+    def test_summary_that_looks_like_the_opening_of_a_section_does_not_pass_for_one(
+        self, project: Project
+    ) -> None:
+        project.mark("align", "s1", "done", {"stem": "s2", "source": "x"})
+        path = project.folder / PROJECT_FILE
+        head, first, second, third, tail, _ = path.read_text().split("\n")
+        opening, summary = first.split('"summary":')
+        path.write_text(
+            "\n".join([head, opening + '"summary":', summary + second, third, tail, ""])
+        )
+        before = Project.open(project.folder).state.model_copy(deep=True)
+
+        opened = Project.open(project.folder)
+        opened.mark("detect", "s10", "done")
+        opened.mark("detect", "s10", "pending")
+
+        assert Project.open(project.folder).state == before
+
+    def test_line_written_by_hand_in_another_spelling_is_kept_and_means_the_same(
+        self, project: Project
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        lines = path.read_text().split("\n")
+        lines[2] = lines[2].replace(',"steps":{}', "").replace('"width":8', '"width": 8.0')
+        path.write_text("\n".join(lines))
+        before = Project.open(project.folder).state.model_copy(deep=True)
+
+        opened = Project.open(project.folder)
+        opened.set_order(["s10", "s2", "s1"])
+
+        reopened = Project.open(project.folder)
+        assert _stems(reopened) == ["s10", "s2", "s1"]
+        assert reopened.state.sections[1] == before.sections[1]
+        assert '"width": 8.0' in path.read_text()
+
+    def test_stems_outside_ascii_are_found_in_their_lines(
+        self, tmp_path: Path, encoded: list[str]
+    ) -> None:
+        images = write_folder(tmp_path / "raw", ["Gehirn_\u00e4.png", "\u8133_2.png"])
+        created = Project.create(tmp_path / "p", images)
+        del encoded[:]
+
+        opened = Project.open(tmp_path / "p")
+        opened.mark("align", "\u8133_2", "done")
+
+        assert encoded == ["\u8133_2"]
+        assert _stems(Project.open(tmp_path / "p")) == _stems(created)
+
+    def test_project_without_sections_is_saved_and_read(self, tmp_path: Path) -> None:
+        empty = _bare_project(tmp_path / "p", 0)
+
+        empty.set_settings(ProjectSettings(pixel_size_um=0.65))
+
+        assert Project.open(tmp_path / "p").state == empty.state
 
 
 class TestMark:
