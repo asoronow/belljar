@@ -114,7 +114,7 @@ export function startShell(): void {
     }
     return invoke(
       {
-        call: (allowed, named) => client.call(allowed, named),
+        call: (allowed, named, options) => client.call(allowed, named, options),
         restartServer: () => {
           client.start();
         },

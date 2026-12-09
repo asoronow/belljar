@@ -14,6 +14,11 @@ export interface RpcClientOptions {
   readonly maxRestarts?: number;
   readonly restartWindowMs?: number;
   readonly restartDelayMs?: number;
+  /**
+   * How long a server that was started has to answer its first ping. One that
+   * has not by then is killed, and started again as one that died is.
+   */
+  readonly startTimeoutMs?: number;
   /** How long `stop` waits for the server to exit by itself after `shutdown`. */
   readonly shutdownGraceMs?: number;
   /** How long `stop` then waits after asking the process to terminate before killing it. */
@@ -41,6 +46,23 @@ export class ServerGoneError extends Error {
   }
 }
 
+/** The server did not answer a request within the time the caller gave it. */
+export class RpcTimeoutError extends Error {
+  constructor(method: string, timeoutMs: number) {
+    super(`${method} was not answered within ${String(timeoutMs)} ms`);
+    this.name = "RpcTimeoutError";
+  }
+}
+
+export interface CallOptions {
+  /**
+   * Reject the call when it has not been answered by then. For the control
+   * methods, which the server answers at once; a job runs as long as it takes
+   * and is given none.
+   */
+  readonly timeoutMs?: number;
+}
+
 export interface RpcRequest {
   readonly id: number;
   readonly result: Promise<unknown>;
@@ -50,6 +72,7 @@ interface Pending {
   readonly method: string;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
+  readonly timer: NodeJS.Timeout | null;
 }
 
 interface RpcClientEvents {
@@ -94,6 +117,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
   readonly #maxRestarts: number;
   readonly #restartWindowMs: number;
   readonly #restartDelayMs: number;
+  readonly #startTimeoutMs: number;
   readonly #shutdownGraceMs: number;
   readonly #killGraceMs: number;
 
@@ -112,6 +136,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     this.#maxRestarts = options.maxRestarts ?? 3;
     this.#restartWindowMs = options.restartWindowMs ?? 60_000;
     this.#restartDelayMs = options.restartDelayMs ?? 500;
+    this.#startTimeoutMs = options.startTimeoutMs ?? 30_000;
     this.#shutdownGraceMs = options.shutdownGraceMs ?? 5_000;
     this.#killGraceMs = options.killGraceMs ?? 2_000;
   }
@@ -138,22 +163,33 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
   }
 
   /** Send a request; the id is that of the request, as `cancel` takes it. */
-  request(method: string, params?: Params): RpcRequest {
+  request(method: string, params?: Params, options: CallOptions = {}): RpcRequest {
     const id = this.#nextId++;
     const child = this.#child;
-    if (child === null || this.#stopping !== null) {
+    if (child === null || this.#stopping !== null || !child.stdin.writable) {
       return { id, result: Promise.reject(new ServerGoneError("The server is not running")) };
     }
+    const { timeoutMs } = options;
     const result = new Promise<unknown>((resolve, reject) => {
-      this.#pending.set(id, { method, resolve, reject });
+      const timer =
+        timeoutMs === undefined
+          ? null
+          : setTimeout(() => {
+              this.#take(id)?.reject(new RpcTimeoutError(method, timeoutMs));
+            }, timeoutMs);
+      this.#pending.set(id, { method, resolve, reject, timer });
     });
     const frame = params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
-    child.stdin.write(`${JSON.stringify(frame)}\n`);
+    child.stdin.write(`${JSON.stringify(frame)}\n`, (error) => {
+      if (error != null) {
+        this.#take(id)?.reject(new ServerGoneError(`The request could not be sent (${error.message})`));
+      }
+    });
     return { id, result };
   }
 
-  call(method: string, params?: Params): Promise<unknown> {
-    return this.request(method, params).result;
+  call(method: string, params?: Params, options: CallOptions = {}): Promise<unknown> {
+    return this.request(method, params, options).result;
   }
 
   /**
@@ -233,7 +269,8 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     child.once("close", (code, signal) => {
       end(true, signal === null ? `exit status ${String(code)}` : `signal ${signal}`);
     });
-    // Writing to a server that has just ended fails here; its "close" rejects the call.
+    // A write that fails is reported to the call that made it; without a listener the
+    // same failure would be thrown.
     child.stdin.on("error", () => undefined);
     onLines(child.stdout, (line) => {
       this.#takeFrame(line);
@@ -242,13 +279,20 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       this.emit("log", line);
     });
 
-    this.call("ping").then(
+    this.call("ping", undefined, { timeoutMs: this.#startTimeoutMs }).then(
       () => {
         if (this.#child === child && this.#stopping === null) {
           this.#setStatus("ready");
         }
       },
-      () => undefined,
+      (error: unknown) => {
+        // A server that is there and does not answer will not start answering: it is ended
+        // here, and its end starts the next one while restarts are left.
+        if (error instanceof RpcTimeoutError && this.#child === child && this.#stopping === null) {
+          this.emit("log", `The server did not answer within ${String(this.#startTimeoutMs)} ms of starting`);
+          child.kill("SIGKILL");
+        }
+      },
     );
   }
 
@@ -258,10 +302,8 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     }
     this.#child = null;
     const gone = new ServerGoneError(`The server ended (${reason})`);
-    const waiting = [...this.#pending.values()];
-    this.#pending.clear();
-    for (const pending of waiting) {
-      pending.reject(gone);
+    for (const id of [...this.#pending.keys()]) {
+      this.#take(id)?.reject(gone);
     }
 
     if (this.#onEnded !== null) {
@@ -306,14 +348,13 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       return;
     }
     const id = frame["id"];
-    const pending = typeof id === "number" ? this.#pending.get(id) : undefined;
-    if (typeof id !== "number" || pending === undefined) {
+    const pending = typeof id === "number" ? this.#take(id) : undefined;
+    if (pending === undefined) {
       if (isRecord(frame["error"])) {
         this.emit("log", `Error without a request: ${line}`);
       }
       return;
     }
-    this.#pending.delete(id);
     const error = frame["error"];
     if (isRecord(error)) {
       pending.reject(
@@ -346,6 +387,18 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       section: nullable(params["section"], isString),
       etaSeconds: nullable(params["eta_seconds"], isNumber),
     });
+  }
+
+  /** Take a request out of those waiting, with its time limit, to settle it once. */
+  #take(id: number): Pending | undefined {
+    const pending = this.#pending.get(id);
+    if (pending !== undefined) {
+      this.#pending.delete(id);
+      if (pending.timer !== null) {
+        clearTimeout(pending.timer);
+      }
+    }
+    return pending;
   }
 
   #setStatus(status: ServerStatus): void {

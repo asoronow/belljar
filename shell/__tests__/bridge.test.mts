@@ -2,20 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { SERVER_METHODS, type Params } from "../api.mjs";
-import { invoke, type BridgeTargets } from "../main/bridge.mjs";
-import { RpcError, ServerGoneError } from "../main/rpc-client.mjs";
+import { invoke, TIME_LIMITS_MS, type BridgeTargets } from "../main/bridge.mjs";
+import { RpcError, RpcTimeoutError, ServerGoneError, type CallOptions } from "../main/rpc-client.mjs";
 
 interface Recorded {
   readonly calls: [string, Params | undefined][];
+  readonly limits: Map<string, CallOptions>;
   restarts: number;
 }
 
 function targets(answer: (method: string) => Promise<unknown> = () => Promise.resolve("answered")): BridgeTargets & Recorded {
   const recorded: BridgeTargets & Recorded = {
     calls: [],
+    limits: new Map(),
     restarts: 0,
-    call(method, params) {
+    call(method, params, options) {
       recorded.calls.push([method, params]);
+      recorded.limits.set(method, options);
       return answer(method);
     },
     restartServer() {
@@ -95,4 +98,32 @@ test("restarting the server is done here and not asked of the server", async () 
   assert.deepEqual(await invoke(server, "shell.restartServer", undefined), { ok: true, result: null });
   assert.equal(server.restarts, 1);
   assert.deepEqual(server.calls, []);
+});
+
+test("the control methods are given a time limit and the fetches, which are jobs, none", async () => {
+  const server = targets();
+
+  for (const method of SERVER_METHODS) {
+    await invoke(server, method, undefined);
+  }
+
+  assert.deepEqual(Object.fromEntries(server.limits), {
+    ping: { timeoutMs: 30_000 },
+    "config.get": { timeoutMs: 30_000 },
+    "models.status": { timeoutMs: 30_000 },
+    "atlas.status": { timeoutMs: 30_000 },
+    "system.status": { timeoutMs: 120_000 },
+    "models.fetch": {},
+    "atlas.fetch": {},
+  });
+  assert.deepEqual(Object.keys(TIME_LIMITS_MS).filter((method) => method.endsWith(".fetch")), []);
+});
+
+test("a call that ran out of time comes back as unavailable", async () => {
+  const server = targets(() => Promise.reject(new RpcTimeoutError("models.status", 30_000)));
+
+  assert.deepEqual(await invoke(server, "models.status", undefined), {
+    ok: false,
+    error: { kind: "unavailable", code: null, message: "The server did not answer in time" },
+  });
 });

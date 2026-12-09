@@ -1,10 +1,12 @@
 // A stand-in for the Python server, speaking the same frames. What it does out of the
 // ordinary is chosen through FAKE_SERVER_* variables, so one script serves every test.
-import { existsSync } from "node:fs";
+import { closeSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const env = process.env;
 const ignoresShutdown = env["FAKE_SERVER_IGNORE_SHUTDOWN"] === "1";
+const isSilent = env["FAKE_SERVER_SILENT"] === "1";
+let inputClosed = false;
 const startMarker = env["FAKE_SERVER_NEEDS_FILE"];
 const missing = new Set((env["FAKE_SERVER_MISSING"] ?? "").split(",").filter((name) => name !== ""));
 const hasGpu = env["FAKE_SERVER_GPU"] === "1";
@@ -130,6 +132,18 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       setTimeout(() => process.stdout.write(bytes.subarray(cut)), 20);
       break;
     }
+    case "test.close-input":
+      inputClosed = true;
+      setInterval(() => undefined, 1_000);
+      lines.close();
+      process.stdin.destroy();
+      try {
+        closeSync(0);
+      } catch {
+        // Destroying the stream had closed the descriptor already.
+      }
+      result("input closed");
+      break;
     case "test.crash":
       process.exit(3);
       break;
@@ -150,14 +164,14 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   const request: unknown = JSON.parse(line);
-  if (typeof request !== "object" || request === null) {
+  if (isSilent || typeof request !== "object" || request === null) {
     return;
   }
   const { id, method, params } = Object.fromEntries(Object.entries(request));
   answer(id, method, typeof params === "object" && params !== null ? Object.fromEntries(Object.entries(params)) : {});
 });
 lines.on("close", () => {
-  if (!ignoresShutdown) {
+  if (!ignoresShutdown && !inputClosed) {
     process.exit(0);
   }
 });

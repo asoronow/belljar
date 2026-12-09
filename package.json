@@ -13,7 +13,7 @@
   "scripts": {
     "compile": "tsc && npm run compile:shell",
     "compile:shell": "tsc -p shell && tsc -p shell/renderer",
-    "test": "npm run compile && node --test \"__tests__/**/*.test.js\" \"shell/__tests__/**/*.test.mjs\"",
+    "test": "npm run compile && node --test --test-timeout=60000 \"__tests__/**/*.test.js\" \"shell/__tests__/**/*.test.mjs\"",
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
     "start": "electron-forge start",
     "package": "electron-forge package",

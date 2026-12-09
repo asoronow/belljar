@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
 import type { Progress, ServerStatus } from "../api.mjs";
-import { RpcClient, RpcError, ServerGoneError, type RpcClientOptions } from "../main/rpc-client.mjs";
+import {
+  RpcClient,
+  RpcError,
+  RpcTimeoutError,
+  ServerGoneError,
+  type RpcClientOptions,
+} from "../main/rpc-client.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 const TIME_LIMIT_MS = 10_000;
@@ -272,4 +278,64 @@ test("a stopped server is not started again by itself, and can be started on req
 
   rpc.start();
   await reached(rpc, "ready");
+});
+
+test("a call given a time limit is rejected when the limit passes, and the server goes on", async () => {
+  const rpc = client();
+  const logged: string[] = [];
+  rpc.on("log", (line) => logged.push(line));
+  rpc.start();
+  await reached(rpc, "ready");
+  const pid = rpc.pid;
+
+  await assert.rejects(rpc.call("test.hang", undefined, { timeoutMs: 30 }), RpcTimeoutError);
+  await assert.rejects(rpc.call("test.delayed", { ms: 80, value: "late" }, { timeoutMs: 20 }), RpcTimeoutError);
+  await new Promise((resolve) => setTimeout(resolve, 120));
+
+  assert.equal(await rpc.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
+  assert.equal(rpc.pid, pid);
+  assert.equal(rpc.status, "ready");
+  assert.deepEqual(logged, []);
+});
+
+test("a call given no time limit waits as long as its job takes", async () => {
+  const rpc = client({}, { startTimeoutMs: 2_000 });
+  rpc.start();
+
+  assert.equal(await rpc.call("test.delayed", { ms: 150, value: "a long job" }), "a long job");
+});
+
+test("a server that does not answer its first ping is killed and started again within the bound", async () => {
+  const rpc = client({ FAKE_SERVER_SILENT: "1" }, { startTimeoutMs: 150, maxRestarts: 1 });
+  const seen = statuses(rpc);
+  const pids = new Set<number | null>();
+  rpc.on("status", () => pids.add(rpc.pid));
+
+  rpc.start();
+  const first = rpc.pid;
+  assert.ok(first !== null);
+  await reached(rpc, "failed");
+
+  assert.deepEqual(seen, ["starting", "restarting", "failed"]);
+  assert.equal(isRunning(first), false);
+  assert.equal(rpc.pid, null);
+});
+
+test("a call whose request cannot be written is rejected and does not wait for ever", async () => {
+  const rpc = client();
+  rpc.start();
+  await reached(rpc, "ready");
+  assert.equal(await rpc.call("test.close-input"), "input closed");
+
+  const outcomes = await Promise.all(
+    [1, 2, 3].map(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return rpc.call("ping", undefined, { timeoutMs: 2_000 }).then(
+        () => "answered",
+        (error: unknown) => error,
+      );
+    }),
+  );
+
+  assert.ok(outcomes.every((outcome) => outcome instanceof ServerGoneError), String(outcomes));
 });
