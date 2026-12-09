@@ -270,7 +270,7 @@ class TestCreateAsAJob:
         def fail(self: Project, *args: object, **kwargs: object) -> None:
             raise OSError("the disk is full")
 
-        monkeypatch.setattr(Project, "_record", fail)
+        monkeypatch.setattr(project_module, "_append", fail)
 
         response = client.call(
             "project.create", {"folder": str(tmp_path / "p"), "images": str(images)}

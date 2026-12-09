@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -27,7 +28,7 @@ from belljar.io.project import (
     natural_key,
     project_lock,
 )
-from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.progress import NoProgress, StepCancelled
 from tests.progress_recording import RecordingProgress, Report
 from tests.project_images import write_folder, write_png, write_tiff
 
@@ -247,7 +248,7 @@ class TestCreateProgress:
 
         assert sorted(path.name for path in folder.iterdir()) == ["logs", "notes.txt"]
 
-    @pytest.mark.parametrize("failing", ["_save", "_record"])
+    @pytest.mark.parametrize("failing", ["_write_whole", "_append"])
     def test_creation_that_cannot_be_written_removes_what_it_made_and_no_more(
         self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch, failing: str
     ) -> None:
@@ -257,7 +258,7 @@ class TestCreateProgress:
         def fail(self: Project, *args: object, **kwargs: object) -> None:
             raise OSError("the disk is full")
 
-        monkeypatch.setattr(Project, failing, fail)
+        monkeypatch.setattr(project_module, failing, fail)
         with pytest.raises(OSError, match="the disk is full"):
             Project.create(folder, images)
 
@@ -274,12 +275,131 @@ class TestCreateProgress:
         def fail(self: Project, *args: object, **kwargs: object) -> None:
             raise OSError("the disk is full")
 
-        monkeypatch.setattr(Project, "_record", fail)
+        monkeypatch.setattr(project_module, "_append", fail)
         with pytest.raises(OSError, match="the disk is full"):
             Project.create(folder, images)
 
         assert sorted(path.name for path in folder.iterdir()) == ["logs"]
         assert (folder / "logs" / "old.log").read_text() == "kept"
+
+
+class DroppingProgress(NoProgress):
+    """Puts a file into a folder when a section is reported, as another program might."""
+
+    def __init__(self, at: str, path: Path, content: str) -> None:
+        self._at = at
+        self._path = path
+        self._content = content
+
+    def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
+        if section == self._at:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.write_text(self._content)
+
+
+class TestCreateBesideOtherFiles:
+    def test_folder_that_holds_a_history_and_no_project_is_refused_and_the_history_kept(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        folder = tmp_path / "p"
+        folder.mkdir()
+        (folder / HISTORY_FILE).write_text('{"event": "created"}\n')
+
+        with pytest.raises(ProjectError, match="already holds the history of a project"):
+            Project.create(folder, images)
+
+        assert _names(folder) == [HISTORY_FILE]
+        assert (folder / HISTORY_FILE).read_text() == '{"event": "created"}\n'
+
+    @pytest.mark.parametrize("name", [PROJECT_FILE, HISTORY_FILE])
+    def test_file_of_a_project_that_turns_up_while_the_images_are_read_is_refused_and_kept(
+        self, tmp_path: Path, images: Path, name: str
+    ) -> None:
+        folder = tmp_path / "p"
+        progress = DroppingProgress("s10", folder / name, "of another program")
+
+        with pytest.raises(ProjectError, match="already holds"):
+            Project.create(folder, images, progress=progress)
+
+        assert _names(folder) == [name]
+        assert (folder / name).read_text() == "of another program"
+
+    @pytest.mark.parametrize("name", [PROJECT_FILE, HISTORY_FILE])
+    def test_file_of_a_project_that_turns_up_while_the_folders_are_made_is_refused_and_kept(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        folder = tmp_path / "p"
+        (folder / "logs").mkdir(parents=True)
+        make_folder = project_module._make_folder
+
+        def dropping(wanted: Path) -> bool:
+            made = make_folder(wanted)
+            if wanted.name == "counts":
+                (folder / name).write_text("of another program")
+            return made
+
+        monkeypatch.setattr(project_module, "_make_folder", dropping)
+        with pytest.raises(ProjectError, match="came to hold a project"):
+            Project.create(folder, images)
+
+        assert _names(folder) == sorted(["logs", name])
+        assert (folder / name).read_text() == "of another program"
+
+    def test_project_is_made_where_a_file_can_have_one_name_only(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unsupported(source: object, target: object) -> None:
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        monkeypatch.setattr(os, "link", unsupported)
+        created = Project.create(tmp_path / "p", images)
+        created.mark("align", "s1", "done")
+
+        assert _names(created.folder) == sorted([*FOLDERS, PROJECT_FILE, HISTORY_FILE])
+        assert Project.open(created.folder).state == created.state
+
+    def test_project_file_that_is_there_is_kept_where_a_file_can_have_one_name_only(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        folder = tmp_path / "p"
+        make_folder = project_module._make_folder
+
+        def unsupported(source: object, target: object) -> None:
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        def dropping(wanted: Path) -> bool:
+            made = make_folder(wanted)
+            if wanted.name == "logs":
+                (folder / PROJECT_FILE).write_text("of another program")
+            return made
+
+        monkeypatch.setattr(os, "link", unsupported)
+        monkeypatch.setattr(project_module, "_make_folder", dropping)
+        with pytest.raises(ProjectError, match="came to hold a project"):
+            Project.create(folder, images)
+
+        assert _names(folder) == [PROJECT_FILE]
+        assert (folder / PROJECT_FILE).read_text() == "of another program"
+
+    def test_new_project_file_is_on_the_disk_before_it_takes_its_name(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        done: list[str] = []
+        link, fsync = os.link, os.fsync
+
+        def synced(descriptor: int) -> None:
+            done.append("synced")
+            fsync(descriptor)
+
+        def linked(source: Path, target: Path) -> None:
+            done.append("named")
+            link(source, target)
+
+        monkeypatch.setattr(os, "fsync", synced)
+        monkeypatch.setattr(os, "link", linked)
+        Project.create(tmp_path / "p", images)
+
+        assert done == ["synced", "named", "synced"]
 
 
 class TestOpen:

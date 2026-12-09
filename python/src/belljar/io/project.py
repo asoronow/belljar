@@ -37,7 +37,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -334,8 +334,11 @@ class Project:
 
         The sections are put in the natural order of the names of their
         images. Nothing is made in ``folder`` until every image has been
-        read, and a creation that does not finish removes what it made: the
-        folders that were not there before, ``project.json`` and the history.
+        read, and a creation that does not finish removes the folders and
+        the files it made itself, and nothing else. ``project.json`` and the
+        history are made only where there is none: a file of either name
+        that is there, or turns up while the images are read, is left as it
+        is and the creation refused.
 
         Args:
             folder: Where the project goes; made if it is not there.
@@ -347,16 +350,16 @@ class Project:
                 before each whether to go on.
 
         Raises:
-            ProjectError: If the folder holds a project already, there is no
-                image, one cannot be read, or two share a stem.
+            ProjectError: If the folder holds a project or the history of
+                one already, there is no image, one cannot be read, or two
+                share a stem.
             StepCancelled: If the progress cancelled the creation.
         """
         from belljar.io.formats import section_stem
 
         if progress is None:
             progress = NoProgress()
-        if (folder / PROJECT_FILE).exists():
-            raise ProjectError(f"{folder} already holds a project")
+        _refuse_project(folder)
         sources = _sources(images)
         sections: list[Section] = []
         for index, source in enumerate(sources):
@@ -376,25 +379,32 @@ class Project:
         except ValidationError as error:
             raise ProjectError("; ".join(_messages(error))) from error
         project = cls(folder, state)
-        made: list[Path] = []
-        try:
-            for missing in _missing(folder):
-                missing.mkdir()
-                made.append(missing)
-            for sub_folder in FOLDERS:
-                if not (folder / sub_folder).is_dir():
-                    (folder / sub_folder).mkdir()
-                    made.append(folder / sub_folder)
-            project._save()
-            project._record("created", name=state.name, sections=len(state.sections))
-        except BaseException:
-            for file_name in (PROJECT_FILE, HISTORY_FILE):
-                with contextlib.suppress(OSError):
-                    (folder / file_name).unlink()
-            for folder_made in reversed(made):
-                with contextlib.suppress(OSError):
-                    folder_made.rmdir()
-            raise
+        folders_made: list[Path] = []
+        files_made: list[Path] = []
+        with project._lock:
+            _refuse_project(folder)
+            try:
+                for wanted in (*_missing(folder), *(folder / name for name in FOLDERS)):
+                    if _make_folder(wanted):
+                        folders_made.append(wanted)
+                project._token = _write_whole(folder / PROJECT_FILE, project._content(), new=True)
+                files_made.append(folder / PROJECT_FILE)
+                with open(folder / HISTORY_FILE, "xb") as history:
+                    files_made.append(folder / HISTORY_FILE)
+                    line = _history_line("created", name=state.name, sections=len(sections))
+                    _append(history, line)
+            except BaseException as error:
+                for file_made in files_made:
+                    with contextlib.suppress(OSError):
+                        file_made.unlink()
+                for folder_made in reversed(folders_made):
+                    with contextlib.suppress(OSError):
+                        folder_made.rmdir()
+                if isinstance(error, FileExistsError):
+                    raise ProjectError(
+                        f"{folder} came to hold a project while this one was made"
+                    ) from error
+                raise
         progress.report(len(sources), len(sources), "Project created")
         logger.info("Created the project %s with %d sections", folder, len(state.sections))
         return project
@@ -614,22 +624,55 @@ class Project:
             self._by_stem = {section.stem: section for section in self.state.sections}
             self._lines = {}
 
-    def _save(self) -> None:
+    def _content(self) -> bytes:
+        """The state as ``project.json`` holds it."""
         lines = self._lines
         for section in self.state.sections:
             if section.stem not in lines:
                 lines[section.stem] = section.model_dump_json()
         head = self.state.model_dump_json(exclude={"sections"})
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
-        content = f'{head[:-1]},"sections":[\n{sections}\n]}}\n'
-        self._token = _write_whole(self.folder / PROJECT_FILE, content.encode("utf-8"))
+        return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
+
+    def _save(self) -> None:
+        self._token = _write_whole(self.folder / PROJECT_FILE, self._content())
 
     def _record(self, event: str, **details: Any) -> None:
-        line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
         with open(self.folder / HISTORY_FILE, "ab") as history:
-            history.write(f"{line}\n".encode())
-            history.flush()
-            os.fsync(history.fileno())
+            _append(history, _history_line(event, **details))
+
+
+def _history_line(event: str, **details: Any) -> bytes:
+    line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
+    return f"{line}\n".encode()
+
+
+def _append(history: BinaryIO, line: bytes) -> None:
+    history.write(line)
+    history.flush()
+    os.fsync(history.fileno())
+
+
+def _refuse_project(folder: Path) -> None:
+    """Refuse a folder in which a new project would meet the files of another."""
+    if os.path.lexists(folder / PROJECT_FILE):
+        raise ProjectError(f"{folder} already holds a project")
+    if os.path.lexists(folder / HISTORY_FILE):
+        raise ProjectError(
+            f"{folder} already holds the history of a project, {HISTORY_FILE}, and no "
+            f"{PROJECT_FILE}"
+        )
+
+
+def _make_folder(folder: Path) -> bool:
+    """Make a folder unless it is there; tell whether this call made it."""
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        if folder.is_dir():
+            return False
+        raise ProjectError(f"{folder} is not a folder") from None
+    return True
 
 
 _REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
@@ -652,14 +695,24 @@ def _load(folder: Path) -> tuple[ProjectFile, _Token]:
     return state, token
 
 
-def _write_whole(path: Path, content: bytes) -> _Token:
+def _write_whole(path: Path, content: bytes, *, new: bool = False) -> _Token:
     """Put a file in its place whole and on the disk, or leave its place as it was.
 
     The content goes to a file of its own beside ``path``, under a name no
     other write has, so that two writes never share a file.
 
+    Args:
+        path: The place of the file.
+        content: What it holds.
+        new: Whether the place has to be free. The file then takes its place
+            only if nothing is there, which the filesystem decides in one
+            step.
+
     Returns:
         What tells the file from the next one written to its place.
+
+    Raises:
+        FileExistsError: If the place has to be free and is not.
     """
     temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
@@ -670,12 +723,46 @@ def _write_whole(path: Path, content: bytes) -> _Token:
             # The move keeps the inode, the time and the size, so they are read here, where
             # the file is open anyway.
             token = _token(os.fstat(file.fileno()))
-        _replace(temp, path)
+        if new:
+            token = _place_new(temp, path, content) or token
+            temp.unlink()
+        else:
+            _replace(temp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             temp.unlink()
         raise
     return token
+
+
+def _place_new(temp: Path, path: Path, content: bytes) -> _Token | None:
+    """Give a written file the name ``path`` if nothing has it.
+
+    Returns:
+        None when the file itself took the name, as a second name of it. On
+        a filesystem that gives a file one name only, the content is written
+        again under ``path``, and what tells that file is returned.
+
+    Raises:
+        FileExistsError: If something has the name.
+    """
+    try:
+        os.link(temp, path)
+        return None
+    except FileExistsError:
+        raise
+    except OSError:
+        pass
+    with open(path, "xb") as file:
+        try:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+            return _token(os.fstat(file.fileno()))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                path.unlink()
+            raise
 
 
 def _replace(temp: Path, path: Path) -> None:
