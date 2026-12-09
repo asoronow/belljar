@@ -18,6 +18,12 @@ TiltModel = Literal["rotation", "linear"]
 """The tilt models of :mod:`belljar.atlas.slicer` that an alignment can be stated in."""
 
 
+ADULT_PLANES = 1320
+ADULT_FIRST_PLANE = 1
+ADULT_LAST_PLANE = 1319
+"""The planes of the adult atlas, and the first and the last of them that hold a label."""
+
+
 @dataclass(frozen=True)
 class PositionAtlas:
     """The atlas whose coronal planes the positions of a set of alignments count.
@@ -25,36 +31,66 @@ class PositionAtlas:
     Attributes:
         name: Name of the atlas.
         planes: Number of its coronal planes, front to back.
+        first_plane: The first plane that holds a label: the front of the
+            brain. That of the adult atlas when not given.
+        last_plane: The last plane that holds a label: the back of the
+            brain. That of the adult atlas when not given.
     """
 
     __pydantic_config__ = ConfigDict(extra="forbid")
 
     name: Annotated[str, Field(min_length=1)]
     planes: Annotated[int, Field(gt=0)]
+    first_plane: int = ADULT_FIRST_PLANE
+    last_plane: int = ADULT_LAST_PLANE
 
-    def plane_in(self, atlas_name: str, planes: int, ap_position: float) -> float:
+    def __post_init__(self) -> None:
+        if not 0 <= self.first_plane < self.last_plane < self.planes:
+            raise ValueError(
+                f"the labelled planes of {self.name} are stated as {self.first_plane} to "
+                f"{self.last_plane}, which are not two planes in order among its {self.planes}; "
+                "first_plane and last_plane have to be stated for any atlas whose brain does "
+                "not lie where that of the adult atlas does"
+            )
+
+    def lies_as(self, other: PositionAtlas) -> bool:
+        """Tell whether a position of this atlas is the same position of another.
+
+        It is when the other atlas is this one by name, or has as many planes
+        with its brain between the same two.
+        """
+        return self.name == other.name or (
+            (self.planes, self.first_plane, self.last_plane)
+            == (other.planes, other.first_plane, other.last_plane)
+        )
+
+    def plane_in(self, other: PositionAtlas, ap_position: float) -> float:
         """State a position of this atlas in the planes of another.
 
-        The position keeps its share of the way from the front of the volume
-        to its back. Nothing else of the two atlases is compared, so the
-        plane is where the section would lie if the brains filled their
-        volumes alike.
+        The position keeps its share of the way from the front of the brain
+        to its back, the first and the last labelled plane of each atlas. A
+        position off either end of the brain is carried on along the same
+        line and held inside the volume of the other atlas. Nothing else of
+        the two brains is compared.
 
         Args:
-            atlas_name: Name of the other atlas.
-            planes: Number of its coronal planes.
+            other: The other atlas.
             ap_position: The position, in planes of this atlas.
 
         Returns:
             The position in planes of the other atlas; ``ap_position`` itself
-            when the other atlas is this one.
+            when :meth:`lies_as` holds.
         """
-        if atlas_name == self.name:
+        if self.lies_as(other):
             return ap_position
-        return ap_position / self.planes * planes
+        share = (ap_position - self.first_plane) / (self.last_plane - self.first_plane)
+        plane = other.first_plane + share * (other.last_plane - other.first_plane)
+        return min(max(plane, 0.0), float(other.planes - 1))
 
 
-ADULT_POSITION_ATLAS = PositionAtlas(ALLEN_CCFV3_2022_ATLAS, 1320)
+ADULT_POSITION_ATLAS = PositionAtlas(
+    ALLEN_CCFV3_2022_ATLAS, ADULT_PLANES, ADULT_FIRST_PLANE, ADULT_LAST_PLANE
+)
 """The adult atlas, in whose planes the estimator states its positions."""
 
 

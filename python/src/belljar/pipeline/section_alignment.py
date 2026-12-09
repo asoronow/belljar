@@ -69,10 +69,12 @@ one changes its meaning or goes away.
     The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
     ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
     ``converted_from`` is null when the position was stated in planes of the
-    atlas the section was aligned to. Otherwise it holds the ``atlas`` the
-    position was stated in, the number of its ``planes`` and the
-    ``ap_position`` stated, and the ``ap_position`` of the slice is that
-    position at the same share of the way through the atlas of the run, as
+    atlas the section was aligned to, or of one whose brain lies between the
+    same planes. Otherwise it holds the ``atlas`` the position was stated in,
+    the number of its ``planes``, the ``first_plane`` and the ``last_plane``
+    of its brain and the ``ap_position`` stated, and the ``ap_position`` of
+    the slice is that position at the same share of the way through the brain
+    of the atlas of the run, as
     :meth:`belljar.types.PositionAtlas.plane_in` gives it.
 ``polarity``
     The polarity the image was read in and what decided it, as
@@ -159,6 +161,7 @@ from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
+from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -176,7 +179,7 @@ if TYPE_CHECKING:
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.section import SectionAlignment
     from belljar.registration.section_mask import PointPromptPredictor
-    from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
+    from belljar.types import RegistrationMetrics, SliceAlignment
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
@@ -397,11 +400,15 @@ class ConvertedPosition:
     Attributes:
         atlas: Name of the atlas whose planes the position counted.
         planes: Number of coronal planes of that atlas.
+        first_plane: The first of them that holds a label.
+        last_plane: The last of them that holds a label.
         ap_position: The position as stated, in those planes.
     """
 
     atlas: str
     planes: int
+    first_plane: int
+    last_plane: int
     ap_position: float
 
 
@@ -615,8 +622,9 @@ class SectionAligner:
             alignment: Where the section lies.
             positions_atlas: The atlas whose planes the position of
                 ``alignment`` counts; the atlas of the run when omitted. A
-                position of another atlas is converted to the atlas of the
-                run, and the section is marked for a check of its position.
+                position of an atlas whose brain lies between other planes
+                is converted to the atlas of the run, and the section is
+                marked for a check of its position.
 
         Raises:
             SectionNotFoundError: If the dense registration finds no section
@@ -626,15 +634,22 @@ class SectionAligner:
         """
         converted_from = None
         if positions_atlas is not None and positions_atlas.name != self._atlas.atlas_name:
-            converted_from = ConvertedPosition(
-                positions_atlas.name, positions_atlas.planes, alignment.ap_position
+            first_plane, last_plane = self._atlas.labelled_planes
+            of_the_run = PositionAtlas(
+                self._atlas.atlas_name, self._atlas.shape[0], first_plane, last_plane
             )
-            alignment = replace(
-                alignment,
-                ap_position=positions_atlas.plane_in(
-                    self._atlas.atlas_name, self._atlas.shape[0], alignment.ap_position
-                ),
-            )
+            if not positions_atlas.lies_as(of_the_run):
+                converted_from = ConvertedPosition(
+                    positions_atlas.name,
+                    positions_atlas.planes,
+                    positions_atlas.first_plane,
+                    positions_atlas.last_plane,
+                    alignment.ap_position,
+                )
+                alignment = replace(
+                    alignment,
+                    ap_position=positions_atlas.plane_in(of_the_run, alignment.ap_position),
+                )
         atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
         registered = self._registrar.register(tissue.image, atlas_slice)
         measures = section_measures(

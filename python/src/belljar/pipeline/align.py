@@ -86,8 +86,9 @@ class AlignStep(PipelineStep[AlignParams]):
         ``fallback_reason``, and ``per_section``, one row per aligned section
         as :func:`belljar.pipeline.section_alignment.section_summary` gives
         it. Its ``warnings`` name the sections that failed and those that
-        want looking at. A position stated in planes of an atlas other than
-        the one of the run, ``params.positions_atlas``, is converted to it,
+        want looking at. A position stated in planes of an atlas whose brain
+        lies between other planes than that of the run,
+        ``params.positions_atlas``, is converted to the atlas of the run,
         and its section is among those that want looking at. When no section
         was aligned the step fails, and its
         ``errors`` say why the first few sections failed and how many more

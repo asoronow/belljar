@@ -531,13 +531,13 @@ class TestAlign:
         scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
     ) -> None:
         aligner, registrar, tissue = scripted
-        planes = atlas.shape[0]
-        stated = _alignment(ap_position=3.0 * 165, x_angle=1.0, y_angle=-0.5)
+        assert (atlas.shape[0], atlas.labelled_planes) == (8, (0, 7))
+        stated = _alignment(ap_position=300.0, x_angle=1.0, y_angle=-0.5)
 
-        aligned = aligner.align(tissue, stated, PositionAtlas("another_atlas", planes * 165))
+        aligned = aligner.align(tissue, stated, PositionAtlas("another_atlas", 600, 100, 500))
 
-        assert aligned.alignment == replace(stated, ap_position=3.0)
-        assert aligned.converted_from == ConvertedPosition("another_atlas", planes * 165, 495.0)
+        assert aligned.alignment == replace(stated, ap_position=3.5)
+        assert aligned.converted_from == ConvertedPosition("another_atlas", 600, 100, 500, 300.0)
         (handed,) = registrar.slices
         expected = slice_for_alignment(atlas, aligned.alignment, [str(synthetic.CORTEX)])
         np.testing.assert_array_equal(handed.labels, expected.labels)
@@ -547,24 +547,32 @@ class TestAlign:
     ) -> None:
         aligner, _, tissue = scripted
 
-        aligned = aligner.align(tissue, _alignment(), PositionAtlas("another_atlas", 8))
+        aligned = aligner.align(tissue, _alignment(), PositionAtlas("another_atlas", 9, 0, 7))
 
         assert not position_wants_checking(aligned.measures)
+        assert aligned.converted_from is not None
         assert aligned.check_position is True
 
-    @pytest.mark.parametrize("planes", [world.PLANES, 1320])
-    def test_position_stated_in_the_atlas_of_the_run_is_used_as_it_is(
+    @pytest.mark.parametrize(
+        "stated",
+        [
+            PositionAtlas("array_atlas", world.PLANES, 0, world.PLANES - 1),
+            PositionAtlas("array_atlas", 1320, 1, 1319),
+            PositionAtlas("another_atlas", world.PLANES, 0, world.PLANES - 1),
+        ],
+        ids=["the atlas of the run", "its name with other planes", "another name, same planes"],
+    )
+    def test_position_that_lies_alike_in_the_atlas_of_the_run_is_used_as_it_is(
         self,
-        atlas: ArrayAtlas,
         scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
-        planes: int,
+        stated: PositionAtlas,
     ) -> None:
         aligner, _, tissue = scripted
-        stated = _alignment()
+        alignment = _alignment()
 
-        aligned = aligner.align(tissue, stated, PositionAtlas(atlas.atlas_name, planes))
+        aligned = aligner.align(tissue, alignment, stated)
 
-        assert aligned.alignment is stated
+        assert aligned.alignment is alignment
         assert aligned.converted_from is None and aligned.check_position is False
 
     def test_position_that_names_no_atlas_counts_the_planes_of_the_run(
@@ -1490,7 +1498,7 @@ class TestSummaryAndWarning:
         converted = replace(
             intact,
             alignment=replace(intact.alignment, ap_position=2.5),
-            converted_from=ConvertedPosition("allen_ccfv3_2022_10um", 1320, 412.5),
+            converted_from=ConvertedPosition("allen_ccfv3_2022_10um", 1320, 1, 1319, 412.5),
             check_position=True,
         )
 
@@ -1500,6 +1508,8 @@ class TestSummaryAndWarning:
         assert report["slice"]["converted_from"] == {
             "atlas": "allen_ccfv3_2022_10um",
             "planes": 1320,
+            "first_plane": 1,
+            "last_plane": 1319,
             "ap_position": 412.5,
         }
         assert section_summary(report)["check_position"] is True

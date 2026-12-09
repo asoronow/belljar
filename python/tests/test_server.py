@@ -220,13 +220,20 @@ class TestAlign:
     def test_align_takes_the_atlas_its_positions_are_stated_in(
         self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
-        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+        stated = {
+            "name": "demba_allen_seg_dev_mouse_p4_20um",
+            "planes": 705,
+            "first_plane": 69,
+            "last_plane": 575,
+        }
 
         response = self._align(client, positions_atlas=stated)
 
         assert response["result"]["success"] is True
         ((_, params),) = runs
-        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+        assert params.positions_atlas == PositionAtlas(
+            "demba_allen_seg_dev_mouse_p4_20um", 705, 69, 575
+        )
 
     def test_atlas_of_the_positions_without_its_planes_is_invalid_params(
         self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]

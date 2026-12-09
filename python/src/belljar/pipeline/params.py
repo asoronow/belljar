@@ -113,8 +113,8 @@ class AlignParams(StepParams):
         output_dir: Where the files of the sections are written.
         alignments: Where each section lies.
         positions_atlas: The atlas whose planes the positions of
-            ``alignments`` count. When the step aligns to another atlas it
-            converts each position, as
+            ``alignments`` count. When the step aligns to an atlas whose
+            brain lies between other planes it converts each position, as
             :meth:`belljar.types.PositionAtlas.plane_in` does.
         polarity: How the images show their tissue.
     """

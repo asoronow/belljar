@@ -202,45 +202,98 @@ class TestPositionsAtlas:
     def test_alignments_that_name_no_atlas_are_in_the_adult_one(self) -> None:
         params = AlignParams.model_validate(self.BASE)
 
-        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
         assert params.positions_atlas == ADULT_POSITION_ATLAS
 
-    def test_alignments_name_the_atlas_of_their_positions(self) -> None:
-        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+    def test_alignments_name_the_atlas_of_their_positions_and_where_its_brain_lies(self) -> None:
+        stated = {
+            "name": "demba_allen_seg_dev_mouse_p4_20um",
+            "planes": 705,
+            "first_plane": 69,
+            "last_plane": 575,
+        }
 
         params = AlignParams.model_validate({**self.BASE, "positions_atlas": stated})
 
-        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+        assert params.positions_atlas == PositionAtlas(
+            "demba_allen_seg_dev_mouse_p4_20um", 705, 69, 575
+        )
+
+    def test_atlas_without_the_ends_of_its_brain_is_read_with_those_of_the_adult_one(self) -> None:
+        stated = {"name": "allen_mouse_10um", "planes": 1320}
+
+        params = AlignParams.model_validate({**self.BASE, "positions_atlas": stated})
+
+        assert params.positions_atlas == PositionAtlas("allen_mouse_10um", 1320, 1, 1319)
 
     @pytest.mark.parametrize(
         "stated",
         [
             {"name": "some_atlas"},
             {"planes": 705},
-            {"name": "", "planes": 705},
+            {"name": "", "planes": 1320},
             {"name": "some_atlas", "planes": 0},
-            {"name": "some_atlas", "planes": 705, "resolution": 20},
+            {"name": "some_atlas", "planes": 1320, "resolution": 20},
+            {"name": "some_atlas", "planes": 705},
+            {"name": "some_atlas", "planes": 705, "first_plane": 600, "last_plane": 100},
+            {"name": "some_atlas", "planes": 705, "first_plane": 100, "last_plane": 100},
+            {"name": "some_atlas", "planes": 705, "first_plane": -1, "last_plane": 100},
+            {"name": "some_atlas", "planes": 705, "first_plane": 0, "last_plane": 705},
             "some_atlas",
         ],
-        ids=["no planes", "no name", "empty name", "no plane at all", "unknown field", "a name"],
+        ids=[
+            "no planes",
+            "no name",
+            "empty name",
+            "no plane at all",
+            "unknown field",
+            "adult brain that does not fit",
+            "ends out of order",
+            "brain of one plane",
+            "front before the volume",
+            "back behind the volume",
+            "a name",
+        ],
     )
-    def test_atlas_that_is_not_a_name_and_a_number_of_planes_is_refused(
-        self, stated: object
-    ) -> None:
+    def test_atlas_that_cannot_be_the_atlas_of_positions_is_refused(self, stated: object) -> None:
         with pytest.raises(ValidationError):
             AlignParams.model_validate({**self.BASE, "positions_atlas": stated})
 
-    def test_position_keeps_its_share_of_the_way_through_another_atlas(self) -> None:
-        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320)
+    def test_position_keeps_its_share_of_the_way_through_the_brain(self) -> None:
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
+        young = PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705, 69, 575)
 
-        assert adult.plane_in("demba_allen_seg_dev_mouse_p4_20um", 705, 660.0) == 352.5
-        assert adult.plane_in("demba_allen_seg_dev_mouse_p4_20um", 705, 0.0) == 0.0
-        assert adult.plane_in("some_atlas", 2640, 100.5) == 201.0
+        assert adult.plane_in(young, 1.0) == 69.0
+        assert adult.plane_in(young, 660.0) == 322.0
+        assert adult.plane_in(young, 1319.0) == 575.0
+        assert young.plane_in(adult, 322.0) == 660.0
+
+    def test_position_off_the_brain_is_carried_on_and_held_inside_the_volume(self) -> None:
+        source = PositionAtlas("source", 100, 10, 90)
+        target = PositionAtlas("target", 50, 5, 45)
+
+        assert source.plane_in(target, 0.0) == 0.0
+        assert source.plane_in(target, 99.0) == 49.0
+        assert source.plane_in(target, 94.0) == 47.0
+        assert source.plane_in(target, -40.0) == 0.0
+        assert source.plane_in(target, 400.0) == 49.0
 
     def test_position_in_its_own_atlas_is_left_as_it_is(self) -> None:
-        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320)
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
+        said_otherwise = PositionAtlas("allen_ccfv3_2022_10um", 1320, 40, 1300)
 
-        assert adult.plane_in("allen_ccfv3_2022_10um", 1320, 431.7) == 431.7
+        assert adult.lies_as(said_otherwise)
+        assert adult.plane_in(said_otherwise, 431.7) == 431.7
+
+    def test_atlas_of_another_name_with_its_brain_between_the_same_planes_is_the_same_place(
+        self,
+    ) -> None:
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
+
+        assert adult.lies_as(PositionAtlas("allen_mouse_10um", 1320, 1, 1319))
+        assert adult.plane_in(PositionAtlas("allen_mouse_10um", 1320, 1, 1319), 431.7) == 431.7
+        assert not adult.lies_as(PositionAtlas("allen_mouse_10um", 1320, 0, 1319))
+        assert not adult.lies_as(PositionAtlas("allen_mouse_10um", 1321, 1, 1319))
 
 
 class TestSliceAlignmentRows:

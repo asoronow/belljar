@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from belljar.config import PAINTED_REFERENCE
@@ -92,6 +93,24 @@ class AtlasSource(ABC):
         None for an atlas that is not kept as registered files.
         """
         return ()
+
+    @cached_property
+    def labelled_planes(self) -> tuple[int, int]:
+        """The first and the last coronal plane that hold a label: the two ends of the brain.
+
+        The planes are read from either end until one holds a label, once for
+        the atlas.
+
+        Raises:
+            ValueError: If no plane holds a label.
+        """
+        annotation = self.annotation
+        planes = annotation.shape[0]
+        first = next((plane for plane in range(planes) if annotation[plane].any()), None)
+        if first is None:
+            raise ValueError(f"the annotation of the atlas {self.atlas_name} holds no label")
+        last = next(plane for plane in range(planes - 1, -1, -1) if annotation[plane].any())
+        return first, last
 
     @property
     def ap_range(self) -> tuple[int, int]:

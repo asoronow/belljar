@@ -42,6 +42,27 @@ def _alignment(**changes: object) -> SliceAlignment:
     return SliceAlignment(**values)  # type: ignore[arg-type]
 
 
+class TestLabelledPlanes:
+    @staticmethod
+    def _with_brain(planes: slice) -> ArrayAtlas:
+        annotation = np.zeros(SHAPE, np.uint32)
+        annotation[planes, 4:8, 4:8] = CEREBRUM
+        return ArrayAtlas(np.zeros(SHAPE, np.uint8), annotation, STRUCTURES)
+
+    def test_brain_lies_between_the_first_and_the_last_plane_that_hold_a_label(self) -> None:
+        assert self._with_brain(slice(3, SHAPE[0] - 5)).labelled_planes == (3, SHAPE[0] - 6)
+
+    def test_brain_that_fills_the_volume_ends_with_it(self, atlas: ArrayAtlas) -> None:
+        assert atlas.labelled_planes == (0, SHAPE[0] - 1)
+
+    def test_brain_of_one_plane_starts_and_ends_on_it(self) -> None:
+        assert self._with_brain(slice(7, 8)).labelled_planes == (7, 7)
+
+    def test_atlas_without_a_label_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="holds no label"):
+            _ = self._with_brain(slice(0, 0)).labelled_planes
+
+
 class TestPlane:
     def test_alignment_in_the_rotation_model_is_cut_by_the_rotation_slicer(
         self, atlas: ArrayAtlas

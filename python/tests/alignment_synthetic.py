@@ -57,7 +57,12 @@ SAM_FILE, SAM_BODY = "sam_stand_in.pth", b"stand-in for the segmentation weights
 DINOV2_FILE, DINOV2_BODY = "dinov2_stand_in.safetensors", b"stand-in for the feature weights\n" * 15
 
 
-POSITIONS_ATLAS = {"name": ArrayAtlas.atlas_name, "planes": PLANES}
+POSITIONS_ATLAS = {
+    "name": ArrayAtlas.atlas_name,
+    "planes": PLANES,
+    "first_plane": 0,
+    "last_plane": PLANES - 1,
+}
 """The atlas of :func:`atlas`, as the alignments of a run name the one their positions count."""
 
 

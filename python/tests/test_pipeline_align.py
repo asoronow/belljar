@@ -362,12 +362,13 @@ class TestSettings:
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
+        stated = {"name": "another_atlas", "planes": 600, "first_plane": 100, "last_plane": 500}
         params = AlignParams.model_validate(
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "positions_atlas": {"name": "allen_ccfv3_2022_10um", "planes": 1320},
-                "alignments": world.rows(["intact"], ap_position=825.0),
+                "positions_atlas": stated,
+                "alignments": world.rows(["intact"], ap_position=200.0),
             }
         )
 
@@ -377,17 +378,19 @@ class TestSettings:
 
         assert result.success, result.warnings
         assert result.warnings == [
-            "Check intact: its position, plane 5, was converted from plane 825 of the 1320 of "
-            "allen_ccfv3_2022_10um"
+            "Check intact: its position, plane 2, was converted from plane 200 of the 600 of "
+            "another_atlas"
         ]
         (row,) = result.metrics["per_section"]
         assert row["check_position"] is True
-        stated = _report(tmp_path / "aligned", "intact")["slice"]
-        assert stated["ap_position"] == 5.0
-        assert stated["converted_from"] == {
-            "atlas": "allen_ccfv3_2022_10um",
-            "planes": 1320,
-            "ap_position": 825.0,
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == 1.75
+        assert cut_by["converted_from"] == {
+            "atlas": "another_atlas",
+            "planes": 600,
+            "first_plane": 100,
+            "last_plane": 500,
+            "ap_position": 200.0,
         }
 
     def test_alignments_that_name_no_atlas_are_read_as_planes_of_the_adult_atlas(
@@ -399,7 +402,7 @@ class TestSettings:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
-                "alignments": world.rows(["intact"], ap_position=330.0),
+                "alignments": world.rows(["intact"], ap_position=660.0),
             }
         )
 
@@ -408,9 +411,32 @@ class TestSettings:
         )
 
         assert result.success, result.warnings
-        stated = _report(tmp_path / "aligned", "intact")["slice"]
-        assert stated["ap_position"] == 2.0
-        assert stated["converted_from"]["atlas"] == "allen_ccfv3_2022_10um"
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == 3.5
+        assert cut_by["converted_from"] == {
+            "atlas": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "first_plane": 1,
+            "last_plane": 1319,
+            "ap_position": 660.0,
+        }
+
+    def test_atlas_of_another_name_whose_brain_lies_alike_is_not_converted(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        alike = {**world.POSITIONS_ATLAS, "name": "another_atlas"}
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(),
+            world.params(sections, tmp_path / "aligned", ["intact"], positions_atlas=alike),
+        )
+
+        assert result.success and result.warnings == []
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == world.SLICE["ap_position"]
+        assert cut_by["converted_from"] is None
 
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path

@@ -26,7 +26,7 @@ STEMS = ["sec_a", "sec_b"]
 
 
 # The atlas of the ``structured_provider`` fixture.
-POSITIONS_ATLAS = {"name": "test_atlas", "planes": 100}
+POSITIONS_ATLAS = {"name": "test_atlas", "planes": 100, "first_plane": 0, "last_plane": 99}
 
 
 @pytest.fixture

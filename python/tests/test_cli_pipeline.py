@@ -181,7 +181,12 @@ class TestEstimateStep:
 
         assert "alignments" in data
         assert "metadata" in data
-        assert data["positions_atlas"] == {"name": "allen_ccfv3_2022_10um", "planes": 1320}
+        assert data["positions_atlas"] == {
+            "name": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "first_plane": 1,
+            "last_plane": 1319,
+        }
         assert len(data["alignments"]) == 5
         assert data["metadata"]["total_sections"] == 5
 

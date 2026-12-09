@@ -288,7 +288,12 @@ class TestParamConstruction:
     def test_align_reads_the_atlas_the_estimates_are_stated_in(self, tmp_path: Path) -> None:
         estimates = tmp_path / "estimates.json"
         row = {"section_name": "s0", "ap_position": 300, "x_angle": 0.0, "y_angle": 0.0}
-        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+        stated = {
+            "name": "demba_allen_seg_dev_mouse_p4_20um",
+            "planes": 705,
+            "first_plane": 69,
+            "last_plane": 575,
+        }
         estimates.write_text(
             json.dumps({"alignments": [row], "positions_atlas": stated, "metadata": {}})
         )
@@ -299,7 +304,9 @@ class TestParamConstruction:
         params = build_step_params(args)
 
         assert isinstance(params, AlignParams)
-        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+        assert params.positions_atlas == PositionAtlas(
+            "demba_allen_seg_dev_mouse_p4_20um", 705, 69, 575
+        )
         assert params.alignments[0].ap_position == 300.0
 
     def test_estimates_with_an_atlas_that_cannot_be_read_are_refused(
