@@ -115,7 +115,7 @@ let made = 0;
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;
 /** How many pictures of tiles the library keeps; each is one image whatever the count of channels. */
-const KEPT_TILES = 400;
+const KEPT_TILES = 200;
 const TILES_AT_ONCE = 4;
 const LIBRARY_STYLE = "style[data-openseadragon-mobile-css]";
 /**
@@ -347,6 +347,8 @@ export function createViewer(options: ViewerOptions): Viewer {
           },
         )
         .finally(() => {
+          // The library keeps the job with the tile; what was loaded for it is not kept with it.
+          delete hold.cancel;
           inFlight -= 1;
           tellTiles();
         });
