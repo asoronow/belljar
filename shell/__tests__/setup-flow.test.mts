@@ -99,13 +99,17 @@ test("a setting is changed, told as changed, and reset to its default", async ()
   };
 
   assert.equal((await read()).problem, null, "no file yet is no problem");
-  assert.equal((await bridge("settings.set", setParams("detection.tile_size", 512))).ok, true);
+  const set = await bridge("settings.set", setParams("detection.tile_size", 512));
+  assert.ok(set.ok);
   let defaults = await read();
+  assert.deepEqual(parseDefaults(set.result), defaults, "a change is answered with the settings as they then are");
   assert.equal(defaults.values["detection.tile_size"], 512);
   assert.equal(isChanged(defaults, "detection.tile_size"), true);
 
-  assert.equal((await bridge("settings.reset", resetParams("detection.tile_size"))).ok, true);
+  const reset = await bridge("settings.reset", resetParams("detection.tile_size"));
+  assert.ok(reset.ok);
   defaults = await read();
+  assert.deepEqual(parseDefaults(reset.result), defaults);
   assert.equal(defaults.values["detection.tile_size"], 640);
   assert.equal(isChanged(defaults, "detection.tile_size"), false);
 });
@@ -128,7 +132,7 @@ test("a settings file with a problem is told in the sentence of the server", asy
   const outcome = await bridge("settings.get", undefined);
 
   assert.ok(outcome.ok);
-  assert.equal(parseDefaults(outcome.result)?.problem, "The settings file was damaged and has been set aside. The defaults are in use.");
+  assert.equal(parseDefaults(outcome.result)?.problem, "The settings file is not JSON (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)). The defaults are used in their place.");
 });
 
 test("a server that keeps no settings answers that it has no such method", async () => {

@@ -1,0 +1,641 @@
+{
+  "fresh": {
+    "result": {
+      "values": {},
+      "defaults": {
+        "registration": {
+          "processing_resolution": 512,
+          "rigid_iterations": 200,
+          "rigid_step_length": 2.0,
+          "affine_iterations": 100,
+          "affine_step_length": 1.0,
+          "bspline_iterations": 200,
+          "bspline_learning_rate": 0.0001,
+          "bspline_grid_size": 10,
+          "histogram_levels": 1024,
+          "histogram_match_points": 10,
+          "layer_intensity_adjustments": {
+            "layer 4": 15,
+            "layer 5": -7
+          }
+        },
+        "dense_registration": {
+          "feature_long_side": 1260,
+          "feature_components": 24,
+          "control_grids": [
+            5,
+            9,
+            17
+          ],
+          "bending_weight": 0.2,
+          "outline_weight": 4.0,
+          "field_iterations": 150,
+          "field_learning_rate": 0.01,
+          "feature_field": true,
+          "polish": true,
+          "polish_mesh": 4,
+          "polish_levels": 2,
+          "polish_iterations": 40,
+          "label_vote_sigma": 1.5,
+          "exact": false,
+          "itk_threads": 4,
+          "folding_check": 0.005,
+          "folding_limit": 0.05
+        },
+        "atlas_cut": {
+          "enabled": true,
+          "min_damage": 0.02,
+          "fit_margin": 0.005,
+          "polish_both_candidates": false
+        },
+        "refinement": {
+          "enabled": true,
+          "tile_side_share": 0.34,
+          "tile_overlap": 0.5,
+          "tile_min_tissue_share": 0.05,
+          "tile_long_side": 840,
+          "tile_feature_components": 24,
+          "tile_control_grids": [
+            5,
+            9
+          ],
+          "tile_iterations": 100,
+          "tile_learning_rate": 0.01,
+          "tile_bending_weight": 0.2,
+          "tile_outline_weight": 4.0,
+          "tile_smoothing_sigma": 8.0,
+          "cortex_growth_px": 25,
+          "cortex_fade_sigma": 6.0,
+          "laminar_working_side": 512,
+          "laminar_depth_knots": 10,
+          "laminar_grid": 13,
+          "laminar_iterations": 100,
+          "laminar_learning_rate": 0.05,
+          "laminar_max_shift": 0.15,
+          "laminar_window_share": 0.5,
+          "laminar_along_cortex_weight": 3.0,
+          "laminar_along_depth_weight": 1.0,
+          "laminar_inversion_weight": 100.0
+        },
+        "align": {
+          "fetch_weights": true,
+          "classical_fallback": true,
+          "torch_threads": 4
+        },
+        "detection": {
+          "confidence_threshold": 0.85,
+          "area_threshold": 200.0,
+          "eccentricity_threshold": 0.95,
+          "tile_size": 640,
+          "overlap_ratio": 0.1,
+          "model_name": "ancientwizard.pt"
+        },
+        "atlas": {
+          "atlas_name": "allen_ccfv3_2022_10um",
+          "age_range": "adult",
+          "reference_name": "default",
+          "cerebrum_parent_ids": [
+            "567",
+            "971",
+            "940",
+            "443",
+            "1099",
+            "579",
+            "484682520",
+            "484682512"
+          ],
+          "use_legacy": false
+        },
+        "estimation": {
+          "input_size": 256,
+          "normalization_mean": 0.1253,
+          "normalization_std": 0.0986,
+          "mc_dropout_samples": 10,
+          "preprocessing": "clahe",
+          "orthogonalize_directions": true,
+          "backbone": "resnet50"
+        }
+      },
+      "path": "<home>/settings.json",
+      "status": "missing",
+      "problem": null
+    }
+  },
+  "set": {
+    "result": {
+      "values": {
+        "detection": {
+          "tile_size": 512
+        }
+      },
+      "defaults": {
+        "registration": {
+          "processing_resolution": 512,
+          "rigid_iterations": 200,
+          "rigid_step_length": 2.0,
+          "affine_iterations": 100,
+          "affine_step_length": 1.0,
+          "bspline_iterations": 200,
+          "bspline_learning_rate": 0.0001,
+          "bspline_grid_size": 10,
+          "histogram_levels": 1024,
+          "histogram_match_points": 10,
+          "layer_intensity_adjustments": {
+            "layer 4": 15,
+            "layer 5": -7
+          }
+        },
+        "dense_registration": {
+          "feature_long_side": 1260,
+          "feature_components": 24,
+          "control_grids": [
+            5,
+            9,
+            17
+          ],
+          "bending_weight": 0.2,
+          "outline_weight": 4.0,
+          "field_iterations": 150,
+          "field_learning_rate": 0.01,
+          "feature_field": true,
+          "polish": true,
+          "polish_mesh": 4,
+          "polish_levels": 2,
+          "polish_iterations": 40,
+          "label_vote_sigma": 1.5,
+          "exact": false,
+          "itk_threads": 4,
+          "folding_check": 0.005,
+          "folding_limit": 0.05
+        },
+        "atlas_cut": {
+          "enabled": true,
+          "min_damage": 0.02,
+          "fit_margin": 0.005,
+          "polish_both_candidates": false
+        },
+        "refinement": {
+          "enabled": true,
+          "tile_side_share": 0.34,
+          "tile_overlap": 0.5,
+          "tile_min_tissue_share": 0.05,
+          "tile_long_side": 840,
+          "tile_feature_components": 24,
+          "tile_control_grids": [
+            5,
+            9
+          ],
+          "tile_iterations": 100,
+          "tile_learning_rate": 0.01,
+          "tile_bending_weight": 0.2,
+          "tile_outline_weight": 4.0,
+          "tile_smoothing_sigma": 8.0,
+          "cortex_growth_px": 25,
+          "cortex_fade_sigma": 6.0,
+          "laminar_working_side": 512,
+          "laminar_depth_knots": 10,
+          "laminar_grid": 13,
+          "laminar_iterations": 100,
+          "laminar_learning_rate": 0.05,
+          "laminar_max_shift": 0.15,
+          "laminar_window_share": 0.5,
+          "laminar_along_cortex_weight": 3.0,
+          "laminar_along_depth_weight": 1.0,
+          "laminar_inversion_weight": 100.0
+        },
+        "align": {
+          "fetch_weights": true,
+          "classical_fallback": true,
+          "torch_threads": 4
+        },
+        "detection": {
+          "confidence_threshold": 0.85,
+          "area_threshold": 200.0,
+          "eccentricity_threshold": 0.95,
+          "tile_size": 640,
+          "overlap_ratio": 0.1,
+          "model_name": "ancientwizard.pt"
+        },
+        "atlas": {
+          "atlas_name": "allen_ccfv3_2022_10um",
+          "age_range": "adult",
+          "reference_name": "default",
+          "cerebrum_parent_ids": [
+            "567",
+            "971",
+            "940",
+            "443",
+            "1099",
+            "579",
+            "484682520",
+            "484682512"
+          ],
+          "use_legacy": false
+        },
+        "estimation": {
+          "input_size": 256,
+          "normalization_mean": 0.1253,
+          "normalization_std": 0.0986,
+          "mc_dropout_samples": 10,
+          "preprocessing": "clahe",
+          "orthogonalize_directions": true,
+          "backbone": "resnet50"
+        }
+      },
+      "path": "<home>/settings.json",
+      "status": "ok",
+      "problem": null
+    }
+  },
+  "kept": {
+    "result": {
+      "values": {
+        "detection": {
+          "tile_size": 512
+        }
+      },
+      "defaults": {
+        "registration": {
+          "processing_resolution": 512,
+          "rigid_iterations": 200,
+          "rigid_step_length": 2.0,
+          "affine_iterations": 100,
+          "affine_step_length": 1.0,
+          "bspline_iterations": 200,
+          "bspline_learning_rate": 0.0001,
+          "bspline_grid_size": 10,
+          "histogram_levels": 1024,
+          "histogram_match_points": 10,
+          "layer_intensity_adjustments": {
+            "layer 4": 15,
+            "layer 5": -7
+          }
+        },
+        "dense_registration": {
+          "feature_long_side": 1260,
+          "feature_components": 24,
+          "control_grids": [
+            5,
+            9,
+            17
+          ],
+          "bending_weight": 0.2,
+          "outline_weight": 4.0,
+          "field_iterations": 150,
+          "field_learning_rate": 0.01,
+          "feature_field": true,
+          "polish": true,
+          "polish_mesh": 4,
+          "polish_levels": 2,
+          "polish_iterations": 40,
+          "label_vote_sigma": 1.5,
+          "exact": false,
+          "itk_threads": 4,
+          "folding_check": 0.005,
+          "folding_limit": 0.05
+        },
+        "atlas_cut": {
+          "enabled": true,
+          "min_damage": 0.02,
+          "fit_margin": 0.005,
+          "polish_both_candidates": false
+        },
+        "refinement": {
+          "enabled": true,
+          "tile_side_share": 0.34,
+          "tile_overlap": 0.5,
+          "tile_min_tissue_share": 0.05,
+          "tile_long_side": 840,
+          "tile_feature_components": 24,
+          "tile_control_grids": [
+            5,
+            9
+          ],
+          "tile_iterations": 100,
+          "tile_learning_rate": 0.01,
+          "tile_bending_weight": 0.2,
+          "tile_outline_weight": 4.0,
+          "tile_smoothing_sigma": 8.0,
+          "cortex_growth_px": 25,
+          "cortex_fade_sigma": 6.0,
+          "laminar_working_side": 512,
+          "laminar_depth_knots": 10,
+          "laminar_grid": 13,
+          "laminar_iterations": 100,
+          "laminar_learning_rate": 0.05,
+          "laminar_max_shift": 0.15,
+          "laminar_window_share": 0.5,
+          "laminar_along_cortex_weight": 3.0,
+          "laminar_along_depth_weight": 1.0,
+          "laminar_inversion_weight": 100.0
+        },
+        "align": {
+          "fetch_weights": true,
+          "classical_fallback": true,
+          "torch_threads": 4
+        },
+        "detection": {
+          "confidence_threshold": 0.85,
+          "area_threshold": 200.0,
+          "eccentricity_threshold": 0.95,
+          "tile_size": 640,
+          "overlap_ratio": 0.1,
+          "model_name": "ancientwizard.pt"
+        },
+        "atlas": {
+          "atlas_name": "allen_ccfv3_2022_10um",
+          "age_range": "adult",
+          "reference_name": "default",
+          "cerebrum_parent_ids": [
+            "567",
+            "971",
+            "940",
+            "443",
+            "1099",
+            "579",
+            "484682520",
+            "484682512"
+          ],
+          "use_legacy": false
+        },
+        "estimation": {
+          "input_size": 256,
+          "normalization_mean": 0.1253,
+          "normalization_std": 0.0986,
+          "mc_dropout_samples": 10,
+          "preprocessing": "clahe",
+          "orthogonalize_directions": true,
+          "backbone": "resnet50"
+        }
+      },
+      "path": "<home>/settings.json",
+      "status": "ok",
+      "problem": null
+    }
+  },
+  "reset": {
+    "result": {
+      "values": {},
+      "defaults": {
+        "registration": {
+          "processing_resolution": 512,
+          "rigid_iterations": 200,
+          "rigid_step_length": 2.0,
+          "affine_iterations": 100,
+          "affine_step_length": 1.0,
+          "bspline_iterations": 200,
+          "bspline_learning_rate": 0.0001,
+          "bspline_grid_size": 10,
+          "histogram_levels": 1024,
+          "histogram_match_points": 10,
+          "layer_intensity_adjustments": {
+            "layer 4": 15,
+            "layer 5": -7
+          }
+        },
+        "dense_registration": {
+          "feature_long_side": 1260,
+          "feature_components": 24,
+          "control_grids": [
+            5,
+            9,
+            17
+          ],
+          "bending_weight": 0.2,
+          "outline_weight": 4.0,
+          "field_iterations": 150,
+          "field_learning_rate": 0.01,
+          "feature_field": true,
+          "polish": true,
+          "polish_mesh": 4,
+          "polish_levels": 2,
+          "polish_iterations": 40,
+          "label_vote_sigma": 1.5,
+          "exact": false,
+          "itk_threads": 4,
+          "folding_check": 0.005,
+          "folding_limit": 0.05
+        },
+        "atlas_cut": {
+          "enabled": true,
+          "min_damage": 0.02,
+          "fit_margin": 0.005,
+          "polish_both_candidates": false
+        },
+        "refinement": {
+          "enabled": true,
+          "tile_side_share": 0.34,
+          "tile_overlap": 0.5,
+          "tile_min_tissue_share": 0.05,
+          "tile_long_side": 840,
+          "tile_feature_components": 24,
+          "tile_control_grids": [
+            5,
+            9
+          ],
+          "tile_iterations": 100,
+          "tile_learning_rate": 0.01,
+          "tile_bending_weight": 0.2,
+          "tile_outline_weight": 4.0,
+          "tile_smoothing_sigma": 8.0,
+          "cortex_growth_px": 25,
+          "cortex_fade_sigma": 6.0,
+          "laminar_working_side": 512,
+          "laminar_depth_knots": 10,
+          "laminar_grid": 13,
+          "laminar_iterations": 100,
+          "laminar_learning_rate": 0.05,
+          "laminar_max_shift": 0.15,
+          "laminar_window_share": 0.5,
+          "laminar_along_cortex_weight": 3.0,
+          "laminar_along_depth_weight": 1.0,
+          "laminar_inversion_weight": 100.0
+        },
+        "align": {
+          "fetch_weights": true,
+          "classical_fallback": true,
+          "torch_threads": 4
+        },
+        "detection": {
+          "confidence_threshold": 0.85,
+          "area_threshold": 200.0,
+          "eccentricity_threshold": 0.95,
+          "tile_size": 640,
+          "overlap_ratio": 0.1,
+          "model_name": "ancientwizard.pt"
+        },
+        "atlas": {
+          "atlas_name": "allen_ccfv3_2022_10um",
+          "age_range": "adult",
+          "reference_name": "default",
+          "cerebrum_parent_ids": [
+            "567",
+            "971",
+            "940",
+            "443",
+            "1099",
+            "579",
+            "484682520",
+            "484682512"
+          ],
+          "use_legacy": false
+        },
+        "estimation": {
+          "input_size": 256,
+          "normalization_mean": 0.1253,
+          "normalization_std": 0.0986,
+          "mc_dropout_samples": 10,
+          "preprocessing": "clahe",
+          "orthogonalize_directions": true,
+          "backbone": "resnet50"
+        }
+      },
+      "path": "<home>/settings.json",
+      "status": "ok",
+      "problem": null
+    }
+  },
+  "out_of_range": {
+    "error": {
+      "code": -32602,
+      "message": "Invalid params for settings.set: detection.confidence_threshold: Input should be less than or equal to 1",
+      "data": "detection.confidence_threshold: Input should be less than or equal to 1"
+    }
+  },
+  "two_refused": {
+    "error": {
+      "code": -32602,
+      "message": "Invalid params for settings.set: align.torch_threads: Input should be greater than or equal to 1; detection.tile_size: Input should be a valid integer, got a number with a fractional part",
+      "data": "align.torch_threads: Input should be greater than or equal to 1\ndetection.tile_size: Input should be a valid integer, got a number with a fractional part"
+    }
+  },
+  "no_such_setting": {
+    "error": {
+      "code": -32602,
+      "message": "Invalid params for settings.reset: detection.tile: no such setting",
+      "data": "detection.tile: no such setting"
+    }
+  },
+  "problem_file": {
+    "result": {
+      "values": {},
+      "defaults": {
+        "registration": {
+          "processing_resolution": 512,
+          "rigid_iterations": 200,
+          "rigid_step_length": 2.0,
+          "affine_iterations": 100,
+          "affine_step_length": 1.0,
+          "bspline_iterations": 200,
+          "bspline_learning_rate": 0.0001,
+          "bspline_grid_size": 10,
+          "histogram_levels": 1024,
+          "histogram_match_points": 10,
+          "layer_intensity_adjustments": {
+            "layer 4": 15,
+            "layer 5": -7
+          }
+        },
+        "dense_registration": {
+          "feature_long_side": 1260,
+          "feature_components": 24,
+          "control_grids": [
+            5,
+            9,
+            17
+          ],
+          "bending_weight": 0.2,
+          "outline_weight": 4.0,
+          "field_iterations": 150,
+          "field_learning_rate": 0.01,
+          "feature_field": true,
+          "polish": true,
+          "polish_mesh": 4,
+          "polish_levels": 2,
+          "polish_iterations": 40,
+          "label_vote_sigma": 1.5,
+          "exact": false,
+          "itk_threads": 4,
+          "folding_check": 0.005,
+          "folding_limit": 0.05
+        },
+        "atlas_cut": {
+          "enabled": true,
+          "min_damage": 0.02,
+          "fit_margin": 0.005,
+          "polish_both_candidates": false
+        },
+        "refinement": {
+          "enabled": true,
+          "tile_side_share": 0.34,
+          "tile_overlap": 0.5,
+          "tile_min_tissue_share": 0.05,
+          "tile_long_side": 840,
+          "tile_feature_components": 24,
+          "tile_control_grids": [
+            5,
+            9
+          ],
+          "tile_iterations": 100,
+          "tile_learning_rate": 0.01,
+          "tile_bending_weight": 0.2,
+          "tile_outline_weight": 4.0,
+          "tile_smoothing_sigma": 8.0,
+          "cortex_growth_px": 25,
+          "cortex_fade_sigma": 6.0,
+          "laminar_working_side": 512,
+          "laminar_depth_knots": 10,
+          "laminar_grid": 13,
+          "laminar_iterations": 100,
+          "laminar_learning_rate": 0.05,
+          "laminar_max_shift": 0.15,
+          "laminar_window_share": 0.5,
+          "laminar_along_cortex_weight": 3.0,
+          "laminar_along_depth_weight": 1.0,
+          "laminar_inversion_weight": 100.0
+        },
+        "align": {
+          "fetch_weights": true,
+          "classical_fallback": true,
+          "torch_threads": 4
+        },
+        "detection": {
+          "confidence_threshold": 0.85,
+          "area_threshold": 200.0,
+          "eccentricity_threshold": 0.95,
+          "tile_size": 640,
+          "overlap_ratio": 0.1,
+          "model_name": "ancientwizard.pt"
+        },
+        "atlas": {
+          "atlas_name": "allen_ccfv3_2022_10um",
+          "age_range": "adult",
+          "reference_name": "default",
+          "cerebrum_parent_ids": [
+            "567",
+            "971",
+            "940",
+            "443",
+            "1099",
+            "579",
+            "484682520",
+            "484682512"
+          ],
+          "use_legacy": false
+        },
+        "estimation": {
+          "input_size": 256,
+          "normalization_mean": 0.1253,
+          "normalization_std": 0.0986,
+          "mc_dropout_samples": 10,
+          "preprocessing": "clahe",
+          "orthogonalize_directions": true,
+          "backbone": "resnet50"
+        }
+      },
+      "path": "<home>/settings.json",
+      "status": "malformed",
+      "problem": "The settings file is not JSON (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)). The defaults are used in their place."
+    }
+  }
+}

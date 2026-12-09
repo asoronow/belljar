@@ -1,6 +1,7 @@
 // A stand-in for the Python server, speaking the same frames. What it does out of the
 // ordinary is chosen through FAKE_SERVER_* variables, so one script serves every test.
-import { closeSync, existsSync } from "node:fs";
+import { closeSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { isRecord } from "../api.mjs";
@@ -94,48 +95,60 @@ async function fetchFiles(id: unknown, names: readonly string[], status: () => R
   send({ jsonrpc: "2.0", id, result: { success: errors.length === 0, errors, ...status() } });
 }
 
-// The settings of the server, as far as the window shows them. FAKE_SERVER_SETTINGS=none makes
-// the methods unknown, as on a server that keeps none; FAKE_SERVER_SETTINGS_STATUS sets how the
-// file was found; FAKE_SERVER_SETTINGS_REFUSE names a field every change of which is refused.
-const SETTINGS_DEFAULTS: Readonly<Record<string, Readonly<Record<string, number | boolean>>>> = {
-  align: { fetch_weights: true, classical_fallback: true, torch_threads: 4 },
-  detection: { confidence_threshold: 0.85, tile_size: 640, overlap_ratio: 0.1 },
-};
+// The settings of the server. Its defaults are those the real server answered with, as the
+// contract fixture keeps them. FAKE_SERVER_SETTINGS=none makes the methods unknown, as on a
+// server from before it kept any; FAKE_SERVER_SETTINGS_STATUS sets how the file was found;
+// FAKE_SERVER_SETTINGS_REFUSE names a field every change of which is refused;
+// FAKE_SERVER_SETTINGS_VALUES holds what the user set already, as {"section": {"field": value}}.
+type SettingValue = number | boolean | string;
+const settingsContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "settings-contract.json"), "utf8"));
+const settingsFresh = isRecord(settingsContract) && isRecord(settingsContract["fresh"]) ? settingsContract["fresh"]["result"] : null;
+const SETTINGS_DEFAULTS: Readonly<Record<string, unknown>> = isRecord(settingsFresh) && isRecord(settingsFresh["defaults"]) ? settingsFresh["defaults"] : {};
 const settingsKept = env["FAKE_SERVER_SETTINGS"] !== "none";
-const settingsStatus = env["FAKE_SERVER_SETTINGS_STATUS"] ?? "missing";
 const settingsRefused = env["FAKE_SERVER_SETTINGS_REFUSE"];
 const SETTINGS_PROBLEMS: Readonly<Record<string, string>> = {
-  unreadable: "The settings file could not be read. The defaults are in use.",
-  malformed: "The settings file was damaged and has been set aside. The defaults are in use.",
-  newer_version: "The settings file is from a newer Belljar and has been left alone. The defaults are in use.",
-  invalid: "The settings file held values that are not allowed and has been set aside. The defaults are in use.",
+  unreadable: "The settings file cannot be read ([Errno 13] Permission denied: '/home/user/.belljar/settings.json')",
+  malformed: "The settings file is not JSON (Expecting property name enclosed in double quotes: line 1 column 2 (char 1))",
+  newer_version: "The settings file was written by a newer version of Belljar (schema 2, and this version reads schema 1)",
+  invalid: "The settings file holds settings this version does not take, which are left out: detection.tile: Extra inputs are not permitted",
 };
-let settingsWritten = false;
-const settingsValues: Record<string, Record<string, number | boolean>> = Object.fromEntries(
-  Object.entries(SETTINGS_DEFAULTS).map(([section, fields]) => [section, { ...fields }]),
-);
-// FAKE_SERVER_SETTINGS_VALUES holds changes already made, as {"section": {"field": value}}.
+let settingsStatus = env["FAKE_SERVER_SETTINGS_STATUS"] ?? "missing";
+const settingsValues: Record<string, Record<string, SettingValue>> = {};
+
+function defaultOf(section: string, field: string): unknown {
+  const fields = SETTINGS_DEFAULTS[section];
+  return isRecord(fields) ? fields[field] : undefined;
+}
+
+function keepSetting(section: string, field: string, value: SettingValue): void {
+  settingsValues[section] = { ...settingsValues[section], [field]: value };
+  settingsStatus = "ok";
+}
+
 const settingsMade: unknown = JSON.parse(env["FAKE_SERVER_SETTINGS_VALUES"] ?? "{}");
 for (const [section, fields] of Object.entries(isRecord(settingsMade) ? settingsMade : {})) {
-  Object.assign(settingsValues[section] ?? {}, fields);
-  settingsWritten = true;
+  for (const [field, value] of Object.entries(isRecord(fields) ? fields : {})) {
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
+      keepSetting(section, field, value);
+    }
+  }
 }
 
 function settingsAnswer(): Record<string, unknown> {
-  const status = settingsStatus === "missing" && settingsWritten ? "ok" : settingsStatus;
+  const problem = SETTINGS_PROBLEMS[settingsStatus];
   return {
     values: settingsValues,
     defaults: SETTINGS_DEFAULTS,
     path: "/home/user/.belljar/settings.json",
-    status,
-    problem: SETTINGS_PROBLEMS[status] ?? null,
+    status: settingsStatus,
+    problem: problem === undefined ? null : `${problem}. The defaults are used in their place.`,
   };
 }
 
 /** What is wrong with a value, as the server words it, or null. */
 function settingProblem(key: string, value: unknown): string | null {
   const [section = "", field = ""] = key.split(".");
-  const initial = SETTINGS_DEFAULTS[section]?.[field];
+  const initial = defaultOf(section, field);
   if (initial === undefined) {
     return "Extra inputs are not permitted";
   }
@@ -145,28 +158,31 @@ function settingProblem(key: string, value: unknown): string | null {
   if (typeof initial === "boolean") {
     return typeof value === "boolean" ? null : "Input should be a valid boolean";
   }
+  if (typeof initial !== "number") {
+    return typeof value === typeof initial ? null : "Input should be a valid string";
+  }
   if (typeof value !== "number") {
     return "Input should be a valid number";
   }
   if (key === "detection.confidence_threshold") {
     return value < 0 ? "Input should be greater than or equal to 0" : value > 1 ? "Input should be less than or equal to 1" : null;
   }
-  if (!Number.isInteger(value)) {
-    return "Input should be a valid integer";
+  if (Number.isInteger(initial) && !Number.isInteger(value)) {
+    return "Input should be a valid integer, got a number with a fractional part";
   }
   return key === "align.torch_threads" && value < 1 ? "Input should be greater than or equal to 1" : null;
 }
 
 function setSettings(id: unknown, params: Record<string, unknown>): void {
   const values = params["values"];
-  const changes: [string, string, number | boolean][] = [];
+  const changes: [string, string, SettingValue][] = [];
   const problems: string[] = [];
   for (const [section, fields] of Object.entries(isRecord(values) ? values : {})) {
     for (const [field, value] of Object.entries(isRecord(fields) ? fields : {})) {
       const problem = settingProblem(`${section}.${field}`, value);
       if (problem !== null) {
         problems.push(`${section}.${field}: ${problem}`);
-      } else if (typeof value === "number" || typeof value === "boolean") {
+      } else if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
         changes.push([section, field, value]);
       }
     }
@@ -177,24 +193,34 @@ function setSettings(id: unknown, params: Record<string, unknown>): void {
     return;
   }
   for (const [section, field, value] of changes) {
-    Object.assign(settingsValues[section] ?? {}, { [field]: value });
+    keepSetting(section, field, value);
   }
-  settingsWritten = true;
+  settingsStatus = "ok";
   send({ jsonrpc: "2.0", id, result: settingsAnswer() });
 }
 
 function resetSettings(id: unknown, params: Record<string, unknown>): void {
-  const keys = Array.isArray(params["keys"]) ? params["keys"].map(String) : Object.entries(SETTINGS_DEFAULTS).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+  const all = Object.entries(settingsValues).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+  const keys = Array.isArray(params["keys"]) ? params["keys"].map(String) : all;
+  const unknown = keys.filter((key) => {
+    const [section = "", field = ""] = key.split(".");
+    return defaultOf(section, field) === undefined;
+  });
+  if (unknown.length > 0) {
+    refuse(id, `Invalid params for settings.reset: ${unknown.map((key) => `${key}: no such setting`).join("; ")}`);
+    return;
+  }
   for (const key of keys) {
     const [section = "", field = ""] = key.split(".");
-    const initial = SETTINGS_DEFAULTS[section]?.[field];
-    if (initial === undefined) {
-      refuse(id, `Invalid params for settings.reset: ${key}: no such setting`);
-      return;
+    const { [field]: _taken, ...left } = settingsValues[section] ?? {};
+    if (Object.keys(left).length > 0) {
+      settingsValues[section] = left;
+    } else {
+      // An object left empty goes with its last setting.
+      Reflect.deleteProperty(settingsValues, section);
     }
-    Object.assign(settingsValues[section] ?? {}, { [field]: initial });
   }
-  settingsWritten = true;
+  settingsStatus = "ok";
   send({ jsonrpc: "2.0", id, result: settingsAnswer() });
 }
 
