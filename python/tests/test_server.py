@@ -633,8 +633,10 @@ class TestAtlas:
 
         result = response["result"]
         assert result["atlas_name"] == "allen_ccfv3_2022_10um"
-        assert result["reference_name"] == "averaged_nissl"
+        assert result["reference_name"] == "default"
         assert result["age_range"] == "adult"
+        assert result["selected_atlas_name"] == "allen_ccfv3_2022_10um"
+        assert result["selected_reference_name"] == "averaged_nissl"
         assert result["atlas_files_dir"] == str(atlas_files_dir)
         assert result["atlas_cache_dir"] == str(atlas_cache_dir)
         assert result["files"][0] == {
@@ -879,6 +881,21 @@ class TestAtlas:
         ]
         assert brainglobe.loaded == []
 
+    def test_status_of_a_young_age_range_keeps_the_settings_beside_what_they_select(
+        self, brainglobe: BrainGlobe, client: Client
+    ) -> None:
+        client.call("config.set", {"atlas": {"age_range": "p4_6"}})
+
+        result = client.call("atlas.status")["result"]
+
+        assert result["atlas_name"] == "allen_ccfv3_2022_10um"
+        assert result["reference_name"] == "default"
+        assert result["age_range"] == "p4_6"
+        assert result["selected_atlas_name"] == "demba_allen_seg_dev_mouse_p4_20um"
+        assert result["selected_reference_name"] == "painted"
+        assert result["files"] == []
+        assert brainglobe.loaded == []
+
     def test_fetch_with_an_age_range_downloads_its_atlas_and_leaves_the_settings(
         self, brainglobe: BrainGlobe, server: BelljarServer, client: Client
     ) -> None:
@@ -886,9 +903,11 @@ class TestAtlas:
 
         result = response["result"]
         assert result["success"] is True
-        assert result["atlas_name"] == "demba_allen_seg_dev_mouse_p14_20um"
-        assert result["reference_name"] == "painted"
+        assert result["atlas_name"] == "allen_ccfv3_2022_10um"
+        assert result["reference_name"] == "default"
         assert result["age_range"] == "p11_17"
+        assert result["selected_atlas_name"] == "demba_allen_seg_dev_mouse_p14_20um"
+        assert result["selected_reference_name"] == "painted"
         assert result["files"] == []
         assert brainglobe.downloaded == ["demba_allen_seg_dev_mouse_p14_20um"]
         assert server.config.atlas.age_range == "adult"

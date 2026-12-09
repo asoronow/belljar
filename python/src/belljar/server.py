@@ -591,9 +591,11 @@ class BelljarServer:
         file, with ``cache_path`` and ``cache_built`` telling whether the
         volume has been decoded into the atlas cache, and ``credit`` for a
         file that has one. It is empty for a BrainGlobe atlas, which keeps its
-        own files. ``atlas_name`` and ``reference_name`` are those in use,
-        with the age range and the default reference resolved, and
-        ``age_range`` is that of the settings. ``age_ranges`` lists every age
+        own files. ``atlas_name``, ``reference_name`` and ``age_range`` are
+        those of the settings as they are written there.
+        ``selected_atlas_name`` and ``selected_reference_name`` are the atlas
+        and the reference in use, with the age range and the default
+        reference resolved. ``age_ranges`` lists every age
         range with its ``ages``, its ``atlas_name`` and whether the atlas is
         ``on_disk``; nothing is downloaded and BrainGlobe is not loaded.
         """
@@ -880,9 +882,11 @@ def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
     from belljar.atlas.prepare import age_range_status, atlas_status
 
     return {
-        "atlas_name": config.atlas.selected_atlas_name,
-        "reference_name": config.atlas.selected_reference_name,
+        "atlas_name": config.atlas.atlas_name,
+        "reference_name": config.atlas.reference_name,
         "age_range": config.atlas.age_range,
+        "selected_atlas_name": config.atlas.selected_atlas_name,
+        "selected_reference_name": config.atlas.selected_reference_name,
         "age_ranges": [asdict(status) for status in age_range_status(config)],
         "atlas_files_dir": str(config.atlas_files_dir),
         "atlas_cache_dir": str(config.atlas_cache_dir),
