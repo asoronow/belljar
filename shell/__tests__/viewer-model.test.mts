@@ -31,7 +31,7 @@ import {
   zoomedAbout,
   type Pyramid,
 } from "../renderer/viewer-model.mjs";
-import { levelSizes, syntheticMeta } from "./synthetic-pyramid.mjs";
+import { syntheticMeta } from "./synthetic-pyramid.mjs";
 
 const META = syntheticMeta({ width: 3000, height: 2200, channels: 3 }, "/raw/s1.tif");
 const VIEWPORT = { width: 1000, height: 600 };
@@ -64,38 +64,6 @@ test("the meta of a section is read as its pyramid", () => {
       [200, 5800],
     ],
   });
-});
-
-for (const [name, change] of [
-  ["another version", { version: 2 }],
-  ["no levels", { levels: [] }],
-  ["a first level that is not the full size", { levels: [{ width: 1500, height: 1100 }] }],
-  ["a level that is not half the one before", { levels: [{ width: 3000, height: 2200 }, { width: 1000, height: 1100 }] }],
-  ["a width that is no whole number", { width: 3000.5 }],
-  ["no channel", { channels: 0 }],
-  ["a tile of no size", { tile_size: 0 }],
-  ["levels that are not sizes", { levels: ["3000x2200"] }],
-] as const) {
-  test(`a meta with ${name} is not drawn`, () => {
-    assert.equal(parsePyramid({ ...META, ...change }), null);
-  });
-}
-
-test("what is no meta at all is not drawn", () => {
-  for (const value of [null, "meta", [], {}]) {
-    assert.equal(parsePyramid(value), null);
-  }
-});
-
-test("odd sizes halve rounding up, down to one pixel", () => {
-  const meta = { version: 1, width: 1025, height: 3, channels: 1, tile_size: 512, levels: levelSizes(1025, 3, 512) };
-
-  assert.deepEqual(pyramid(meta).levels, [
-    { width: 1025, height: 3 },
-    { width: 513, height: 2 },
-    { width: 257, height: 1 },
-  ]);
-  assert.deepEqual(pyramid(meta).displayRange, []);
 });
 
 test("the level drawn is the coarsest that has a pixel for every pixel of the device", () => {

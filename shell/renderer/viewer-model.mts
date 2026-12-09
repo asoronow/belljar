@@ -1,4 +1,6 @@
-import { isRecord } from "./json.mjs";
+import type { Pyramid, Size } from "./pyramid.mjs";
+
+export { parsePyramid, type Pyramid, type Size } from "./pyramid.mjs";
 
 /**
  * The geometry of the image viewer: which level of a pyramid to draw at a
@@ -11,25 +13,12 @@ import { isRecord } from "./json.mjs";
  * viewer, from its top left corner.
  */
 
-export interface Size {
-  readonly width: number;
-  readonly height: number;
-}
-
 export interface Point {
   readonly x: number;
   readonly y: number;
 }
 
 export interface Rect extends Point, Size {}
-
-export interface Pyramid extends Size {
-  readonly channels: number;
-  readonly tileSize: number;
-  readonly levels: readonly Size[];
-  /** For each channel, the values of the source image its tiles run from black to white over. */
-  readonly displayRange: readonly (readonly [number, number])[];
-}
 
 /** Where the viewer looks: the pixel of the section at its centre, and screen pixels per section pixel. */
 export interface View {
@@ -47,59 +36,6 @@ export interface TileAddress {
 export const MAX_SCALE = 16;
 /** The share of the viewer a fitted section leaves free around itself. */
 const FIT_MARGIN = 0.04;
-const LEVELS_LIMIT = 32;
-
-function wholeAbove(value: unknown, least: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= least;
-}
-
-function sizeOf(value: unknown): Size | null {
-  return isRecord(value) && wholeAbove(value["width"], 1) && wholeAbove(value["height"], 1)
-    ? { width: value["width"], height: value["height"] }
-    : null;
-}
-
-function halved(length: number): number {
-  return Math.max(1, Math.ceil(length / 2));
-}
-
-/**
- * Read the `meta.json` of the tiles of a section; null when it is not one
- * this viewer can draw: another version, or levels that do not halve from the
- * full size down.
- */
-export function parsePyramid(meta: unknown): Pyramid | null {
-  if (!isRecord(meta) || meta["version"] !== 1) {
-    return null;
-  }
-  const size = sizeOf(meta);
-  const { channels, tile_size: tileSize, levels, display_range: ranges } = meta;
-  if (size === null || !wholeAbove(channels, 1) || !wholeAbove(tileSize, 1) || !Array.isArray(levels)) {
-    return null;
-  }
-  if (levels.length === 0 || levels.length > LEVELS_LIMIT) {
-    return null;
-  }
-  const read: Size[] = [];
-  let expected: Size = size;
-  for (const entry of levels) {
-    const level = sizeOf(entry);
-    if (level === null || level.width !== expected.width || level.height !== expected.height) {
-      return null;
-    }
-    read.push(level);
-    expected = { width: halved(level.width), height: halved(level.height) };
-  }
-  const displayRange: [number, number][] = [];
-  for (const range of Array.isArray(ranges) ? ranges : []) {
-    const [low, high]: unknown[] = Array.isArray(range) ? range : [];
-    if (typeof low === "number" && typeof high === "number") {
-      displayRange.push([low, high]);
-    }
-  }
-  return { ...size, channels, tileSize, levels: read, displayRange };
-}
-
 /** How many pixels of the section one pixel of a level covers along a side. */
 export function levelFactor(level: number): number {
   return 2 ** level;
