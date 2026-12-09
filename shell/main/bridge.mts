@@ -47,6 +47,9 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "atlas.status": 30_000,
   "system.status": 120_000,
   "projects.recent": 30_000,
+  "settings.get": 30_000,
+  "settings.set": 30_000,
+  "settings.reset": 30_000,
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
@@ -241,6 +244,77 @@ const tileMeta: ParamsCheck = (params) => {
     : refuse("stem must be the name of a section");
 };
 
+/** With no param the atlas of the settings is made ready; `age_range` names another by the age it is for. */
+const atlasFetch: ParamsCheck = (params) => {
+  if (unknownField(params, ["age_range"]) !== null) {
+    return refuse("age_range is the only param of this method");
+  }
+  const range = params["age_range"];
+  if (range === undefined) {
+    return { ok: true, params: undefined };
+  }
+  return typeof range === "string" && AGES.includes(range)
+    ? { ok: true, params: { age_range: range } }
+    : refuse(`age_range must be one of ${AGES.join(", ")}`);
+};
+
+/** The sections of the settings of the server the window may change. */
+const SETTINGS_SECTIONS = ["registration", "dense_registration", "atlas_cut", "refinement", "align", "detection", "atlas", "estimation"];
+const SETTING_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+const SETTINGS_LIMIT = 64;
+
+function isSettingValue(value: unknown): boolean {
+  return value === null || typeof value === "boolean" || typeof value === "string" || isFiniteNumber(value);
+}
+
+const settingsSet: ParamsCheck = (params) => {
+  const values = params["values"];
+  if (unknownField(params, ["values"]) !== null || !isRecord(values)) {
+    return refuse("values must be an object of sections, and the only param");
+  }
+  const passed: Record<string, Record<string, unknown>> = {};
+  let count = 0;
+  for (const [section, fields] of Object.entries(values)) {
+    if (!SETTINGS_SECTIONS.includes(section)) {
+      return refuse(`${section} is not a section of the settings`);
+    }
+    if (!isRecord(fields)) {
+      return refuse(`${section} must be an object of named values`);
+    }
+    const kept: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(fields)) {
+      if (!SETTING_NAME.test(name) || !isSettingValue(value)) {
+        return refuse(`${section}.${name} must be a number, a word, true, false or null`);
+      }
+      kept[name] = value;
+      count += 1;
+    }
+    passed[section] = kept;
+  }
+  if (count === 0 || count > SETTINGS_LIMIT) {
+    return refuse(`values must hold from 1 to ${String(SETTINGS_LIMIT)} settings`);
+  }
+  return { ok: true, params: { values: passed } };
+};
+
+const settingsReset: ParamsCheck = (params) => {
+  if (unknownField(params, ["keys"]) !== null) {
+    return refuse("keys is the only param of this method");
+  }
+  const keys = params["keys"];
+  if (keys === undefined) {
+    return { ok: true, params: undefined };
+  }
+  const named = (key: unknown): key is string => {
+    const [section, name, ...more] = typeof key === "string" ? key.split(".") : [];
+    return section !== undefined && name !== undefined && more.length === 0 && SETTINGS_SECTIONS.includes(section) && SETTING_NAME.test(name);
+  };
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > SETTINGS_LIMIT || !keys.every(named)) {
+    return refuse("keys must be a list of settings, each named by its section and its field");
+  }
+  return { ok: true, params: { keys: [...keys] } };
+};
+
 const chooseFolder: ParamsCheck = (params) => {
   if (unknownField(params, ["purpose"]) !== null || !isFolderPurpose(params["purpose"])) {
     return refuse(`purpose must be one of ${FOLDER_PURPOSES.join(", ")}, and the only param`);
@@ -266,7 +340,7 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "atlas.status": noParams,
   "system.status": noParams,
   "models.fetch": noParams,
-  "atlas.fetch": noParams,
+  "atlas.fetch": atlasFetch,
   "projects.recent": noParams,
   "projects.forget": folderOnly,
   "project.open": folderAndSections,
@@ -275,6 +349,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "view.build_tiles": buildTiles,
   "view.atlas_slice": atlasSlice,
   "view.region_at": regionAt,
+  "settings.get": noParams,
+  "settings.set": settingsSet,
+  "settings.reset": settingsReset,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
