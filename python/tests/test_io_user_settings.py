@@ -1,0 +1,353 @@
+"""The settings file of a home: what it holds, and what becomes of one that cannot be read."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from belljar.config import BelljarConfig, DetectionConfig
+from belljar.io import user_settings
+from belljar.io.user_settings import (
+    SCHEMA_VERSION,
+    SET_ASIDE_SUFFIX,
+    SETTINGS_FILE,
+    NotASetting,
+    SettingsError,
+    UserSettings,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    return tmp_path / "home"
+
+
+def _settings(home: Path, base: BelljarConfig | None = None) -> UserSettings:
+    return UserSettings(home, base or BelljarConfig(home_dir=home))
+
+
+def _write(home: Path, content: Any) -> bytes:
+    home.mkdir(parents=True, exist_ok=True)
+    raw = content if isinstance(content, bytes) else json.dumps(content).encode()
+    (home / SETTINGS_FILE).write_bytes(raw)
+    return raw
+
+
+def _file(home: Path) -> Any:
+    return json.loads((home / SETTINGS_FILE).read_text(encoding="utf-8"))
+
+
+class TestFile:
+    def test_home_without_a_file_has_no_settings_and_gets_none_by_being_read(
+        self, home: Path
+    ) -> None:
+        settings = _settings(home)
+        config = BelljarConfig(home_dir=home)
+
+        assert (settings.status, settings.problem, settings.values) == ("missing", None, {})
+        assert settings.applied(config) is config
+        assert settings.path == home / SETTINGS_FILE
+        assert not home.exists()
+
+    def test_file_holds_only_what_was_set(self, home: Path) -> None:
+        settings = _settings(home)
+
+        settings.set({"align": {"torch_threads": 2}})
+        settings.set({"detection": {"tile_size": 512}, "align": {"fetch_weights": False}})
+
+        assert _file(home) == {
+            "schema_version": SCHEMA_VERSION,
+            "values": {
+                "align": {"torch_threads": 2, "fetch_weights": False},
+                "detection": {"tile_size": 512},
+            },
+        }
+        assert settings.status == "ok"
+
+    def test_values_are_read_back_and_laid_over_the_configuration(self, home: Path) -> None:
+        _settings(home).set({"align": {"torch_threads": 2}})
+        config = BelljarConfig(home_dir=home)
+
+        settings = _settings(home)
+        applied = settings.applied(config)
+
+        assert settings.status == "ok"
+        assert applied.align.torch_threads == 2
+        assert applied.align.fetch_weights is config.align.fetch_weights
+        assert applied.home_dir == home
+
+    def test_setting_never_touched_follows_a_default_that_changed(self, home: Path) -> None:
+        _settings(home).set({"align": {"torch_threads": 2}})
+        newer = BelljarConfig(home_dir=home, detection=DetectionConfig(tile_size=999))
+
+        settings = _settings(home, newer)
+
+        assert settings.applied(newer).detection.tile_size == 999
+        assert settings.applied(newer).align.torch_threads == 2
+        assert settings.defaults["detection"]["tile_size"] == 999
+
+    def test_defaults_are_every_setting_and_not_the_home(self, home: Path) -> None:
+        defaults = _settings(home).defaults
+
+        assert "home_dir" not in defaults
+        assert defaults == BelljarConfig().model_dump(mode="json", exclude={"home_dir"})
+
+    def test_file_is_flushed_and_moved_into_place_whole(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        flushed: list[int] = []
+        fsync = os.fsync
+        monkeypatch.setattr(os, "fsync", lambda fd: flushed.append(fd) or fsync(fd))
+
+        _settings(home).set({"align": {"torch_threads": 2}})
+
+        assert flushed
+        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert (home / SETTINGS_FILE).read_bytes().endswith(b"}\n")
+
+    def test_file_that_cannot_be_written_changes_nothing(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        settings = _settings(home)
+        settings.set({"align": {"torch_threads": 2}})
+        before = (home / SETTINGS_FILE).read_bytes()
+
+        def full(*args: Any, **kwargs: Any) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(user_settings, "write_durably", full)
+
+        with pytest.raises(SettingsError, match="cannot be written"):
+            settings.set({"align": {"torch_threads": 3}})
+
+        assert settings.values == {"align": {"torch_threads": 2}}
+        assert (home / SETTINGS_FILE).read_bytes() == before
+
+
+class TestSet:
+    @pytest.mark.parametrize(
+        ("values", "named"),
+        [
+            ({"align": {"nonsense": 1}}, "align.nonsense"),
+            ({"nonsense": 1}, "nonsense"),
+            ({"align": {"torch_threads": "many"}}, "align.torch_threads"),
+            ({"detection": 5}, "detection"),
+            ({"home_dir": "/elsewhere"}, "home_dir"),
+        ],
+    )
+    def test_what_is_no_setting_is_refused_by_name_and_nothing_is_written(
+        self, home: Path, values: dict[str, Any], named: str
+    ) -> None:
+        settings = _settings(home)
+
+        with pytest.raises(NotASetting) as refused:
+            settings.set({"detection": {"tile_size": 512}, **values})
+
+        assert any(problem.startswith(f"{named}: ") for problem in refused.value.problems)
+        assert settings.values == {}
+        assert not (home / SETTINGS_FILE).exists()
+
+    def test_values_that_do_not_go_together_are_refused(self, home: Path) -> None:
+        settings = _settings(home)
+
+        with pytest.raises(NotASetting) as refused:
+            settings.set({"atlas": {"reference_name": "no_such_reference"}})
+
+        assert refused.value.problems[0].startswith("atlas")
+
+    def test_value_given_is_not_shared_with_the_caller(self, home: Path) -> None:
+        settings = _settings(home)
+        given = {"atlas": {"cerebrum_parent_ids": ["1"]}}
+
+        settings.set(given)
+        given["atlas"]["cerebrum_parent_ids"].append("2")
+
+        assert settings.values == {"atlas": {"cerebrum_parent_ids": ["1"]}}
+
+
+class TestReset:
+    @pytest.fixture
+    def settings(self, home: Path) -> UserSettings:
+        settings = _settings(home)
+        settings.set(
+            {"align": {"torch_threads": 2, "fetch_weights": False}, "detection": {"tile_size": 512}}
+        )
+        return settings
+
+    def test_one_setting_is_taken_out(self, settings: UserSettings, home: Path) -> None:
+        assert settings.reset(["align.torch_threads"]) == ["align.torch_threads"]
+
+        assert _file(home)["values"] == {
+            "align": {"fetch_weights": False},
+            "detection": {"tile_size": 512},
+        }
+
+    def test_object_left_empty_is_taken_out_with_its_last_setting(
+        self, settings: UserSettings, home: Path
+    ) -> None:
+        settings.reset(["detection.tile_size"])
+
+        assert "detection" not in _file(home)["values"]
+
+    def test_name_above_several_settings_takes_them_all(
+        self, settings: UserSettings, home: Path
+    ) -> None:
+        settings.reset(["align"])
+
+        assert _file(home)["values"] == {"detection": {"tile_size": 512}}
+
+    def test_no_names_take_every_setting(self, settings: UserSettings, home: Path) -> None:
+        assert sorted(settings.reset()) == ["align", "detection"]
+
+        assert _file(home) == {"schema_version": SCHEMA_VERSION, "values": {}}
+
+    def test_setting_that_was_never_set_is_reset_without_harm(self, settings: UserSettings) -> None:
+        before = dict(settings.values)
+
+        assert settings.reset(["detection.overlap_ratio"]) == ["detection.overlap_ratio"]
+        assert settings.values == before
+
+    @pytest.mark.parametrize(
+        "key", ["align.nonsense", "nonsense", "home_dir", "align.torch_threads.x"]
+    )
+    def test_name_that_is_no_setting_is_refused(self, settings: UserSettings, key: str) -> None:
+        before = dict(settings.values)
+
+        with pytest.raises(NotASetting, match=key):
+            settings.reset(["align.torch_threads", key])
+
+        assert settings.values == before
+
+    def test_default_of_a_setting_and_of_a_name_above_settings(
+        self, settings: UserSettings
+    ) -> None:
+        defaults = BelljarConfig()
+
+        assert settings.default_of("align.torch_threads") == defaults.align.torch_threads
+        assert settings.default_of("align") == defaults.align.model_dump(mode="json")
+
+
+class TestFileThatCannotBeRead:
+    @pytest.mark.parametrize(
+        ("content", "status"),
+        [
+            (b"{", "malformed"),
+            (b"\xff\xfe", "malformed"),
+            ([1, 2], "malformed"),
+            ({"values": {}}, "malformed"),
+            ({"schema_version": "1", "values": {}}, "malformed"),
+            ({"schema_version": 1, "values": []}, "malformed"),
+            ({"schema_version": 1}, "malformed"),
+            ({"schema_version": 2, "values": {"align": {"torch_threads": 2}}}, "newer_version"),
+        ],
+    )
+    def test_defaults_are_used_and_the_file_is_left_as_it_is(
+        self, home: Path, content: Any, status: str
+    ) -> None:
+        raw = _write(home, content)
+        config = BelljarConfig(home_dir=home)
+
+        settings = _settings(home)
+
+        assert settings.status == status
+        assert settings.problem is not None
+        assert settings.problem.endswith("The defaults are used in their place.")
+        assert settings.values == {}
+        assert settings.applied(config) is config
+        assert (home / SETTINGS_FILE).read_bytes() == raw
+        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+
+    def test_file_is_kept_aside_when_a_new_one_is_written(self, home: Path) -> None:
+        raw = _write(home, {"schema_version": 2, "values": {"align": {"speed": "fast"}}})
+        settings = _settings(home)
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+        assert _file(home) == {"schema_version": 1, "values": {"align": {"torch_threads": 2}}}
+        assert (settings.status, settings.problem) == ("ok", None)
+        assert _settings(home).status == "ok"
+
+    def test_file_that_cannot_be_read_is_reported_and_kept_aside(self, home: Path) -> None:
+        (home / SETTINGS_FILE).mkdir(parents=True)
+        (home / SETTINGS_FILE / "inside").write_text("kept")
+        settings = _settings(home)
+        assert settings.status == "unreadable"
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX) / "inside").read_text() == "kept"
+        assert _file(home)["values"] == {"align": {"torch_threads": 2}}
+
+    def test_file_that_cannot_be_moved_aside_is_not_written_over(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        raw = _write(home, b"{")
+        settings = _settings(home)
+
+        def refused(*args: Any) -> None:
+            raise PermissionError("the file is in use")
+
+        monkeypatch.setattr(os, "replace", refused)
+
+        with pytest.raises(SettingsError):
+            settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / SETTINGS_FILE).read_bytes() == raw
+        assert settings.status == "malformed"
+        assert settings.values == {}
+
+    def test_values_that_are_no_settings_are_left_out_and_the_rest_are_in_force(
+        self, home: Path
+    ) -> None:
+        raw = _write(
+            home,
+            {
+                "schema_version": 1,
+                "values": {
+                    "align": {"torch_threads": 2, "retired_setting": True},
+                    "detection": {"tile_size": "wide"},
+                    "home_dir": "/elsewhere",
+                },
+            },
+        )
+
+        settings = _settings(home)
+
+        assert settings.status == "invalid"
+        assert settings.values == {"align": {"torch_threads": 2}}
+        assert settings.problem is not None
+        for named in ("align.retired_setting", "detection.tile_size", "home_dir"):
+            assert named in settings.problem
+        assert (home / SETTINGS_FILE).read_bytes() == raw
+
+        settings.set({"detection": {"tile_size": 512}})
+
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+        assert _file(home)["values"] == {
+            "align": {"torch_threads": 2},
+            "detection": {"tile_size": 512},
+        }
+
+    def test_values_that_do_not_go_together_are_left_out_together(self, home: Path) -> None:
+        _write(
+            home,
+            {
+                "schema_version": 1,
+                "values": {
+                    "atlas": {"reference_name": "no_such_reference"},
+                    "align": {"torch_threads": 2},
+                },
+            },
+        )
+
+        settings = _settings(home)
+
+        assert settings.status == "invalid"
+        assert settings.values == {"align": {"torch_threads": 2}}
