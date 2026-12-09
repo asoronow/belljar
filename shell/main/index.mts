@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { app, BrowserWindow, ipcMain, protocol, session } from "electron";
 
-import type { InvokeOutcome, ServerStatus } from "../api.mjs";
+import { CHANNELS, type InvokeOutcome, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset } from "./assets.mjs";
 import { invoke } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
@@ -93,17 +93,19 @@ export function startShell(): void {
       window.webContents.send(channel, payload);
     }
   };
+  let stamped: StampedStatus = { sequence: 0, status: client.status };
   client.on("progress", (progress) => {
-    toWindow("belljar:progress", progress);
+    toWindow(CHANNELS.progress, progress);
   });
   client.on("status", (status) => {
-    toWindow("belljar:server-state", status);
+    stamped = { sequence: stamped.sequence + 1, status };
+    toWindow(CHANNELS.serverState, stamped);
   });
   client.on("log", (line) => {
     console.error(line);
   });
 
-  ipcMain.handle("belljar:invoke", (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
+  ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (!isAppUrl(event.senderFrame?.url)) {
       return Promise.resolve({
         ok: false,
@@ -121,7 +123,7 @@ export function startShell(): void {
       params,
     );
   });
-  ipcMain.handle("belljar:server-state", (): ServerStatus => client.status);
+  ipcMain.handle(CHANNELS.serverState, (): StampedStatus => stamped);
 
   app.on("second-instance", () => {
     if (window !== null && !window.isDestroyed()) {

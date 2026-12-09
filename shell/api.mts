@@ -1,5 +1,21 @@
 export type ServerStatus = "stopped" | "starting" | "ready" | "restarting" | "failed";
 
+/**
+ * A state of the server with its place in the order the states were entered,
+ * so that one read on request cannot pass for newer than one pushed since.
+ */
+export interface StampedStatus {
+  readonly sequence: number;
+  readonly status: ServerStatus;
+}
+
+/** The channels between the window and the main process; the preload spells them out again. */
+export const CHANNELS = {
+  invoke: "belljar:invoke",
+  progress: "belljar:progress",
+  serverState: "belljar:server-state",
+} as const;
+
 export type RequestId = string | number;
 
 export interface Progress {
