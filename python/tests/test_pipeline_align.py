@@ -461,6 +461,47 @@ class TestSettings:
         assert cut_by["ap_position"] == world.SLICE["ap_position"]
         assert cut_by["converted_from"] is None
 
+    def test_positions_of_the_run_atlas_by_name_with_other_planes_stop_the_run_before_a_section(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        contradicting = {**world.POSITIONS_ATLAS, "name": "array_atlas", "planes": 1320}
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(),
+            world.params(sections, tmp_path / "aligned", ["intact"], positions_atlas=contradicting),
+        )
+
+        assert not result.success
+        (error,) = result.errors
+        assert error.startswith(
+            "The positions of the sections cannot be placed in the atlas array_atlas: "
+            "two atlases are both called array_atlas"
+        )
+        assert not list((tmp_path / "aligned").glob("*.json"))
+
+    def test_atlas_with_a_brain_of_one_plane_stops_the_run_before_a_section(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        flat = world.atlas()
+        flat.annotation[1:] = 0
+
+        result = AlignStep(world.config(home), atlas_provider=flat).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert not result.success
+        (error,) = result.errors
+        assert error == (
+            "The positions of the sections cannot be placed in the atlas array_atlas: the "
+            "annotation of the atlas array_atlas holds labels on plane 0 alone; a section "
+            "cannot be placed along a brain of one plane"
+        )
+        assert not list((tmp_path / "aligned").glob("*.json"))
+
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
     ) -> None:

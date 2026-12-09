@@ -7,6 +7,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from belljar.config import PAINTED_REFERENCE
+from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
     import numpy as np
@@ -111,6 +112,23 @@ class AtlasSource(ABC):
             raise ValueError(f"the annotation of the atlas {self.atlas_name} holds no label")
         last = next(plane for plane in range(planes - 1, -1, -1) if annotation[plane].any())
         return first, last
+
+    @cached_property
+    def positions(self) -> PositionAtlas:
+        """This atlas as the one positions are counted in: its planes and where its brain lies.
+
+        Raises:
+            ValueError: If fewer than two planes hold a label, so that the
+                brain has no length to place a section along. The message
+                names the atlas.
+        """
+        first_plane, last_plane = self.labelled_planes
+        if first_plane == last_plane:
+            raise ValueError(
+                f"the annotation of the atlas {self.atlas_name} holds labels on plane "
+                f"{first_plane} alone; a section cannot be placed along a brain of one plane"
+            )
+        return PositionAtlas(self.atlas_name, self.shape[0], first_plane, last_plane)
 
     @property
     def ap_range(self) -> tuple[int, int]:

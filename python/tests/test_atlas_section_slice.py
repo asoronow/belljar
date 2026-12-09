@@ -8,7 +8,7 @@ import pytest
 from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.section_slice import HEMISPHERES, REGIONS, AtlasSlice, slice_for_alignment
 from belljar.atlas.slicer import slice_atlas_and_annotation, slice_atlas_and_annotation_linear
-from belljar.types import SliceAlignment
+from belljar.types import PositionAtlas, SliceAlignment
 from tests.atlas_source import ArrayAtlas
 
 SHAPE = (40, 30, 20)
@@ -61,6 +61,22 @@ class TestLabelledPlanes:
     def test_atlas_without_a_label_is_refused(self) -> None:
         with pytest.raises(ValueError, match="holds no label"):
             _ = self._with_brain(slice(0, 0)).labelled_planes
+
+    def test_positions_are_counted_in_its_planes_between_the_ends_of_its_brain(self) -> None:
+        atlas = self._with_brain(slice(3, SHAPE[0] - 5))
+
+        assert atlas.positions == PositionAtlas("array_atlas", SHAPE[0], 3, SHAPE[0] - 6)
+
+    @pytest.mark.parametrize(
+        ("planes", "said"),
+        [(slice(0, 0), "holds no label"), (slice(7, 8), "holds labels on plane 7 alone")],
+        ids=["no label", "one plane"],
+    )
+    def test_atlas_without_a_length_of_brain_has_no_positions_and_is_named(
+        self, planes: slice, said: str
+    ) -> None:
+        with pytest.raises(ValueError, match=f"the atlas array_atlas {said}"):
+            _ = self._with_brain(planes).positions
 
 
 class TestPlane:

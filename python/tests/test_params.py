@@ -280,10 +280,27 @@ class TestPositionsAtlas:
 
     def test_position_in_its_own_atlas_is_left_as_it_is(self) -> None:
         adult = PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
-        said_otherwise = PositionAtlas("allen_ccfv3_2022_10um", 1320, 40, 1300)
 
-        assert adult.lies_as(said_otherwise)
-        assert adult.plane_in(said_otherwise, 431.7) == 431.7
+        assert adult.lies_as(PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319))
+        assert adult.plane_in(adult, 431.7) == 431.7
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            PositionAtlas("allen_ccfv3_2022_10um", 1320, 40, 1300),
+            PositionAtlas("allen_ccfv3_2022_10um", 705, 1, 700),
+        ],
+        ids=["another extent", "other planes"],
+    )
+    def test_two_atlases_of_one_name_that_differ_contradict_each_other(
+        self, other: PositionAtlas
+    ) -> None:
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
+
+        with pytest.raises(ValueError, match="both called allen_ccfv3_2022_10um"):
+            adult.lies_as(other)
+        with pytest.raises(ValueError, match="both called allen_ccfv3_2022_10um"):
+            other.lies_as(adult)
 
     def test_atlas_of_another_name_with_its_brain_between_the_same_planes_is_the_same_place(
         self,

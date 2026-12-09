@@ -161,7 +161,6 @@ from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
-from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -179,7 +178,7 @@ if TYPE_CHECKING:
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.section import SectionAlignment
     from belljar.registration.section_mask import PointPromptPredictor
-    from belljar.types import RegistrationMetrics, SliceAlignment
+    from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
@@ -589,6 +588,7 @@ class SectionAligner:
         groups: StructureGroups,
         registrar: Registrar,
         config: BelljarConfig,
+        positions_atlas: PositionAtlas | None = None,
     ) -> None:
         """Set the run up.
 
@@ -598,19 +598,30 @@ class SectionAligner:
             registrar: The registration of the run.
             config: Application settings; ``atlas.cerebrum_parent_ids`` and
                 ``atlas.age_range`` are read here.
+            positions_atlas: The atlas whose planes the positions of the
+                alignments count; ``atlas`` when omitted. Positions of an
+                atlas whose brain lies between other planes are converted to
+                ``atlas``, and their sections marked for a check of their
+                position.
+
+        Raises:
+            ValueError: If fewer than two planes of ``atlas`` hold a label,
+                or ``positions_atlas`` has the name of ``atlas`` and other
+                planes.
         """
+        self._positions = atlas.positions
+        self._stated_in = (
+            None
+            if positions_atlas is None or positions_atlas.lies_as(self._positions)
+            else positions_atlas
+        )
         self._atlas = atlas
         self._groups = groups
         self._registrar = registrar
         self._cerebrum_parent_ids = config.atlas.cerebrum_parent_ids
         self._age_range = config.atlas.age_range
 
-    def align(
-        self,
-        tissue: PreparedTissue,
-        alignment: SliceAlignment,
-        positions_atlas: PositionAtlas | None = None,
-    ) -> AlignedSection:
+    def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
         """Cut the atlas slice of a section, register the section to it and measure the labels.
 
         The labels are measured inside the tissue thresholded from the image,
@@ -619,12 +630,8 @@ class SectionAligner:
 
         Args:
             tissue: The prepared section image.
-            alignment: Where the section lies.
-            positions_atlas: The atlas whose planes the position of
-                ``alignment`` counts; the atlas of the run when omitted. A
-                position of an atlas whose brain lies between other planes
-                is converted to the atlas of the run, and the section is
-                marked for a check of its position.
+            alignment: Where the section lies, in planes of the atlas the
+                positions of the run are stated in.
 
         Raises:
             SectionNotFoundError: If the dense registration finds no section
@@ -633,23 +640,19 @@ class SectionAligner:
                 or the registration refuses its inputs.
         """
         converted_from = None
-        if positions_atlas is not None and positions_atlas.name != self._atlas.atlas_name:
-            first_plane, last_plane = self._atlas.labelled_planes
-            of_the_run = PositionAtlas(
-                self._atlas.atlas_name, self._atlas.shape[0], first_plane, last_plane
+        stated_in = self._stated_in
+        if stated_in is not None:
+            converted_from = ConvertedPosition(
+                stated_in.name,
+                stated_in.planes,
+                stated_in.first_plane,
+                stated_in.last_plane,
+                alignment.ap_position,
             )
-            if not positions_atlas.lies_as(of_the_run):
-                converted_from = ConvertedPosition(
-                    positions_atlas.name,
-                    positions_atlas.planes,
-                    positions_atlas.first_plane,
-                    positions_atlas.last_plane,
-                    alignment.ap_position,
-                )
-                alignment = replace(
-                    alignment,
-                    ap_position=positions_atlas.plane_in(of_the_run, alignment.ap_position),
-                )
+            alignment = replace(
+                alignment,
+                ap_position=stated_in.plane_in(self._positions, alignment.ap_position),
+            )
         atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
         registered = self._registrar.register(tissue.image, atlas_slice)
         measures = section_measures(
@@ -773,7 +776,6 @@ class SectionAligner:
         alignment: SliceAlignment,
         output_dir: Path,
         polarity: Polarity | str | None = None,
-        positions_atlas: PositionAtlas | None = None,
     ) -> dict[str, Any]:
         """Take one section from its image file to its files in the output directory.
 
@@ -784,13 +786,11 @@ class SectionAligner:
 
         Args:
             image_path: The section image.
-            alignment: Where the section lies; its ``section_name`` names
-                the files written.
+            alignment: Where the section lies, as :meth:`align` takes it; its
+                ``section_name`` names the files written.
             output_dir: Directory the files are written into; it exists.
             polarity: Polarity set by the user; decided from the image when
                 omitted.
-            positions_atlas: The atlas whose planes the position of
-                ``alignment`` counts, as :meth:`align` takes it.
 
         Returns:
             The report of the section, as written.
@@ -807,7 +807,7 @@ class SectionAligner:
         files = SectionFiles(output_dir, alignment.section_name)
         files.remove()
         started = time.perf_counter()
-        aligned = self.align(prepare_tissue(image_path, polarity), alignment, positions_atlas)
+        aligned = self.align(prepare_tissue(image_path, polarity), alignment)
         contents = self.contents(aligned, time.perf_counter() - started)
         files.write(contents)
         return json.loads(contents["Report"])

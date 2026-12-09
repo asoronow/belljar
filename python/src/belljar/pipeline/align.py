@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from belljar.atlas.source import AtlasSource
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.section_alignment import Registrar
+    from belljar.types import PositionAtlas
 
 logger = logging.getLogger(__name__)
 
@@ -110,13 +111,19 @@ class AlignStep(PipelineStep[AlignParams]):
             torch.set_num_threads(threads_before)
 
     def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
+        positions_atlas = params.positions_atlas
+        if positions_atlas is None and self.config.atlas.age_range != ADULT:
+            # Only the estimator places sections without naming an atlas, and it places them
+            # in the adult one.
+            positions_atlas = ADULT_POSITION_ATLAS
         try:
             atlas = self._ready_atlas(progress)
+            self._check_positions(atlas, positions_atlas)
             groups = StructureGroups.from_structure_map(atlas.structure_map)
             registrar = self._registrar(atlas, groups, progress)
         except _CannotRun as error:
             return StepResult(success=False, errors=[str(error)])
-        aligner = SectionAligner(atlas, groups, registrar, self.config)
+        aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
 
         warnings: list[str] = []
         if registrar.fallback_reason is not None:
@@ -137,11 +144,6 @@ class AlignStep(PipelineStep[AlignParams]):
         for image in images:
             image_of.setdefault(image.stem, image)
         polarity = None if params.polarity == "auto" else params.polarity
-        positions_atlas = params.positions_atlas
-        if positions_atlas is None and self.config.atlas.age_range != ADULT:
-            # Only the estimator places sections without naming an atlas, and it places them
-            # in the adult one.
-            positions_atlas = ADULT_POSITION_ATLAS
         total = len(params.alignments)
         summaries: list[dict[str, Any]] = []
         # A failure is a warning of its section, and an error of the run when every section has
@@ -159,9 +161,7 @@ class AlignStep(PipelineStep[AlignParams]):
                     failures.append(f"No image file found for {name}")
                     warnings.append(failures[-1])
                     continue
-                report = aligner.align_file(
-                    image, alignment, params.output_dir, polarity, positions_atlas
-                )
+                report = aligner.align_file(image, alignment, params.output_dir, polarity)
             except Exception as error:
                 failures.append(f"Failed to register {name}: {error}")
                 warnings.append(failures[-1])
@@ -208,6 +208,25 @@ class AlignStep(PipelineStep[AlignParams]):
         except (RegisteredFileError, ValueError, OSError) as error:
             raise _CannotRun(str(error)) from error
         return atlas
+
+    @staticmethod
+    def _check_positions(atlas: AtlasSource, positions_atlas: PositionAtlas | None) -> None:
+        """Find where the brain of the atlas lies and hold the atlas of the positions against it.
+
+        Raises:
+            _CannotRun: If the atlas has no brain to place a section along,
+                or the positions are stated in an atlas of its name with
+                other planes: no section could be placed.
+        """
+        try:
+            of_the_run = atlas.positions
+            if positions_atlas is not None:
+                positions_atlas.lies_as(of_the_run)
+        except ValueError as error:
+            raise _CannotRun(
+                f"The positions of the sections cannot be placed in the atlas "
+                f"{atlas.atlas_name}: {error}"
+            ) from error
 
     def _registrar(
         self, atlas: AtlasSource, groups: StructureGroups, progress: Progress

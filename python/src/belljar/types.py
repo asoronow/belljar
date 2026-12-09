@@ -56,13 +56,26 @@ class PositionAtlas:
     def lies_as(self, other: PositionAtlas) -> bool:
         """Tell whether a position of this atlas is the same position of another.
 
-        It is when the other atlas is this one by name, or has as many planes
-        with its brain between the same two.
+        It is when the other atlas has as many planes with its brain between
+        the same two, whatever it is called.
+
+        Raises:
+            ValueError: If the two are of one name and differ in their planes
+                or in where their brain lies: one of them is not that atlas.
         """
-        return self.name == other.name or (
-            (self.planes, self.first_plane, self.last_plane)
-            == (other.planes, other.first_plane, other.last_plane)
+        alike = (self.planes, self.first_plane, self.last_plane) == (
+            other.planes,
+            other.first_plane,
+            other.last_plane,
         )
+        if self.name == other.name and not alike:
+            raise ValueError(
+                f"two atlases are both called {self.name}: one has {self.planes} planes with "
+                f"its brain from plane {self.first_plane} to {self.last_plane}, the other "
+                f"{other.planes} with its brain from plane {other.first_plane} to "
+                f"{other.last_plane}"
+            )
+        return alike
 
     def plane_in(self, other: PositionAtlas, ap_position: float) -> float:
         """State a position of this atlas in the planes of another.
