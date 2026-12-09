@@ -88,6 +88,11 @@ class AtlasSource(ABC):
         """Size of a voxel along each axis, in micrometres."""
 
     @property
+    def version(self) -> str | None:
+        """The version its distributor gives the atlas, None when it states none."""
+        return None
+
+    @property
     def files(self) -> tuple[RegisteredFile, ...]:
         """The registered files the volumes are read from, the annotation first.
 

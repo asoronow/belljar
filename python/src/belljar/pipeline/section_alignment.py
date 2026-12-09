@@ -68,6 +68,9 @@ one changes its meaning or goes away.
 ``slice``
     The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
     ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
+    ``positions_atlas`` is the atlas of the run as the position counts it:
+    its ``name``, the number of its ``planes``, and the ``first_plane`` and
+    the ``last_plane`` of its brain.
     ``converted_from`` is null when the position was stated in planes of the
     atlas the section was aligned to, or of one whose brain lies between the
     same planes. Otherwise it holds the ``atlas`` the position was stated in,
@@ -117,8 +120,10 @@ one changes its meaning or goes away.
     the position was converted from another atlas, which no measure of the
     section confirms.
 ``atlas``
-    ``name`` and ``reference`` of the atlas, the ``age_range`` of the settings
-    that selected it (``"adult"`` when the atlas was named), its ``files`` (``name``,
+    ``name`` and ``reference`` of the atlas, its ``version`` as its
+    distributor states it (null for an atlas that states none), the
+    ``age_range`` of the settings that selected it (``"adult"`` when the
+    atlas was named), its ``files`` (``name``,
     ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
     as registered files), and ``missing_structure_groups``, the structure
     groups the atlas has no structure for: the measures that read one of
@@ -700,6 +705,7 @@ class SectionAligner:
                     "tilt_model": alignment.tilt_model,
                     "hemisphere": alignment.hemisphere,
                     "region": alignment.region,
+                    "positions_atlas": asdict(self._positions),
                     "converted_from": (
                         None if aligned.converted_from is None else asdict(aligned.converted_from)
                     ),
@@ -713,6 +719,7 @@ class SectionAligner:
                 "check_position": aligned.check_position,
                 "atlas": {
                     "name": self._atlas.atlas_name,
+                    "version": self._atlas.version,
                     "reference": self._atlas.reference_name,
                     "age_range": self._age_range,
                     "files": [_file_identity(file) for file in self._atlas.files],

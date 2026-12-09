@@ -364,6 +364,7 @@ class TestBrainGlobeOnDisk:
         provider.prepare()
 
         assert provider.resolution == (20.0, 20.0, 20.0)
+        assert provider.version == "1.0"
         assert brainglobe.downloaded == [P4]
         assert brainglobe.loaded == [P4]
 

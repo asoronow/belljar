@@ -197,6 +197,12 @@ class AtlasProvider(AtlasSource):
         logger.info("Using additional reference: %s", self.reference_name)
         return ref
 
+    @property
+    def version(self) -> str | None:
+        """The version in the metadata of the atlas BrainGlobe loaded."""
+        version = self.atlas.metadata.get("version")
+        return None if version is None else str(version)
+
     @cached_property
     def annotation(self) -> NDArray:
         """3D annotation volume (uint32 region IDs)."""

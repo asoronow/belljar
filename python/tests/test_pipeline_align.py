@@ -171,6 +171,7 @@ class TestRun:
                 "tilt_model": "rotation",
                 "hemisphere": "L",
                 "region": "A",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "converted_from": None,
             }
             assert report["alignment"]["refined"] is True

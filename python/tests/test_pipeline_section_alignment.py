@@ -892,6 +892,12 @@ class TestReport:
             "tilt_model": "linear",
             "hemisphere": "W",
             "region": "NC",
+            "positions_atlas": {
+                "name": "array_atlas",
+                "planes": world.PLANES,
+                "first_plane": 0,
+                "last_plane": world.PLANES - 1,
+            },
             "converted_from": None,
         }
 
@@ -937,6 +943,7 @@ class TestReport:
     ) -> None:
         assert report["atlas"] == {
             "name": "array_atlas",
+            "version": None,
             "reference": "array_reference",
             "age_range": "adult",
             "files": [],

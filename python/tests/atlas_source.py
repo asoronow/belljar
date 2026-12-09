@@ -139,7 +139,9 @@ class BrainGlobe:
             self.place(atlas_name)
             self.downloaded.append(atlas_name)
         self.loaded.append(atlas_name)
+        (folder,) = self.directory.glob(f"{atlas_name}_v*")
         return MagicMock(
+            metadata={"version": folder.name.rpartition("_v")[2]},
             shape=SIZES,
             resolution=(20.0, 20.0, 20.0),
             structures={},
