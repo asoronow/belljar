@@ -43,9 +43,7 @@ import logging
 import os
 import re
 import threading
-import time
 import unicodedata
-import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +51,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from belljar.io.atomic import file_token, write_durably
 from belljar.pipeline.params import PolaritySetting
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
@@ -60,6 +59,7 @@ from belljar.types import SliceAlignment
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from belljar.io.atomic import FileToken
     from belljar.pipeline.progress import Progress
 
 __all__ = [
@@ -311,14 +311,6 @@ def project_lock(folder: Path) -> threading.RLock:
         return lock
 
 
-_Token = tuple[int, int, int]
-"""What tells one written ``project.json`` from the next: its inode, its time and its size."""
-
-
-def _token(status: os.stat_result) -> _Token:
-    return status.st_ino, status.st_mtime_ns, status.st_size
-
-
 class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
@@ -346,7 +338,7 @@ class Project:
         self,
         folder: Path,
         state: ProjectFile,
-        token: _Token | None = None,
+        token: FileToken | None = None,
         lines: dict[str, str] | None = None,
     ) -> None:
         self.folder = folder
@@ -425,7 +417,7 @@ class Project:
                 for wanted in (*_missing(folder), *(folder / name for name in FOLDERS)):
                     if _make_folder(wanted):
                         folders_made.append(wanted)
-                project._token = _write_whole(folder / PROJECT_FILE, project._content(), new=True)
+                project._token = write_durably(folder / PROJECT_FILE, project._content(), new=True)
                 files_made.append(folder / PROJECT_FILE)
                 with open(folder / HISTORY_FILE, "xb") as history:
                     files_made.append(folder / HISTORY_FILE)
@@ -674,7 +666,7 @@ class Project:
     def _refresh(self) -> None:
         """Take in the state another writer left, if ``project.json`` is not the file last seen."""
         try:
-            current = _token(os.stat(self.folder / PROJECT_FILE))
+            current = file_token(os.stat(self.folder / PROJECT_FILE))
         except OSError:
             current = None
         if current is None or current != self._token:
@@ -692,7 +684,7 @@ class Project:
         return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
 
     def _save(self) -> None:
-        self._token = _write_whole(self.folder / PROJECT_FILE, self._content())
+        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
 
     def _record(self, event: str, **details: Any) -> None:
         line = _history_line(event, **details)
@@ -743,11 +735,7 @@ def _make_folder(folder: Path) -> bool:
     return True
 
 
-_REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
-"""Seconds waited after each refusal to move a file into place, before the last try."""
-
-
-def _load(folder: Path) -> tuple[ProjectFile, _Token, dict[str, str]]:
+def _load(folder: Path) -> tuple[ProjectFile, FileToken, dict[str, str]]:
     """Read the ``project.json`` of a folder.
 
     Returns:
@@ -758,7 +746,7 @@ def _load(folder: Path) -> tuple[ProjectFile, _Token, dict[str, str]]:
     try:
         with open(path, "rb") as file:
             content = file.read()
-            token = _token(os.fstat(file.fileno()))
+            token = file_token(os.fstat(file.fileno()))
     except (FileNotFoundError, NotADirectoryError):
         raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
     except OSError as error:
@@ -810,111 +798,6 @@ def _section_lines(content: bytes, state: ProjectFile) -> dict[str, str]:
             return {}
         found[section.stem] = line.decode()
     return found
-
-
-def _write_whole(path: Path, content: bytes, *, new: bool = False) -> _Token:
-    """Put a file in its place whole and on the disk, or leave its place as it was.
-
-    The content goes to a file of its own beside ``path``, under a name no
-    other write has, so that two writes never share a file.
-
-    Args:
-        path: The place of the file.
-        content: What it holds.
-        new: Whether the place has to be free. The file then takes its place
-            only if nothing is there, which the filesystem decides in one
-            step.
-
-    Returns:
-        What tells the file from the next one written to its place.
-
-    Raises:
-        FileExistsError: If the place has to be free and is not.
-    """
-    temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        with open(temp, "xb") as file:
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-            # The move keeps the inode, the time and the size, so they are read here, where
-            # the file is open anyway.
-            token = _token(os.fstat(file.fileno()))
-        if new:
-            token = _place_new(temp, path, content) or token
-            temp.unlink()
-        else:
-            _replace(temp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temp.unlink()
-        raise
-    _sync_folder(path.parent)
-    return token
-
-
-def _sync_folder(folder: Path) -> None:
-    """Flush the names in a folder to the disk, so that a file moved into place stays there.
-
-    Without it a power cut can bring back the name as it was before the
-    move. Windows gives no handle of a folder to flush and is passed over, as
-    is a filesystem that refuses: the file is in its place either way.
-    """
-    if os.name == "nt":
-        return
-    try:
-        descriptor = os.open(folder, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)
-
-
-def _place_new(temp: Path, path: Path, content: bytes) -> _Token | None:
-    """Give a written file the name ``path`` if nothing has it.
-
-    Returns:
-        None when the file itself took the name, as a second name of it. On
-        a filesystem that gives a file one name only, the content is written
-        again under ``path``, and what tells that file is returned.
-
-    Raises:
-        FileExistsError: If something has the name.
-    """
-    try:
-        os.link(temp, path)
-        return None
-    except FileExistsError:
-        raise
-    except OSError:
-        pass
-    with open(path, "xb") as file:
-        try:
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-            return _token(os.fstat(file.fileno()))
-        except BaseException:
-            with contextlib.suppress(OSError):
-                path.unlink()
-            raise
-
-
-def _replace(temp: Path, path: Path) -> None:
-    # Windows refuses to replace a file that a reader, a virus scanner or an indexer has open,
-    # and lets go of it within moments.
-    for pause in (*_REPLACE_PAUSES, None):
-        try:
-            os.replace(temp, path)
-            return
-        except PermissionError:
-            if pause is None:
-                raise
-            time.sleep(pause)
 
 
 def _output(step: str) -> _Output:

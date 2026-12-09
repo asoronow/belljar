@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
-from belljar.io.project import _write_whole as write_durably
+from belljar.io.atomic import write_durably
 
 if TYPE_CHECKING:
     from pathlib import Path

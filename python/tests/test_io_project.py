@@ -17,6 +17,7 @@ import tifffile
 from PIL import Image
 from PIL.PngImagePlugin import PngImageFile
 
+from belljar.io import atomic
 from belljar.io import project as project_module
 from belljar.io.project import (
     FOLDERS,
@@ -417,7 +418,7 @@ class TestCreateProgress:
 
         assert sorted(path.name for path in folder.iterdir()) == ["logs", "notes.txt"]
 
-    @pytest.mark.parametrize("failing", ["_write_whole", "_append"])
+    @pytest.mark.parametrize("failing", ["write_durably", "_append"])
     def test_creation_that_cannot_be_written_removes_what_it_made_and_no_more(
         self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch, failing: str
     ) -> None:
@@ -808,7 +809,7 @@ class TestSaving:
 
         monkeypatch.setattr(project_module.os, "name", "nt")
         monkeypatch.setattr(os, "open", recording)
-        project_module._sync_folder(project.folder)
+        atomic.sync_folder(project.folder)
 
         assert opened == []
 
@@ -851,7 +852,7 @@ class TestSaving:
             replace(source, target)
 
         monkeypatch.setattr(os, "replace", refusing)
-        monkeypatch.setattr(project_module.time, "sleep", pauses.append)
+        monkeypatch.setattr(atomic.time, "sleep", pauses.append)
         project.mark("align", "s2", "done")
 
         assert len(pauses) == 2
@@ -869,7 +870,7 @@ class TestSaving:
             raise PermissionError("in use")
 
         monkeypatch.setattr(os, "replace", refusing)
-        monkeypatch.setattr(project_module.time, "sleep", pauses.append)
+        monkeypatch.setattr(atomic.time, "sleep", pauses.append)
         with pytest.raises(PermissionError, match="in use"):
             project.mark("align", "s2", "done")
 
@@ -890,6 +891,7 @@ class TestSaving:
             return open(file, mode, *args, **kwargs)  # type: ignore[call-overload]
 
         monkeypatch.setattr(project_module, "open", recording, raising=False)
+        monkeypatch.setattr(atomic, "open", recording, raising=False)
         created = Project.create(tmp_path / "p", images)
         created.mark("align", "s2", "done", {"note": "a\nb"})
 
