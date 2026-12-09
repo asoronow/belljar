@@ -26,12 +26,23 @@ Grid
 Areas are counted in pixels of the image the cells were detected on. The
 labels are brought to the width and height the prediction file states by
 nearest-neighbour resampling before anything is counted.
+
+Files read
+----------
+The cells of a section are read from ``<section>.json``, which
+:mod:`belljar.io.detection_files` describes, and its labels from
+``Annotation_<section>.tif``, which :mod:`belljar.io.label_files` describes.
+Where a section has no such file, the one an earlier version wrote is read:
+``<section>.pkl`` for the cells, and ``Annotation_<section>.npy`` or the
+``Annotation_<section>.pkl`` of the desktop app for the labels. A pickle is
+read through :mod:`belljar.io.restricted_pickle`, which runs nothing the
+file names and refuses a file that names anything but arrays and the
+detections of this package.
 """
 
 from __future__ import annotations
 
 import logging
-import pickle
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -50,7 +61,10 @@ from belljar.io.count_tables import (
     write_colocalization_table,
     write_count_table,
 )
+from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
+from belljar.io.label_files import read_labels
+from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
 from belljar.registration.preprocessing import resize_nearest_neighbor
@@ -72,6 +86,11 @@ COLOCALIZATION_NAME = "colocalization.csv"
 
 # Output prefixes written by the v1 detection and alignment scripts.
 _SECTION_PREFIXES = ("Predictions_", "Annotation_")
+
+# The extensions a section's file may have, the one this version writes first: of two files
+# of one section, the first listed is read.
+_PREDICTION_SUFFIXES = (".json", ".pkl")
+_ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
 
 _LABELS_LISTED = 10
 _FAILURES_LISTED = 3
@@ -97,24 +116,32 @@ def _section_stem(path: Path) -> str:
 
 
 def _files_by_stem(directory: Path, suffixes: tuple[str, ...], label: str) -> dict[str, Path]:
+    """The file of each section in a directory, of the extension listed first among its files.
+
+    Raises:
+        SectionPairingError: If a section has two files of that extension.
+    """
+    found: dict[str, dict[str, list[Path]]] = {}
+    for path in sorted(directory.iterdir()):
+        suffix = path.suffix.lower()
+        if suffix in suffixes:
+            found.setdefault(_section_stem(path), {}).setdefault(suffix, []).append(path)
     by_stem: dict[str, Path] = {}
-    for path in directory.iterdir():
-        if path.suffix.lower() not in suffixes:
-            continue
-        stem = _section_stem(path)
-        existing = by_stem.get(stem)
-        if existing is not None:
+    for stem, by_suffix in found.items():
+        files = by_suffix[min(by_suffix, key=suffixes.index)]
+        if len(files) > 1:
             raise SectionPairingError(
-                f"Duplicate {label} files for section '{stem}': {existing.name} and {path.name}"
+                f"Duplicate {label} files for section '{stem}': "
+                + " and ".join(path.name for path in files)
             )
-        by_stem[stem] = path
+        by_stem[stem] = files[0]
     return by_stem
 
 
 def pair_section_files(
     predictions_dir: Path, annotations_dir: Path
 ) -> list[tuple[str, Path, Path]]:
-    """Match prediction pickles to annotation files by section stem.
+    """Match prediction files to annotation files by section stem.
 
     Returns (stem, prediction_path, annotation_path) tuples sorted by stem.
 
@@ -122,8 +149,8 @@ def pair_section_files(
         SectionPairingError: if any file on either side has no partner; the
             message names every unmatched stem.
     """
-    predictions = _files_by_stem(predictions_dir, (".pkl",), "prediction")
-    annotations = _files_by_stem(annotations_dir, (".pkl", ".npy"), "annotation")
+    predictions = _files_by_stem(predictions_dir, _PREDICTION_SUFFIXES, "prediction")
+    annotations = _files_by_stem(annotations_dir, _ANNOTATION_SUFFIXES, "annotation")
 
     only_predictions = sorted(set(predictions) - set(annotations))
     only_annotations = sorted(set(annotations) - set(predictions))
@@ -146,18 +173,47 @@ def load_annotation(path: Path) -> NDArray:
     """Read the labels of a section from its annotation file.
 
     Args:
-        path: ``Annotation_<section>.npy`` as the align step writes it, or
-            ``Annotation_<section>.pkl`` as the desktop app does. A pickle
-            runs code when it is read, so only a file the app wrote belongs
-            here.
+        path: ``Annotation_<section>.tif`` as the align step writes it,
+            ``Annotation_<section>.npy`` as an earlier version did, or
+            ``Annotation_<section>.pkl`` as the desktop app does.
 
     Returns:
         One atlas structure id per pixel.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If a ``.pkl`` file
+            names anything but an array; nothing it names has been run.
+        ValueError: If the file does not hold an array.
+        OSError: If the file cannot be read.
     """
-    if path.suffix.lower() == ".npy":
-        return np.load(str(path))
-    with open(path, "rb") as f:
-        return pickle.load(f)
+    suffix = path.suffix.lower()
+    if suffix == ".tif":
+        return read_labels(path)
+    if suffix == ".npy":
+        return np.load(str(path), allow_pickle=False)
+    held = load_restricted(path)
+    if not isinstance(held, np.ndarray) or held.dtype == object:
+        raise ValueError(f"{path.name} does not hold an array of structure ids")
+    return held
+
+
+def load_predictions(path: Path) -> list[DetectionResult]:
+    """Read the cells of a section from its prediction file.
+
+    Args:
+        path: ``<section>.json`` as the detect step writes it, or
+            ``<section>.pkl`` as an earlier version did.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If a ``.pkl`` file
+            names anything but the detections of this package; nothing it
+            names has been run.
+        ValueError: If the file does not hold the detections of an image.
+        OSError: If the file cannot be read.
+    """
+    if path.suffix.lower() == ".pkl":
+        return read_detection_pickle(path)
+    return read_detections(path)
 
 
 @dataclass
@@ -386,11 +442,9 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(i, total, f"Counting {section_name}", section=section_name)
 
             try:
-                with open(pred_path, "rb") as f:
-                    predictions: list[DetectionResult] = pickle.load(f)
                 counts = count_section(
                     section_name,
-                    predictions,
+                    load_predictions(pred_path),
                     load_annotation(ann_path),
                     hierarchy,
                     params.pixel_size_um,

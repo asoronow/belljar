@@ -212,6 +212,7 @@ class TestRollUp:
         image = np.full((synthetic.HEIGHT, synthetic.WIDTH), synthetic.AREA_B, dtype=np.uint32)
         results = synthetic.detections(({synthetic.AREA_B: 2},))
         results[0].boxes.append(synthetic.box(*centre))
+        results[0].scores.append(0.9)
         synthetic.write_section(tmp_path, "s1", results, image)
 
         result = _run(tmp_path)
@@ -475,8 +476,7 @@ class TestRun:
     ) -> None:
         results = synthetic.detections()
         results[1].image_width = synthetic.WIDTH * 2
-        with open(sections / "detections" / "Predictions_s2.pkl", "wb") as file:
-            pickle.dump(results, file)
+        synthetic.write_detections(sections / "detections", "s2", results)
 
         result = _run(sections)
 
@@ -494,10 +494,9 @@ class TestRun:
         for name in ("s1", "s2", "s3"):
             results = synthetic.detections()
             results[1].image_width = synthetic.WIDTH * 2
-            with open(sections / "detections" / f"Predictions_{name}.pkl", "wb") as file:
-                pickle.dump(results, file)
-        (sections / "detections" / "Predictions_s4.pkl").write_bytes(pickle.dumps([]))
-        np.save(sections / "aligned" / "Annotation_s4.npy", synthetic.labels())
+            synthetic.write_detections(sections / "detections", name, results)
+        synthetic.write_detections(sections / "detections", "s4", [])
+        synthetic.write_labels(sections / "aligned", "s4", synthetic.labels())
 
         result = _run(sections)
 
@@ -523,8 +522,7 @@ class TestRun:
         assert list((tmp_path / "out").iterdir()) == []
 
     def test_section_without_a_channel_is_left_out_with_a_warning(self, sections: Path) -> None:
-        with open(sections / "detections" / "Predictions_s1.pkl", "wb") as file:
-            pickle.dump(list[DetectionResult](), file)
+        synthetic.write_detections(sections / "detections", "s1", list[DetectionResult]())
 
         result = _run(sections)
 
@@ -532,3 +530,89 @@ class TestRun:
             "Failed to count s1: the channels do not state one image size: none"
         ]
         assert result.metrics["sections_counted"] == 2
+
+
+RAN: list[str] = []
+
+
+def _run_carried(what: str) -> str:
+    RAN.append(what)
+    return what
+
+
+class Carrier:
+    """Pickles as a call, as a file made to run code does."""
+
+    def __reduce__(self) -> tuple[Any, tuple[str]]:
+        return (_run_carried, ("carried",))
+
+
+class TestFilesOfEarlierVersions:
+    @staticmethod
+    def _earlier(root: Path, name: str, labels_as: str = "npy") -> None:
+        """Write a section as an earlier version did: pickled detections, labels as an array."""
+        (root / "detections").mkdir(exist_ok=True)
+        (root / "aligned").mkdir(exist_ok=True)
+        with open(root / "detections" / f"Predictions_{name}.pkl", "wb") as file:
+            pickle.dump(synthetic.detections(), file)
+        if labels_as == "npy":
+            np.save(root / "aligned" / f"Annotation_{name}.npy", synthetic.labels())
+        else:
+            with open(root / "aligned" / f"Annotation_{name}.pkl", "wb") as file:
+                pickle.dump(synthetic.labels(), file)
+
+    @pytest.mark.parametrize("labels_as", ["npy", "pkl"])
+    def test_section_of_an_earlier_version_is_counted_as_one_of_this_version(
+        self, tmp_path: Path, labels_as: str
+    ) -> None:
+        (tmp_path / "now").mkdir()
+        (tmp_path / "then").mkdir()
+        synthetic.write_section(tmp_path / "now", "s1")
+        self._earlier(tmp_path / "then", "s1", labels_as)
+
+        assert _run(tmp_path / "now").success and _run(tmp_path / "then").success
+
+        for table in ("count_results.csv", "colocalization.csv"):
+            assert (tmp_path / "then" / "out" / table).read_bytes() == (
+                tmp_path / "now" / "out" / table
+            ).read_bytes()
+
+    def test_file_of_this_version_is_read_where_a_section_has_both(self, tmp_path: Path) -> None:
+        synthetic.write_section(tmp_path, "s1")
+        (tmp_path / "detections" / "Predictions_s1.pkl").write_bytes(b"not read")
+        (tmp_path / "aligned" / "Annotation_s1.npy").write_bytes(b"not read")
+        (tmp_path / "aligned" / "Annotation_s1.pkl").write_bytes(b"not read")
+
+        result = _run(tmp_path)
+
+        assert result.success and result.warnings == []
+
+    @pytest.mark.parametrize("which", ["detections", "aligned"])
+    def test_pickle_that_carries_a_call_leaves_its_section_out_and_the_call_is_not_made(
+        self, tmp_path: Path, which: str
+    ) -> None:
+        self._earlier(tmp_path, "s1", "pkl")
+        self._earlier(tmp_path, "s2", "pkl")
+        name = "Predictions_s2.pkl" if which == "detections" else "Annotation_s2.pkl"
+        (tmp_path / which / name).write_bytes(pickle.dumps([Carrier()]))
+        RAN.clear()
+
+        result = _run(tmp_path)
+
+        assert RAN == []
+        assert result.success
+        (warning,) = result.warnings
+        assert warning.startswith(f"Failed to count s2: {name} is a pickle that names ")
+        assert "which is not read" in warning
+        assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+    def test_array_file_that_holds_a_pickle_is_not_read(self, tmp_path: Path) -> None:
+        self._earlier(tmp_path, "s1")
+        hidden = np.empty(1, dtype=object)
+        hidden[0] = Carrier()
+        np.save(tmp_path / "aligned" / "Annotation_s1.npy", hidden, allow_pickle=True)
+        RAN.clear()
+
+        result = _run(tmp_path)
+
+        assert RAN == [] and result.success is False

@@ -17,6 +17,7 @@ import tifffile as tiff
 from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig
 from belljar.detection.detector import export_bboxes
+from belljar.io.detection_files import read_detections
 from belljar.pipeline import detect as detect_module
 from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep
@@ -188,10 +189,11 @@ class TestDetect:
         assert _names(tmp_path / "out") == sorted(
             f"{name}.10x{ending}"
             for name in SECTIONS
-            for ending in (".pkl", *(f"_ch{channel}_detections.png" for channel in range(3)))
+            for ending in (".json", *(f"_ch{channel}_detections.png" for channel in range(3)))
         )
-        with open(tmp_path / "out" / "s1.10x.pkl", "rb") as file:
-            assert [found.channel_index for found in pickle.load(file)] == [0, 1, 2]
+        found = read_detections(tmp_path / "out" / "s1.10x.json")
+        assert [channel.channel_index for channel in found] == [0, 1, 2]
+        assert {(channel.image_width, channel.image_height) for channel in found} == {(40, 40)}
         overlay = cv2.imread(str(tmp_path / "out" / "s1.10x_ch0_detections.png"))
         assert overlay.shape == (40, 40, 3)
 
@@ -205,7 +207,7 @@ class TestDetect:
 
         assert progress.sections == ["s1"]
         assert [name for name in _names(tmp_path / "out") if not name.startswith("s1")] == []
-        assert "s1.10x.pkl" in _names(tmp_path / "out")
+        assert "s1.10x.json" in _names(tmp_path / "out")
 
     def test_overlay_that_cannot_be_encoded_is_an_error_and_leaves_no_file(
         self, tmp_path: Path

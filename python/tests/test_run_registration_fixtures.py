@@ -1087,7 +1087,7 @@ def _write_aligned(
         "check_folding": False,
         "check_position": False,
     }
-    np.save(folder / f"Annotation_{key}.npy", labels)
+    syn.write_label_file(folder / f"Annotation_{key}.tif", labels)
     (folder / f"Report_{key}.json").write_text(json.dumps(report), encoding="utf-8")
 
 

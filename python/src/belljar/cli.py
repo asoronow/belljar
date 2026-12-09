@@ -131,11 +131,13 @@ def _estimate_params(args: argparse.Namespace) -> StepParams:
 
 
 def _align_params(args: argparse.Namespace) -> StepParams:
-    return _align_params_from(args.input_dir, args.output_dir, args.estimates, args.polarity)
+    return _align_params_from(
+        args.input_dir, args.output_dir, args.estimates, args.polarity, args.pixel_size_um
+    )
 
 
 def _align_params_from(
-    input_dir: Path, output_dir: Path, estimates: Path, polarity: str
+    input_dir: Path, output_dir: Path, estimates: Path, polarity: str, pixel_size_um: float | None
 ) -> AlignParams:
     return AlignParams.model_validate(
         {
@@ -143,6 +145,7 @@ def _align_params_from(
             "output_dir": output_dir,
             **_load_estimates(estimates),
             "polarity": polarity,
+            "pixel_size_um": pixel_size_um,
         }
     )
 
@@ -288,7 +291,7 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
 
     logger.info("=== Step 2/5: Align ===")
     align = _align_params_from(
-        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity
+        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity, args.pixel_size_um
     )
     if not _execute(_make_step("align", config), align):
         return 1
@@ -545,8 +548,8 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         required=True,
         help=(
             "Output directory of an align run, or of the desktop app (Annotation_<section>.pkl "
-            "files and no reports). The .pkl files of the desktop app are unpickled, which "
-            "runs whatever code they hold: give only a folder you trust."
+            "files and no reports). A .pkl file is read as an array and nothing else: one "
+            "that names anything a pickle could run is passed over."
         ),
     )
     align.add_argument(
@@ -598,7 +601,7 @@ def _add_evaluate_commands(evaluate: argparse.ArgumentParser) -> None:
         help=(
             "Another align run of the same sections, scored the same way and compared with "
             "this one measure by measure on the sections both have. Its .pkl files are "
-            "unpickled as well: give only a folder you trust."
+            "read as arrays and nothing else, like those of the run."
         ),
     )
     align.add_argument(
@@ -790,6 +793,16 @@ def _build_parser() -> argparse.ArgumentParser:
     aln.add_argument(
         "--estimates", type=Path, required=True, help="Path to estimates.json from estimate step."
     )
+    aln.add_argument(
+        "--pixel-size-um",
+        type=float,
+        default=None,
+        metavar="UM",
+        help=(
+            "Size in micrometres of one pixel of the section images, a finite number above "
+            "zero. The label file of each section then states it."
+        ),
+    )
     _add_align_options(aln)
 
     det = subparsers.add_parser("detect", help="Detect cells in tissue sections.")
@@ -803,13 +816,22 @@ def _build_parser() -> argparse.ArgumentParser:
 
     cnt = subparsers.add_parser("count", help="Count detected cells per brain region.")
     cnt.add_argument(
-        "--predictions-dir", type=Path, required=True, help="Directory of detection pickles."
+        "--predictions-dir",
+        type=Path,
+        required=True,
+        help=(
+            "Directory of the detect step's <section>.json files. The .pkl files of an "
+            "earlier version are read as well."
+        ),
     )
     cnt.add_argument(
         "--annotations-dir",
         type=Path,
         required=True,
-        help="Directory of Annotation_<section>.npy/.pkl files from the align step.",
+        help=(
+            "Directory of the align step's Annotation_<section>.tif files. The .npy files of "
+            "an earlier version and the .pkl files of the desktop app are read as well."
+        ),
     )
     cnt.add_argument(
         "--output-dir", type=Path, required=True, help="Output directory for count results."
@@ -857,7 +879,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--detection-model", type=Path, help="Path to the YOLO detection model."
     )
     detection_source.add_argument(
-        "--detections-dir", type=Path, help="Existing detection pickles; skips the detect step."
+        "--detections-dir", type=Path, help="Existing detection files; skips the detect step."
     )
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."

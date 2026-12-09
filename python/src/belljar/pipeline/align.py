@@ -161,7 +161,9 @@ class AlignStep(PipelineStep[AlignParams]):
                     failures.append(f"No image file found for {name}")
                     warnings.append(failures[-1])
                     continue
-                report = aligner.align_file(image, alignment, params.output_dir, polarity)
+                report = aligner.align_file(
+                    image, alignment, params.output_dir, polarity, params.pixel_size_um
+                )
             except Exception as error:
                 failures.append(f"Failed to register {name}: {error}")
                 warnings.append(failures[-1])

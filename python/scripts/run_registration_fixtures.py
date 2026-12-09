@@ -60,7 +60,7 @@ sections the record does not cover. ``--score-only`` aligns nothing and
 compares nothing: it scores what the directory holds and names the selected
 sections it does not hold.
 
-The sections are scored from the ``.npy`` labels the align step writes. A
+The sections are scored from the ``.tif`` labels the align step writes. A
 ``.pkl`` file found among the aligned files is not opened, since loading a
 pickle runs the code it holds; it is named in the output as a file that was
 not read. Aligned files of sections that are not selected, which an earlier
@@ -117,6 +117,7 @@ from belljar.atlas.factory import create_atlas_provider
 from belljar.config import BelljarConfig
 from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
+from belljar.io.label_files import read_labels
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
@@ -921,7 +922,7 @@ def _labels_on_channels(
             if "channel" not in arrays.files:
                 raise ValueError(f"{file} holds no channel for the torn plate {key}")
             channel = arrays["channel"]
-        labels = np.load(aligned / f"Annotation_{key}.npy")
+        labels = read_labels(aligned / f"Annotation_{key}.tif")
         try:
             shares[key] = labelled_share_of_channel(labels, channel)
         except ValueError as error:
@@ -949,7 +950,7 @@ def aligned_report(aligned: Path, key: str) -> tuple[dict[str, Any] | None, str]
     the report can be read.
     """
     path = aligned / f"Report_{key}.json"
-    if not path.is_file() or not (aligned / f"Annotation_{key}.npy").is_file():
+    if not path.is_file() or not (aligned / f"Annotation_{key}.tif").is_file():
         return None, "it has no aligned files"
     try:
         report = read_json(path)
@@ -1179,7 +1180,7 @@ def _identity(file: Any) -> dict[str, str]:
 
 def _aligned_sections(aligned: Path) -> set[str]:
     """Keys of the sections a pass has left labels of in its directory of aligned files."""
-    return {path.stem[len("Annotation_") :] for path in aligned.glob("Annotation_*.npy")}
+    return {path.stem[len("Annotation_") :] for path in aligned.glob("Annotation_*.tif")}
 
 
 def _aligned_in_any_pass(output: Path) -> set[str]:

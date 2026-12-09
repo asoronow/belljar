@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -23,6 +24,7 @@ from belljar.evaluation.measures import (
 )
 from belljar.evaluation.structures import StructureGroups
 from belljar.imaging.polarity import Polarity, decide, to_bright_tissue
+from belljar.io.label_files import LabelDescription, read_label_description, read_labels
 from belljar.pipeline import section_alignment
 from belljar.pipeline.section_alignment import (
     MIN_OUTLINE_DICE,
@@ -1094,7 +1096,7 @@ class TestFiles:
         folder, _ = written
 
         assert sorted(path.name for path in folder.iterdir()) == [
-            "Annotation_torn.npy",
+            "Annotation_torn.tif",
             "Atlas_torn.png",
             "Composite_torn.png",
             "Label_torn.png",
@@ -1102,13 +1104,52 @@ class TestFiles:
             "Report_torn.json",
         ]
 
+    def test_label_file_names_the_atlas_the_image_and_the_hemisphere(
+        self, written: tuple[Path, dict[str, Any]], torn: AlignedSection
+    ) -> None:
+        folder, _ = written
+        height, width = torn.tissue.as_stored.shape[:2]
+
+        assert read_label_description(folder / "Annotation_torn.tif") == LabelDescription(
+            atlas_name="array_atlas",
+            atlas_version=None,
+            source_width=width,
+            source_height=height,
+            hemisphere=torn.alignment.hemisphere,
+            pixel_size_um=None,
+        )
+
+    def test_label_file_states_the_pixel_size_it_is_given(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        contents = aligner.contents(intact, 1.0, pixel_size_um=0.65)
+
+        with tifffile.TiffFile(io.BytesIO(contents["Annotation"])) as file:
+            page = file.pages.first
+            stated = json.loads(page.description)
+            across = page.tags["XResolution"].value
+        assert stated["pixel_size_um"] == 0.65
+        assert across[0] / across[1] == pytest.approx(10_000 / 0.65, rel=1e-6)
+
+    def test_labels_are_the_bytes_an_npy_file_of_them_held(
+        self, written: tuple[Path, dict[str, Any]], torn: AlignedSection, tmp_path: Path
+    ) -> None:
+        folder, _ = written
+        np.save(tmp_path / "Annotation_torn.npy", torn.registered.labels)
+
+        earlier = np.load(tmp_path / "Annotation_torn.npy")
+        labels = read_labels(folder / "Annotation_torn.tif")
+
+        assert (labels.dtype, labels.shape) == (earlier.dtype, earlier.shape)
+        assert labels.tobytes() == earlier.tobytes()
+
     def test_files_hold_what_the_section_came_out_as(
         self, written: tuple[Path, dict[str, Any]], torn: AlignedSection, atlas: ArrayAtlas
     ) -> None:
         folder, _ = written
         registered = torn.registered
 
-        labels = np.load(folder / "Annotation_torn.npy")
+        labels = read_labels(folder / "Annotation_torn.tif")
         assert labels.dtype == np.uint32
         np.testing.assert_array_equal(labels, registered.labels)
         np.testing.assert_array_equal(
@@ -1129,7 +1170,7 @@ class TestFiles:
         self, written: tuple[Path, dict[str, Any]]
     ) -> None:
         folder, _ = written
-        labels = np.load(folder / "Annotation_torn.npy")
+        labels = read_labels(folder / "Annotation_torn.tif")
         red_green_blue = cv2.imread(str(folder / "Label_torn.png"))[..., ::-1]
 
         for structure_id in (synthetic.CORTEX, synthetic.STRIATUM, synthetic.THALAMUS):
@@ -1193,14 +1234,14 @@ class TestFiles:
         report = aligner.align_file(slides["intact"], _alignment("intact"), tmp_path)
 
         assert sorted(path.name for path in tmp_path.iterdir()) == [
-            "Annotation_intact.npy",
+            "Annotation_intact.tif",
             "Atlas_intact.png",
             "Composite_intact.png",
             "Label_intact.png",
             "Report_intact.json",
         ]
         assert report["method"]["name"] == "classical"
-        assert np.load(tmp_path / "Annotation_intact.npy").dtype == np.uint32
+        assert read_labels(tmp_path / "Annotation_intact.tif").dtype == np.uint32
 
     def test_composite_of_a_brightfield_section_shows_the_image_as_it_is_stored(
         self,
@@ -1213,7 +1254,7 @@ class TestFiles:
 
         aligner.align_file(slides["brightfield"], _alignment("brightfield"), tmp_path)
 
-        labels = np.load(tmp_path / "Annotation_brightfield.npy")
+        labels = read_labels(tmp_path / "Annotation_brightfield.tif")
         colours = colorize_annotation(labels, atlas.structure_map)
         composite = cv2.imread(str(tmp_path / "Composite_brightfield.png"))[..., ::-1]
         np.testing.assert_array_equal(
@@ -1243,14 +1284,14 @@ class TestFiles:
         assert report["polarity"]["source"] == "user"
         assert decided["polarity"]["source"] == "pixels"
         np.testing.assert_array_equal(
-            np.load(tmp_path / "Annotation_brightfield.npy"),
-            np.load(tmp_path / "Annotation_decided.npy"),
+            read_labels(tmp_path / "Annotation_brightfield.tif"),
+            read_labels(tmp_path / "Annotation_decided.tif"),
         )
 
 
 KINDS = ["Annotation", "Atlas", "Composite", "Label", "Masks", "Report"]
 EXTENSIONS = {
-    "Annotation": "npy",
+    "Annotation": "tif",
     "Atlas": "png",
     "Composite": "png",
     "Label": "png",
@@ -1316,10 +1357,10 @@ class TestSectionFiles:
 
         # Nothing is in place before every file is written, and the labels come last.
         assert moved[0][1] == []
-        assert moved[-1] == ("Annotation_s1.npy", _file_names("s1", KINDS[1:]))
+        assert moved[-1] == ("Annotation_s1.tif", _file_names("s1", KINDS[1:]))
         assert sorted(name for name, _ in moved) == _file_names("s1")
 
-    @pytest.mark.parametrize("failing", ["Atlas_s1.png", "Report_s1.json", "Annotation_s1.npy"])
+    @pytest.mark.parametrize("failing", ["Atlas_s1.png", "Report_s1.json", "Annotation_s1.tif"])
     def test_failure_while_the_files_are_moved_leaves_none_of_them(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
     ) -> None:
@@ -1355,6 +1396,20 @@ class TestSectionFiles:
         assert [path.read_bytes() for path in files.paths.values()] == [
             self.CONTENTS[kind] for kind in files.paths
         ]
+
+    def test_labels_an_earlier_version_left_as_an_array_file_are_removed_with_the_section(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "Annotation_s1.npy").write_bytes(b"labels of an earlier version")
+        (tmp_path / "Annotation_s2.npy").write_bytes(b"of another section")
+        files = SectionFiles(tmp_path, "s1")
+
+        files.write(self.CONTENTS)
+        assert _names(tmp_path) == sorted([*_file_names("s1"), "Annotation_s2.npy"])
+
+        (tmp_path / "Annotation_s1.npy").write_bytes(b"labels of an earlier version")
+        files.remove()
+        assert _names(tmp_path) == ["Annotation_s2.npy"]
 
     def test_removal_takes_every_file_and_part_file_of_the_section_and_no_other(
         self, tmp_path: Path
@@ -1427,7 +1482,7 @@ class TestAllOrNone:
 
         assert "Atlas_s1.png" in in_place_at_the_failure
         assert "Masks_s1.npz" in in_place_at_the_failure
-        assert "Annotation_s1.npy" not in in_place_at_the_failure
+        assert "Annotation_s1.tif" not in in_place_at_the_failure
         assert _names(tmp_path) == _file_names("s2")
 
     def test_masks_of_a_dense_run_do_not_outlive_a_classical_run_of_the_section(
