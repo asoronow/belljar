@@ -28,7 +28,7 @@ import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_durably
 from belljar.io.project import PROJECT_FILE
 
 if TYPE_CHECKING:
@@ -203,8 +203,8 @@ def _write(home_dir: Path, content: dict[str, Any], entries: list[dict[str, Any]
     written = {"schema_version": SCHEMA_VERSION, **content, "projects": entries}
     try:
         home_dir.mkdir(parents=True, exist_ok=True)
-        with written_whole(home_dir / RECENT_FILE) as part:
-            part.write_text(json.dumps(written, indent=2) + "\n", encoding="utf-8")
+        encoded = (json.dumps(written, indent=2) + "\n").encode()
+        write_durably(home_dir / RECENT_FILE, encoded)
     except OSError as error:
         logger.warning("The list of recent projects cannot be written (%s)", error)
         raise RecentProjectsError("The list of recent projects cannot be written") from error
@@ -212,4 +212,3 @@ def _write(home_dir: Path, content: dict[str, Any], entries: list[dict[str, Any]
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-

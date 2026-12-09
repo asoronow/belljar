@@ -41,7 +41,7 @@ jobs:
 
       - name: Install package
         run: |
-          pip install -e ".[dev,train]"
+          pip install -e ".[dev,train,legacy]"
           pip install pynrrd
 
       - name: Check legacy test dependencies are importable
