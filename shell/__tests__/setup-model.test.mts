@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  INITIAL_SETUP,
+  fetchSucceeded,
+  formatBytes,
+  fractionOf,
+  parseAtlasFiles,
+  parseModelFiles,
+  parseSystem,
+  viewOf,
+  type FileRow,
+  type SetupState,
+} from "../renderer/setup-model.mjs";
+
+const MODELS = {
+  models_dir: "/home/someone/.belljar/models",
+  files: [
+    { name: "sam_vit_b", title: "Segment Anything ViT-B", state: "verified", size: 375_042_383 },
+    { name: "dinov2_vit_s14", title: "DINOv2 ViT-S/14", state: "missing", size: 88_240_510 },
+  ],
+};
+
+function row(label: string, ready: boolean): FileRow {
+  return { key: label, label, ready, sizeBytes: 1 };
+}
+
+function ready(change: Partial<SetupState> = {}): SetupState {
+  return {
+    ...INITIAL_SETUP,
+    server: "ready",
+    models: [row("Section finder", true), row("Feature model", true)],
+    atlas: [row("Atlas labels", true), row("Atlas image", true)],
+    system: { gpu: true, freeBytes: 412e9 },
+    ...change,
+  };
+}
+
+test("weight files are listed under plain names, ready when they are on disk", () => {
+  assert.deepEqual(parseModelFiles(MODELS), [
+    { key: "models:sam_vit_b", label: "Section finder", ready: true, sizeBytes: 375_042_383 },
+    { key: "models:dinov2_vit_s14", label: "Feature model", ready: false, sizeBytes: 88_240_510 },
+  ]);
+});
+
+for (const [state, expected] of [
+  ["verified", true],
+  ["unverified", true],
+  ["wrong_size", false],
+  ["missing", false],
+  ["something new", false],
+] as const) {
+  test(`a weight file whose state is ${state} is ${expected ? "ready" : "missing"}`, () => {
+    assert.equal(parseModelFiles({ files: [{ name: "sam_vit_b", state, size: 1 }] })?.[0]?.ready, expected);
+  });
+}
+
+test("an atlas file is ready once it is on disk and decoded", () => {
+  const files = [
+    { name: "annotation_10", state: "verified", size: 69_514_309, cache_built: true },
+    { name: "averaged_nissl_10", state: "verified", size: 479_037_095, cache_built: false },
+    { name: "atlas_10", state: "missing", size: 390_208_800, cache_built: false },
+  ];
+
+  assert.deepEqual(
+    parseAtlasFiles({ files })?.map((file) => [file.label, file.ready]),
+    [
+      ["Atlas labels", true],
+      ["Atlas image", false],
+      ["Atlas image", false],
+    ],
+  );
+});
+
+test("a file the screen has no name for is shown as what it is, never under its file name", () => {
+  assert.equal(parseModelFiles({ files: [{ name: "future_net_v9", state: "missing", size: 5 }] })?.[0]?.label, "Model");
+  assert.equal(parseAtlasFiles({ files: [{ name: "p14_template", state: "missing" }] })?.[0]?.label, "Atlas file");
+});
+
+test("a size that is not a number is left out", () => {
+  assert.equal(parseModelFiles({ files: [{ name: "sam_vit_b", state: "missing", size: "big" }] })?.[0]?.sizeBytes, null);
+});
+
+test("an atlas that keeps its own files has no rows", () => {
+  assert.deepEqual(parseAtlasFiles({ atlas_name: "allen_mouse_10um", files: [] }), []);
+});
+
+for (const notAStatus of [null, "pong", [], {}, { files: "none" }, { files: [null] }, { files: [{ state: "missing" }] }]) {
+  test(`${JSON.stringify(notAStatus)} is not a file status`, () => {
+    assert.equal(parseModelFiles(notAStatus), null);
+    assert.equal(parseAtlasFiles(notAStatus), null);
+  });
+}
+
+test("the system status tells whether there is a gpu and how much disk is free, and no name", () => {
+  assert.deepEqual(
+    parseSystem({ gpu: { available: true, name: "Tesla T4" }, disk: { path: "/home/someone/.belljar", free_bytes: 1024 } }),
+    { gpu: true, freeBytes: 1024 },
+  );
+  assert.deepEqual(parseSystem({ gpu: { available: false, name: null }, disk: { path: "/x", free_bytes: null } }), {
+    gpu: false,
+    freeBytes: null,
+  });
+  assert.equal(parseSystem({ gpu: true }), null);
+  assert.equal(parseSystem(null), null);
+});
+
+test("only a result that says so counts as a fetch that succeeded", () => {
+  assert.equal(fetchSucceeded({ success: true, errors: [] }), true);
+  assert.equal(fetchSucceeded({ success: false, errors: ["x could not be downloaded"] }), false);
+  assert.equal(fetchSucceeded({}), false);
+  assert.equal(fetchSucceeded(null), false);
+});
+
+test("sizes are written in the largest decimal unit that fits, to two figures below ten", () => {
+  assert.equal(formatBytes(375_042_383), "375 MB");
+  assert.equal(formatBytes(88_240_510), "88 MB");
+  assert.equal(formatBytes(69_514_309), "70 MB");
+  assert.equal(formatBytes(1_500_000_000), "1.5 GB");
+  assert.equal(formatBytes(412e9), "412 GB");
+  assert.equal(formatBytes(3e12), "3 TB");
+  assert.equal(formatBytes(5e15), "5000 TB");
+  assert.equal(formatBytes(500), "0.5 KB");
+  assert.equal(formatBytes(0), "0 KB");
+});
+
+test("the share of the work done stays between nothing and all of it", () => {
+  assert.equal(fractionOf(25, 100), 0.25);
+  assert.equal(fractionOf(120, 100), 1);
+  assert.equal(fractionOf(0, 0), null);
+  assert.equal(fractionOf(Number.NaN, 10), null);
+});
+
+test("a system with everything in place needs nothing of the user", () => {
+  const view = viewOf(ready());
+
+  assert.equal(view.banner, null);
+  assert.deepEqual(view.summary, { tone: "good", icon: "check", word: "SYSTEM READY" });
+  assert.deepEqual(
+    view.tiles.map((tile) => [tile.label, tile.value, tile.note, tile.tone]),
+    [
+      ["ENVIRONMENT", "READY", "", "good"],
+      ["GPU", "READY", "", "good"],
+      ["FREE DISK", "412 GB", "", "plain"],
+    ],
+  );
+  assert.deepEqual(
+    view.files.map((file) => file.label),
+    ["Section finder", "Feature model", "Atlas labels", "Atlas image"],
+  );
+});
+
+test("without a gpu the tile warns that runs will be slow, and nothing is asked of the user", () => {
+  const view = viewOf(ready({ system: { gpu: false, freeBytes: null } }));
+
+  assert.deepEqual(view.tiles[1], { label: "GPU", value: "NOT FOUND", note: "RUNS WILL BE SLOW", tone: "warn" });
+  assert.equal(view.tiles[2]?.value, "—");
+  assert.equal(view.banner, null);
+  assert.equal(view.summary.word, "SYSTEM READY");
+});
+
+test("one missing file is named in the banner, which offers to fetch it", () => {
+  const view = viewOf(ready({ atlas: [row("Atlas labels", true), row("Atlas image", false)] }));
+
+  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch" });
+  assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "1 FILE MISSING" });
+});
+
+test("several missing files are counted", () => {
+  const view = viewOf(ready({ models: [row("Section finder", false), row("Feature model", false)] }));
+
+  assert.deepEqual(view.banner, { kind: "action", text: "2 files are missing", action: "fetch" });
+  assert.equal(view.summary.word, "2 FILES MISSING");
+});
+
+test("after a fetch that failed the banner says so and still offers the fetch", () => {
+  const one = viewOf(ready({ fetchFailed: true, atlas: [row("Atlas image", false)] }));
+  const two = viewOf(ready({ fetchFailed: true, models: [row("Section finder", false)], atlas: [row("Atlas image", false)] }));
+
+  assert.deepEqual(one.banner, { kind: "action", text: "Atlas image did not download", action: "fetch" });
+  assert.deepEqual(two.banner, { kind: "action", text: "2 files did not download", action: "fetch" });
+});
+
+test("while files are fetched the banner shows the progress and carries no action", () => {
+  const missing = [row("Section finder", false)];
+
+  const models = viewOf(ready({ models: missing, activity: { group: "models", fraction: 0.4 } }));
+  assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", fraction: 0.4 });
+  assert.equal(models.summary.word, "DOWNLOADING");
+  const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", fraction: null } }));
+  assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", fraction: null });
+  assert.deepEqual(atlas.summary, { tone: "run", icon: "busy", word: "PREPARING" });
+});
+
+test("a server that is starting asks nothing yet", () => {
+  for (const server of ["starting", "restarting"] as const) {
+    const view = viewOf({ ...INITIAL_SETUP, server });
+
+    assert.equal(view.banner, null);
+    assert.deepEqual(view.tiles[0], { label: "ENVIRONMENT", value: "STARTING", note: "", tone: "run" });
+    assert.equal(view.tiles[1]?.value, "CHECKING");
+    assert.deepEqual(view.summary, { tone: "run", icon: "busy", word: "STARTING" });
+    assert.deepEqual(view.files, []);
+  }
+});
+
+test("a server that did not start is the one thing asked about, whatever files are missing", () => {
+  const view = viewOf(ready({ server: "failed", models: [row("Section finder", false)] }));
+
+  assert.deepEqual(view.banner, { kind: "action", text: "The environment did not start", action: "restart" });
+  assert.deepEqual(view.tiles[0], { label: "ENVIRONMENT", value: "NOT READY", note: "", tone: "fail" });
+  assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "NOT READY" });
+});
