@@ -5,6 +5,7 @@ import {
   cssMatrix,
   fitView,
   isGray,
+  keptTiles,
   layersOf,
   libraryView,
   pictureKey,
@@ -26,7 +27,7 @@ import {
   type Size,
   type View,
 } from "./viewer-model.mjs";
-import { loadTile, type Loading } from "./viewer-tiles.mjs";
+import { createLayerLoads, loadTile, type LayerLoads, type Loading } from "./viewer-tiles.mjs";
 
 type Library = typeof import("openseadragon");
 type LibraryViewer = import("openseadragon").Viewer;
@@ -106,6 +107,8 @@ export interface Viewer {
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
+  /** Told when a section was to be shown and the viewer cannot draw at all. */
+  onUnavailable(listener: () => void): Unsubscribe;
   /** Stop loading and listening; the viewer is not used again. */
   destroy(): void;
 }
@@ -114,8 +117,8 @@ let made = 0;
 
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;
-/** How many pictures of tiles the library keeps; each is one image whatever the count of channels. */
-const KEPT_TILES = 200;
+/** How long what was shown stays under a new choice of channels that has not finished loading. */
+const SWAP_WAIT_MS = 8000;
 const TILES_AT_ONCE = 4;
 const LIBRARY_STYLE = "style[data-openseadragon-mobile-css]";
 /**
@@ -124,7 +127,7 @@ const LIBRARY_STYLE = "style[data-openseadragon-mobile-css]";
  */
 const PICTURE_CONTEXT: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 
-function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; tell(told: Told): void } {
+function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; tell(told: Told): void; clear(): void } {
   const all = new Set<(told: Told) => void>();
   return {
     add(listener) {
@@ -137,6 +140,9 @@ function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; 
       for (const listener of all) {
         listener(told);
       }
+    },
+    clear() {
+      all.clear();
     },
   };
 }
@@ -218,19 +224,27 @@ export function createViewer(options: ViewerOptions): Viewer {
   let channels: readonly ChannelSetting[] = [];
   /** The images of the section in the library; the last one is the newest, and the ones under it go once it has loaded. */
   let images: TiledImage[] = [];
+  /** The loads of each image, which end with it. */
+  const loadsOf = new Map<TiledImage, LayerLoads>();
+  /** The loads of the showing asked for last, which are the ones told of. */
+  let newest: LayerLoads | null = null;
   /** Counts the showings of a source, so that an image the library opens for an earlier one is dropped. */
   let showing = 0;
+  /** Whether a showing waits for the end of the turn, and whether it keeps the view. */
+  let wanted: { keepView: boolean } | null = null;
+  /** Ends the wait of what is shown under a newer image. */
+  let endSwap: (() => void) | null = null;
+  let stopRatioWatch: (() => void) | null = null;
   let view: View | null = null;
   /** Whether the view is the fitted one, which follows the size of the viewer. */
   let fitted = true;
   let smooth = true;
   let destroyed = false;
-  let inFlight = 0;
-  const missing = new Set<string>();
   const overlays = new Map<string, LaidOver>();
   const viewListeners = listeners<View>();
   const pointerListeners = listeners<PointerReport>();
   const tilesListeners = listeners<TilesReport>();
+  const unavailableListeners = listeners<undefined>();
   let told: TilesReport = { loading: 0, missing: 0 };
   let telling = false;
 
@@ -241,7 +255,7 @@ export function createViewer(options: ViewerOptions): Viewer {
     telling = true;
     queueMicrotask(() => {
       telling = false;
-      const report = { loading: inFlight, missing: missing.size };
+      const report = { loading: newest?.loading ?? 0, missing: newest?.missing ?? 0 };
       if (!destroyed && (report.loading !== told.loading || report.missing !== told.missing)) {
         told = report;
         tilesListeners.tell(report);
@@ -292,7 +306,7 @@ export function createViewer(options: ViewerOptions): Viewer {
     return context;
   }
 
-  function tileSource(lib: Library, shown: ViewerSource, layers: readonly Layer[]): TileSource {
+  function tileSource(lib: Library, shown: ViewerSource, layers: readonly Layer[], loads: LayerLoads): TileSource {
     const { pyramid, base, revision } = shown;
     const made = new lib.TileSource(sourceShape(pyramid));
     // The address is the name the library keeps the picture by; the images it is made of are loaded below.
@@ -307,6 +321,10 @@ export function createViewer(options: ViewerOptions): Viewer {
         job.fail("The pyramid has no such tile", null);
         return;
       }
+      if (loads.dropped) {
+        job.fail("The tile is not wanted any more", null);
+        return;
+      }
       const key = job.src;
       let given = false;
       const loading = loadTile({
@@ -318,12 +336,14 @@ export function createViewer(options: ViewerOptions): Viewer {
         given = true;
         loading.cancel();
       };
-      inFlight += 1;
-      tellTiles();
+      // Giving the job up through the library stops the load above and frees its place among the loads at once.
+      const end = loads.begin(() => {
+        job.abort();
+      });
       loading.done
         .then(
           (pictures) => {
-            if (given) {
+            if (!end() || given) {
               return;
             }
             const [only] = pictures;
@@ -340,8 +360,9 @@ export function createViewer(options: ViewerOptions): Viewer {
             }
           },
           () => {
-            if (!given) {
-              missing.add(key);
+            if (given) {
+              end();
+            } else if (end(key)) {
               job.fail("The tile did not load", null);
             }
           },
@@ -349,8 +370,6 @@ export function createViewer(options: ViewerOptions): Viewer {
         .finally(() => {
           // The library keeps the job with the tile; what was loaded for it is not kept with it.
           delete hold.cancel;
-          inFlight -= 1;
-          tellTiles();
         });
     };
     made.downloadTileAbort = (job: ImageJob) => {
@@ -380,15 +399,39 @@ export function createViewer(options: ViewerOptions): Viewer {
     const next = viewOfLibrary({ x: centre.x, y: centre.y, zoom: drawn.viewport.getZoom(true) }, source.pyramid, size);
     if (view === null || next.centerX !== view.centerX || next.centerY !== view.centerY || next.scale !== view.scale) {
       view = next;
-      // Past two device pixels for each pixel of the section, the pixels are shown as they are.
-      const wanted = next.scale * window.devicePixelRatio < 2;
-      if (wanted !== smooth) {
-        smooth = wanted;
-        drawn.drawer.setImageSmoothingEnabled(wanted);
-      }
+      sharpen();
       placeOverlays();
       viewListeners.tell(next);
     }
+  }
+
+  /** Past two device pixels for each pixel of the section, the pixels are shown as they are. */
+  function sharpen(): void {
+    if (drawn === null || view === null) {
+      return;
+    }
+    const smoothed = view.scale * window.devicePixelRatio < 2;
+    if (smoothed !== smooth) {
+      smooth = smoothed;
+      drawn.drawer.setImageSmoothingEnabled(smoothed);
+      drawn.forceRedraw();
+    }
+  }
+
+  /** A window moved to another screen changes how many device pixels a pixel is, with no change of its size. */
+  function watchRatio(): void {
+    const query = window.matchMedia(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
+    const changed = (): void => {
+      stopRatioWatch?.();
+      sharpen();
+      drawn?.forceRedraw();
+      watchRatio();
+    };
+    query.addEventListener("change", changed);
+    stopRatioWatch = () => {
+      query.removeEventListener("change", changed);
+      stopRatioWatch = null;
+    };
   }
 
   function go(next: View, immediately: boolean): void {
@@ -492,12 +535,13 @@ export function createViewer(options: ViewerOptions): Viewer {
   }
 
   /** Make the viewer of the library. It is made when the first section is shown, in the page and with a size. */
-  function start(): LibraryViewer | null {
+  function start(tileSize: number): LibraryViewer | null {
     if (drawn !== null || destroyed) {
       return drawn;
     }
     library = window.OpenSeadragon ?? null;
     if (library === null) {
+      unavailableListeners.tell(undefined);
       return null;
     }
     // The library adds a style element of its own unless it finds one it marked, and the policy
@@ -515,7 +559,9 @@ export function createViewer(options: ViewerOptions): Viewer {
       drawer: ["webgl", "canvas"],
       showNavigationControl: false,
       showNavigator: false,
-      maxImageCacheCount: KEPT_TILES,
+      // Each picture kept is one image whatever the count of channels. The count is set when the
+      // library is made, from the tiles of the first section shown.
+      maxImageCacheCount: keptTiles(tileSize),
       imageLoaderLimit: TILES_AT_ONCE,
       visibilityRatio: 0.5,
       minZoomImageRatio: MIN_SHARE,
@@ -555,53 +601,121 @@ export function createViewer(options: ViewerOptions): Viewer {
         follow();
         placeOverlays();
       }
+      // The view can be the same at another count of device pixels.
+      sharpen();
     });
+    watchRatio();
     return drawn;
   }
 
+  /** Stop what a layer loads, and take the loads the library has not started for it out of its queue. */
+  function stopLoads(loads: LayerLoads, of: TileSource): void {
+    if (drawn !== null && library !== null) {
+      const Job = library.ImageJob;
+      const loader = drawn.imageLoader;
+      const queued = loader.jobQueue.filter((job) => job instanceof Job && job.source === of);
+      loader.jobQueue = loader.jobQueue.filter((job) => !queued.includes(job));
+      for (const job of queued) {
+        // Not started yet: this tells its tile that nothing loads it.
+        job.abort();
+      }
+    }
+    loads.drop();
+    if (newest === loads) {
+      newest = null;
+    }
+  }
+
   function drop(stale: readonly TiledImage[]): void {
+    endSwap?.();
     for (const image of stale) {
+      const loads = loadsOf.get(image);
+      if (loads !== undefined) {
+        stopLoads(loads, image.source);
+        loadsOf.delete(image);
+      }
       drawn?.world.removeItem(image);
     }
     images = images.filter((image) => !stale.includes(image));
+    tellTiles();
+  }
+
+  /** Ask for a showing at the end of the turn, so that a source and its channels set together are shown once. */
+  function ask(keepView: boolean): void {
+    if (wanted !== null) {
+      wanted.keepView &&= keepView;
+      return;
+    }
+    const mine = { keepView };
+    wanted = mine;
+    queueMicrotask(() => {
+      if (wanted === mine) {
+        wanted = null;
+        show(mine.keepView);
+      }
+    });
   }
 
   /** Show the source with the channels as they are set, over what is shown until it has loaded. */
   function show(keepView: boolean): void {
     const asked = ++showing;
-    const viewer = start();
-    if (viewer === null || library === null || source === null) {
+    if (destroyed || source === null) {
       return;
     }
-    missing.clear();
-    tellTiles();
+    const viewer = start(source.pyramid.tileSize);
+    if (viewer === null || library === null) {
+      return;
+    }
+    const lib = library;
     if (!keepView) {
       drop(images);
       view = null;
     }
+    const loads = createLayerLoads(tellTiles);
+    const tiles = tileSource(lib, source, layersOf(channels, source.pyramid), loads);
+    newest = loads;
+    tellTiles();
     viewer.addTiledImage({
-      tileSource: tileSource(library, source, layersOf(channels, source.pyramid)),
-      success: () => {
-        // The library calls this as it adds the image, which is then the one on top.
-        const image = viewer.world.getItemAt(viewer.world.getItemCount() - 1);
+      tileSource: tiles,
+      success: (event) => {
+        const image: unknown = "item" in event ? event.item : null;
+        if (!(image instanceof lib.TiledImage)) {
+          stopLoads(loads, tiles);
+          return;
+        }
         if (asked !== showing || destroyed) {
+          stopLoads(loads, tiles);
           viewer.world.removeItem(image);
           return;
         }
+        endSwap?.();
         const under = [...images];
         images = [...images, image];
+        loadsOf.set(image, loads);
         if (under.length === 0 || view === null) {
           fit(true);
           return;
         }
+        // What was shown goes once the new image has nothing left to load, a tile that could
+        // not be had being done with too, or when it has taken too long.
         const settle = (): void => {
           if (image.getFullyLoaded()) {
-            image.removeHandler("fully-loaded-change", settle);
             drop(under);
           }
         };
+        const timer = setTimeout(() => {
+          drop(under);
+        }, SWAP_WAIT_MS);
+        endSwap = () => {
+          endSwap = null;
+          clearTimeout(timer);
+          image.removeHandler("fully-loaded-change", settle);
+        };
         image.addHandler("fully-loaded-change", settle);
         settle();
+      },
+      error: () => {
+        stopLoads(loads, tiles);
       },
     });
   }
@@ -618,20 +732,19 @@ export function createViewer(options: ViewerOptions): Viewer {
       source = next;
       if (next === null) {
         showing += 1;
+        wanted = null;
         drop(images);
-        missing.clear();
-        tellTiles();
         view = null;
         fitted = true;
         placeOverlays();
         return;
       }
-      show(same && view !== null);
+      ask(same && view !== null);
     },
     setChannels(next) {
       channels = next.map((setting) => ({ ...setting }));
       if (source !== null) {
-        show(view !== null);
+        ask(view !== null);
       }
     },
     setOverlay(overlayName, overlay) {
@@ -679,12 +792,31 @@ export function createViewer(options: ViewerOptions): Viewer {
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
+    onUnavailable: (listener) => unavailableListeners.add(listener),
     destroy() {
       destroyed = true;
       showing += 1;
+      wanted = null;
+      // Stops the loads and their waits for another try, and the wait of a swap of images.
+      drop(images);
+      stopRatioWatch?.();
       drawn?.destroy();
       drawn = null;
-      images = [];
+      library = null;
+      source = null;
+      view = null;
+      for (const laid of overlays.values()) {
+        laid.canvas.width = 0;
+        laid.canvas.remove();
+      }
+      overlays.clear();
+      scratch.width = 0;
+      scratch.height = 0;
+      held.clear();
+      viewListeners.clear();
+      pointerListeners.clear();
+      tilesListeners.clear();
+      unavailableListeners.clear();
     },
   };
 
