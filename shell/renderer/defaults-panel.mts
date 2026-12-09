@@ -1,13 +1,13 @@
 import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
 import {
+  changeOf,
   entryText,
   isChanged,
   parseDefaults,
   readEntry,
   refusalFor,
   resetParams,
-  setParams,
   shownFields,
   type Defaults,
   type DefaultsField,
@@ -102,7 +102,13 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
         tell(control, outcome.error.kind === "unavailable" ? "Not saved" : refusalFor(outcome.error.message, control.field.key));
         return;
       }
-      await read();
+      // A change is answered with the settings as they then are.
+      const answered = parseDefaults(outcome.result);
+      if (answered === null) {
+        await read();
+      } else {
+        defaults = answered;
+      }
       sync(control);
       tell(control, null);
       control.note.replaceChildren(statusMark(SAVED, "bare"));
@@ -111,27 +117,29 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
 
   function changed(control: Control): void {
     const { field, input } = control;
-    const before = defaults?.values[field.key];
+    if (defaults === null) {
+      return;
+    }
     for (const other of controls) {
       // The saved state is of the last change only.
       if (other.note.querySelector(".mark") !== null) {
         other.note.replaceChildren();
       }
     }
-    if (field.kind === "toggle") {
-      send(control, "settings.set", setParams(field.key, input.checked));
-      return;
-    }
-    const entry = readEntry(field, input.value);
-    if (!entry.ok) {
-      tell(control, entry.problem);
-      return;
+    let value: FieldValue = input.checked;
+    if (field.kind === "number") {
+      const entry = readEntry(field, input.value);
+      if (!entry.ok) {
+        tell(control, entry.problem);
+        return;
+      }
+      value = entry.value;
+      input.value = entryText(value);
     }
     tell(control, null);
-    if (entry.value !== before) {
-      send(control, "settings.set", setParams(field.key, entry.value));
-    } else {
-      input.value = entryText(entry.value);
+    const change = changeOf(defaults, field.key, value);
+    if (change !== null) {
+      send(control, change.method, change.params);
     }
   }
 

@@ -45,6 +45,8 @@ export interface Defaults {
   /** The value in force and the default of each field shown, by its key. */
   readonly values: Readonly<Record<string, FieldValue>>;
   readonly defaults: Readonly<Record<string, FieldValue>>;
+  /** The keys of the fields the user set, which no longer follow their defaults. */
+  readonly kept: readonly string[];
 }
 
 function at(nested: unknown, key: string): unknown {
@@ -67,8 +69,9 @@ function valueOf(field: DefaultsField, nested: unknown): FieldValue | null {
 }
 
 /**
- * What a `settings.get` result says of the fields shown; null when it is not
- * one. A field the server does not tell of is left out and not shown.
+ * What the answer of a settings method says of the fields shown; null when it
+ * is not one. The server tells only the values the user set, and the default
+ * of every setting: a field it tells no default of is left out and not shown.
  */
 export function parseDefaults(result: unknown): Defaults | null {
   if (!isRecord(result) || !isRecord(result["values"]) || !isRecord(result["defaults"])) {
@@ -76,12 +79,16 @@ export function parseDefaults(result: unknown): Defaults | null {
   }
   const values: Record<string, FieldValue> = {};
   const defaults: Record<string, FieldValue> = {};
+  const kept: string[] = [];
   for (const field of DEFAULTS_FIELDS) {
     const value = valueOf(field, result["values"]);
     const initial = valueOf(field, result["defaults"]);
-    if (value !== null && initial !== null) {
-      values[field.key] = value;
+    if (initial !== null) {
+      values[field.key] = value ?? initial;
       defaults[field.key] = initial;
+      if (value !== null) {
+        kept.push(field.key);
+      }
     }
   }
   const told = result["problem"];
@@ -90,17 +97,33 @@ export function parseDefaults(result: unknown): Defaults | null {
     : typeof told === "string" && told.trim() !== ""
       ? told.trim()
       : "The settings could not be read";
-  return { problem, values, defaults };
+  return { problem, values, defaults, kept };
 }
 
-/** The fields to show: those the server told the value and the default of. */
+/** The fields to show: those the server told the default of. */
 export function shownFields(defaults: Defaults): DefaultsField[] {
-  return DEFAULTS_FIELDS.filter((field) => field.key in defaults.values);
+  return DEFAULTS_FIELDS.filter((field) => field.key in defaults.defaults);
 }
 
-/** Whether a value is another than the default, which is what the reset of a field undoes. */
+/** Whether the user set a field, which is what the reset of the field undoes. */
 export function isChanged(defaults: Defaults, key: string): boolean {
-  return defaults.values[key] !== defaults.defaults[key];
+  return defaults.kept.includes(key);
+}
+
+/**
+ * The request that makes a field hold a value, or null when it holds it
+ * already. A field put back at its default is reset and not set, so that it
+ * follows the default again.
+ */
+export function changeOf(
+  defaults: Defaults,
+  key: string,
+  value: FieldValue,
+): { method: "settings.set" | "settings.reset"; params: Readonly<Record<string, unknown>> } | null {
+  if (value === defaults.defaults[key]) {
+    return isChanged(defaults, key) ? { method: "settings.reset", params: resetParams(key) } : null;
+  }
+  return value === defaults.values[key] ? null : { method: "settings.set", params: setParams(key, value) };
 }
 
 /** A number as it stands in its field. */
@@ -148,21 +171,21 @@ const INVALID_PARAMS_LEAD = /^Invalid params for [\w.]+:\s*/;
 
 /**
  * Sort the refusal of `settings.set` by the fields it names. The server
- * writes one problem to a line or between semicolons, each led by the name of
- * its field and a colon.
+ * joins its problems with semicolons, each led by the name of its setting,
+ * the fields joined by dots, and a colon.
  */
 export function readRefusal(message: string, keys: readonly string[]): Refusal {
   const byField: Record<string, string> = {};
   const rest: string[] = [];
-  for (const problem of message.replace(INVALID_PARAMS_LEAD, "").split(/\s*[\n;]\s*/)) {
+  for (const problem of message.replace(INVALID_PARAMS_LEAD, "").split(/;\s+/)) {
     if (problem === "") {
       continue;
     }
-    const key = keys.find((name) => problem.startsWith(`${name}:`) || problem.startsWith(`values.${name}:`));
+    const key = keys.find((name) => problem.startsWith(`${name}:`));
     if (key === undefined) {
       rest.push(problem);
     } else if (!(key in byField)) {
-      byField[key] = sentence(problem.slice(problem.indexOf(`${key}:`) + key.length + 1));
+      byField[key] = sentence(problem.slice(key.length + 1));
     }
   }
   return { byField, rest: rest.join("; ") };

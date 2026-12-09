@@ -10,6 +10,7 @@ import {
   refusalFor,
   resetParams,
   setParams,
+  changeOf,
   shownFields,
   type NumberField,
 } from "../renderer/defaults-model.mjs";
@@ -19,7 +20,7 @@ const DEFAULTS = {
   detection: { confidence_threshold: 0.85, tile_size: 640, overlap_ratio: 0.1 },
 };
 
-function answer(change: Record<string, unknown> = {}, values: Record<string, unknown> = DEFAULTS): Record<string, unknown> {
+function answer(change: Record<string, unknown> = {}, values: Record<string, unknown> = {}): Record<string, unknown> {
   return { values, defaults: DEFAULTS, path: "/home/user/.belljar/settings.json", status: "ok", problem: null, ...change };
 }
 
@@ -41,8 +42,8 @@ test("the settings shown are four, each named as the server names it", () => {
   );
 });
 
-test("the values and the defaults of the fields shown are read out of the nested settings", () => {
-  const read = parseDefaults(answer({}, { ...DEFAULTS, detection: { ...DEFAULTS.detection, tile_size: 512 } }));
+test("a field holds what the user set, and its default where the user set nothing", () => {
+  const read = parseDefaults(answer({}, { detection: { tile_size: 512 } }));
 
   assert.ok(read !== null);
   assert.equal(read.problem, null);
@@ -53,26 +54,47 @@ test("the values and the defaults of the fields shown are read out of the nested
     "align.fetch_weights": true,
   });
   assert.equal(read.defaults["detection.tile_size"], 640);
+  assert.deepEqual(read.kept, ["detection.tile_size"]);
   assert.equal("path" in read, false, "where the file is kept is not carried to the screen");
 });
 
-test("a value changed from its default is told from one that is not", () => {
-  const read = parseDefaults(answer({}, { ...DEFAULTS, align: { ...DEFAULTS.align, fetch_weights: false } }));
+test("a field the user set is told from one that follows its default, whatever its value", () => {
+  const read = parseDefaults(answer({}, { align: { fetch_weights: false, torch_threads: 4 } }));
   assert.ok(read !== null);
 
   assert.equal(isChanged(read, "align.fetch_weights"), true);
-  assert.equal(isChanged(read, "align.torch_threads"), false);
+  assert.equal(isChanged(read, "align.torch_threads"), true, "set to the value of the default, it follows it no longer");
+  assert.equal(isChanged(read, "detection.tile_size"), false);
 });
 
-test("a field the server does not tell of, or tells of in another type, is not shown", () => {
-  const read = parseDefaults(answer({}, { align: { fetch_weights: "yes", torch_threads: 4 }, detection: { confidence_threshold: 0.85 } }));
+test("a field the server tells no default of, or one of another type, is not shown", () => {
+  const read = parseDefaults(answer({ defaults: { align: { fetch_weights: "yes", torch_threads: 4 }, detection: { confidence_threshold: 0.85 } } }));
   assert.ok(read !== null);
 
   assert.deepEqual(shownFields(read).map((made) => made.key), ["detection.confidence_threshold", "align.torch_threads"]);
 });
 
+test("a value of another type than its field takes is passed over for the default", () => {
+  const read = parseDefaults(answer({}, { detection: { tile_size: "512" } }));
+
+  assert.equal(read?.values["detection.tile_size"], 640);
+  assert.deepEqual(read?.kept, []);
+});
+
+test("a field is set to a new value, reset when put back at its default, and left when nothing changes", () => {
+  const read = parseDefaults(answer({}, { detection: { tile_size: 512 }, align: { torch_threads: 4 } }));
+  assert.ok(read !== null);
+
+  assert.deepEqual(changeOf(read, "detection.tile_size", 256), { method: "settings.set", params: { values: { detection: { tile_size: 256 } } } });
+  assert.deepEqual(changeOf(read, "detection.tile_size", 640), { method: "settings.reset", params: { keys: ["detection.tile_size"] } });
+  assert.equal(changeOf(read, "detection.tile_size", 512), null);
+  assert.equal(changeOf(read, "detection.confidence_threshold", 0.85), null);
+  assert.deepEqual(changeOf(read, "align.torch_threads", 4), { method: "settings.reset", params: { keys: ["align.torch_threads"] } });
+  assert.deepEqual(changeOf(read, "align.fetch_weights", false), { method: "settings.set", params: { values: { align: { fetch_weights: false } } } });
+});
+
 test("what is no answer of the settings is not read", () => {
-  for (const result of [null, "settings", {}, { values: {} }, { values: [], defaults: {} }]) {
+  for (const result of [null, "settings", {}, { values: {} }, { values: [], defaults: DEFAULTS }]) {
     assert.equal(parseDefaults(result), null);
   }
 });
@@ -130,11 +152,10 @@ test("the refusal of the server is sorted by the fields its problems name", () =
     },
     rest: "",
   });
-  assert.deepEqual(readRefusal("detection.tile_size: too small\ndetection.overlap_ratio: too large", keys), {
+  assert.deepEqual(readRefusal("detection.tile_size: too small; detection.overlap_ratio: too large", keys), {
     byField: { "detection.tile_size": "Too small" },
     rest: "detection.overlap_ratio: too large",
   });
-  assert.deepEqual(readRefusal("values.detection.tile_size: value error", keys).byField, { "detection.tile_size": "Value error" });
 });
 
 test("the refusal of one field is shown beside it, in the words of the server", () => {
