@@ -106,8 +106,9 @@ filesystem on it: a mount that stalls holds up the requests behind them,
 
 Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
 ``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
-``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``
-and ``project.create``. Their params are checked when the request is read, and a
+``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``,
+``project.create`` and ``view.build_tiles``. Their params are checked when the
+request is read, and a
 request that passes is queued. One worker thread runs the jobs one at a time
 in the order their requests arrived, so that one atlas and one set of models
 are in memory. A job request needs an id: without one it is not run and is
@@ -126,6 +127,62 @@ header of every image, as a step works through sections, and answers with
 the project as ``project.open`` gives it, and puts it at the head of the
 recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
 folder it made, and the recent projects as they were.
+
+``view.build_tiles`` takes ``{"folder": str, "sections": [str]}``, the
+sections optional, and builds the display tiles of the sections named, or of
+every section of the project: :mod:`belljar.viewer.tiles` describes the
+files. Each section is built from its sharpened image, else its max
+projection, else its source, whichever is there, with a progress notification
+before each. A section whose tiles were made of that image as it stands is
+passed over. The answer is ``{"built": [stem], "current": [stem], "failed":
+[{"section": stem, "error": str}]}``. The folder of a section appears whole
+or not at all: a cancelled job leaves the tiles of the sections it finished,
+and of the one under way those it had before.
+
+Viewer methods
+--------------
+The viewer methods answer what the window shows while it is being moved.
+They are computed on a thread of their own, one at a time, so that they wait
+neither for the running job nor hold up the control methods. Of each method
+one request can wait: a request that arrives while another of its method is
+waiting takes its place, and the one it replaces is answered with -32800.
+The request being computed is finished and answered, unless the server stops
+first. A viewer request needs an id, as a job request does, and ``cancel``
+does not reach it. A ``shutdown``, or the end of standard input, answers the
+requests that wait and the one being computed with -32800 and waits for none
+of them: the atlas a request may be loading cannot be interrupted.
+
+A job that needs the atlas while a viewer request loads it waits for that
+load and is the one to use what it loaded; cancelled meanwhile, it stops
+within a moment.
+
+``view.atlas_slice``
+    Params ``{"ap": number, "angle_x": number, "angle_y": number,
+    "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    "max_size": int}``, the last three optional. Cuts the plane through the
+    atlas of the settings in force when the request is computed, as the
+    align step cuts it for an alignment with
+    that position, in planes, and those angles, in degrees: ``{"width": int,
+    "height": int, "reference_png": str, "outlines_png": str, "pixel_um":
+    number}``. Both images are base64 PNG of that width and height, the
+    reference in 8-bit grey and the outlines in one bit, set where the
+    region of a pixel differs from that of the pixel to its right or below.
+    A slice whose longer side is over ``max_size``, 1024 unless given, is
+    shown smaller, and ``pixel_um`` is the size of a pixel as shown. The
+    whole brain is cut unless ``hemisphere`` is ``"L"``, its left half; the
+    caller passes the hemisphere of the alignment it shows. The atlas is the
+    one the pipeline uses and is in memory once. The first request that
+    needs it loads it, and decodes its files when that was never done, and
+    is answered when that is over: seconds to minutes, with no notification
+    meanwhile.
+``view.region_at``
+    The params of ``view.atlas_slice`` and ``x`` and ``y``, a pixel of the
+    images it gives for them: ``{"id": int, "acronym": str | null, "name":
+    str | null}``, the structure under the pixel; outside the brain the id
+    is 0 and the rest null.
+
+A plane that holds none of the atlas, or a pixel outside the slice, is
+answered with -32602.
 
 A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
 before the next section of a step, the next chunk of a download or the next
@@ -179,7 +236,8 @@ Errors
     the message of the exception and ``data`` its ``type`` and ``traceback``.
 -32800
     The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
-    standard input.
+    standard input; or the viewer request was replaced by a newer one of its
+    method, or was waiting or being computed when the server shut down.
 
 The server goes on after any of them.
 """
@@ -198,7 +256,7 @@ import traceback
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, TypeVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
@@ -213,6 +271,8 @@ from belljar.io.project import (
 )
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
+from belljar.types import TiltModel
+from belljar.viewer.shared_atlas import SharedAtlas
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
@@ -222,11 +282,14 @@ if TYPE_CHECKING:
     from belljar.pipeline.base import PipelineStep
     from belljar.pipeline.progress import Progress
     from belljar.types import StepResult
+    from belljar.viewer.atlas_view import AtlasView, SliceRequest
 
     RequestId = str | int
     ControlHandler = Callable[[Any], Any]
     JobRun = Callable[[Progress], Any]
     JobHandler = Callable[[Any], JobRun]
+    ViewRun = Callable[[], Any]
+    ViewHandler = Callable[[Any], ViewRun]
 
 logger = logging.getLogger(__name__)
 
@@ -392,6 +455,76 @@ class _Job:
     started: bool = False
 
 
+@dataclass(eq=False)
+class _View:
+    """A viewer request that waits or is being computed."""
+
+    request_id: RequestId
+    method: str
+    run: ViewRun
+
+
+class _ViewSlots:
+    """The viewer requests that wait, at most one of each method, and the one being computed.
+
+    Every request put here is answered once: by whoever computed it, or by
+    whoever it was handed back to, by :meth:`put` or by :meth:`close`.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._waiting: dict[str, _View] = {}
+        self._computed: _View | None = None
+        self._closed = False
+
+    def put(self, view: _View) -> _View | None:
+        """Let a request wait, and return the one that will not be computed for it.
+
+        That is the request of its method whose place it takes, or the
+        request itself once the slots are closed.
+        """
+        with self._changed:
+            if self._closed:
+                return view
+            replaced = self._waiting.pop(view.method, None)
+            self._waiting[view.method] = view
+            self._changed.notify()
+        return replaced
+
+    def take(self) -> _View | None:
+        """The request that has waited longest, once there is one; None when the slots closed."""
+        with self._changed:
+            while not self._waiting and not self._closed:
+                self._changed.wait()
+            if self._closed:
+                return None
+            self._computed = self._waiting.pop(next(iter(self._waiting)))
+            return self._computed
+
+    def answer(self, view: _View, send: Callable[[], None]) -> None:
+        """Send the answer of the request that was computed, unless :meth:`close` gave it back.
+
+        The slots stay locked while it is sent, so that a close which finds
+        the request answered finds its answer written.
+        """
+        with self._changed:
+            if self._computed is view:
+                self._computed = None
+                send()
+
+    def close(self) -> list[_View]:
+        """Stop handing requests out; return those that waited and the one being computed."""
+        with self._changed:
+            self._closed = True
+            dropped = list(self._waiting.values())
+            if self._computed is not None:
+                dropped.append(self._computed)
+            self._waiting.clear()
+            self._computed = None
+            self._changed.notify_all()
+        return dropped
+
+
 class BelljarServer:
     """The methods of the Belljar backend and the settings they work on.
 
@@ -405,10 +538,14 @@ class BelljarServer:
         self.config = config or BelljarConfig()
         self._controls: dict[str, ControlHandler] = {}
         self._jobs: dict[str, JobHandler] = {}
-        # The steps are kept from one job to the next for the atlas they hold. Only the worker
+        self._views: dict[str, ViewHandler] = {}
+        self._atlas = SharedAtlas()
+        # The steps are kept from one job to the next for the models they hold. Only the worker
         # thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
+        # Only the viewer thread reads or writes this one.
+        self._atlas_view: AtlasView | None = None
 
         self.register_control("ping", self._ping)
         self.register_control("config.get", self._get_config)
@@ -427,6 +564,9 @@ class BelljarServer:
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
+        self.register_job("view.build_tiles", _view_build_tiles)
+        self.register_view("view.atlas_slice", self._view_atlas_slice)
+        self.register_view("view.region_at", self._view_region_at)
         for step_name in STEP_NAMES:
             self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
 
@@ -464,11 +604,32 @@ class BelljarServer:
         self._check_free(method)
         self._jobs[method] = handler
 
+    def register_view(self, method: str, handler: ViewHandler) -> None:
+        """Add a method that is computed on the viewer thread, the newest request of it first.
+
+        Args:
+            method: Name of the method.
+            handler: Takes the params of a request, on the thread that reads
+                the requests, and returns the function that computes its
+                result on the viewer thread. It raises :class:`InvalidParams`
+                for params it cannot take, and so may the function it
+                returns. A request of the method that arrives while another
+                waits takes its place, and the function of the one replaced
+                is never called.
+
+        Raises:
+            ValueError: If the name is taken.
+        """
+        self._check_free(method)
+        self._views[method] = handler
+
     def run(self, requests: Iterable[str | bytes], frames: FrameSink) -> None:
         """Serve requests until ``shutdown`` or the end of the requests.
 
         Returns once the worker thread has ended: the running job has been
-        cancelled and has stopped, and every job request has been answered.
+        cancelled and has stopped, and every request has been answered. The
+        viewer thread is not waited for; what it was computing has been
+        answered as cancelled and is thrown away.
 
         Args:
             requests: The lines of the requests; reading the next one may
@@ -476,11 +637,12 @@ class BelljarServer:
             frames: Where the responses and notifications are written.
         """
         logger.info("Belljar server started")
-        _Session(self._controls, self._jobs, frames).serve(requests)
+        _Session(self._controls, self._jobs, self._views, frames).serve(requests)
         logger.info("Belljar server shut down")
 
     def _check_free(self, method: str) -> None:
-        if method in self._controls or method in self._jobs or method in _RESERVED_METHODS:
+        taken = (self._controls, self._jobs, self._views, _RESERVED_METHODS)
+        if any(method in methods for methods in taken):
             raise ValueError(f"the method {method} is already registered")
 
     def _ping(self, params: Any) -> str:
@@ -528,7 +690,10 @@ class BelljarServer:
             config = self.config
 
             def run(progress: Progress) -> dict[str, Any]:
-                return _step_result_to_dict(self._step(step_name, config).run(progress, model))
+                # A viewer request may be loading the atlas the step is about to read.
+                with self._atlas.cancellable(progress.raise_if_cancelled):
+                    result = self._step(step_name, config).run(progress, model)
+                return _step_result_to_dict(result)
 
             return run
 
@@ -537,16 +702,63 @@ class BelljarServer:
     def _step(self, step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
         """Return the step that runs under ``config``, importing and making it on first use.
 
-        The steps are made again, and the atlas they hold let go, only when
-        the settings differ in value from those the steps were made under.
+        The steps are made again only when the settings differ in value from
+        those the steps were made under. Every step reads the atlas the
+        viewer reads, which outlives the steps while the atlas settings stay
+        as they are.
         """
         if config != self._steps_config:
             self._steps = {}
             self._steps_config = config
         step = self._steps.get(step_name)
         if step is None:
-            step = self._steps[step_name] = step_class(step_name)(config)
+            step = step_class(step_name)(config, self._atlas.provider(config))
+            self._steps[step_name] = step
         return step
+
+    def _view_atlas_slice(self, params: Any) -> ViewRun:
+        request = _project_request(_AtlasSliceParams, "view.atlas_slice", params)
+        return lambda: self._on_slice(request, lambda view, plane: view.slice(plane))
+
+    def _view_region_at(self, params: Any) -> ViewRun:
+        request = _project_request(_RegionAtParams, "view.region_at", params)
+        return lambda: self._on_slice(
+            request, lambda view, plane: view.region_at(plane, request.x, request.y)
+        )
+
+    def _on_slice(
+        self,
+        request: _AtlasSliceParams,
+        answer: Callable[[AtlasView, SliceRequest], dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Answer a viewer request about a plane of the atlas, on the viewer thread.
+
+        The atlas is that of the settings in force now, not of those the
+        request was read under: a request that waited through a change of
+        settings would otherwise bring back the atlas the change let go.
+        """
+        from belljar.viewer.atlas_view import AtlasView, SliceRequest
+
+        config = self.config
+        atlas = self._atlas.provider(config)
+        view = self._atlas_view
+        if view is None or view.atlas is not atlas:
+            view = self._atlas_view = AtlasView(atlas, config.atlas.cerebrum_parent_ids)
+        # Loaded here, so that what goes wrong with the files of the atlas is not taken for a
+        # plane that cannot be cut.
+        view.load()
+        plane = SliceRequest(
+            ap=request.ap,
+            angle_x=request.angle_x,
+            angle_y=request.angle_y,
+            hemisphere=request.hemisphere,
+            tilt_model=request.tilt_model,
+            max_size=request.max_size,
+        )
+        try:
+            return answer(view, plane)
+        except ValueError as error:
+            raise InvalidParams(str(error)) from error
 
     def _models_status(self, params: Any = None) -> dict[str, Any]:
         """Report the registration's weight files as they stand, without hashing any.
@@ -676,10 +888,12 @@ class _Session:
         self,
         controls: dict[str, ControlHandler],
         jobs: dict[str, JobHandler],
+        views: dict[str, ViewHandler],
         frames: FrameSink,
     ) -> None:
         self._controls = controls
         self._jobs = jobs
+        self._views = views
         self._writer = _FrameWriter(frames)
         # Guards the jobs in progress and whether each has started; a job is in the mapping from
         # the reading of its request until just before its response is written.
@@ -687,9 +901,13 @@ class _Session:
         self._in_progress: dict[RequestId, _Job] = {}
         self._queue: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
         self._worker = threading.Thread(target=self._work, name="belljar-worker")
+        self._view_slots = _ViewSlots()
+        # A daemon: the atlas it may be loading when the server stops cannot be interrupted.
+        self._viewer = threading.Thread(target=self._view, name="belljar-viewer", daemon=True)
 
     def serve(self, requests: Iterable[str | bytes]) -> None:
         self._worker.start()
+        self._viewer.start()
         try:
             for line in requests:
                 if line.strip() and not self._take(line):
@@ -725,10 +943,13 @@ class _Session:
             return False
         control = self._cancel if method == "cancel" else self._controls.get(method)
         job = self._jobs.get(method)
+        view = self._views.get(method)
         if control is not None:
             self._answer(request_id, method, control, params)
         elif job is not None:
             self._queue_job(request_id, method, job, params)
+        elif view is not None:
+            self._queue_view(request_id, method, view, params)
         elif request_id is not None:
             self._send(_error(request_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
         return True
@@ -777,6 +998,39 @@ class _Session:
             self._in_progress[request_id] = job
         self._queue.put(job)
 
+    def _queue_view(
+        self, request_id: RequestId | None, method: str, handler: ViewHandler, params: Any
+    ) -> None:
+        if request_id is None:
+            self._send(
+                _error(
+                    None,
+                    INVALID_REQUEST,
+                    f"Invalid Request: {method} is answered later, and such a request needs an id",
+                )
+            )
+            return
+        try:
+            run = handler(params)
+        except Exception as error:
+            self._send(_failure(request_id, method, error), method)
+            return
+        dropped = self._view_slots.put(_View(request_id, method, run))
+        if dropped is not None:
+            self._send(_cancelled(dropped.request_id))
+
+    def _view(self) -> None:
+        while (view := self._view_slots.take()) is not None:
+            self._compute(view)
+
+    def _compute(self, view: _View) -> None:
+        try:
+            response = _result(view.request_id, view.run())
+        # Whatever a viewer request fails by, it is answered and the next one computed.
+        except BaseException as error:
+            response = _failure(view.request_id, view.method, error)
+        self._view_slots.answer(view, lambda: self._send(response, view.method))
+
     def _cancel(self, params: Any) -> dict[str, bool]:
         target = _require_object(params).get("id")
         if target is None or not _is_id(target):
@@ -794,7 +1048,9 @@ class _Session:
         return {"cancelled": True}
 
     def _stop(self) -> None:
-        """Cancel the running job, drop the queued ones, and wait for the worker to end."""
+        """Cancel the running job and the viewer requests, drop what waits, wait for the worker."""
+        for view in self._view_slots.close():
+            self._send(_cancelled(view.request_id))
         with self._lock:
             for job in self._in_progress.values():
                 job.cancelled.set()
@@ -973,7 +1229,27 @@ class _ProjectSetSettingsParams(_ProjectParams):
     settings: dict[str, Any]
 
 
-_ProjectRequest = TypeVar("_ProjectRequest", bound=_ProjectParams)
+class _BuildTilesParams(_ProjectParams):
+    sections: list[str] | None = None
+
+
+class _AtlasSliceParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ap: float
+    angle_x: float
+    angle_y: float
+    hemisphere: Literal["W", "L"] = "W"
+    tilt_model: TiltModel = "rotation"
+    max_size: int = Field(default=1024, ge=16, le=8192)
+
+
+class _RegionAtParams(_AtlasSliceParams):
+    x: int
+    y: int
+
+
+_ProjectRequest = TypeVar("_ProjectRequest", bound=BaseModel)
 
 
 def _project_request(model: type[_ProjectRequest], method: str, params: Any) -> _ProjectRequest:
@@ -1034,6 +1310,18 @@ def _project_create(params: Any) -> JobRun:
                 progress=progress,
             )
         return _project_to_dict(project)
+
+    return run
+
+
+def _view_build_tiles(params: Any) -> JobRun:
+    request = _project_request(_BuildTilesParams, "view.build_tiles", params)
+
+    def run(progress: Progress) -> dict[str, Any]:
+        from belljar.viewer.tiles import build_tiles
+
+        with _project_errors():
+            return build_tiles(Project.open(request.folder), request.sections, progress)
 
     return run
 

@@ -6,6 +6,7 @@ What the steps produce goes into fixed folders of the project::
     project.json     the state: name, settings, sections in order, status of each step
     history.jsonl    one JSON line per change, appended and never rewritten
     max/  sharpened/  detections/  estimates/  annotations/  review/  counts/  logs/
+    tiles/           what the window shows of each section, in a folder named by its stem
 
 ``project.json`` is replaced whole on every change: the new content is
 written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
@@ -95,6 +96,7 @@ FOLDERS = (
     "review",
     "counts",
     "logs",
+    "tiles",
 )
 
 StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
@@ -458,6 +460,14 @@ class Project:
         """Where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
+
+    def tiles_folder(self, stem: str) -> Path:
+        """Where the display tiles of the section ``stem`` are kept.
+
+        A project made before it kept tiles has no ``tiles`` folder until
+        the first tiles are built.
+        """
+        return self.folder / "tiles" / stem
 
     def is_done(self, step: StepName, stem: str) -> bool:
         """Whether a step need not be run again for a section.
