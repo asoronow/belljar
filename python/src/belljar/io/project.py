@@ -6,6 +6,7 @@ What the steps produce goes into fixed folders of the project::
     project.json     the state: name, settings, sections in order, status of each step
     history.jsonl    one JSON line per change, appended and never rewritten
     max/  sharpened/  detections/  estimates/  annotations/  review/  counts/  logs/
+    tiles/           what the window shows of each section, in a folder named by its stem
 
 ``project.json`` is replaced whole on every change: the new content is
 written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
@@ -52,6 +53,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from belljar.config import AgeRange
 from belljar.pipeline.params import PolaritySetting
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
@@ -94,19 +96,12 @@ FOLDERS = (
     "review",
     "counts",
     "logs",
+    "tiles",
 )
 
 StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
 StepStatus = Literal["pending", "done", "failed"]
 SummaryValue = int | float | str | bool | None
-
-AgeRange = Literal["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"]
-"""How old the animals of a project are.
-
-``"adult"``, or a range of days after birth with both ends included:
-``"p4_6"`` is postnatal day 4 to 6.
-"""
-
 
 @dataclass(frozen=True)
 class _Output:
@@ -465,6 +460,14 @@ class Project:
         """Where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
+
+    def tiles_folder(self, stem: str) -> Path:
+        """Where the display tiles of the section ``stem`` are kept.
+
+        A project made before it kept tiles has no ``tiles`` folder until
+        the first tiles are built.
+        """
+        return self.folder / "tiles" / stem
 
     def is_done(self, step: StepName, stem: str) -> bool:
         """Whether a step need not be run again for a section.

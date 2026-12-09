@@ -87,6 +87,48 @@ test("an atlas that keeps its own files has no rows", () => {
   assert.deepEqual(parseAtlasFiles({ atlas_name: "allen_mouse_10um", files: [] }), []);
 });
 
+test("the rows of an atlas status are read from its files, whatever else it tells", () => {
+  const status = {
+    atlas_name: "allen_ccfv3_2022_10um",
+    reference_name: "default",
+    age_range: "adult",
+    selected_atlas_name: "allen_ccfv3_2022_10um",
+    selected_reference_name: "averaged_nissl",
+    age_ranges: [
+      { age_range: "adult", ages: "P56 and older", atlas_name: "allen_ccfv3_2022_10um", on_disk: true },
+      { age_range: "p4_6", ages: "P4 to P6", atlas_name: "demba_allen_seg_dev_mouse_p4_20um", on_disk: false },
+    ],
+    atlas_files_dir: "/home/atlas",
+    atlas_cache_dir: "/home/atlas/cache",
+    files: [
+      { name: "annotation_10", state: "verified", size: 69_514_309, cache_built: true },
+      { name: "averaged_nissl_10", state: "missing", size: 479_037_095, cache_built: false },
+    ],
+  };
+
+  assert.deepEqual(
+    parseAtlasFiles(status)?.map((file) => [file.label, file.ready]),
+    [
+      ["Atlas labels", true],
+      ["Atlas image", false],
+    ],
+  );
+});
+
+test("the atlas of a young age range, which keeps its own files, has no rows", () => {
+  const status = {
+    atlas_name: "allen_ccfv3_2022_10um",
+    reference_name: "default",
+    age_range: "p4_6",
+    selected_atlas_name: "demba_allen_seg_dev_mouse_p4_20um",
+    selected_reference_name: "painted",
+    age_ranges: [],
+    files: [],
+  };
+
+  assert.deepEqual(parseAtlasFiles(status), []);
+});
+
 for (const notAStatus of [null, "pong", [], {}, { files: "none" }, { files: [null] }, { files: [{ state: "missing" }] }]) {
   test(`${JSON.stringify(notAStatus)} is not a file status`, () => {
     assert.equal(parseModelFiles(notAStatus), null);

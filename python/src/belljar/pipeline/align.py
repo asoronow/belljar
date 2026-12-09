@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import torch
 
 from belljar.atlas.file_provider import FileAtlasProvider
+from belljar.atlas.provider import AtlasProvider
+from belljar.config import ADULT
 from belljar.evaluation.structures import StructureGroups
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
@@ -50,7 +52,7 @@ from belljar.pipeline.section_alignment import (
 from belljar.registration import weights as registration_weights
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
-from belljar.types import StepResult
+from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
     from belljar.atlas.source import AtlasSource
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.section_alignment import Registrar
+    from belljar.types import PositionAtlas
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +88,11 @@ class AlignStep(PipelineStep[AlignParams]):
         ``fallback_reason``, and ``per_section``, one row per aligned section
         as :func:`belljar.pipeline.section_alignment.section_summary` gives
         it. Its ``warnings`` name the sections that failed and those that
-        want looking at. When no section was aligned the step fails, and its
+        want looking at. A position stated in planes of an atlas whose brain
+        lies between other planes than that of the run is converted to the
+        atlas of the run, as ``AlignParams.positions_atlas`` describes,
+        and its section is among those that want looking at. When no section
+        was aligned the step fails, and its
         ``errors`` say why the first few sections failed and how many more
         did.
         """
@@ -104,13 +111,19 @@ class AlignStep(PipelineStep[AlignParams]):
             torch.set_num_threads(threads_before)
 
     def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
+        positions_atlas = params.positions_atlas
+        if positions_atlas is None and self.config.atlas.age_range != ADULT:
+            # Only the estimator places sections without naming an atlas, and it places them
+            # in the adult one.
+            positions_atlas = ADULT_POSITION_ATLAS
         try:
             atlas = self._ready_atlas(progress)
+            self._check_positions(atlas, positions_atlas)
             groups = StructureGroups.from_structure_map(atlas.structure_map)
             registrar = self._registrar(atlas, groups, progress)
         except _CannotRun as error:
             return StepResult(success=False, errors=[str(error)])
-        aligner = SectionAligner(atlas, groups, registrar, self.config)
+        aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
 
         warnings: list[str] = []
         if registrar.fallback_reason is not None:
@@ -177,18 +190,43 @@ class AlignStep(PipelineStep[AlignParams]):
     def _ready_atlas(self, progress: Progress) -> AtlasSource:
         """The atlas of the run, with the volumes of the one kept as files checked and decoded.
 
+        A BrainGlobe atlas that is not on this machine is downloaded here,
+        unless ``align.fetch_weights`` is off.
+
         Raises:
             _CannotRun: If an atlas file is missing or is not the registered
-                one, or a volume cannot be decoded: each would fail every
-                section in turn.
+                one, a volume cannot be decoded, or a BrainGlobe atlas is
+                missing and was not downloaded: each would fail every section
+                in turn.
         """
         try:
             atlas = self.atlas_provider
             if isinstance(atlas, FileAtlasProvider):
                 atlas.prepare(decode_progress(progress))
+            elif isinstance(atlas, AtlasProvider):
+                atlas.prepare(fetch=self.config.align.fetch_weights)
         except (RegisteredFileError, ValueError, OSError) as error:
             raise _CannotRun(str(error)) from error
         return atlas
+
+    @staticmethod
+    def _check_positions(atlas: AtlasSource, positions_atlas: PositionAtlas | None) -> None:
+        """Find where the brain of the atlas lies and hold the atlas of the positions against it.
+
+        Raises:
+            _CannotRun: If the atlas has no brain to place a section along,
+                or the positions are stated in an atlas of its name with
+                other planes: no section could be placed.
+        """
+        try:
+            of_the_run = atlas.positions
+            if positions_atlas is not None:
+                positions_atlas.lies_as(of_the_run)
+        except ValueError as error:
+            raise _CannotRun(
+                f"The positions of the sections cannot be placed in the atlas "
+                f"{atlas.atlas_name}: {error}"
+            ) from error
 
     def _registrar(
         self, atlas: AtlasSource, groups: StructureGroups, progress: Progress

@@ -68,6 +68,17 @@ one changes its meaning or goes away.
 ``slice``
     The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
     ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
+    ``positions_atlas`` is the atlas of the run as the position counts it:
+    its ``name``, the number of its ``planes``, and the ``first_plane`` and
+    the ``last_plane`` of its brain.
+    ``converted_from`` is null when the position was stated in planes of the
+    atlas the section was aligned to, or of one whose brain lies between the
+    same planes. Otherwise it holds the ``atlas`` the position was stated in,
+    the number of its ``planes``, the ``first_plane`` and the ``last_plane``
+    of its brain and the ``ap_position`` stated, and the ``ap_position`` of
+    the slice is that position at the same share of the way through the brain
+    of the atlas of the run, as
+    :meth:`belljar.types.PositionAtlas.plane_in` gives it.
 ``polarity``
     The polarity the image was read in and what decided it, as
     :meth:`belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
@@ -104,11 +115,15 @@ one changes its meaning or goes away.
     registration, whose folding is not measured.
 ``check_position``
     Whether the labels may sit in the wrong place: the layer 4 label lies at
-    either end of the depth range its offset is searched over, or the
-    labelled area and the tissue overlap with a Dice under
-    ``MIN_OUTLINE_DICE``.
+    either end of the depth range its offset is searched over, the labelled
+    area and the tissue overlap with a Dice under ``MIN_OUTLINE_DICE``, or
+    the position was converted from another atlas, which no measure of the
+    section confirms.
 ``atlas``
-    ``name`` and ``reference`` of the atlas, its ``files`` (``name``,
+    ``name`` and ``reference`` of the atlas, its ``version`` as its
+    distributor states it (null for an atlas that states none), the
+    ``age_range`` of the settings that selected it (``"adult"`` when the
+    atlas was named), its ``files`` (``name``,
     ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
     as registered files), and ``missing_structure_groups``, the structure
     groups the atlas has no structure for: the measures that read one of
@@ -128,7 +143,7 @@ import io
 import json
 import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from enum import Enum
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Protocol
@@ -168,7 +183,7 @@ if TYPE_CHECKING:
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.section import SectionAlignment
     from belljar.registration.section_mask import PointPromptPredictor
-    from belljar.types import RegistrationMetrics, SliceAlignment
+    from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
@@ -179,6 +194,7 @@ __all__ = [
     "REPORT_SCHEMA",
     "AlignedSection",
     "ClassicalRegistrar",
+    "ConvertedPosition",
     "DenseRegistrar",
     "Method",
     "PreparedTissue",
@@ -329,6 +345,7 @@ class DenseRegistrar:
             tissue,
             atlas_slice.reference,
             atlas_slice.labels,
+            atlas_pixel_um=atlas_slice.pixel_um,
             predictor=self._predictor,
             extractor=self._extractor,
             ventricle_ids=self._ventricle_ids,
@@ -380,12 +397,34 @@ class ClassicalRegistrar:
         )
 
 
+@dataclass(frozen=True)
+class ConvertedPosition:
+    """Where a position was stated before it was converted to the atlas of a run.
+
+    Attributes:
+        atlas: Name of the atlas whose planes the position counted.
+        planes: Number of coronal planes of that atlas.
+        first_plane: The first of them that holds a label.
+        last_plane: The last of them that holds a label.
+        ap_position: The position as stated, in those planes.
+    """
+
+    atlas: str
+    planes: int
+    first_plane: int
+    last_plane: int
+    ap_position: float
+
+
 @dataclass(frozen=True, eq=False)
 class AlignedSection:
     """One section with everything the align step makes of it.
 
     Attributes:
         alignment: The alignment the atlas slice was cut by.
+        converted_from: Where the position of ``alignment`` was stated, when
+            that was in another atlas; None when it was stated in the atlas
+            of the run.
         tissue: The prepared section image.
         registered: The labels and what came with them.
         measures: The label-free measures of the labels, inside the tissue
@@ -397,6 +436,7 @@ class AlignedSection:
     """
 
     alignment: SliceAlignment
+    converted_from: ConvertedPosition | None
     tissue: PreparedTissue
     registered: Registered
     measures: SectionMeasures
@@ -553,6 +593,7 @@ class SectionAligner:
         groups: StructureGroups,
         registrar: Registrar,
         config: BelljarConfig,
+        positions_atlas: PositionAtlas | None = None,
     ) -> None:
         """Set the run up.
 
@@ -560,13 +601,30 @@ class SectionAligner:
             atlas: The atlas the sections are aligned to.
             groups: Structure id groups of ``atlas``.
             registrar: The registration of the run.
-            config: Application settings; ``atlas.cerebrum_parent_ids`` is
-                read here.
+            config: Application settings; ``atlas.cerebrum_parent_ids`` and
+                ``atlas.age_range`` are read here.
+            positions_atlas: The atlas whose planes the positions of the
+                alignments count; ``atlas`` when omitted. Positions of an
+                atlas whose brain lies between other planes are converted to
+                ``atlas``, and their sections marked for a check of their
+                position.
+
+        Raises:
+            ValueError: If fewer than two planes of ``atlas`` hold a label,
+                or ``positions_atlas`` has the name of ``atlas`` and other
+                planes.
         """
+        self._positions = atlas.positions
+        self._stated_in = (
+            None
+            if positions_atlas is None or positions_atlas.lies_as(self._positions)
+            else positions_atlas
+        )
         self._atlas = atlas
         self._groups = groups
         self._registrar = registrar
         self._cerebrum_parent_ids = config.atlas.cerebrum_parent_ids
+        self._age_range = config.atlas.age_range
 
     def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
         """Cut the atlas slice of a section, register the section to it and measure the labels.
@@ -577,7 +635,8 @@ class SectionAligner:
 
         Args:
             tissue: The prepared section image.
-            alignment: Where the section lies in the atlas.
+            alignment: Where the section lies, in planes of the atlas the
+                positions of the run are stated in.
 
         Raises:
             SectionNotFoundError: If the dense registration finds no section
@@ -585,6 +644,20 @@ class SectionAligner:
             ValueError: If the alignment states a slice that cannot be cut,
                 or the registration refuses its inputs.
         """
+        converted_from = None
+        stated_in = self._stated_in
+        if stated_in is not None:
+            converted_from = ConvertedPosition(
+                stated_in.name,
+                stated_in.planes,
+                stated_in.first_plane,
+                stated_in.last_plane,
+                alignment.ap_position,
+            )
+            alignment = replace(
+                alignment,
+                ap_position=stated_in.plane_in(self._positions, alignment.ap_position),
+            )
         atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
         registered = self._registrar.register(tissue.image, atlas_slice)
         measures = section_measures(
@@ -593,11 +666,12 @@ class SectionAligner:
         dense = registered.dense
         return AlignedSection(
             alignment=alignment,
+            converted_from=converted_from,
             tissue=tissue,
             registered=registered,
             measures=measures,
             check_folding=None if dense is None else dense.report.check_folding,
-            check_position=position_wants_checking(measures),
+            check_position=converted_from is not None or position_wants_checking(measures),
         )
 
     def report(self, aligned: AlignedSection, seconds: float) -> dict[str, Any]:
@@ -631,6 +705,10 @@ class SectionAligner:
                     "tilt_model": alignment.tilt_model,
                     "hemisphere": alignment.hemisphere,
                     "region": alignment.region,
+                    "positions_atlas": asdict(self._positions),
+                    "converted_from": (
+                        None if aligned.converted_from is None else asdict(aligned.converted_from)
+                    ),
                 },
                 "polarity": aligned.tissue.polarity.to_dict(),
                 "alignment": None if dense is None else dense.report.to_dict(),
@@ -641,7 +719,9 @@ class SectionAligner:
                 "check_position": aligned.check_position,
                 "atlas": {
                     "name": self._atlas.atlas_name,
+                    "version": self._atlas.version,
                     "reference": self._atlas.reference_name,
+                    "age_range": self._age_range,
                     "files": [_file_identity(file) for file in self._atlas.files],
                     "missing_structure_groups": self._groups.missing(),
                 },
@@ -713,7 +793,7 @@ class SectionAligner:
 
         Args:
             image_path: The section image.
-            alignment: Where the section lies in the atlas; its
+            alignment: Where the section lies, as :meth:`align` takes it; its
                 ``section_name`` names the files written.
             output_dir: Directory the files are written into; it exists.
             polarity: Polarity set by the user; decided from the image when
@@ -774,6 +854,13 @@ def check_warning(report: dict[str, Any]) -> str | None:
         else:
             folding = max(dense["folding"], dense["final_folding"])
             reasons.append(f"its registration folds on {folding:.1%} of the section")
+    converted_from = report["slice"].get("converted_from")
+    if converted_from is not None:
+        reasons.append(
+            f"its position, plane {report['slice']['ap_position']:.0f}, was converted from "
+            f"plane {converted_from['ap_position']:.0f} of the {converted_from['planes']} of "
+            f"{converted_from['atlas']}"
+        )
     if report["check_position"]:
         offset, outline = measures["l4_offset"], measures["outline"]
         if offset in (min(LAYER4_SHIFTS_PERCENT), max(LAYER4_SHIFTS_PERCENT)):

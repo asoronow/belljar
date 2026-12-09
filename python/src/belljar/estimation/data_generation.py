@@ -545,6 +545,7 @@ def generate_dataset(
 
     for ref_name in reference_names:
         provider = AtlasProvider(atlas_name, reference_name=ref_name)
+        provider.prepare()
         atlas_ref = provider.reference
 
         if atlas_shape is None:

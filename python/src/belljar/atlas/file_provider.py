@@ -1,7 +1,8 @@
 """The adult mouse atlas Belljar keeps as files, served to the pipeline.
 
 The atlas is the 2022 release of the Allen CCFv3 annotation at 10 micrometres
-with a Nissl reference image on the same grid. Its volumes are the files
+with a Nissl reference image on the same grid, or with the reference painted
+from the annotation. Its volumes are the files
 registered in :mod:`belljar.atlas.files`, decoded once into the atlas cache
 and memory-mapped from there by :mod:`belljar.atlas.nrrd_cache`. The names of
 its structures are a data file of the package.
@@ -23,7 +24,12 @@ from belljar.atlas.nrrd_cache import (
     open_volume,
     read_volume_header,
 )
-from belljar.atlas.source import LOST_IN_WARP_ID, AtlasSource, lost_in_warp_entry
+from belljar.atlas.source import (
+    LOST_IN_WARP_ID,
+    AtlasSource,
+    lost_in_warp_entry,
+    painted_reference_has_no_volume,
+)
 from belljar.io.verified_files import ensure_file
 
 if TYPE_CHECKING:
@@ -85,7 +91,7 @@ class FileAtlasProvider(AtlasSource):
     """
 
     def __init__(self, config: BelljarConfig) -> None:
-        self.atlas_name = config.atlas.atlas_name
+        self.atlas_name = config.atlas.selected_atlas_name
         self.reference_name = atlas_files.reference_name(config.atlas)
         self._annotation_file = atlas_files.ANNOTATION_2022
         self._reference_file = atlas_files.reference_file(config.atlas)
@@ -95,8 +101,14 @@ class FileAtlasProvider(AtlasSource):
 
     @property
     def reference(self) -> NDArray[np.uint8]:
-        """3D reference image (uint8), memory-mapped from the atlas cache."""
-        return self._reference(None)
+        """3D reference image (uint8), memory-mapped from the atlas cache.
+
+        Raises:
+            ValueError: If the reference is painted.
+        """
+        if self._reference_file is None:
+            raise painted_reference_has_no_volume(self.atlas_name)
+        return self._volume("reference", self._reference_file, np.dtype(np.uint8), None)
 
     @property
     def annotation(self) -> NDArray[np.uint32]:
@@ -114,8 +126,10 @@ class FileAtlasProvider(AtlasSource):
         return RESOLUTION_UM
 
     @property
-    def files(self) -> tuple[atlas_files.AtlasFile, atlas_files.AtlasFile]:
-        """The annotation file and the file of the reference served."""
+    def files(self) -> tuple[atlas_files.AtlasFile, ...]:
+        """The annotation file, then the file of the reference served when it has one."""
+        if self._reference_file is None:
+            return (self._annotation_file,)
         return (self._annotation_file, self._reference_file)
 
     @cached_property
@@ -124,7 +138,7 @@ class FileAtlasProvider(AtlasSource):
         return load_structure_map()
 
     def prepare(self, progress: DecodeProgress | None = None) -> None:
-        """Check both files and decode into the atlas cache whichever volume is not there yet.
+        """Check the files and decode into the atlas cache whichever volume is not there yet.
 
         Reading ``annotation`` and ``reference`` does the same on first use;
         this does it ahead of that.
@@ -136,16 +150,14 @@ class FileAtlasProvider(AtlasSource):
                 decoded by the next call or the next read.
         """
         self._annotation(progress)
-        self._reference(progress)
+        if self._reference_file is not None:
+            self._volume("reference", self._reference_file, np.dtype(np.uint8), progress)
 
     @cached_property
     def _annotation_header(self) -> VolumeHeader:
         return read_volume_header(
             ensure_file(self._annotation_file, self._files_dir, fetch=False)
         )
-
-    def _reference(self, progress: DecodeProgress | None) -> NDArray[np.uint8]:
-        return self._volume("reference", self._reference_file, np.dtype(np.uint8), progress)
 
     def _annotation(self, progress: DecodeProgress | None) -> NDArray[np.uint32]:
         return self._volume("annotation", self._annotation_file, np.dtype(np.uint32), progress)

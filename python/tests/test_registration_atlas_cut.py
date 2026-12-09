@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import cv2
@@ -11,10 +12,10 @@ import SimpleITK as sitk
 
 from belljar.evaluation.measures import outline_dice
 from belljar.registration.atlas_cut import (
-    CUT_WIDTH_PX,
-    MIN_BAND_PX,
+    CUT_WIDTH_UM,
     VENTRICLE_MARGIN_PX,
     Candidate,
+    CutLengths,
     apply_cut,
     clear_gaps,
     cut_band,
@@ -42,6 +43,8 @@ SECTION = (slice(40, 160), slice(50, 190))
 TEAR = (slice(40, 160), slice(110, 122))
 
 BRIGHT, DARK = 200, 20
+
+LENGTHS = CutLengths.for_pixel(10.0)
 
 
 def _box(rows: slice, columns: slice, shape: tuple[int, int] = SHAPE) -> BoolImage:
@@ -150,12 +153,78 @@ class TestDamage:
         assert damage_share(empty, empty) == 0.0
 
 
+class TestCutLengths:
+    def test_pixels_of_a_10_micrometre_atlas_are_the_lengths_the_cut_was_set_at(self) -> None:
+        assert CutLengths.for_pixel(10.0) == CutLengths(
+            ventricle_margin=19,
+            closing=7,
+            width=5,
+            min_band=60.0,
+            min_skeleton=8.0,
+            ridge_sigma=1.5,
+        )
+        assert VENTRICLE_MARGIN_PX == 19
+
+    def test_pixels_of_a_20_micrometre_atlas_are_the_odd_numbers_nearest_to_the_lengths(
+        self,
+    ) -> None:
+        assert CutLengths.for_pixel(20.0) == CutLengths(
+            ventricle_margin=9,
+            closing=3,
+            width=3,
+            min_band=15.0,
+            min_skeleton=4.0,
+            ridge_sigma=0.75,
+        )
+
+    @pytest.mark.parametrize(
+        ("pixel_um", "width"), [(25.0, 3), (12.5, 5), (6.25, 9), (5.0, 11)]
+    )
+    def test_width_half_way_between_two_odd_numbers_takes_the_larger(
+        self, pixel_um: float, width: int
+    ) -> None:
+        assert (CUT_WIDTH_UM / pixel_um) % 2 == 0
+
+        assert CutLengths.for_pixel(pixel_um).width == width
+
+    @pytest.mark.parametrize("pixel_um", [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 400.0])
+    def test_widths_of_the_kernels_are_odd_and_never_under_a_pixel(self, pixel_um: float) -> None:
+        lengths = CutLengths.for_pixel(pixel_um)
+
+        for width in (lengths.ventricle_margin, lengths.closing, lengths.width):
+            assert isinstance(width, int) and width >= 1 and width % 2 == 1
+        assert abs(lengths.ventricle_margin - 190.0 / pixel_um) <= 1.0 or pixel_um > 190.0
+
+    @pytest.mark.parametrize("pixel_um", [0.0, -10.0, float("nan"), float("inf")])
+    def test_pixel_size_that_is_no_length_is_refused(self, pixel_um: float) -> None:
+        with pytest.raises(ValueError, match="micrometres"):
+            CutLengths.for_pixel(pixel_um)
+
+    def test_cut_of_a_coarser_atlas_is_fewer_pixels_wide(self) -> None:
+        fine_band = _box(slice(88, 112), slice(40, 200))
+        fine_atlas = np.full(SHAPE, BRIGHT, np.uint8)
+        fine_atlas[100] = DARK
+        coarse_band = _box(slice(44, 56), slice(20, 100), (100, 120))
+        coarse_atlas = np.full((100, 120), BRIGHT, np.uint8)
+        coarse_atlas[50] = DARK
+
+        fine = thin_cut(fine_band, fine_atlas, CutLengths.for_pixel(10.0))
+        coarse = thin_cut(coarse_band, coarse_atlas, CutLengths.for_pixel(20.0))
+
+        in_pixels_of_the_fine_atlas = thin_cut(
+            coarse_band, coarse_atlas, CutLengths.for_pixel(10.0)
+        )
+        assert 3 < _widest_px(fine) <= 5
+        assert 1 < _widest_px(coarse) <= 3
+        assert 3 < _widest_px(in_pixels_of_the_fine_atlas) <= 5
+
+
 class TestNearVentricles:
     def test_margin_is_a_disc_around_every_ventricle_label(self) -> None:
         labels = _labelled(_box(*SECTION))
         labels[100, 120] = CANAL
 
-        near = near_ventricles(labels, VENTRICLE_IDS)
+        near = near_ventricles(labels, VENTRICLE_IDS, VENTRICLE_MARGIN_PX)
 
         reach = VENTRICLE_MARGIN_PX // 2
         rows, columns = np.where(near)
@@ -165,7 +234,19 @@ class TestNearVentricles:
         assert not near[100 - reach, 120 - reach]
 
     def test_slice_without_ventricles_has_no_margin(self) -> None:
-        assert not near_ventricles(_labelled(_box(*SECTION)), VENTRICLE_IDS).any()
+        labels = _labelled(_box(*SECTION))
+
+        assert not near_ventricles(labels, VENTRICLE_IDS, VENTRICLE_MARGIN_PX).any()
+
+    def test_margin_is_as_wide_as_asked(self) -> None:
+        labels = _labelled(_box(*SECTION))
+        labels[100, 120] = CANAL
+
+        near = near_ventricles(labels, VENTRICLE_IDS, 9)
+
+        rows, columns = np.where(near)
+        assert (rows.min(), rows.max()) == (96, 104)
+        assert (columns.min(), columns.max()) == (116, 124)
 
 
 class TestMapToAtlas:
@@ -204,7 +285,7 @@ class TestCutBand:
         hits[60:140:3, 100:112:3] = True
         labelled = _box(slice(40, 120), slice(50, 190))
 
-        band = cut_band(hits, _labelled(labelled), VENTRICLE_IDS)
+        band = cut_band(hits, _labelled(labelled), VENTRICLE_IDS, LENGTHS)
 
         np.testing.assert_array_equal(band, _box(slice(60, 120), slice(100, 110)))
 
@@ -213,9 +294,9 @@ class TestCutBand:
         labels = _labelled(_box(*SECTION))
         labels[95:105, 100:112] = VENTRICLE
 
-        band = cut_band(hits, labels, VENTRICLE_IDS)
+        band = cut_band(hits, labels, VENTRICLE_IDS, LENGTHS)
 
-        reach = VENTRICLE_MARGIN_PX // 2
+        reach = LENGTHS.ventricle_margin // 2
         assert not band[95 - reach : 105 + reach].any()
         np.testing.assert_array_equal(band[60 : 95 - reach, 100:112], True)
         np.testing.assert_array_equal(band[105 + reach : 140, 100:112], True)
@@ -239,18 +320,18 @@ class TestThinCut:
     def test_thick_band_becomes_a_line_of_the_cut_width(self) -> None:
         band = _box(*self.BAND)
 
-        cut = thin_cut(band, self._atlas())
+        cut = thin_cut(band, self._atlas(), LENGTHS)
 
         assert cut.any()
         assert not (cut & ~band).any()
-        assert _widest_px(band) > 4 * CUT_WIDTH_PX
-        assert _widest_px(cut) <= CUT_WIDTH_PX
+        assert _widest_px(band) > 4 * LENGTHS.width
+        assert _widest_px(cut) <= LENGTHS.width
 
     def test_line_spans_the_band_from_end_to_end_in_one_piece(self) -> None:
         band = _box(*self.BAND)
         band_width = self.BAND[0].stop - self.BAND[0].start
 
-        cut = thin_cut(band, self._atlas())
+        cut = thin_cut(band, self._atlas(), LENGTHS)
 
         columns = np.flatnonzero(cut.any(axis=0))
         assert columns.min() <= self.BAND[1].start + band_width
@@ -261,11 +342,11 @@ class TestThinCut:
     def test_line_follows_the_dark_ridge_of_the_atlas(self) -> None:
         band = _box(*self.BAND)
 
-        cut = thin_cut(band, self._atlas())
+        cut = thin_cut(band, self._atlas(), LENGTHS)
 
         columns = np.flatnonzero(cut.any(axis=0))
         between_the_ends = np.zeros(SHAPE, bool)
-        between_the_ends[:, columns.min() + CUT_WIDTH_PX : columns.max() - CUT_WIDTH_PX] = True
+        between_the_ends[:, columns.min() + LENGTHS.width : columns.max() - LENGTHS.width] = True
         ridge = self._ridge() & between_the_ends
         assert ridge.sum() > 100
         assert (cut & ridge).sum() >= 0.95 * ridge.sum()
@@ -273,25 +354,25 @@ class TestThinCut:
     def test_width_can_be_chosen(self) -> None:
         band = _box(*self.BAND)
 
-        cut = thin_cut(band, self._atlas(), width=9)
+        cut = thin_cut(band, self._atlas(), replace(LENGTHS, width=9))
 
-        assert CUT_WIDTH_PX < _widest_px(cut) <= 9
+        assert LENGTHS.width < _widest_px(cut) <= 9
 
     def test_component_below_the_smallest_band_is_dropped(self) -> None:
         speck = _box(slice(20, 27), slice(20, 28))
-        assert speck.sum() < MIN_BAND_PX
+        assert speck.sum() < LENGTHS.min_band
         band = _box(*self.BAND) | speck
 
-        cut = thin_cut(band, self._atlas())
+        cut = thin_cut(band, self._atlas(), LENGTHS)
 
         assert cut.any()
         assert not (cut & speck).any()
 
     def test_compact_component_with_no_line_to_follow_is_kept_whole(self) -> None:
         blob = _box(slice(20, 31), slice(20, 31))
-        assert blob.sum() >= MIN_BAND_PX
+        assert blob.sum() >= LENGTHS.min_band
 
-        cut = thin_cut(blob, self._atlas())
+        cut = thin_cut(blob, self._atlas(), LENGTHS)
 
         np.testing.assert_array_equal(cut, blob)
 
@@ -299,16 +380,17 @@ class TestThinCut:
         second = _box(slice(150, 174), slice(40, 200))
         band = _box(*self.BAND) | second
 
-        cut = thin_cut(band, self._atlas())
+        cut = thin_cut(band, self._atlas(), LENGTHS)
 
         np.testing.assert_array_equal(
-            cut & _box(slice(0, 130), slice(0, 240)), thin_cut(_box(*self.BAND), self._atlas())
+            cut & _box(slice(0, 130), slice(0, 240)),
+            thin_cut(_box(*self.BAND), self._atlas(), LENGTHS),
         )
         assert (cut & second).any()
-        assert _widest_px(cut & second) <= CUT_WIDTH_PX
+        assert _widest_px(cut & second) <= LENGTHS.width
 
     def test_empty_band_gives_no_cut(self) -> None:
-        assert not thin_cut(np.zeros(SHAPE, bool), self._atlas()).any()
+        assert not thin_cut(np.zeros(SHAPE, bool), self._atlas(), LENGTHS).any()
 
 
 class TestLocateCut:
@@ -320,12 +402,12 @@ class TestLocateCut:
         atlas[:, 119] = DARK
         shift = sitk.TranslationTransform(2, (4.0, 0.0))
 
-        cut = locate_cut(tear, shift, atlas, atlas_labels, VENTRICLE_IDS)
+        cut = locate_cut(tear, shift, atlas, atlas_labels, VENTRICLE_IDS, LENGTHS)
 
         landed = _box(slice(40, 160), slice(114, 126))
         assert cut.any()
         assert not (cut & ~landed).any()
-        assert _widest_px(cut) <= CUT_WIDTH_PX
+        assert _widest_px(cut) <= LENGTHS.width
         rows = np.flatnonzero(cut.any(axis=1))
         assert rows.min() <= 40 + 12 and rows.max() >= 160 - 12
         assert cut[60:140, 119].all()
@@ -337,7 +419,9 @@ class TestLocateCut:
         atlas_labels[tear] = VENTRICLE
         atlas = np.where(section, BRIGHT, 0).astype(np.uint8)
 
-        cut = locate_cut(tear, sitk.TranslationTransform(2), atlas, atlas_labels, VENTRICLE_IDS)
+        still = sitk.TranslationTransform(2)
+
+        cut = locate_cut(tear, still, atlas, atlas_labels, VENTRICLE_IDS, LENGTHS)
 
         assert not cut.any()
 

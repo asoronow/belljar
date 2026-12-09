@@ -16,6 +16,7 @@ import pytest
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.intensity import rescale_slice
 from belljar.config import BelljarConfig
+from belljar.types import ADULT_POSITION_ATLAS
 from tests import registration_fixtures as fixtures
 
 if TYPE_CHECKING:
@@ -67,6 +68,14 @@ def test_volumes_have_the_grid_and_types_of_the_atlas(provider: FileAtlasProvide
 
     left_reference, left_annotation = provider.get_hemisphere("L")
     assert left_reference.shape == left_annotation.shape == (1320, 800, 570)
+
+
+def test_adult_positions_name_the_planes_the_brain_of_the_annotation_lies_between(
+    provider: FileAtlasProvider,
+) -> None:
+    assert provider.positions == ADULT_POSITION_ATLAS
+    assert provider.labelled_planes == (1, 1319)
+    assert not provider.annotation[0].any()
 
 
 @pytest.mark.parametrize(("voxel", "structure_id", "name"), KNOWN_VOXELS)

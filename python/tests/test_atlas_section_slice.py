@@ -8,7 +8,7 @@ import pytest
 from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.section_slice import HEMISPHERES, REGIONS, AtlasSlice, slice_for_alignment
 from belljar.atlas.slicer import slice_atlas_and_annotation, slice_atlas_and_annotation_linear
-from belljar.types import SliceAlignment
+from belljar.types import PositionAtlas, SliceAlignment
 from tests.atlas_source import ArrayAtlas
 
 SHAPE = (40, 30, 20)
@@ -42,6 +42,43 @@ def _alignment(**changes: object) -> SliceAlignment:
     return SliceAlignment(**values)  # type: ignore[arg-type]
 
 
+class TestLabelledPlanes:
+    @staticmethod
+    def _with_brain(planes: slice) -> ArrayAtlas:
+        annotation = np.zeros(SHAPE, np.uint32)
+        annotation[planes, 4:8, 4:8] = CEREBRUM
+        return ArrayAtlas(np.zeros(SHAPE, np.uint8), annotation, STRUCTURES)
+
+    def test_brain_lies_between_the_first_and_the_last_plane_that_hold_a_label(self) -> None:
+        assert self._with_brain(slice(3, SHAPE[0] - 5)).labelled_planes == (3, SHAPE[0] - 6)
+
+    def test_brain_that_fills_the_volume_ends_with_it(self, atlas: ArrayAtlas) -> None:
+        assert atlas.labelled_planes == (0, SHAPE[0] - 1)
+
+    def test_brain_of_one_plane_starts_and_ends_on_it(self) -> None:
+        assert self._with_brain(slice(7, 8)).labelled_planes == (7, 7)
+
+    def test_atlas_without_a_label_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="holds no label"):
+            _ = self._with_brain(slice(0, 0)).labelled_planes
+
+    def test_positions_are_counted_in_its_planes_between_the_ends_of_its_brain(self) -> None:
+        atlas = self._with_brain(slice(3, SHAPE[0] - 5))
+
+        assert atlas.positions == PositionAtlas("array_atlas", SHAPE[0], 3, SHAPE[0] - 6)
+
+    @pytest.mark.parametrize(
+        ("planes", "said"),
+        [(slice(0, 0), "holds no label"), (slice(7, 8), "holds labels on plane 7 alone")],
+        ids=["no label", "one plane"],
+    )
+    def test_atlas_without_a_length_of_brain_has_no_positions_and_is_named(
+        self, planes: slice, said: str
+    ) -> None:
+        with pytest.raises(ValueError, match=f"the atlas array_atlas {said}"):
+            _ = self._with_brain(planes).positions
+
+
 class TestPlane:
     def test_alignment_in_the_rotation_model_is_cut_by_the_rotation_slicer(
         self, atlas: ArrayAtlas
@@ -55,6 +92,16 @@ class TestPlane:
         np.testing.assert_array_equal(cut.reference, rescale_slice(reference))
         np.testing.assert_array_equal(cut.labels, labels)
         assert cut.reference.dtype == np.uint8 and cut.labels.dtype == np.uint32
+
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    def test_slice_carries_the_size_of_a_pixel_of_its_atlas(
+        self, atlas: ArrayAtlas, monkeypatch: pytest.MonkeyPatch, tilt_model: str
+    ) -> None:
+        assert slice_for_alignment(atlas, _alignment(tilt_model=tilt_model)).pixel_um == 10.0
+
+        monkeypatch.setattr(ArrayAtlas, "resolution", property(lambda self: (20.0, 20.0, 20.0)))
+
+        assert slice_for_alignment(atlas, _alignment(tilt_model=tilt_model)).pixel_um == 20.0
 
     def test_position_in_the_rotation_model_is_rounded_to_a_whole_plane(
         self, atlas: ArrayAtlas
