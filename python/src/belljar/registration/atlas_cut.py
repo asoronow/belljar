@@ -146,7 +146,8 @@ class CutLengths:
 
 
 def _odd_pixels(length_um: float, pixel_um: float) -> int:
-    return max(2 * round((length_um / pixel_um - 1) / 2) + 1, 1)
+    """The odd number of pixels nearest to a length, the larger of two that are as near."""
+    return max(2 * math.floor((length_um / pixel_um - 1) / 2 + 0.5) + 1, 1)
 
 
 class Candidate(str, Enum):

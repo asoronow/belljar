@@ -12,6 +12,7 @@ import SimpleITK as sitk
 
 from belljar.evaluation.measures import outline_dice
 from belljar.registration.atlas_cut import (
+    CUT_WIDTH_UM,
     VENTRICLE_MARGIN_PX,
     Candidate,
     CutLengths,
@@ -164,7 +165,9 @@ class TestCutLengths:
         )
         assert VENTRICLE_MARGIN_PX == 19
 
-    def test_coarser_atlas_spans_the_same_tissue_with_fewer_pixels(self) -> None:
+    def test_pixels_of_a_20_micrometre_atlas_are_the_odd_numbers_nearest_to_the_lengths(
+        self,
+    ) -> None:
         assert CutLengths.for_pixel(20.0) == CutLengths(
             ventricle_margin=9,
             closing=3,
@@ -173,6 +176,16 @@ class TestCutLengths:
             min_skeleton=4.0,
             ridge_sigma=0.75,
         )
+
+    @pytest.mark.parametrize(
+        ("pixel_um", "width"), [(25.0, 3), (12.5, 5), (6.25, 9), (5.0, 11)]
+    )
+    def test_width_half_way_between_two_odd_numbers_takes_the_larger(
+        self, pixel_um: float, width: int
+    ) -> None:
+        assert (CUT_WIDTH_UM / pixel_um) % 2 == 0
+
+        assert CutLengths.for_pixel(pixel_um).width == width
 
     @pytest.mark.parametrize("pixel_um", [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 400.0])
     def test_widths_of_the_kernels_are_odd_and_never_under_a_pixel(self, pixel_um: float) -> None:
@@ -187,7 +200,7 @@ class TestCutLengths:
         with pytest.raises(ValueError, match="micrometres"):
             CutLengths.for_pixel(pixel_um)
 
-    def test_cut_of_a_coarser_atlas_is_as_wide_in_the_brain(self) -> None:
+    def test_cut_of_a_coarser_atlas_is_fewer_pixels_wide(self) -> None:
         fine_band = _box(slice(88, 112), slice(40, 200))
         fine_atlas = np.full(SHAPE, BRIGHT, np.uint8)
         fine_atlas[100] = DARK

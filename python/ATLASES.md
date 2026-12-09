@@ -125,7 +125,7 @@ When the align step runs on an atlas whose brain lies between other planes than 
 
 The conversion compares the two ends of the brains and nothing in between. Brains of different ages do not grow evenly along their length, so a converted position is a first guess. The report of such a section says so under `slice.converted_from`, with the atlas, its planes and the position stated, its `check_position` is true, and the warning of the run names the section.
 
-The atlas slice of a young atlas has half as many pixels in each direction as one of the adult atlas. The limits the atlas cut works by on the atlas slice (`belljar.registration.atlas_cut`) are lengths in the brain, in micrometres, and are counted out in pixels of the slice in use from the voxel size of its atlas, so the cut of a young atlas is as wide in the brain as that of the adult one:
+The atlas slice of a young atlas has half as many pixels in each direction as one of the adult atlas. The limits the atlas cut works by on the atlas slice (`belljar.registration.atlas_cut`) are lengths in the brain, in micrometres, and are counted out in pixels of the slice in use from the voxel size of its atlas, so the cut of a young atlas is as wide in the brain as that of the adult one to within a pixel of its slice:
 
 | Limit | Micrometres | Pixels at 10 micrometres | Pixels at 20 micrometres |
 | --- | --- | --- | --- |
@@ -136,7 +136,7 @@ The atlas slice of a young atlas has half as many pixels in each direction as on
 | Length of skeleton under which a band is kept whole (`MIN_SKELETON_UM`) | 80 | 8 | 4 |
 | Smoothing of the atlas the line is routed over (`RIDGE_SIGMA_UM`) | 15 | 1.5 | 0.75 |
 
-The three widths become kernels, so each is the odd number of pixels nearest to it and at least one pixel. The margin around a ventricle label on the section itself (`VENTRICLE_MARGIN_PX`, 19) is in pixels of the section image, which states no pixel size, and does not depend on the atlas.
+The three widths become kernels, so each is the odd number of pixels nearest to it and at least one pixel; a width half way between two odd numbers takes the larger. The margin around a ventricle label on the section itself (`VENTRICLE_MARGIN_PX`, 19) is in pixels of the section image, which states no pixel size, and does not depend on the atlas.
 
 ## Choosing the atlas
 
