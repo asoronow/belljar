@@ -5,7 +5,8 @@ from __future__ import annotations
 import errno
 import json
 import os
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,9 +20,6 @@ from belljar.io.user_settings import (
     SettingsError,
     UserSettings,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 @pytest.fixture
@@ -274,6 +272,62 @@ class TestFileThatCannotBeRead:
         assert _file(home) == {"schema_version": 1, "values": {"align": {"torch_threads": 2}}}
         assert (settings.status, settings.problem) == ("ok", None)
         assert _settings(home).status == "ok"
+
+    def test_file_kept_aside_earlier_is_never_written_over(self, home: Path) -> None:
+        kept = []
+        for content in (b"{", b"[1]", b"not json"):
+            kept.append(_write(home, content))
+            _settings(home).set({"align": {"torch_threads": 2}})
+
+        aside = home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)
+        assert [aside.read_bytes(), *(Path(f"{aside}.{n}").read_bytes() for n in (1, 2))] == kept
+        assert len(list(home.iterdir())) == 4
+        assert _settings(home).status == "ok"
+
+    def test_two_that_read_the_same_bad_file_set_it_aside_once_and_keep_both_values(
+        self, home: Path
+    ) -> None:
+        raw = _write(home, b"{")
+        first, second = _settings(home), _settings(home)
+
+        first.set({"align": {"torch_threads": 2}})
+        second.set({"detection": {"tile_size": 512}})
+
+        both = {"align": {"torch_threads": 2}, "detection": {"tile_size": 512}}
+        assert _file(home)["values"] == second.values == both
+        assert second.status == "ok"
+        assert sorted(path.name for path in home.iterdir()) == [
+            SETTINGS_FILE,
+            SETTINGS_FILE + SET_ASIDE_SUFFIX,
+        ]
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+
+    def test_bad_file_that_took_the_place_of_the_one_read_is_kept_aside_itself(
+        self, home: Path
+    ) -> None:
+        _write(home, b"{")
+        settings = _settings(home)
+        (home / SETTINGS_FILE).unlink()
+        newer = _write(home, b"[1, 2, 3]")
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == newer
+        assert _file(home)["values"] == {"align": {"torch_threads": 2}}
+
+    def test_file_that_keeps_being_changed_is_an_error_and_is_left(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        raw = _write(home, b"{")
+        settings = _settings(home)
+        monkeypatch.setattr(user_settings, "file_token", lambda status: (next(numbers), 0, 0))
+        numbers = iter(range(1000))
+
+        with pytest.raises(SettingsError, match="keeps being changed"):
+            settings.set({"align": {"torch_threads": 2}})
+
+        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert (home / SETTINGS_FILE).read_bytes() == raw
 
     def test_file_that_cannot_be_read_is_reported_and_kept_aside(self, home: Path) -> None:
         (home / SETTINGS_FILE).mkdir(parents=True)

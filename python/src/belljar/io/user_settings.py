@@ -33,7 +33,11 @@ Under every status but the first two, the file is kept under the name
 it held can still be looked at; a file that cannot be kept is not written
 over. It is kept as a second name of the file or as a copy, and stays in its
 place meanwhile: when the new file cannot be written, the old one is still
-there and the next try starts where this one did.
+there and the next try starts where this one did. A file kept earlier is
+never written over: the next ones are ``settings.json.set-aside.1``,
+``.2`` and so on. Only the file that was read is set aside. When another
+one has taken its place since, that one is read and the change made to what
+it holds.
 """
 
 from __future__ import annotations
@@ -41,6 +45,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import errno
+import itertools
 import json
 import logging
 import os
@@ -49,10 +54,13 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
-from belljar.io.atomic import write_durably
+from belljar.io.atomic import file_token, write_durably
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
+
+    from belljar.io.atomic import FileToken
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -72,11 +80,18 @@ SCHEMA_VERSION = 1
 NOT_SETTINGS = frozenset({"home_dir"})
 """The fields of the configuration that are not kept in the file."""
 
+_TRIES = 5
+"""How often a change is made anew to a file that another writer keeps replacing."""
+
 Status = Literal["ok", "missing", "unreadable", "malformed", "newer_version", "invalid"]
 
 
 class SettingsError(OSError):
     """The settings cannot be written; the message is fit to show a user."""
+
+
+class _NotTheFileRead(Exception):
+    """Another file has taken the place of the one that was read."""
 
 
 class NotASetting(ValueError):
@@ -115,6 +130,7 @@ class UserSettings:
         self.values: dict[str, Any] = {}
         self.status: Status = "missing"
         self.problem: str | None = None
+        self._token: FileToken | None = None
         self._read()
 
     @property
@@ -137,11 +153,15 @@ class UserSettings:
                 setting takes; nothing is changed.
             SettingsError: If the file cannot be written; nothing is changed.
         """
-        kept = merge(self.values, values)
-        problems = _problems(self._base, kept)
-        if problems:
-            raise NotASetting(problems)
-        self._write(kept)
+
+        def change(kept: dict[str, Any]) -> dict[str, Any]:
+            merged = merge(kept, values)
+            problems = _problems(self._base, merged)
+            if problems:
+                raise NotASetting(problems)
+            return merged
+
+        self._change(change)
 
     def reset(self, keys: list[str] | None = None) -> list[str]:
         """Take settings out of the file, so that they follow their defaults again.
@@ -159,16 +179,21 @@ class UserSettings:
             NotASetting: If a name is no setting; nothing is changed.
             SettingsError: If the file cannot be written; nothing is changed.
         """
-        if keys is None:
-            keys = list(self.values)
-        unknown = [f"{key}: no such setting" for key in keys if not self._is_setting(key)]
-        if unknown:
-            raise NotASetting(unknown)
-        kept = copy.deepcopy(self.values)
-        for key in keys:
-            _remove(kept, key.split("."))
-        self._write(kept)
-        return keys
+        taken: list[str] = []
+
+        def change(kept: dict[str, Any]) -> dict[str, Any]:
+            names = list(kept) if keys is None else keys
+            unknown = [f"{key}: no such setting" for key in names if not self._is_setting(key)]
+            if unknown:
+                raise NotASetting(unknown)
+            remaining = copy.deepcopy(kept)
+            for key in names:
+                _remove(remaining, key.split("."))
+            taken[:] = names
+            return remaining
+
+        self._change(change)
+        return taken
 
     def default_of(self, key: str) -> Any:
         """The default of a setting, or of every setting under a name."""
@@ -186,11 +211,19 @@ class UserSettings:
         return True
 
     def _read(self) -> None:
+        self.values = {}
+        self.status = "missing"
+        self.problem = None
+        self._token = None
         try:
-            raw = self.path.read_bytes()
+            with open(self.path, "rb") as file:
+                self._token = file_token(os.fstat(file.fileno()))
+                raw = file.read()
         except FileNotFoundError:
             return
         except OSError as error:
+            with contextlib.suppress(OSError):
+                self._token = file_token(os.stat(self.path))
             self._found("unreadable", f"The settings file cannot be read ({error})")
             return
         try:
@@ -225,25 +258,64 @@ class UserSettings:
         self.problem = f"{problem}. The defaults are used in their place."
         logger.warning("%s: %s", self.path, self.problem)
 
-    def _write(self, values: dict[str, Any]) -> None:
+    def _change(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """Write what ``change`` makes of the values kept, read again if the file changed."""
+        for _ in range(_TRIES):
+            if self._write(change(self.values)):
+                return
+            self._read()
+        raise SettingsError(
+            "The settings cannot be written (the settings file keeps being changed)"
+        )
+
+    def _write(self, values: dict[str, Any]) -> bool:
+        """Write the file; False, with nothing written, if it is not the file that was read."""
         content = {"schema_version": SCHEMA_VERSION, "values": values}
         encoded = (json.dumps(content, indent=2, allow_nan=False) + "\n").encode()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             set_aside = self.status not in ("ok", "missing")
             write_durably(self.path, encoded, before_placing=self._set_aside if set_aside else None)
+        except _NotTheFileRead:
+            return False
         except OSError as error:
             logger.warning("The settings cannot be written (%s)", error)
             raise SettingsError(f"The settings cannot be written ({error})") from error
         self.values = values
         self.status = "ok"
         self.problem = None
+        return True
 
     def _set_aside(self) -> None:
-        with contextlib.suppress(FileNotFoundError):
-            self.set_aside_path.unlink()
-        with contextlib.suppress(FileNotFoundError):
-            _keep(self.path, self.set_aside_path)
+        try:
+            current = file_token(os.stat(self.path))
+        except FileNotFoundError:
+            return
+        if current != self._token:
+            raise _NotTheFileRead
+        for number in itertools.count():
+            name = self.set_aside_path.name + (f".{number}" if number else "")
+            target = self.set_aside_path.with_name(name)
+            try:
+                _keep(self.path, target)
+            except FileNotFoundError:
+                return
+            except FileExistsError:
+                # An earlier try that could not finish has kept this file already.
+                if _same(self.path, target):
+                    return
+                continue
+            return
+
+
+def _same(path: Path, other: Path) -> bool:
+    """Whether two names are of one file, or of files that hold the same."""
+    try:
+        if os.path.samefile(path, other):
+            return True
+        return path.is_file() and other.is_file() and path.read_bytes() == other.read_bytes()
+    except OSError:
+        return False
 
 
 def _keep(source: Path, target: Path) -> None:
