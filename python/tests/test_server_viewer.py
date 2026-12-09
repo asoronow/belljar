@@ -17,7 +17,7 @@ from PIL import Image
 from belljar.atlas import factory
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import BelljarConfig
-from belljar.io.project import Project, ProjectSettings
+from belljar.io.project import Project
 from belljar.pipeline.align import AlignStep
 from belljar.server import BelljarServer
 from belljar.types import SliceAlignment, StepResult
@@ -307,28 +307,27 @@ class TestAtlasSlice:
         assert (shown["width"], shown["height"]) == (12, 30)
         assert shown["pixel_um"] == pytest.approx(10.0 * 25 / 12)
 
-    def test_project_of_one_hemisphere_is_shown_the_left_half(
-        self, client: Client, atlas: CountingAtlas, tmp_path: Path, images: Path
+    def test_whole_brain_is_shown_unless_the_left_half_is_asked_for(
+        self, client: Client, atlas: CountingAtlas
     ) -> None:
-        Project.create(tmp_path / "half", images, settings=ProjectSettings(hemispheres="one"))
         plane = {"ap": 50, "angle_x": 0, "angle_y": 0}
 
-        half = client.call("view.atlas_slice", {**plane, "folder": str(tmp_path / "half")})
-        whole = client.call(
-            "view.atlas_slice", {**plane, "folder": str(tmp_path / "half"), "hemisphere": "W"}
-        )
+        whole = client.call("view.atlas_slice", plane)
+        half = client.call("view.atlas_slice", {**plane, "hemisphere": "L"})
 
-        assert half["result"]["width"] == 25
         assert whole["result"]["width"] == 50
+        assert half["result"]["width"] == 25
 
-    def test_project_of_both_hemispheres_is_shown_the_whole_brain(
-        self, client: Client, atlas: CountingAtlas, folder: Path
+    def test_no_project_is_read_for_a_slice(
+        self, client: Client, atlas: CountingAtlas, folder: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        answer = client.call(
-            "view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": str(folder)}
-        )
+        opened: list[Any] = []
+        monkeypatch.setattr(Project, "open", lambda *args: opened.append(args))
+
+        answer = client.call("view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0})
 
         assert answer["result"]["width"] == 50
+        assert opened == []
 
     @pytest.mark.parametrize(
         "params",
@@ -336,8 +335,9 @@ class TestAtlasSlice:
             {"angle_x": 0, "angle_y": 0},
             {"ap": 50, "angle_x": 0},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": "R"},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": None},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "max_size": 0},
-            {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": "relative"},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": "/project"},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "zoom": 2},
         ],
     )
@@ -354,16 +354,6 @@ class TestAtlasSlice:
 
         assert answer["error"]["code"] == INVALID_PARAMS
         assert "outside the atlas" in answer["error"]["message"]
-
-    def test_folder_that_holds_no_project_is_refused(
-        self, client: Client, atlas: CountingAtlas, tmp_path: Path
-    ) -> None:
-        answer = client.call(
-            "view.atlas_slice",
-            {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": str(tmp_path / "nowhere")},
-        )
-
-        assert answer["error"]["code"] == INVALID_PARAMS
 
     def test_atlas_that_cannot_be_loaded_is_an_error_of_the_server(
         self, client: Client, monkeypatch: pytest.MonkeyPatch

@@ -148,9 +148,9 @@ The request being computed is always finished and answered. A viewer request
 needs an id, as a job request does, and ``cancel`` does not reach it.
 
 ``view.atlas_slice``
-    Params ``{"ap": number, "angle_x": number, "angle_y": number, "folder":
-    str, "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
-    "max_size": int}``, the last four optional. Cuts the plane through the
+    Params ``{"ap": number, "angle_x": number, "angle_y": number,
+    "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    "max_size": int}``, the last three optional. Cuts the plane through the
     atlas of the settings as the align step cuts it for an alignment with
     that position, in planes, and those angles, in degrees: ``{"width": int,
     "height": int, "reference_png": str, "outlines_png": str, "pixel_um":
@@ -158,9 +158,9 @@ needs an id, as a job request does, and ``cancel`` does not reach it.
     reference in 8-bit grey and the outlines in one bit, set where the
     region of a pixel differs from that of the pixel to its right or below.
     A slice whose longer side is over ``max_size``, 1024 unless given, is
-    shown smaller, and ``pixel_um`` is the size of a pixel as shown. Without
-    ``hemisphere``, a project in ``folder`` whose settings say one hemisphere
-    gets the left half and everything else the whole brain. The atlas is the
+    shown smaller, and ``pixel_um`` is the size of a pixel as shown. The
+    whole brain is cut unless ``hemisphere`` is ``"L"``, its left half; the
+    caller passes the hemisphere of the alignment it shows. The atlas is the
     one the pipeline uses and is in memory once. The first request that
     needs it loads it, and decodes its files when that was never done, and
     is answered when that is over: seconds to minutes, with no notification
@@ -697,14 +697,6 @@ class BelljarServer:
         """Answer a viewer request about a plane of the atlas, on the viewer thread."""
         from belljar.viewer.atlas_view import AtlasView, SliceRequest
 
-        hemisphere = request.hemisphere
-        if hemisphere is None:
-            hemisphere = "W"
-            if request.folder is not None:
-                with _project_errors():
-                    settings = Project.open(request.folder).state.settings
-                hemisphere = "L" if settings.hemispheres == "one" else "W"
-
         atlas = self._atlas.provider(config)
         view = self._atlas_view
         if view is None or view.atlas is not atlas:
@@ -716,7 +708,7 @@ class BelljarServer:
             ap=request.ap,
             angle_x=request.angle_x,
             angle_y=request.angle_y,
-            hemisphere=hemisphere,
+            hemisphere=request.hemisphere,
             tilt_model=request.tilt_model,
             max_size=request.max_size,
         )
@@ -1177,8 +1169,7 @@ class _AtlasSliceParams(BaseModel):
     ap: float
     angle_x: float
     angle_y: float
-    folder: _AbsolutePath | None = None
-    hemisphere: Literal["W", "L"] | None = None
+    hemisphere: Literal["W", "L"] = "W"
     tilt_model: TiltModel = "rotation"
     max_size: int = Field(default=1024, ge=16, le=8192)
 
