@@ -5,6 +5,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any
 
+from belljar.config import PAINTED_REFERENCE
+
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
@@ -40,9 +42,23 @@ class AtlasSource(ABC):
     reference_name: str
 
     @property
+    def paints_reference(self) -> bool:
+        """Whether the reference is painted from the labels of each slice.
+
+        Such an atlas has no reference volume: a slice of its reference is
+        what :func:`belljar.atlas.painted_reference.paint_reference` makes
+        of the same slice of ``annotation``.
+        """
+        return self.reference_name == PAINTED_REFERENCE
+
+    @property
     @abstractmethod
     def reference(self) -> NDArray[np.uint8]:
-        """3D reference image, in grey levels of 0 to 255."""
+        """3D reference image, in grey levels of 0 to 255.
+
+        Raises:
+            ValueError: If the reference is painted.
+        """
 
     @property
     @abstractmethod
@@ -90,11 +106,26 @@ class AtlasSource(ABC):
 
         Returns:
             Tuple of (reference, annotation) volumes.
+
+        Raises:
+            ValueError: If the reference is painted.
         """
-        ref = self.reference
-        ann = self.annotation
-        if hemisphere == "L":
-            mid = ref.shape[2] // 2
-            ref = ref[:, :, :mid]
-            ann = ann[:, :, :mid]
-        return ref, ann
+        return _hemisphere(self.reference, hemisphere), self.hemisphere_annotation(hemisphere)
+
+    def hemisphere_annotation(self, hemisphere: str = "W") -> NDArray:
+        """The annotation of one hemisphere: the first half of its columns for "L"."""
+        return _hemisphere(self.annotation, hemisphere)
+
+
+def painted_reference_has_no_volume(atlas_name: str) -> ValueError:
+    """The error of asking a painted atlas for its reference volume."""
+    return ValueError(
+        f"the reference of the atlas {atlas_name} is painted from the labels of each slice "
+        "and has no volume"
+    )
+
+
+def _hemisphere(volume: NDArray, hemisphere: str) -> NDArray:
+    if hemisphere == "L":
+        return volume[:, :, : volume.shape[2] // 2]
+    return volume

@@ -6,7 +6,7 @@ Replaces hardcoded values scattered across demons.py, find_neurons.py, map.py, e
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,6 +16,41 @@ ALLEN_CCFV3_2022_ATLAS = "allen_ccfv3_2022_10um"
 DEFAULT_REFERENCE = "default"
 ALLEN_CCFV3_2022_REFERENCES = ("averaged_nissl", "single_brain_nissl")
 """Reference images of the atlas Belljar keeps as files; the first is its default."""
+PAINTED_REFERENCE = "painted"
+"""Reference image painted from the labels of the atlas in use; any atlas has it."""
+
+DEMBA_ATLAS_PREFIX = "demba_allen_seg_dev_mouse_"
+"""Start of the BrainGlobe names of the DeMBA developmental mouse atlases.
+
+They carry Allen CCFv3 structure ids and no Nissl image, so their default
+reference is the painted one.
+"""
+
+AgeRange = Literal["adult", "p28_55", "p18_27", "p11_17", "p7_10", "p4_6"]
+ADULT: AgeRange = "adult"
+
+
+class AgeRangeAtlas(NamedTuple):
+    """The atlas the sections of one age range are aligned to.
+
+    Attributes:
+        ages: The postnatal days the range covers, in words.
+        atlas_name: Name of the atlas.
+    """
+
+    ages: str
+    atlas_name: str
+
+
+AGE_RANGE_ATLASES: dict[AgeRange, AgeRangeAtlas] = {
+    "adult": AgeRangeAtlas("P56 and older", ALLEN_CCFV3_2022_ATLAS),
+    "p28_55": AgeRangeAtlas("P28 to P55", f"{DEMBA_ATLAS_PREFIX}p28_20um"),
+    "p18_27": AgeRangeAtlas("P18 to P27", f"{DEMBA_ATLAS_PREFIX}p21_20um"),
+    "p11_17": AgeRangeAtlas("P11 to P17", f"{DEMBA_ATLAS_PREFIX}p14_20um"),
+    "p7_10": AgeRangeAtlas("P7 to P10", f"{DEMBA_ATLAS_PREFIX}p8_20um"),
+    "p4_6": AgeRangeAtlas("P4 to P6", f"{DEMBA_ATLAS_PREFIX}p4_20um"),
+}
+"""The atlas of every age range; all but the adult one are served by BrainGlobe."""
 
 _POLISH_SAMPLING_SHARE = 0.3
 _EXACT_FINEST_SAMPLING_SHARE = 0.1
@@ -422,7 +457,8 @@ class AlignConfig(StrictModel):
         description=(
             "Download the weight files of the registration when they are missing. When off, "
             "or when a download fails, the weights are unavailable, and 'classical_fallback' "
-            "decides what the step does."
+            "decides what the step does. When off, a BrainGlobe atlas that is not on this "
+            "machine is not downloaded either, and the step fails."
         ),
     )
     classical_fallback: bool = Field(
@@ -471,15 +507,29 @@ class AtlasConfig(StrictModel):
         description=(
             f"'{ALLEN_CCFV3_2022_ATLAS}' for the adult mouse atlas Belljar keeps as files of "
             "its own, with the 2022 Allen CCFv3 annotation, or a BrainGlobe atlas identifier "
-            "(e.g. 'allen_mouse_10um', which has the 2017 annotation, or 'waxholm_rat_39um')."
+            "(e.g. 'allen_mouse_10um', which has the 2017 annotation, or 'waxholm_rat_39um'). "
+            "Left at its default when 'age_range' selects the atlas."
+        ),
+    )
+    age_range: AgeRange = Field(
+        default=ADULT,
+        description=(
+            "Age of the animal, which selects the atlas: "
+            + "; ".join(
+                f"'{age_range}' ({atlas.ages}) {atlas.atlas_name}"
+                for age_range, atlas in AGE_RANGE_ATLASES.items()
+            )
+            + f". With '{ADULT}' the atlas is the one 'atlas_name' names."
         ),
     )
     reference_name: str = Field(
         default=DEFAULT_REFERENCE,
         description=(
             f"Reference image. '{DEFAULT_REFERENCE}' is the atlas's own: for "
-            f"'{ALLEN_CCFV3_2022_ATLAS}' the averaged Nissl, for a BrainGlobe atlas its primary "
-            f"reference. '{ALLEN_CCFV3_2022_ATLAS}' also takes "
+            f"'{ALLEN_CCFV3_2022_ATLAS}' the averaged Nissl, for a DeMBA atlas "
+            f"'{PAINTED_REFERENCE}', for any other BrainGlobe atlas its primary reference. "
+            f"'{PAINTED_REFERENCE}' is painted from the labels and goes with any atlas. "
+            f"'{ALLEN_CCFV3_2022_ATLAS}' also takes "
             + " or ".join(f"'{name}'" for name in ALLEN_CCFV3_2022_REFERENCES)
             + "; a BrainGlobe atlas takes an additional reference registered with it, like "
             "'nissl'."
@@ -491,24 +541,64 @@ class AtlasConfig(StrictModel):
     )
     use_legacy: bool = False
 
+    @property
+    def selected_atlas_name(self) -> str:
+        """Name of the atlas in use: that of the age range, or ``atlas_name`` for an adult."""
+        if self.age_range == ADULT:
+            return self.atlas_name
+        return AGE_RANGE_ATLASES[self.age_range].atlas_name
+
+    @property
+    def selected_reference_name(self) -> str:
+        """Name of the reference image in use, with the default of Belljar's choosing resolved.
+
+        The default of a BrainGlobe atlas other than a DeMBA one stays
+        ``DEFAULT_REFERENCE``, which BrainGlobe resolves to its primary
+        reference.
+        """
+        if self.reference_name != DEFAULT_REFERENCE:
+            return self.reference_name
+        atlas_name = self.selected_atlas_name
+        if atlas_name == ALLEN_CCFV3_2022_ATLAS:
+            return ALLEN_CCFV3_2022_REFERENCES[0]
+        if atlas_name.startswith(DEMBA_ATLAS_PREFIX):
+            return PAINTED_REFERENCE
+        return DEFAULT_REFERENCE
+
+    @model_validator(mode="after")
+    def _age_range_alone_names_its_atlas(self) -> AtlasConfig:
+        if self.age_range != ADULT and self.atlas_name != ALLEN_CCFV3_2022_ATLAS:
+            raise ValueError(
+                f"age_range is {self.age_range!r}, which selects the atlas "
+                f"{AGE_RANGE_ATLASES[self.age_range].atlas_name}, and atlas_name is "
+                f"{self.atlas_name!r}. Set one of the two: leave atlas_name at "
+                f"{ALLEN_CCFV3_2022_ATLAS} to use the atlas of the age range, or set age_range "
+                f"to {ADULT} to use the atlas atlas_name names."
+            )
+        return self
+
     @model_validator(mode="after")
     def _reference_belongs_to_the_atlas(self) -> AtlasConfig:
         own = ALLEN_CCFV3_2022_REFERENCES
-        if self.atlas_name == ALLEN_CCFV3_2022_ATLAS:
+        atlas_name = self.selected_atlas_name
+        if self.reference_name == PAINTED_REFERENCE:
+            return self
+        if atlas_name == ALLEN_CCFV3_2022_ATLAS:
             if self.reference_name not in (DEFAULT_REFERENCE, *own):
                 raise ValueError(
                     f"reference_name is {self.reference_name!r}, which the atlas "
                     f"{ALLEN_CCFV3_2022_ATLAS} does not have. Its references are "
-                    f"{', '.join((DEFAULT_REFERENCE, *own))}. A reference of a BrainGlobe atlas "
-                    "needs atlas_name set to that atlas as well, for example allen_mouse_10um."
+                    f"{', '.join((DEFAULT_REFERENCE, *own, PAINTED_REFERENCE))}. A reference of "
+                    "a BrainGlobe atlas needs atlas_name set to that atlas as well, for example "
+                    "allen_mouse_10um."
                 )
         elif self.reference_name in own:
             raise ValueError(
                 f"reference_name is {self.reference_name!r}, which only the atlas "
-                f"{ALLEN_CCFV3_2022_ATLAS} has, and atlas_name is {self.atlas_name!r}, a "
-                f"BrainGlobe atlas. Set atlas_name to {ALLEN_CCFV3_2022_ATLAS} as well, or set "
-                f"reference_name to {DEFAULT_REFERENCE} or to a reference BrainGlobe has for "
-                f"{self.atlas_name}."
+                f"{ALLEN_CCFV3_2022_ATLAS} has, and the atlas in use is {atlas_name!r}, a "
+                f"BrainGlobe atlas. Use {ALLEN_CCFV3_2022_ATLAS} as well, or set "
+                f"reference_name to {DEFAULT_REFERENCE}, to {PAINTED_REFERENCE} or to a "
+                f"reference BrainGlobe has for {atlas_name}."
             )
         return self
 
@@ -677,6 +767,17 @@ class BelljarConfig(StrictModel):
     @property
     def log_path(self) -> Path:
         return self.home_dir / "belljar.log"
+
+    def with_age_range(self, age_range: str) -> BelljarConfig:
+        """Return these settings with the atlas of another age range.
+
+        Raises:
+            pydantic.ValidationError: If there is no such age range, or the
+                settings name an atlas of their own beside it.
+        """
+        settings = self.model_dump()
+        settings["atlas"]["age_range"] = age_range
+        return BelljarConfig.model_validate(settings)
 
     def save(self, path: Path) -> None:
         """Save configuration to a JSON file."""

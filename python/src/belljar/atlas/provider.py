@@ -9,13 +9,22 @@ adult mouse atlas Belljar keeps as files of its own is served by
 from __future__ import annotations
 
 import logging
+import tarfile
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from brainglobe_atlasapi.atlas_name import AtlasName
 
+from belljar.atlas.brainglobe_files import atlas_directory
+from belljar.atlas.file_provider import load_structure_map
 from belljar.atlas.intensity import rescale_reference
-from belljar.atlas.source import LOST_IN_WARP_ID, AtlasSource, lost_in_warp_entry
+from belljar.atlas.source import (
+    LOST_IN_WARP_ID,
+    AtlasSource,
+    lost_in_warp_entry,
+    painted_reference_has_no_volume,
+)
+from belljar.config import ADULT, AGE_RANGE_ATLASES, DEMBA_ATLAS_PREFIX
 
 if TYPE_CHECKING:
     import numpy as np
@@ -36,17 +45,33 @@ def known_atlas_name(name: str) -> AtlasName:
     return cast("AtlasName", name)
 
 
+class AtlasUnavailableError(OSError):
+    """A BrainGlobe atlas is not on this machine and was not downloaded."""
+
+
+def fetch_command(atlas_name: str) -> str:
+    """The command that downloads a BrainGlobe atlas, for a message."""
+    for age_range, atlas in AGE_RANGE_ATLASES.items():
+        if age_range != ADULT and atlas.atlas_name == atlas_name:
+            return f"belljar atlas fetch --age-range {age_range}"
+    return f"belljar atlas fetch under a configuration whose atlas_name is {atlas_name}"
+
+
 class AtlasProvider(AtlasSource):
     """Wrapper around BrainGlobe Atlas API for belljar.
 
     Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline.
+    compatible with the existing belljar pipeline. An atlas that is not on
+    this machine is downloaded by BrainGlobe, into BrainGlobe's own
+    directory, when it is first loaded; :meth:`prepare` loads it ahead of
+    that, or refuses to download.
 
     Args:
         atlas_name: BrainGlobe atlas identifier (e.g., "allen_mouse_10um").
         reference_name: Which reference volume to use. "default" returns the
-            primary reference (STP for Allen Mouse). Other values (e.g. "nissl")
-            are looked up via BrainGlobe's additional_references mechanism.
+            primary reference (STP for Allen Mouse), "painted" paints each
+            slice from its labels. Other values (e.g. "nissl") are looked up
+            via BrainGlobe's additional_references mechanism.
     """
 
     def __init__(
@@ -62,17 +87,48 @@ class AtlasProvider(AtlasSource):
     def atlas(self) -> Any:
         """Lazily load the BrainGlobe atlas."""
         if self._atlas is None:
-            from brainglobe_atlasapi import BrainGlobeAtlas
-
-            logger.info("Loading atlas: %s", self.atlas_name)
-            self._atlas = BrainGlobeAtlas(known_atlas_name(self.atlas_name))
-            logger.info(
-                "Atlas loaded: %s (shape=%s, resolution=%sum)",
-                self.atlas_name,
-                self._atlas.reference.shape,
-                self._atlas.resolution,
-            )
+            self.prepare()
         return self._atlas
+
+    def prepare(self, *, fetch: bool = True) -> None:
+        """Load the atlas, downloading it through BrainGlobe when it is not on this machine.
+
+        Args:
+            fetch: Whether a missing atlas may be downloaded.
+
+        Raises:
+            AtlasUnavailableError: If the atlas is missing and ``fetch`` is
+                off, or its download failed. The message names the atlas and
+                the command that fetches it.
+            ValueError: If BrainGlobe knows no atlas of this name.
+        """
+        if self._atlas is not None:
+            return
+        from brainglobe_atlasapi import BrainGlobeAtlas
+
+        name = known_atlas_name(self.atlas_name)
+        on_disk = atlas_directory(name) is not None
+        if not on_disk and not fetch:
+            raise AtlasUnavailableError(
+                f"The atlas {name} is not on this machine, and nothing is downloaded with "
+                f"fetching off. Run {fetch_command(name)} to download it."
+            )
+        logger.info("Loading atlas: %s", name)
+        try:
+            # The version on disk is the one used: asking BrainGlobe for the latest would put
+            # every load on the network.
+            atlas = BrainGlobeAtlas(name, check_latest=False)
+        except (OSError, tarfile.TarError) as error:
+            if on_disk:
+                raise
+            raise AtlasUnavailableError(
+                f"The atlas {name} is not on this machine and could not be downloaded through "
+                f"BrainGlobe: {error}. Run {fetch_command(name)} once the machine is online."
+            ) from error
+        logger.info(
+            "Atlas loaded: %s (shape=%s, resolution=%sum)", name, atlas.shape, atlas.resolution
+        )
+        self._atlas = atlas
 
     @cached_property
     def reference(self) -> NDArray[np.uint8]:
@@ -81,7 +137,12 @@ class AtlasProvider(AtlasSource):
         Returns the default (STP) reference or an additional reference
         (e.g. Nissl) depending on ``self.reference_name``. The raw BrainGlobe
         volume is uint16; it is rescaled on first access and cached.
+
+        Raises:
+            ValueError: If the reference is painted.
         """
+        if self.paints_reference:
+            raise painted_reference_has_no_volume(self.atlas_name)
         return rescale_reference(self._raw_reference())
 
     def _raw_reference(self) -> NDArray:
@@ -144,6 +205,14 @@ class AtlasProvider(AtlasSource):
                 "color": color,
                 "id_path": id_path,
             }
+
+        if self.atlas_name.startswith(DEMBA_ATLAS_PREFIX):
+            # The DeMBA annotations carry the hippocampal strata and the olfactory bulb layers
+            # of the 2022 Allen CCFv3 release, which the structure lists BrainGlobe ships with
+            # them leave out. Every structure those lists do have is in the 2022 list unchanged.
+            for structure_id, entry in load_structure_map().items():
+                if structure_id != LOST_IN_WARP_ID:
+                    smap.setdefault(structure_id, entry)
 
         smap[LOST_IN_WARP_ID] = lost_in_warp_entry()
 

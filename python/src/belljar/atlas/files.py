@@ -1,7 +1,8 @@
 """The files of the adult mouse atlas Belljar keeps itself: what they are and how they are obtained.
 
 The atlas is the 2022 release of the Allen CCFv3 annotation with one of two
-Nissl reference images on the same grid. Each file is registered with its
+Nissl reference images on the same grid, or with the reference painted from
+the annotation, which has no file. Each file is registered with its
 name, the file it is stored as, the URL it is downloaded from, its SHA-256,
 its size and its licence. Checking a file against its registration and
 fetching a missing one are done by :mod:`belljar.io.verified_files`.
@@ -17,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
-from belljar.config import ALLEN_CCFV3_2022_ATLAS, ALLEN_CCFV3_2022_REFERENCES, DEFAULT_REFERENCE
+from belljar.config import ALLEN_CCFV3_2022_ATLAS, PAINTED_REFERENCE
 from belljar.io.verified_files import (
     FileMismatchError,
     FileUnavailableError,
@@ -146,16 +147,17 @@ class AtlasFiles:
 
     Attributes:
         annotation: The annotation volume.
-        reference: The reference image volume.
+        reference: The reference image volume; None for the painted
+            reference, which has no file.
     """
 
     annotation: Path
-    reference: Path
+    reference: Path | None
 
 
 def is_file_atlas(atlas: AtlasConfig) -> bool:
     """Whether the configured atlas is the one kept as files, and not one of BrainGlobe's."""
-    return atlas.atlas_name == ALLEN_CCFV3_2022_ATLAS
+    return atlas.selected_atlas_name == ALLEN_CCFV3_2022_ATLAS
 
 
 def reference_name(atlas: AtlasConfig) -> str:
@@ -167,37 +169,37 @@ def reference_name(atlas: AtlasConfig) -> str:
     """
     if not is_file_atlas(atlas):
         raise ValueError(
-            f"the atlas {atlas.atlas_name} is served by BrainGlobe, which fetches and keeps "
-            f"its own files; only {ALLEN_CCFV3_2022_ATLAS} is kept as atlas files"
+            f"the atlas {atlas.selected_atlas_name} is served by BrainGlobe, which fetches and "
+            f"keeps its own files; only {ALLEN_CCFV3_2022_ATLAS} is kept as atlas files"
         )
-    name = atlas.reference_name
-    if name == DEFAULT_REFERENCE:
-        name = ALLEN_CCFV3_2022_REFERENCES[0]
-    if name not in REFERENCE_FILES:
+    name = atlas.selected_reference_name
+    if name != PAINTED_REFERENCE and name not in REFERENCE_FILES:
         raise ValueError(
             f"the atlas {ALLEN_CCFV3_2022_ATLAS} has no reference {name!r}; it has "
-            f"{', '.join(REFERENCE_FILES)}"
+            f"{', '.join((*REFERENCE_FILES, PAINTED_REFERENCE))}"
         )
     return name
 
 
-def reference_file(atlas: AtlasConfig) -> AtlasFile:
-    """The reference image file the configuration selects.
+def reference_file(atlas: AtlasConfig) -> AtlasFile | None:
+    """The reference image file the configuration selects; None for the painted reference.
 
     Raises:
         ValueError: As :func:`reference_name` raises it.
     """
-    return REFERENCE_FILES[reference_name(atlas)]
+    return REFERENCE_FILES.get(reference_name(atlas))
 
 
 def required_atlas_files(atlas: AtlasConfig) -> tuple[AtlasFile, ...]:
     """The files the configured atlas is read from: the annotation, then the reference chosen.
 
-    None for a BrainGlobe atlas, which fetches and keeps its own files.
+    The annotation alone with the painted reference. None for a BrainGlobe
+    atlas, which fetches and keeps its own files.
     """
     if not is_file_atlas(atlas):
         return ()
-    return (ANNOTATION_2022, reference_file(atlas))
+    reference = reference_file(atlas)
+    return (ANNOTATION_2022,) if reference is None else (ANNOTATION_2022, reference)
 
 
 def ensure_atlas_files(
@@ -233,7 +235,10 @@ def ensure_atlas_files(
     """
     reference = reference_file(config.atlas)
     directory = config.atlas_files_dir
+    annotation = ensure_file(ANNOTATION_2022, directory, progress=progress, fetch=fetch)
     return AtlasFiles(
-        annotation=ensure_file(ANNOTATION_2022, directory, progress=progress, fetch=fetch),
-        reference=ensure_file(reference, directory, progress=progress, fetch=fetch),
+        annotation=annotation,
+        reference=None
+        if reference is None
+        else ensure_file(reference, directory, progress=progress, fetch=fetch),
     )

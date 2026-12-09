@@ -23,6 +23,8 @@ class SliceAlignment:
     __pydantic_config__ = ConfigDict(extra="forbid")
 
     section_name: str
+    # Counted in coronal planes of the atlas in use, whatever the size of its voxels: plane 300
+    # of a 10 micrometre atlas and plane 300 of a 20 micrometre one are different places.
     ap_position: float
     x_angle: float
     y_angle: float

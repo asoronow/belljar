@@ -6,6 +6,7 @@ shows. The slice is cut in four steps, in this order:
     hemisphere  The whole atlas, or its left half.
     plane       The reference and the annotation along the plane the position
                 and the angles state, in the tilt model the alignment names.
+                A painted reference is painted from the labels of the plane.
     stretch     The reference slice onto the full grey range by its own
                 brightest and darkest tissue.
     region      Everything outside the cerebrum, or inside it, erased from
@@ -28,7 +29,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from belljar.atlas.intensity import rescale_slice
-from belljar.atlas.slicer import slice_atlas_and_annotation, slice_atlas_and_annotation_linear
+from belljar.atlas.painted_reference import paint_reference
+from belljar.atlas.slicer import slice_3d_volume, slice_3d_volume_linear
 from belljar.atlas.structures import mask_slice_by_region
 
 if TYPE_CHECKING:
@@ -71,9 +73,10 @@ def slice_for_alignment(
 ) -> AtlasSlice:
     """Cut the atlas slice an alignment states.
 
-    The volumes are read through ``atlas.get_hemisphere`` and sliced as they
-    are, so of memory-mapped volumes only the voxels near the plane are read.
-    Under the rotation model the position is rounded to a whole plane.
+    The volumes are sliced as they are, so of memory-mapped volumes only the
+    voxels near the plane are read. Under the rotation model the position is
+    rounded to a whole plane. The position counts the planes of ``atlas``,
+    whatever the size of its voxels.
 
     Args:
         atlas: The atlas the alignment was made against.
@@ -118,43 +121,36 @@ def slice_for_alignment(
             f"the alignment of {name} names the region {alignment.region!r}; "
             f"the regions are {', '.join(REGIONS)}"
         )
-    reference, annotation = atlas.get_hemisphere(alignment.hemisphere)
-
     if alignment.tilt_model == "rotation":
         # The rotation slicer reads a position outside the volume at its nearest plane, which
         # would hand back the end of the brain for a section that is not in it.
         if not first_plane <= alignment.ap_position <= last_plane:
             raise ValueError(f"{position} lies outside the atlas")
-        reference_slice, labels = slice_atlas_and_annotation(
-            reference,
-            annotation,
-            int(round(alignment.ap_position)),
-            alignment.x_angle,
-            alignment.y_angle,
-            alignment.z_angle,
-        )
     elif alignment.tilt_model == "linear":
         if alignment.z_angle != 0:
             raise ValueError(
                 f"the alignment of {name} is stated in the linear tilt model, which has no "
                 f"in-plane rotation, with a z_angle of {alignment.z_angle}"
             )
-        reference_slice, labels = slice_atlas_and_annotation_linear(
-            reference, annotation, alignment.ap_position, alignment.x_angle, alignment.y_angle
-        )
     else:
         raise ValueError(
             f"the alignment of {name} names the tilt model {alignment.tilt_model!r}; "
             "the tilt models are rotation, linear"
         )
 
-    labels = np.asarray(labels, dtype=np.uint32)
+    # The annotation is read at the nearest voxel and the reference between voxels.
+    annotation = atlas.hemisphere_annotation(alignment.hemisphere)
+    labels = np.asarray(_cut(annotation, alignment, order=0), dtype=np.uint32)
     if not labels.any():
         raise ValueError(
             f"{position}, with the angles {alignment.x_angle} and {alignment.y_angle} in the "
             f"{alignment.tilt_model} tilt model, gives a slice that misses the brain: it holds "
             "no labelled pixel"
         )
+    if atlas.paints_reference:
+        reference_slice = paint_reference(labels, atlas.structure_map)
+    else:
+        reference_slice = _cut(atlas.get_hemisphere(alignment.hemisphere)[0], alignment, order=1)
     reference_slice = rescale_slice(reference_slice)
     if alignment.region != _WHOLE_SLICE:
         reference_slice, labels = mask_slice_by_region(
@@ -170,3 +166,26 @@ def slice_for_alignment(
                 f"{alignment.region!r}: it holds no labelled pixel"
             )
     return AtlasSlice(reference=reference_slice, labels=labels)
+
+
+def _cut(volume: NDArray, alignment: SliceAlignment, *, order: int) -> NDArray:
+    """Slice a volume along the plane of an alignment whose tilt model has been checked.
+
+    Args:
+        volume: The volume.
+        alignment: The plane.
+        order: Interpolation order of the rotation model; the linear model
+            reads the nearest plane whatever it is.
+    """
+    if alignment.tilt_model == "rotation":
+        return slice_3d_volume(
+            volume,
+            int(round(alignment.ap_position)),
+            alignment.x_angle,
+            alignment.y_angle,
+            alignment.z_angle,
+            order=order,
+        )
+    return slice_3d_volume_linear(
+        volume, alignment.ap_position, alignment.x_angle, alignment.y_angle
+    )
