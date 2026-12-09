@@ -19,6 +19,8 @@ export interface RpcClientOptions {
    * has not by then is killed, and started again as one that died is.
    */
   readonly startTimeoutMs?: number;
+  /** The longest line, in characters, that is kept while waiting for its end. */
+  readonly maxLineLength?: number;
   /** How long `stop` waits for the server to exit by itself after `shutdown`. */
   readonly shutdownGraceMs?: number;
   /** How long `stop` then waits after asking the process to terminate before killing it. */
@@ -81,20 +83,42 @@ interface RpcClientEvents {
   log: [line: string];
 }
 
-function onLines(stream: Readable, take: (line: string) => void): void {
+const MAX_LINE_LENGTH = 16 * 1024 * 1024;
+
+/**
+ * Call `take` with each line of a stream. A line that grows past `maxLength`
+ * characters without ending is given up: what was kept of it is let go, the
+ * rest of it is passed over as it comes, and `overflow` is told once.
+ */
+function onLines(stream: Readable, maxLength: number, take: (line: string) => void, overflow: () => void): void {
   const decoder = new StringDecoder("utf8");
   let unfinished = "";
+  let dropping = false;
   stream.on("data", (chunk: Buffer) => {
-    const lines = (unfinished + decoder.write(chunk)).split("\n");
-    unfinished = lines.pop() ?? "";
-    for (const line of lines) {
-      take(line);
+    const pieces = decoder.write(chunk).split("\n");
+    const last = pieces.pop() ?? "";
+    for (const piece of pieces) {
+      if (dropping) {
+        dropping = false;
+      } else {
+        take(unfinished + piece);
+      }
+      unfinished = "";
+    }
+    if (dropping) {
+      return;
+    }
+    unfinished += last;
+    if (unfinished.length > maxLength) {
+      unfinished = "";
+      dropping = true;
+      overflow();
     }
   });
   stream.on("end", () => {
     const rest = unfinished + decoder.end();
     unfinished = "";
-    if (rest.length > 0) {
+    if (rest.length > 0 && !dropping) {
       take(rest);
     }
   });
@@ -272,12 +296,12 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     // A write that fails is reported to the call that made it; without a listener the
     // same failure would be thrown.
     child.stdin.on("error", () => undefined);
-    onLines(child.stdout, (line) => {
-      this.#takeFrame(line);
-    });
-    onLines(child.stderr, (line) => {
-      this.emit("log", line);
-    });
+    const maxLength = this.#options.maxLineLength ?? MAX_LINE_LENGTH;
+    const tooLong = (stream: string) => (): void => {
+      this.emit("log", `A line of the server's ${stream} is longer than ${String(maxLength)} characters and is dropped`);
+    };
+    onLines(child.stdout, maxLength, (line) => this.#takeFrame(line), tooLong("output"));
+    onLines(child.stderr, maxLength, (line) => this.emit("log", line), tooLong("log"));
 
     this.call("ping", undefined, { timeoutMs: this.#startTimeoutMs }).then(
       () => {

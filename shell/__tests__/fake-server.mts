@@ -144,6 +144,13 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       }
       result("input closed");
       break;
+    case "test.long":
+      process.stdout.write("x".repeat(Number(params["length"])));
+      setTimeout(() => {
+        process.stdout.write("\n");
+        result("after the long line");
+      }, 50);
+      break;
     case "test.crash":
       process.exit(3);
       break;

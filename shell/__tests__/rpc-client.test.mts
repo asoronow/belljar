@@ -339,3 +339,22 @@ test("a call whose request cannot be written is rejected and does not wait for e
 
   assert.ok(outcomes.every((outcome) => outcome instanceof ServerGoneError), String(outcomes));
 });
+
+test("a line that does not end within the limit is dropped, and the frames after it are read", async () => {
+  const rpc = client({}, { maxLineLength: 1_000 });
+  const logged: string[] = [];
+  rpc.on("log", (line) => logged.push(line));
+  rpc.start();
+
+  assert.equal(await rpc.call("test.long", { length: 300_000 }), "after the long line");
+  assert.deepEqual(logged, ["A line of the server's output is longer than 1000 characters and is dropped"]);
+  assert.equal(await rpc.call("ping"), "pong");
+});
+
+test("a frame far longer than one read of the pipe is put together whole", async () => {
+  const rpc = client();
+  rpc.start();
+  const text = "µ".repeat(400_000);
+
+  assert.deepEqual(await rpc.call("test.echo", { text }), { text });
+});
