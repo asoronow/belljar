@@ -1,0 +1,72 @@
+{
+  "people": [
+    {
+      "name": "Alec Soronow",
+      "role": "Author"
+    }
+  ],
+  "data": [
+    {
+      "id": "annotation_10",
+      "kind": "atlas",
+      "title": "Allen CCFv3 annotation, 2022 release",
+      "source": "Allen Institute. Annotation of the Allen Mouse Brain Common Coordinate Framework (CCFv3), 2022 release.",
+      "licence": "Allen Institute Terms of Use, https://alleninstitute.org/terms-of-use/",
+      "credit": "Wang Q, Ding SL, Li Y, et al. (2020). The Allen Mouse Brain Common Coordinate Framework: A 3D Reference Atlas. Cell, 181(4), 936-953.e20. https://doi.org/10.1016/j.cell.2020.04.007"
+    },
+    {
+      "id": "averaged_nissl_10",
+      "kind": "atlas",
+      "title": "Blue Brain averaged Nissl reference",
+      "source": "Derived from the averaged Nissl reference volume of Piluso et al. (2024). Planes 35 to 1354 were kept, and the intensities were rescaled linearly to 8 bits with every nonzero voxel kept nonzero.",
+      "licence": "Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/",
+      "credit": "Piluso S, Verasztó C, Carey H, Delattre É, L'Yvonnet T, Colnot É, Romani A, Bjaalie JG, Markram H, Keller D (2024). An extended and improved CCFv3 annotation and Nissl atlas of the entire mouse brain. Zenodo, https://doi.org/10.5281/zenodo.14034334. Preprint: bioRxiv, https://doi.org/10.1101/2024.11.06.622212"
+    },
+    {
+      "id": "atlas_10",
+      "kind": "atlas",
+      "title": "Single-brain Nissl reference",
+      "source": null,
+      "licence": null,
+      "credit": null
+    },
+    {
+      "id": "sam_vit_b",
+      "kind": "model",
+      "title": "Segment Anything ViT-B",
+      "source": "Meta AI, https://github.com/facebookresearch/segment-anything",
+      "licence": "Apache-2.0",
+      "credit": null
+    },
+    {
+      "id": "dinov2_vit_s14",
+      "kind": "model",
+      "title": "DINOv2 ViT-S/14",
+      "source": "Meta AI, https://github.com/facebookresearch/dinov2, trained on the LVD-142M dataset and converted for the timm library as vit_small_patch14_dinov2.lvd142m",
+      "licence": "Apache-2.0",
+      "credit": null
+    },
+    {
+      "id": "position_estimator",
+      "kind": "model",
+      "title": "Position estimator checkpoint",
+      "source": null,
+      "licence": null,
+      "credit": null
+    }
+  ],
+  "fonts": [
+    {
+      "name": "Space Grotesk",
+      "copyright": "Copyright 2020 The Space Grotesk Project Authors",
+      "licence": "SIL Open Font License, Version 1.1",
+      "licenceFile": "space-grotesk-OFL.txt"
+    },
+    {
+      "name": "IBM Plex Mono",
+      "copyright": "Copyright 2017 IBM Corp.",
+      "licence": "SIL Open Font License, Version 1.1",
+      "licenceFile": "ibm-plex-mono-OFL.txt"
+    }
+  ]
+}

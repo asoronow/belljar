@@ -13,13 +13,15 @@ test("the root of the window is its page", () => {
   });
 });
 
-test("scripts, styles and fonts under the root are served with their types", () => {
+test("scripts, styles, fonts and images under the root are served with their types", () => {
   assert.deepEqual(resolveAsset(ROOT, "belljar://app/app.mjs"), {
     path: join(ROOT, "app.mjs"),
     contentType: "text/javascript; charset=utf-8",
   });
   assert.equal(resolveAsset(ROOT, "belljar://app/styles/tokens.css")?.contentType, "text/css; charset=utf-8");
   assert.equal(resolveAsset(ROOT, "belljar://app/fonts/space-grotesk-latin-400-normal.woff2")?.contentType, "font/woff2");
+  assert.equal(resolveAsset(ROOT, "belljar://app/generated/guide-images/figure.png")?.contentType, "image/png");
+  assert.equal(resolveAsset(ROOT, "belljar://app/generated/guide-images/figure.jpg")?.contentType, "image/jpeg");
 });
 
 for (const url of [
