@@ -4,12 +4,18 @@ import { test } from "node:test";
 import {
   buildFailure,
   buildFraction,
+  cellText,
   isSuperseded,
+  mapDensity,
+  mapSummary,
+  movedCell,
   parseSections,
   positionText,
   sectionHash,
   sectionMeta,
   sectionOfHash,
+  sectionState,
+  type SectionEntry,
 } from "../renderer/section-model.mjs";
 
 test("a section is named in the address by the folder of its project and its name", () => {
@@ -37,13 +43,13 @@ test("the sections of a project are listed with what was read of their images", 
     ],
   };
 
-  assert.deepEqual(parseSections(opened), [
-    { stem: "s1", meta: "3000 × 2200 · 3 channels" },
-    { stem: "s2", meta: "3000 × 2200 · 1 channel" },
-    { stem: "s3", meta: "" },
+  assert.deepEqual(parseSections(opened, 6), [
+    { stem: "s1", meta: "3000 × 2200 · 3 channels", state: "empty" },
+    { stem: "s2", meta: "3000 × 2200 · 1 channel", state: "empty" },
+    { stem: "s3", meta: "", state: "empty" },
   ]);
-  assert.deepEqual(parseSections({ name: "Brain 6" }), []);
-  assert.deepEqual(parseSections(null), []);
+  assert.deepEqual(parseSections({ name: "Brain 6" }, 6), []);
+  assert.deepEqual(parseSections(null, 6), []);
   assert.equal(sectionMeta({ width: 10, height: 0, channels: 2 }), "2 channels");
 });
 
@@ -80,4 +86,84 @@ test("the share of a build and the place of the pointer are told plainly", () =>
   assert.equal(buildFraction(-1, 4), null);
   assert.equal(positionText({ x: 1203, y: 882 }), "X 1203  Y 882");
   assert.equal(positionText(null), "X —  Y —");
+});
+
+const DONE = { status: "done", summary: {} };
+const FAILED = { status: "failed", summary: {} };
+
+test("a section stands by the steps run for it", () => {
+  assert.equal(sectionState({}, 3), "empty");
+  assert.equal(sectionState(undefined, 3), "empty");
+  assert.equal(sectionState({ a: DONE }, 3), "partial");
+  assert.equal(sectionState({ a: DONE, b: DONE, c: DONE }, 3), "done");
+  assert.equal(sectionState({ a: DONE, b: FAILED, c: DONE }, 3), "failed");
+  assert.equal(sectionState({ a: { status: "pending" }, b: "done" }, 3), "empty");
+  assert.equal(parseSections({ sections: [{ stem: "s1", steps: { a: DONE, b: DONE } }] }, 2)[0]?.state, "done");
+});
+
+test("the arrow keys move through the cells of a map by one and by a row, and stay at its edges", () => {
+  assert.equal(movedCell(5, "ArrowRight", 25, 10), 6);
+  assert.equal(movedCell(5, "ArrowLeft", 25, 10), 4);
+  assert.equal(movedCell(5, "ArrowDown", 25, 10), 15);
+  assert.equal(movedCell(15, "ArrowUp", 25, 10), 5);
+  assert.equal(movedCell(9, "ArrowRight", 25, 10), 10, "past the end of a row is the start of the next");
+  assert.equal(movedCell(0, "ArrowLeft", 25, 10), 0);
+  assert.equal(movedCell(24, "ArrowRight", 25, 10), 24);
+  assert.equal(movedCell(5, "ArrowUp", 25, 10), 5);
+  assert.equal(movedCell(17, "ArrowDown", 25, 10), 17, "no cell is below it in the last row");
+  assert.equal(movedCell(12, "Home", 25, 10), 0);
+  assert.equal(movedCell(12, "End", 25, 10), 24);
+  assert.equal(movedCell(3, "ArrowDown", 25, 0), 4, "a map whose rows are not known yet has rows of one");
+});
+
+test("a key that is no move of the map is left to the page", () => {
+  for (const key of ["Enter", " ", "Tab", "a", "PageDown", "toString"]) {
+    assert.equal(movedCell(3, key, 25, 10), null, key);
+  }
+  assert.equal(movedCell(0, "ArrowRight", 0, 10), null);
+});
+
+test("the cells of a map are drawn smaller the more it has", () => {
+  assert.equal(mapDensity(40), "roomy");
+  assert.equal(mapDensity(240), "roomy");
+  assert.equal(mapDensity(2000), "close");
+  assert.equal(mapDensity(10_000), "dense");
+});
+
+test("a cell tells the name of its section, how it stands and its image", () => {
+  assert.equal(cellText({ stem: "s12", meta: "3000 × 2200 · 3 channels", state: "partial" }), "s12 · IN PROGRESS · 3000 × 2200 · 3 channels");
+  assert.equal(cellText({ stem: "s12", meta: "", state: "failed" }), "s12 · FAILED");
+});
+
+test("a map is named by the count of its sections of each state", () => {
+  const sections: SectionEntry[] = [
+    { stem: "a", meta: "", state: "done" },
+    { stem: "b", meta: "", state: "done" },
+    { stem: "c", meta: "", state: "failed" },
+    { stem: "d", meta: "", state: "empty" },
+  ];
+
+  assert.equal(mapSummary(sections), "Sections: 2 done, 1 failed, 1 pending");
+  assert.equal(mapSummary([]), "Sections: none");
+});
+
+test("ten thousand sections are read in well under a tenth of a second", () => {
+  const opened = {
+    sections: Array.from({ length: 10_000 }, (_section, index) => ({
+      stem: `Animal42_s${String(index).padStart(5, "0")}`,
+      width: 3000,
+      height: 2200,
+      channels: 3,
+      steps: { max_projection: DONE, sharpen: DONE, estimate: index % 7 === 0 ? FAILED : DONE },
+    })),
+  };
+
+  const before = performance.now();
+  const read = parseSections(opened, 6);
+  const summary = mapSummary(read);
+  const took = performance.now() - before;
+
+  assert.equal(read.length, 10_000);
+  assert.equal(summary, "Sections: 8571 in progress, 1429 failed");
+  assert.ok(took < 100, `took ${String(took)} ms`);
 });

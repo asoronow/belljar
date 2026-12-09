@@ -550,37 +550,104 @@
 
 /* Sections of a project */
 
-.section-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-}
-
-.section-row {
+.cell-map {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cell-map__cells {
+  --cell: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--cell));
+  gap: 3px;
+}
+
+.cell-map__cells[data-density="close"] {
+  --cell: 16px;
   gap: 2px;
-  min-height: var(--control);
-  padding: 10px 16px;
-  border-right: 1px solid var(--row-line);
-  border-bottom: 1px solid var(--row-line);
-  color: var(--cream);
-  text-decoration: none;
 }
 
-.section-row:hover {
-  background: var(--band);
+.cell-map__cells[data-density="dense"] {
+  --cell: 12px;
+  gap: 2px;
 }
 
-.section-row__name {
-  font-weight: 500;
-  overflow-wrap: anywhere;
+.cell-map__cell {
+  display: block;
+  width: var(--cell, 12px);
+  height: var(--cell, 12px);
+  box-sizing: border-box;
+  border: 1px solid var(--quiet-line);
+  border-radius: 1px;
+  background: var(--well);
 }
 
-.section-row__meta {
-  min-height: 15px;
+.cell-map__cell[data-state="done"] {
+  border-color: var(--teal);
+  background: var(--teal);
+}
+
+/* Half filled and hatched, so that the states are told apart without the colour. */
+.cell-map__cell[data-state="partial"] {
+  border-color: var(--cream);
+  background: linear-gradient(90deg, var(--cream) 50%, var(--well) 50%);
+}
+
+.cell-map__cell[data-state="failed"] {
+  border-color: var(--coral);
+  background: repeating-linear-gradient(135deg, var(--coral) 0 3px, var(--well) 3px 6px);
+}
+
+a.cell-map__cell:hover {
+  box-shadow: 0 0 0 2px var(--amber);
+}
+
+a.cell-map__cell:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.cell-map__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.cell-map__name {
+  min-width: 0;
+  min-height: 15px;
+  color: var(--cream);
+  overflow-wrap: anywhere;
+}
+
+.cell-map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cell-map__legend li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.banner-slot__note {
+  min-height: 17px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
   letter-spacing: 0.06em;
 }
 

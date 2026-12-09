@@ -1,12 +1,23 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
-/** One section of a project as the list of the project shows it. */
+export type SectionState = "done" | "failed" | "partial" | "empty";
+
+/** One section of a project as the map of the project shows it. */
 export interface SectionEntry {
   readonly stem: string;
   /** What was read of its image; empty where the project does not tell. */
   readonly meta: string;
+  /** How far the steps are for it: all done, one failed, some done, or none run. */
+  readonly state: SectionState;
 }
+
+export const SECTION_STATE_WORDS: Readonly<Record<SectionState, string>> = {
+  done: "Done",
+  failed: "Failed",
+  partial: "In progress",
+  empty: "Pending",
+};
 
 export interface SectionRoute {
   readonly folder: string;
@@ -63,17 +74,88 @@ export function sectionMeta(section: Record<string, unknown>): string {
   return parts.filter((part) => part !== null).join(" · ");
 }
 
+/** How a section stands, from the steps run for it and the count of steps a project has. */
+export function sectionState(steps: unknown, stepCount: number): SectionState {
+  let done = 0;
+  for (const step of isRecord(steps) ? Object.values(steps) : []) {
+    const status = isRecord(step) ? step["status"] : null;
+    if (status === "failed") {
+      return "failed";
+    }
+    if (status === "done") {
+      done += 1;
+    }
+  }
+  if (done === 0) {
+    return "empty";
+  }
+  return done >= stepCount ? "done" : "partial";
+}
+
 /** The sections of a project from the answer to opening it, in its order; empty when it lists none. */
-export function parseSections(opened: unknown): SectionEntry[] {
+export function parseSections(opened: unknown, stepCount: number): SectionEntry[] {
   const sections = isRecord(opened) ? opened["sections"] : null;
   if (!Array.isArray(sections)) {
     return [];
   }
-  return sections.flatMap((section) =>
-    isRecord(section) && typeof section["stem"] === "string" && section["stem"] !== ""
-      ? [{ stem: section["stem"], meta: sectionMeta(section) }]
-      : [],
-  );
+  const read: SectionEntry[] = [];
+  for (const section of sections) {
+    if (isRecord(section) && typeof section["stem"] === "string" && section["stem"] !== "") {
+      read.push({ stem: section["stem"], meta: sectionMeta(section), state: sectionState(section["steps"], stepCount) });
+    }
+  }
+  return read;
+}
+
+export type MapDensity = "roomy" | "close" | "dense";
+
+/** How small the cells of a map are drawn, by how many it has. */
+export function mapDensity(count: number): MapDensity {
+  if (count <= 240) {
+    return "roomy";
+  }
+  return count <= 2400 ? "close" : "dense";
+}
+
+/**
+ * The cell a key moves to in a map of `count` cells laid out in rows of
+ * `columns`, or null when the key moves nowhere. A move past an edge stays
+ * where it is.
+ */
+export function movedCell(index: number, key: string, count: number, columns: number): number | null {
+  if (count <= 0) {
+    return null;
+  }
+  const perRow = Math.max(1, columns);
+  const targets: Readonly<Record<string, number>> = {
+    ArrowLeft: index - 1,
+    ArrowRight: index + 1,
+    ArrowUp: index - perRow,
+    ArrowDown: index + perRow,
+    Home: 0,
+    End: count - 1,
+  };
+  if (!Object.hasOwn(targets, key)) {
+    return null;
+  }
+  const target = targets[key];
+  return target === undefined || target < 0 || target >= count ? index : target;
+}
+
+/** What is said of a section when its cell is pointed at or focused: its name, how it stands, and its image. */
+export function cellText(section: SectionEntry): string {
+  return [section.stem, SECTION_STATE_WORDS[section.state].toUpperCase(), section.meta].filter((part) => part !== "").join(" · ");
+}
+
+/** The count of the sections of each state that a map has any of, in a fixed order, as its name tells them. */
+export function mapSummary(sections: readonly SectionEntry[]): string {
+  const counts: Record<SectionState, number> = { done: 0, partial: 0, failed: 0, empty: 0 };
+  for (const section of sections) {
+    counts[section.state] += 1;
+  }
+  const order: readonly SectionState[] = ["done", "partial", "failed", "empty"];
+  const parts = order.flatMap((state) => (counts[state] > 0 ? [`${String(counts[state])} ${SECTION_STATE_WORDS[state].toLowerCase()}`] : []));
+  return `Sections: ${parts.length === 0 ? "none" : parts.join(", ")}`;
 }
 
 /**

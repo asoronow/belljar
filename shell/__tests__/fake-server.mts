@@ -123,6 +123,7 @@ const projects = new Map<string, FakeProject>(
 );
 // FAKE_SERVER_PROJECT_DIR names a folder that is really there, for a project whose tiles can
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
+// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -132,7 +133,23 @@ const SECTION_IMAGE: SyntheticSection = {
 if (projectDir !== undefined) {
   const others = [...projects];
   projects.clear();
-  projects.set(projectDir, fakeProject("Brain 7", 6, [6, 6]));
+  const count = Number(env["FAKE_SERVER_SECTIONS"] ?? "6");
+  const share = (part: number): number => Math.round(count * part);
+  projects.set(
+    projectDir,
+    count === 6
+      ? fakeProject("Brain 7", 6, [6, 6])
+      : fakeProject("Brain 7", count, [], {
+          steps: [
+            [count, 0],
+            [count, 0],
+            [share(0.8), share(0.02)],
+            [share(0.6), 0],
+            [share(0.6), 0],
+            [share(0.6), 0],
+          ],
+        }),
+  );
   for (const [folder, project] of others) {
     projects.set(folder, project);
   }
@@ -180,6 +197,14 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
           width: SECTION_IMAGE.width,
           height: SECTION_IMAGE.height,
           channels: SECTION_IMAGE.channels,
+          // A step is done for the first sections of a project and failed for the ones after them.
+          steps: Object.fromEntries(
+            STEPS.flatMap((step, at) => {
+              const [done, failed] = project.steps[at] ?? [0, 0];
+              const status = index < done ? "done" : index < done + failed ? "failed" : null;
+              return status === null ? [] : [[step, { status, summary: {} }]];
+            }),
+          ),
         })),
       }
     : answer;

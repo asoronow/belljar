@@ -66,7 +66,7 @@ test("a section has no tiles until they are built, and then every tile of its py
   client.on("progress", (told) => progress.push(told));
   const opened = await bridge("project.open", { folder });
   assert.ok(opened.ok);
-  assert.equal(parseSections(opened.result)[0]?.meta, "1100 × 600 · 2 channels");
+  assert.equal(parseSections(opened.result, 6)[0]?.meta, "1100 × 600 · 2 channels");
 
   assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: null });
   const built = await bridge("view.build_tiles", { folder, sections: ["s1"] });
