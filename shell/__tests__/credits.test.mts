@@ -122,6 +122,26 @@ test("the window reads the credits the app was built with", async () => {
   assert.equal(EMAIL.test(JSON.stringify(module.credits)), false);
 });
 
+test("credits that name a font licence the window does not carry are not built", async () => {
+  const root = await mkdtemp(join(tmpdir(), "belljar-credits-"));
+  scratch.push(root);
+  const font = { name: "A Font", copyright: "Copyright", licence: "A licence", licenceFile: "a-font-OFL.txt" };
+  await mkdir(join(root, "shell", "renderer", "fonts"), { recursive: true });
+  await writeFile(join(root, "shell", "credits.json"), JSON.stringify({ people: [], data: [], fonts: [font] }));
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "app", version: "1.0.0", dependencies: {} }));
+  await installed(root, "node_modules/electron", { name: "electron", version: "1.0.0", license: "MIT" });
+
+  await assert.rejects(buildCredits(root), /a-font-OFL\.txt, the licence of A Font, is not among the fonts/);
+  await writeFile(join(root, "shell", "renderer", "fonts", "a-font-OFL.txt"), "A licence\n");
+  assert.deepEqual((await buildCredits(root)).fonts, [font]);
+});
+
+test("a kind the credits do not know is shown as written, and no name of an object is a kind", () => {
+  assert.equal(kindLabel("dataset"), "DATASET");
+  assert.equal(kindLabel("constructor"), "CONSTRUCTOR");
+  assert.equal(kindLabel("toString"), "TOSTRING");
+});
+
 test("what the repository does not record is said so, and never filled in", () => {
   assert.equal(sourceText(null), SOURCE_NOT_RECORDED);
   assert.equal(licenceText(null), LICENCE_NOT_RECORDED);

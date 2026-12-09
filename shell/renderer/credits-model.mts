@@ -36,7 +36,10 @@ export interface Credits {
 export const SOURCE_NOT_RECORDED = "Source not recorded";
 export const LICENCE_NOT_RECORDED = "Licence not recorded";
 
-const KIND_LABELS: Readonly<Record<string, string>> = { atlas: "ATLAS", model: "MODEL" };
+const KIND_LABELS: ReadonlyMap<string, string> = new Map([
+  ["atlas", "ATLAS"],
+  ["model", "MODEL"],
+]);
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
@@ -86,7 +89,7 @@ export function parseCredits(value: unknown): Credits | null {
 }
 
 export function kindLabel(kind: string): string {
-  return KIND_LABELS[kind] ?? kind.toUpperCase();
+  return KIND_LABELS.get(kind) ?? kind.toUpperCase();
 }
 
 export function sourceText(source: string | null): string {
