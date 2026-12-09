@@ -1,25 +1,41 @@
+import { isAbsolute } from "node:path";
+
 import {
+  FOLDER_PURPOSES,
+  JOB_METHODS,
   SERVER_METHODS,
   SHELL_METHODS,
   isRecord,
   type Failure,
+  type FolderPurpose,
   type InvokeOutcome,
+  type JobMethod,
   type Method,
   type Params,
+  type RequestId,
   type ServerMethod,
   type ShellMethod,
 } from "../api.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
 
+export interface BridgeRequest {
+  readonly id: RequestId;
+  readonly result: Promise<unknown>;
+}
+
 export interface BridgeTargets {
-  call(method: ServerMethod, params: Params | undefined, options: CallOptions): Promise<unknown>;
+  request(method: ServerMethod, params: Params | undefined, options: CallOptions): BridgeRequest;
+  /** Ask the server to stop the job of a request. */
+  cancel(id: RequestId): Promise<unknown>;
   restartServer(): void;
+  /** Let the user choose a folder; null when they chose none. */
+  chooseFolder(purpose: FolderPurpose): Promise<string | null>;
 }
 
 /**
  * How long each control method may take to be answered. The server answers
  * them at once unless a filesystem stalls it, and `system.status` once it has
- * imported torch. The fetches are jobs and have no limit.
+ * imported torch. The jobs have no limit.
  */
 export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   ping: 30_000,
@@ -27,13 +43,135 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "models.status": 30_000,
   "atlas.status": 30_000,
   "system.status": 120_000,
+  "projects.recent": 30_000,
+  "projects.forget": 30_000,
+  "project.open": 30_000,
+  "project.status": 30_000,
 };
 
-/** Says what is wrong with the params of a request, or null when they fit the method. */
-type ParamsCheck = (params: Params | undefined) => string | null;
+/**
+ * The params of a request as they are passed on, or what is wrong with them.
+ * Only the fields a method is known to take are passed on.
+ */
+type Checked =
+  | { readonly ok: true; readonly params: Params | undefined }
+  | { readonly ok: false; readonly problem: string };
+
+type ParamsCheck = (params: Params) => Checked;
+
+const AGES = ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"];
+const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
+const HEMISPHERES = ["both", "one"];
+
+function refuse(problem: string): Checked {
+  return { ok: false, problem };
+}
+
+function unknownField(params: Params, known: readonly string[]): string | null {
+  return Object.keys(params).find((name) => !known.includes(name)) ?? null;
+}
 
 const noParams: ParamsCheck = (params) =>
-  params === undefined || Object.keys(params).length === 0 ? null : "This method takes no params";
+  Object.keys(params).length === 0 ? { ok: true, params: undefined } : refuse("This method takes no params");
+
+function isAbsolutePath(value: unknown): value is string {
+  return typeof value === "string" && isAbsolute(value);
+}
+
+function fields(params: Params, known: readonly string[]): string | null {
+  const extra = unknownField(params, known);
+  if (extra !== null) {
+    return `${extra} is not a param of this method`;
+  }
+  if (!isAbsolutePath(params["folder"])) {
+    return "folder must be an absolute path";
+  }
+  return null;
+}
+
+const folderOnly: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder"]);
+  return problem === null ? { ok: true, params: { folder: params["folder"] } } : refuse(problem);
+};
+
+const projectStatus: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "sections"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  const sections = params["sections"];
+  if (sections !== undefined && typeof sections !== "boolean") {
+    return refuse("sections must be true or false");
+  }
+  return { ok: true, params: sections === undefined ? { folder: params["folder"] } : { folder: params["folder"], sections } };
+};
+
+function settingsProblem(settings: Record<string, unknown>): string | null {
+  const extra = unknownField(settings, ["pixel_size_um", "age", "image_type", "hemispheres"]);
+  if (extra !== null) {
+    return `${extra} is not a setting of a project`;
+  }
+  const pixel = settings["pixel_size_um"];
+  if (pixel !== undefined && pixel !== null && !(typeof pixel === "number" && Number.isFinite(pixel) && pixel > 0)) {
+    return "pixel_size_um must be a number above 0, or null";
+  }
+  const choices: readonly [string, readonly string[]][] = [
+    ["age", AGES],
+    ["image_type", IMAGE_TYPES],
+    ["hemispheres", HEMISPHERES],
+  ];
+  for (const [name, allowed] of choices) {
+    const value = settings[name];
+    if (value !== undefined && !(typeof value === "string" && allowed.includes(value))) {
+      return `${name} must be one of ${allowed.join(", ")}`;
+    }
+  }
+  return null;
+}
+
+const projectCreate: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "images", "name", "settings"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  if (!isAbsolutePath(params["images"])) {
+    return refuse("images must be the absolute path of a folder");
+  }
+  const passed: Record<string, unknown> = { folder: params["folder"], images: params["images"] };
+  const name = params["name"];
+  if (name !== undefined) {
+    if (typeof name !== "string" || name.trim() === "") {
+      return refuse("name must be a word or more");
+    }
+    passed["name"] = name;
+  }
+  const settings = params["settings"];
+  if (settings !== undefined) {
+    if (!isRecord(settings)) {
+      return refuse("settings must be an object of named values");
+    }
+    const wrong = settingsProblem(settings);
+    if (wrong !== null) {
+      return refuse(wrong);
+    }
+    passed["settings"] = { ...settings };
+  }
+  return { ok: true, params: passed };
+};
+
+const chooseFolder: ParamsCheck = (params) => {
+  if (unknownField(params, ["purpose"]) !== null || !isFolderPurpose(params["purpose"])) {
+    return refuse(`purpose must be one of ${FOLDER_PURPOSES.join(", ")}, and the only param`);
+  }
+  return { ok: true, params: { purpose: params["purpose"] } };
+};
+
+const cancelJob: ParamsCheck = (params) => {
+  if (unknownField(params, ["method"]) !== null || !isJobMethod(params["method"])) {
+    return refuse(`method must be one of ${JOB_METHODS.join(", ")}, and the only param`);
+  }
+  return { ok: true, params: { method: params["method"] } };
+};
 
 /**
  * What each method open to the window accepts. Every method has an entry, so
@@ -47,7 +185,14 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "system.status": noParams,
   "models.fetch": noParams,
   "atlas.fetch": noParams,
+  "projects.recent": noParams,
+  "projects.forget": folderOnly,
+  "project.open": folderOnly,
+  "project.status": projectStatus,
+  "project.create": projectCreate,
   "shell.restartServer": noParams,
+  "shell.chooseFolder": chooseFolder,
+  "shell.cancel": cancelJob,
 };
 
 function isServerMethod(method: unknown): method is ServerMethod {
@@ -58,41 +203,98 @@ function isShellMethod(method: unknown): method is ShellMethod {
   return SHELL_METHODS.some((allowed) => allowed === method);
 }
 
+function isJobMethod(method: unknown): method is JobMethod {
+  return JOB_METHODS.some((allowed) => allowed === method);
+}
+
+function isFolderPurpose(purpose: unknown): purpose is FolderPurpose {
+  return FOLDER_PURPOSES.some((allowed) => allowed === purpose);
+}
+
 function failure(error: Failure): InvokeOutcome {
   return { ok: false, error };
 }
 
+export type Bridge = (method: unknown, params: unknown) => Promise<InvokeOutcome>;
+
 /**
- * Carry out one request of the window. Only the methods of the allowlist
- * reach the server, and what comes back of a failure is its code and message:
- * the traceback the server attaches stays on this side.
+ * Make what carries out the requests of the window. Only the methods of the
+ * allowlist reach the server, and what comes back of a failure is its code
+ * and message: the traceback the server attaches stays on this side.
+ *
+ * The bridge keeps the ids of the jobs it started and that are not answered
+ * yet. `shell.cancel` names a method and never an id, so the window can stop
+ * those jobs and no other request of the server.
  */
-export async function invoke(targets: BridgeTargets, method: unknown, params: unknown): Promise<InvokeOutcome> {
-  if (params !== undefined && !isRecord(params)) {
-    return failure({ kind: "refused", code: -32602, message: "params must be an object of named values" });
-  }
-  if (!isShellMethod(method) && !isServerMethod(method)) {
-    return failure({ kind: "refused", code: -32601, message: "This method is not open to the window" });
-  }
-  const problem = PARAMS_CHECKS[method](params);
-  if (problem !== null) {
-    return failure({ kind: "refused", code: -32602, message: problem });
-  }
-  if (isShellMethod(method)) {
-    targets.restartServer();
-    return { ok: true, result: null };
-  }
-  try {
+export function createBridge(targets: BridgeTargets): Bridge {
+  const running = new Map<JobMethod, Set<RequestId>>();
+
+  async function askServer(method: ServerMethod, params: Params | undefined): Promise<InvokeOutcome> {
     const timeoutMs = TIME_LIMITS_MS[method];
-    const options = timeoutMs === undefined ? {} : { timeoutMs };
-    return { ok: true, result: await targets.call(method, undefined, options) };
-  } catch (error) {
-    if (error instanceof RpcError) {
-      return failure({ kind: "failed", code: error.code, message: error.message });
+    const request = targets.request(method, params, timeoutMs === undefined ? {} : { timeoutMs });
+    let ids: Set<RequestId> | null = null;
+    if (isJobMethod(method)) {
+      ids = running.get(method) ?? new Set<RequestId>();
+      running.set(method, ids.add(request.id));
     }
-    if (error instanceof RpcTimeoutError) {
-      return failure({ kind: "unavailable", code: null, message: "The server did not answer in time" });
+    try {
+      return { ok: true, result: await request.result };
+    } catch (error) {
+      if (error instanceof RpcError) {
+        return failure({ kind: "failed", code: error.code, message: error.message });
+      }
+      if (error instanceof RpcTimeoutError) {
+        return failure({ kind: "unavailable", code: null, message: "The server did not answer in time" });
+      }
+      return failure({ kind: "unavailable", code: null, message: "The server is not running" });
+    } finally {
+      ids?.delete(request.id);
     }
-    return failure({ kind: "unavailable", code: null, message: "The server is not running" });
   }
+
+  async function cancel(method: JobMethod): Promise<InvokeOutcome> {
+    const ids = [...(running.get(method) ?? [])];
+    // The job answers its own request once it stopped; whether the server took the
+    // cancelling is told there, so a cancel that fails is no failure of its own.
+    await Promise.allSettled(ids.map((id) => targets.cancel(id)));
+    return { ok: true, result: { cancelled: ids.length } };
+  }
+
+  return async (method, params) => {
+    if (params !== undefined && !isRecord(params)) {
+      return failure({ kind: "refused", code: -32602, message: "params must be an object of named values" });
+    }
+    if (!isShellMethod(method) && !isServerMethod(method)) {
+      return failure({ kind: "refused", code: -32601, message: "This method is not open to the window" });
+    }
+    const checked = PARAMS_CHECKS[method](params ?? {});
+    if (!checked.ok) {
+      return failure({ kind: "refused", code: -32602, message: checked.problem });
+    }
+    if (isServerMethod(method)) {
+      return askServer(method, checked.params);
+    }
+    const named = checked.params ?? {};
+    switch (method) {
+      case "shell.restartServer":
+        targets.restartServer();
+        return { ok: true, result: null };
+      case "shell.chooseFolder": {
+        const purpose = named["purpose"];
+        if (!isFolderPurpose(purpose)) {
+          return failure({ kind: "refused", code: -32602, message: "purpose is not one the window may name" });
+        }
+        const chosen = await targets.chooseFolder(purpose);
+        // A dialog answers with absolute paths; anything else is not passed on as a folder.
+        return { ok: true, result: chosen !== null && isAbsolute(chosen) ? chosen : null };
+      }
+      case "shell.cancel": {
+        const job = named["method"];
+        if (!isJobMethod(job)) {
+          return failure({ kind: "refused", code: -32602, message: "method is not a job the window may stop" });
+        }
+        return cancel(job);
+      }
+    }
+  };
 }
