@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { JOB_METHODS, SERVER_METHODS, type Params } from "../api.mjs";
 import { TIME_LIMITS_MS } from "../main/bridge.mjs";
 import { RpcError, RpcTimeoutError, ServerGoneError } from "../main/rpc-client.mjs";
-import { invoke, targets } from "./bridge-targets.mjs";
+import { invoke, invokeChosen, targets } from "./bridge-targets.mjs";
 
 const NO_PARAMS_METHODS = [
   "ping",
@@ -141,7 +141,7 @@ test("the control methods are given a time limit and the jobs none", async () =>
   };
 
   for (const method of SERVER_METHODS) {
-    assert.equal((await invoke(server, method, params[method])).ok, true, method);
+    assert.equal((await invokeChosen(server, method, params[method])).ok, true, method);
   }
 
   assert.deepEqual(Object.fromEntries(server.limits), {

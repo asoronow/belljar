@@ -62,6 +62,7 @@ type ParamsCheck = (params: Params) => Checked;
 const AGES = ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"];
 const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
 const HEMISPHERES = ["both", "one"];
+const NAME_LIMIT = 200;
 
 function refuse(problem: string): Checked {
   return { ok: false, problem };
@@ -143,7 +144,10 @@ const projectCreate: ParamsCheck = (params) => {
     if (typeof name !== "string" || name.trim() === "") {
       return refuse("name must be a word or more");
     }
-    passed["name"] = name;
+    if (name.trim().length > NAME_LIMIT) {
+      return refuse(`name must be ${String(NAME_LIMIT)} characters at most`);
+    }
+    passed["name"] = name.trim();
   }
   const settings = params["settings"];
   if (settings !== undefined) {
@@ -217,6 +221,13 @@ function failure(error: Failure): InvokeOutcome {
 
 export type Bridge = (method: unknown, params: unknown) => Promise<InvokeOutcome>;
 
+/** The methods that act on the project of a folder the window was shown or chose. */
+const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = ["project.open", "project.status", "projects.forget"];
+
+function folderOf(value: unknown): string | null {
+  return isRecord(value) && typeof value["folder"] === "string" ? value["folder"] : null;
+}
+
 /**
  * Make what carries out the requests of the window. Only the methods of the
  * allowlist reach the server, and what comes back of a failure is its code
@@ -225,9 +236,50 @@ export type Bridge = (method: unknown, params: unknown) => Promise<InvokeOutcome
  * The bridge keeps the ids of the jobs it started and that are not answered
  * yet. `shell.cancel` names a method and never an id, so the window can stop
  * those jobs and no other request of the server.
+ *
+ * It also keeps the folders the user chose in a dialog and the folders of the
+ * projects the server listed or answered with. A project is created only of
+ * and in chosen folders, and opened, counted or forgotten only where it was
+ * chosen or listed: the window cannot point the server at a path of its own
+ * making.
  */
 export function createBridge(targets: BridgeTargets): Bridge {
   const running = new Map<JobMethod, Set<RequestId>>();
+  const chosen = new Set<string>();
+  const listed = new Set<string>();
+
+  function learn(method: ServerMethod, result: unknown): void {
+    if (method === "projects.recent" && isRecord(result) && Array.isArray(result["projects"])) {
+      for (const folder of result["projects"].map(folderOf)) {
+        if (folder !== null) {
+          listed.add(folder);
+        }
+      }
+    }
+    // The server answers with the folder as it keeps it, which can be spelled otherwise
+    // than the one that was chosen.
+    const folder = method === "project.create" || method === "project.open" ? folderOf(result) : null;
+    if (folder !== null) {
+      listed.add(folder);
+    }
+  }
+
+  function foldersProblem(method: ServerMethod, params: Params | undefined): string | null {
+    const folder = params?.["folder"];
+    if (method === "project.create") {
+      if (typeof folder !== "string" || !chosen.has(folder)) {
+        return "folder is not one chosen in this window";
+      }
+      const images = params?.["images"];
+      return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
+    }
+    if (KNOWN_FOLDER_METHODS.includes(method)) {
+      return typeof folder === "string" && (chosen.has(folder) || listed.has(folder))
+        ? null
+        : "folder is not one chosen in this window or listed to it";
+    }
+    return null;
+  }
 
   async function askServer(method: ServerMethod, params: Params | undefined): Promise<InvokeOutcome> {
     const timeoutMs = TIME_LIMITS_MS[method];
@@ -238,7 +290,9 @@ export function createBridge(targets: BridgeTargets): Bridge {
       running.set(method, ids.add(request.id));
     }
     try {
-      return { ok: true, result: await request.result };
+      const result = await request.result;
+      learn(method, result);
+      return { ok: true, result };
     } catch (error) {
       if (error instanceof RpcError) {
         return failure({ kind: "failed", code: error.code, message: error.message });
@@ -272,6 +326,10 @@ export function createBridge(targets: BridgeTargets): Bridge {
       return failure({ kind: "refused", code: -32602, message: checked.problem });
     }
     if (isServerMethod(method)) {
+      const problem = foldersProblem(method, checked.params);
+      if (problem !== null) {
+        return failure({ kind: "refused", code: -32602, message: problem });
+      }
       return askServer(method, checked.params);
     }
     const named = checked.params ?? {};
@@ -284,9 +342,13 @@ export function createBridge(targets: BridgeTargets): Bridge {
         if (!isFolderPurpose(purpose)) {
           return failure({ kind: "refused", code: -32602, message: "purpose is not one the window may name" });
         }
-        const chosen = await targets.chooseFolder(purpose);
+        const answer = await targets.chooseFolder(purpose);
         // A dialog answers with absolute paths; anything else is not passed on as a folder.
-        return { ok: true, result: chosen !== null && isAbsolute(chosen) ? chosen : null };
+        if (answer === null || !isAbsolute(answer)) {
+          return { ok: true, result: null };
+        }
+        chosen.add(answer);
+        return { ok: true, result: answer };
       }
       case "shell.cancel": {
         const job = named["method"];

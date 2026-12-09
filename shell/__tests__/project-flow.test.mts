@@ -13,7 +13,12 @@ const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 
 const started: RpcClient[] = [];
 
-async function shell(env: Record<string, string> = {}): Promise<{ readonly bridge: Bridge; readonly client: RpcClient }> {
+/** A bridge on a server of its own, in which the user chose each of the folders in a dialog. */
+async function shell(
+  env: Record<string, string> = {},
+  chosen: readonly string[] = ["/data/brain-7", "/data/raw"],
+): Promise<{ readonly bridge: Bridge; readonly client: RpcClient }> {
+  const answers = [...chosen];
   const client = new RpcClient({ command: process.execPath, args: [FAKE_SERVER], env: { ...process.env, ...env } });
   started.push(client);
   const bridge = createBridge({
@@ -22,10 +27,13 @@ async function shell(env: Record<string, string> = {}): Promise<{ readonly bridg
     restartServer: () => {
       client.start();
     },
-    chooseFolder: () => Promise.resolve(null),
+    chooseFolder: () => Promise.resolve(answers.shift() ?? null),
   });
   client.start();
   assert.equal((await bridge("ping", undefined)).ok, true);
+  for (const _folder of chosen) {
+    await bridge("shell.chooseFolder", { purpose: "project" });
+  }
   return { bridge, client };
 }
 
@@ -80,7 +88,12 @@ test("a creation that is cancelled answers with -32800 and lists no project", as
 });
 
 test("what the server refuses of a creation comes back in its words", async () => {
-  const { bridge } = await shell({ FAKE_SERVER_PROJECTS: "some" });
+  const { bridge } = await shell({ FAKE_SERVER_PROJECTS: "some" }, [
+    "/data/cohort-b/brain-6",
+    "/data/raw",
+    "/data/new",
+    "/data/empty",
+  ]);
 
   const taken = await bridge("project.create", { folder: "/data/cohort-b/brain-6", images: "/data/raw" });
   const empty = await bridge("project.create", { folder: "/data/new", images: "/data/empty" });
@@ -109,6 +122,7 @@ test("the listed projects give a row each: in progress, done, failed, ready and 
 
 test("opening a project moves it to the head of the list and forgetting one takes it off", async () => {
   const { bridge } = await shell({ FAKE_SERVER_PROJECTS: "some" });
+  await listed(bridge);
 
   const opened = await bridge("project.open", { folder: "/data/cohort-a/pilot" });
   const forgotten = await bridge("projects.forget", { folder: "/Volumes/Scope/brain-2" });
@@ -121,7 +135,7 @@ test("opening a project moves it to the head of the list and forgetting one take
 });
 
 test("a folder without a project is refused in the words of the server", async () => {
-  const { bridge } = await shell();
+  const { bridge } = await shell({}, ["/data/nothing"]);
 
   const outcome = await bridge("project.open", { folder: "/data/nothing" });
 

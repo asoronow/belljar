@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { createBridge } from "../main/bridge.mjs";
 import { RpcError, ServerGoneError } from "../main/rpc-client.mjs";
-import { heldJob, invoke, targets } from "./bridge-targets.mjs";
+import { bridgeWithChosen, heldJob, invoke, invokeChosen, targets } from "./bridge-targets.mjs";
 
 const CREATE = { folder: "/data/brain", images: "/data/raw" };
 
@@ -11,7 +11,7 @@ for (const method of ["projects.forget", "project.open", "project.status"]) {
   test(`${method} passes on an absolute folder`, async () => {
     const server = targets();
 
-    assert.equal((await invoke(server, method, { folder: "/data/brain 1" })).ok, true);
+    assert.equal((await invokeChosen(server, method, { folder: "/data/brain 1" })).ok, true);
 
     assert.deepEqual(server.calls, [[method, { folder: "/data/brain 1" }]]);
   });
@@ -20,7 +20,7 @@ for (const method of ["projects.forget", "project.open", "project.status"]) {
     test(`${method} refuses ${JSON.stringify(params)}`, async () => {
       const server = targets();
 
-      const outcome = await invoke(server, method, params);
+      const outcome = await invokeChosen(server, method, params);
 
       assert.equal(outcome.ok ? null : outcome.error.code, -32602);
       assert.deepEqual(server.calls, []);
@@ -32,8 +32,8 @@ for (const method of ["project.status", "project.open"]) {
   test(`${method} passes on whether the sections are wanted, when that is said`, async () => {
     const server = targets();
 
-    await invoke(server, method, { folder: "/data/brain", sections: false });
-    const refused = await invoke(server, method, { folder: "/data/brain", sections: "yes" });
+    await invokeChosen(server, method, { folder: "/data/brain", sections: false });
+    const refused = await invokeChosen(server, method, { folder: "/data/brain", sections: "yes" });
 
     assert.deepEqual(server.calls, [[method, { folder: "/data/brain", sections: false }]]);
     assert.equal(refused.ok, false);
@@ -48,13 +48,13 @@ test("project.create passes on the folders, the name and the settings", async ()
     settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
   };
 
-  assert.equal((await invoke(server, "project.create", params)).ok, true);
+  assert.equal((await invokeChosen(server, "project.create", params)).ok, true);
 
   assert.deepEqual(server.calls, [["project.create", params]]);
 });
 
 test("project.create takes a pixel size that is not set", async () => {
-  const outcome = await invoke(targets(), "project.create", { ...CREATE, settings: { pixel_size_um: null } });
+  const outcome = await invokeChosen(targets(), "project.create", { ...CREATE, settings: { pixel_size_um: null } });
 
   assert.equal(outcome.ok, true);
 });
@@ -82,7 +82,7 @@ for (const [why, params] of REFUSED_CREATIONS) {
   test(`project.create refuses ${why}`, async () => {
     const server = targets();
 
-    const outcome = await invoke(server, "project.create", params);
+    const outcome = await invokeChosen(server, "project.create", params);
 
     assert.equal(outcome.ok ? null : outcome.error.code, -32602);
     assert.deepEqual(server.calls, []);
@@ -92,7 +92,7 @@ for (const [why, params] of REFUSED_CREATIONS) {
 test("a refusal of the server is passed on in its own words", async () => {
   const server = targets(() => Promise.reject(new RpcError(-32602, "/data/brain already holds a project", undefined)));
 
-  assert.deepEqual(await invoke(server, "project.create", CREATE), {
+  assert.deepEqual(await invokeChosen(server, "project.create", CREATE), {
     ok: false,
     error: { kind: "failed", code: -32602, message: "/data/brain already holds a project" },
   });
@@ -103,7 +103,7 @@ for (const purpose of ["images", "project"]) {
     const server = targets();
     server.chosen = "/Volumes/Scope/brain6";
 
-    assert.deepEqual(await invoke(server, "shell.chooseFolder", { purpose }), {
+    assert.deepEqual(await invokeChosen(server, "shell.chooseFolder", { purpose }), {
       ok: true,
       result: "/Volumes/Scope/brain6",
     });
@@ -113,21 +113,21 @@ for (const purpose of ["images", "project"]) {
 }
 
 test("a dialog that was dismissed answers with null", async () => {
-  assert.deepEqual(await invoke(targets(), "shell.chooseFolder", { purpose: "images" }), { ok: true, result: null });
+  assert.deepEqual(await invokeChosen(targets(), "shell.chooseFolder", { purpose: "images" }), { ok: true, result: null });
 });
 
 test("a folder that is not absolute is not passed on as one", async () => {
   const server = targets();
   server.chosen = "relative/folder";
 
-  assert.deepEqual(await invoke(server, "shell.chooseFolder", { purpose: "images" }), { ok: true, result: null });
+  assert.deepEqual(await invokeChosen(server, "shell.chooseFolder", { purpose: "images" }), { ok: true, result: null });
 });
 
 for (const params of [undefined, {}, { purpose: "file" }, { purpose: "images", defaultPath: "/etc" }, { title: "x" }]) {
   test(`choosing a folder refuses ${JSON.stringify(params)} and opens no dialog`, async () => {
     const server = targets();
 
-    const outcome = await invoke(server, "shell.chooseFolder", params);
+    const outcome = await invokeChosen(server, "shell.chooseFolder", params);
 
     assert.equal(outcome.ok ? null : outcome.error.code, -32602);
     assert.deepEqual(server.dialogs, []);
@@ -137,7 +137,7 @@ for (const params of [undefined, {}, { purpose: "file" }, { purpose: "images", d
 test("cancelling stops the job of that method the window started, by the id of its request", async () => {
   const job = heldJob();
   const server = targets((method) => (method === "project.create" ? job.result : Promise.resolve("answered")));
-  const bridge = createBridge(server);
+  const bridge = await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
 
   await bridge("ping", undefined);
   const creating = bridge("project.create", CREATE);
@@ -153,7 +153,7 @@ test("cancelling stops the job of that method the window started, by the id of i
 test("cancelling leaves the jobs of other methods running", async () => {
   const job = heldJob();
   const server = targets((method) => (method === "models.fetch" ? job.result : Promise.resolve("answered")));
-  const bridge = createBridge(server);
+  const bridge = await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
 
   const fetching = bridge("models.fetch", undefined);
   const cancelled = await bridge("shell.cancel", { method: "project.create" });
@@ -166,7 +166,7 @@ test("cancelling leaves the jobs of other methods running", async () => {
 
 test("a job that was answered is not cancelled afterwards", async () => {
   const server = targets();
-  const bridge = createBridge(server);
+  const bridge = await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
 
   await bridge("project.create", CREATE);
   await bridge("shell.cancel", { method: "project.create" });
@@ -178,7 +178,7 @@ test("a cancel the server did not take is no failure of its own", async () => {
   const job = heldJob();
   const server = targets(() => job.result);
   server.cancel = () => Promise.reject(new ServerGoneError("The server ended"));
-  const bridge = createBridge(server);
+  const bridge = await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
 
   const creating = bridge("project.create", CREATE);
 
@@ -199,9 +199,88 @@ for (const params of [
   test(`cancelling refuses ${JSON.stringify(params)}: a job is named by its method, never by an id`, async () => {
     const server = targets();
 
-    const outcome = await invoke(server, "shell.cancel", params);
+    const outcome = await invokeChosen(server, "shell.cancel", params);
 
     assert.equal(outcome.ok ? null : outcome.error.code, -32602);
     assert.deepEqual(server.cancelled, []);
   });
 }
+
+test("a project is created only in and of folders that were chosen in a dialog", async () => {
+  const server = targets();
+  const bridge = await bridgeWithChosen(server, [CREATE.folder]);
+
+  const images = await bridge("project.create", CREATE);
+  const folder = await bridge("project.create", { folder: "/etc", images: CREATE.folder });
+  const neither = await invoke(server, "project.create", CREATE);
+
+  assert.deepEqual(images, {
+    ok: false,
+    error: { kind: "refused", code: -32602, message: "images is not a folder chosen in this window" },
+  });
+  assert.deepEqual(folder, {
+    ok: false,
+    error: { kind: "refused", code: -32602, message: "folder is not one chosen in this window" },
+  });
+  assert.equal(neither.ok, false);
+  assert.deepEqual(server.calls, []);
+});
+
+for (const method of ["project.open", "project.status", "projects.forget"]) {
+  test(`${method} is refused for a folder that was neither chosen nor listed`, async () => {
+    const server = targets();
+
+    const outcome = await invoke(server, method, { folder: "/Users/someone/.ssh" });
+
+    assert.deepEqual(outcome, {
+      ok: false,
+      error: { kind: "refused", code: -32602, message: "folder is not one chosen in this window or listed to it" },
+    });
+    assert.deepEqual(server.calls, []);
+  });
+
+  test(`${method} reaches the server for a folder the recent projects listed`, async () => {
+    const server = targets((asked) =>
+      Promise.resolve(asked === "projects.recent" ? { projects: [{ folder: "/data/listed", name: "Listed" }, "noise"] } : "answered"),
+    );
+    const bridge = createBridge(server);
+
+    await bridge("projects.recent", undefined);
+    const outcome = await bridge(method, { folder: "/data/listed" });
+
+    assert.deepEqual(outcome, { ok: true, result: "answered" });
+  });
+}
+
+test("the folder a creation answers with can be opened, however the server spells it", async () => {
+  const server = targets((asked) =>
+    Promise.resolve(asked === "project.create" ? { folder: "/private/data/brain", name: "brain" } : "answered"),
+  );
+  const bridge = await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
+
+  const before = await bridge("project.open", { folder: "/private/data/brain" });
+  await bridge("project.create", CREATE);
+  const after = await bridge("project.open", { folder: "/private/data/brain" });
+
+  assert.equal(before.ok, false);
+  assert.equal(after.ok, true);
+});
+
+test("a folder chosen in one window's bridge is not known to another", async () => {
+  const server = targets();
+  await bridgeWithChosen(server, [CREATE.folder, CREATE.images]);
+
+  assert.equal((await invoke(server, "project.create", CREATE)).ok, false);
+});
+
+test("the name of a project is trimmed, and refused above 200 characters", async () => {
+  const server = targets();
+
+  await invokeChosen(server, "project.create", { ...CREATE, name: "  Brain 6 " });
+  const long = await invokeChosen(server, "project.create", { ...CREATE, name: "x".repeat(201) });
+  const longest = await invokeChosen(server, "project.create", { ...CREATE, name: ` ${"x".repeat(200)} ` });
+
+  assert.deepEqual(server.calls[0], ["project.create", { ...CREATE, name: "Brain 6" }]);
+  assert.equal(long.ok ? null : long.error.code, -32602);
+  assert.equal(longest.ok, true);
+});
