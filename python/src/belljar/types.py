@@ -7,16 +7,10 @@ JSON project file.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import ConfigDict
-
-from belljar.config import ALLEN_CCFV3_2022_ATLAS
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 TiltModel = Literal["rotation", "linear"]
 """The tilt models of :mod:`belljar.atlas.slicer` that an alignment can be stated in."""
@@ -81,30 +75,3 @@ class StepResult:
     metrics: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-
-
-@dataclass
-class BelljarProject:
-    """JSON-serializable project state.
-
-    Large arrays (annotation maps) are stored as .npy files in the output directory
-    and referenced by path — not embedded in the project file.
-    """
-
-    version: str = "2.0"
-    name: str = ""
-    input_path: str = ""
-    output_path: str = ""
-    atlas_name: str = ALLEN_CCFV3_2022_ATLAS
-    config_overrides: dict[str, Any] = field(default_factory=dict)
-    alignments: dict[str, dict[str, Any]] = field(default_factory=dict)
-
-    def save(self, path: Path) -> None:
-        with open(path, "w") as f:
-            json.dump(self.__dict__, f, indent=2, default=str)
-
-    @classmethod
-    def load(cls, path: Path) -> BelljarProject:
-        with open(path) as f:
-            data = json.load(f)
-        return cls(**data)

@@ -24,9 +24,9 @@ notification: a control method is carried out and nothing is answered.
 
 Control methods are answered at once by the thread that reads the requests,
 whatever job is running. That thread answers one request at a time, and
-``pipeline.validate`` and the status methods look at the filesystem on it: a
-mount that stalls holds up the requests behind them, ``cancel`` and
-``shutdown`` among them. The control methods are:
+``pipeline.validate``, the status methods and the project methods look at the
+filesystem on it: a mount that stalls holds up the requests behind them,
+``cancel`` and ``shutdown`` among them. The control methods are:
 
 ``ping``
     ``"pong"``.
@@ -49,6 +49,30 @@ mount that stalls holds up the requests behind them, ``cancel`` and
     few seconds during which no other request is read; no model is loaded.
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
+``project.open``
+    Params ``{"folder": str}``; the folder and the content of its
+    ``project.json``, which is the only file read: the name, the settings and
+    the sections in order, each with what was read of its image and the state
+    of the steps run for it.
+``project.status``
+    Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
+    step, the sections it is pending, done and failed for. With ``sections``
+    true, ``sections`` gives the status and summary of every step section by
+    section. Both tell what ``project.json`` says, without looking for the
+    outputs.
+``project.set_order``
+    Params ``{"folder": str, "order": [str]}``, every stem of the project
+    once; ``{"order": [str]}`` as it stands afterwards.
+``project.set_settings``
+    Params ``{"folder": str, "settings": {...}}``; merges a partial update
+    into the settings of the project and returns them.
+``project.check``
+    Params ``{"folder": str}``; compares ``project.json`` with the files on
+    disk, listing each folder once and changing nothing: ``{"consistent":
+    bool, "mismatches": [{"kind": "source_missing" | "output_missing" |
+    "output_unrecorded", "section": str | null, "step": str | null, "path":
+    str}]}``. ``section`` is null for an output that all the sections of a
+    step share, which is reported once.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A
@@ -65,8 +89,8 @@ mount that stalls holds up the requests behind them, ``cancel`` and
 
 Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
 ``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
-``pipeline.count``, ``pipeline.collate``, ``models.fetch`` and
-``atlas.fetch``. Their params are checked when the request is read, and a
+``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``
+and ``project.create``. Their params are checked when the request is read, and a
 request that passes is queued. One worker thread runs the jobs one at a time
 in the order their requests arrived, so that one atlas and one set of models
 are in memory. A job request needs an id: without one it is not run and is
@@ -77,6 +101,13 @@ job in progress, or of another control request.
 
 A cancelled step leaves the files of the sections it finished and no file
 half written under its final name.
+
+``project.create`` takes ``{"folder": str, "images": str | [str], "name":
+str, "settings": {...}}``, the last two optional, and makes a project in the
+folder, of the images of a folder or of the images listed. It reads the
+header of every image, as a step works through sections, and answers with
+the project as ``project.open`` gives it. Cancelled, or failed, it leaves no
+``project.json`` and no folder it made.
 
 A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
 before the next section of a step, the next chunk of a download or the next
@@ -119,6 +150,12 @@ Errors
     No such method.
 -32602
     The params do not fit the method; ``data`` holds one line per problem.
+    A project method takes absolute paths only. For a project method this
+    also takes in a folder that holds no project the
+    server can read, one written under a newer schema among them, and a
+    change that does not fit the project; ``data`` is then left out.
+    ``project.create`` answers so from the worker thread, when it finds that
+    the folder holds a project already or that an image cannot be read.
 -32603
     The method raised, or returned what JSON has no form for; ``message`` is
     the message of the exception and ``data`` its ``type`` and ``traceback``.
@@ -142,17 +179,24 @@ import time
 import traceback
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NoReturn, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, TypeVar
 
-from pydantic import ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from belljar.config import BelljarConfig
+from belljar.io.project import (
+    STEPS,
+    Project,
+    ProjectError,
+    ProjectSettings,
+    project_lock,
+)
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
-    from pathlib import Path
+    from collections.abc import Callable, Iterable, Iterator
     from typing import TextIO
 
     from belljar.io.verified_files import FileStatus
@@ -281,9 +325,7 @@ class _JobProgress:
         self._cancelled = cancelled
         self._eta = SectionEta()
 
-    def report(
-        self, current: int, total: int, message: str, *, section: str | None = None
-    ) -> None:
+    def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         eta = None
         if section is not None:
             eta = self._eta.update(current, total, time.monotonic())
@@ -356,8 +398,14 @@ class BelljarServer:
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
+        self.register_control("project.open", _project_open)
+        self.register_control("project.status", _project_status)
+        self.register_control("project.set_order", _project_set_order)
+        self.register_control("project.set_settings", _project_set_settings)
+        self.register_control("project.check", _project_check)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
+        self.register_job("project.create", _project_create)
         for step_name in STEP_NAMES:
             self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
 
@@ -651,8 +699,7 @@ class _Session:
                 _error(
                     request_id,
                     INVALID_REQUEST,
-                    f"Invalid Request: a job with the id {request_id!r} is still queued or "
-                    "running",
+                    f"Invalid Request: a job with the id {request_id!r} is still queued or running",
                 )
             )
             return
@@ -818,6 +865,166 @@ def _free_disk(directory: Path) -> dict[str, Any]:
             break
         break
     return described
+
+
+def _absolute(path: Path) -> Path:
+    # A relative path would be taken from the folder the server happened to be started in.
+    if not path.is_absolute():
+        raise ValueError("an absolute path is required")
+    return path
+
+
+_AbsolutePath = Annotated[Path, AfterValidator(_absolute)]
+
+
+class _ProjectParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    folder: _AbsolutePath
+
+
+class _ProjectCreateParams(_ProjectParams):
+    images: _AbsolutePath | list[_AbsolutePath]
+    name: str | None = None
+    settings: ProjectSettings = Field(default_factory=ProjectSettings)
+
+
+class _ProjectStatusParams(_ProjectParams):
+    sections: bool = False
+
+
+class _ProjectSetOrderParams(_ProjectParams):
+    order: list[str]
+
+
+class _ProjectSetSettingsParams(_ProjectParams):
+    settings: dict[str, Any]
+
+
+_ProjectRequest = TypeVar("_ProjectRequest", bound=_ProjectParams)
+
+
+def _project_request(model: type[_ProjectRequest], method: str, params: Any) -> _ProjectRequest:
+    try:
+        return model.model_validate(_require_object(params))
+    except ValidationError as e:
+        raise _invalid_params(method, e) from e
+
+
+@contextlib.contextmanager
+def _project_errors() -> Iterator[None]:
+    """Report what a project refuses as params that do not fit the method."""
+    try:
+        yield
+    except ProjectError as error:
+        raise InvalidParams(str(error)) from error
+
+
+def _project_to_dict(project: Project) -> dict[str, Any]:
+    return {"folder": str(project.folder), **project.state.model_dump(mode="json")}
+
+
+def _project_create(params: Any) -> JobRun:
+    """Make a project of the images of a folder, or of the images listed.
+
+    Params ``{"folder": str, "images": str | [str], "name": str, "settings":
+    {...}}``, the last two optional. The header of every image is read, with
+    a progress notification before each that names its section, and a
+    cancelled job stops before the next. The result is the project as
+    ``project.open`` gives it. A creation that is cancelled or fails leaves
+    no ``project.json`` and no folder it made. What the project refuses, a
+    folder that holds one already or an image that cannot be read, is
+    answered with -32602 once the job has run into it.
+    """
+    request = _project_request(_ProjectCreateParams, "project.create", params)
+
+    def run(progress: Progress) -> dict[str, Any]:
+        with _project_errors():
+            project = Project.create(
+                request.folder,
+                request.images,
+                name=request.name,
+                settings=request.settings,
+                progress=progress,
+            )
+        return _project_to_dict(project)
+
+    return run
+
+
+def _project_open(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectParams, "project.open", params)
+    with _project_errors():
+        return _project_to_dict(Project.open(request.folder))
+
+
+def _project_status(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectStatusParams, "project.status", params)
+    with _project_errors():
+        project = Project.open(request.folder)
+    status: dict[str, Any] = {
+        "folder": str(project.folder),
+        "name": project.state.name,
+        "section_count": len(project.state.sections),
+        "steps": project.step_counts(),
+    }
+    if request.sections:
+        pending = {"status": "pending", "summary": {}}
+        status["sections"] = [
+            {
+                "stem": section.stem,
+                "steps": {
+                    step: state.model_dump(mode="json")
+                    if (state := section.steps.get(step)) is not None
+                    else pending
+                    for step in STEPS
+                },
+            }
+            for section in project.state.sections
+        ]
+    return status
+
+
+def _project_set_order(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectSetOrderParams, "project.set_order", params)
+    with _project_errors(), project_lock(request.folder):
+        project = Project.open(request.folder)
+        project.set_order(request.order)
+    return {"order": [section.stem for section in project.state.sections]}
+
+
+def _project_set_settings(params: Any) -> dict[str, Any]:
+    """Apply a partial update, as ``config.set`` does to the settings of the server."""
+    request = _project_request(_ProjectSetSettingsParams, "project.set_settings", params)
+    # Held from the reading of the settings to their writing, so that two partial updates
+    # are both kept.
+    with _project_errors(), project_lock(request.folder):
+        project = Project.open(request.folder)
+        merged = _deep_merge(project.state.settings.model_dump(mode="json"), request.settings)
+        try:
+            settings = ProjectSettings.model_validate(merged)
+        except ValidationError as e:
+            raise _invalid_params("project.set_settings", e) from e
+        project.set_settings(settings)
+    return project.state.settings.model_dump(mode="json")
+
+
+def _project_check(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectParams, "project.check", params)
+    with _project_errors():
+        mismatches = Project.open(request.folder).check()
+    return {
+        "consistent": not mismatches,
+        "mismatches": [
+            {
+                "kind": found.kind,
+                "section": found.section,
+                "step": found.step,
+                "path": str(found.path),
+            }
+            for found in mismatches
+        ],
+    }
 
 
 def _validation_messages(error: ValidationError) -> list[str]:
