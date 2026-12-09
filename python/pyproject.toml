@@ -11,7 +11,6 @@ requires-python = ">=3.10"
 authors = [{ name = "Alec Soronow" }]
 dependencies = [
     "brainglobe-atlasapi>=2.3.1,<3",
-    "matplotlib",
     "numpy<2.0.0",
     "opencv-python",
     "Pillow",
@@ -19,6 +18,7 @@ dependencies = [
     "pynrrd>=1.0",
     "scikit-learn",
     "scipy",
+    # Nothing imports it by name: tifffile calls it to read a TIFF compressed with LZW or JPEG.
     "imagecodecs",
     "scikit-image",
     "tifffile",
@@ -26,10 +26,7 @@ dependencies = [
     "torchvision",
     "ultralytics",
     "sahi>=0.11.0",
-    "pyqt6",
-    "napari",
     "SimpleITK",
-    "pytorch-msssim",
     "timm",
     "segment-anything-py",
 ]
@@ -53,7 +50,14 @@ datagen = [
 ]
 train = [
     "wandb",
-    "tensorboard",
+]
+# What the v1 scripts in the repository's py/ directory import and the package does not;
+# tests/legacy loads those scripts and passes over the ones it cannot import.
+legacy = [
+    "matplotlib",
+    "napari",
+    "pyqt6",
+    "pytorch-msssim",
 ]
 
 [project.scripts]
