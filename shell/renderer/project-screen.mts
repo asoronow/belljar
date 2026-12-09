@@ -1,7 +1,8 @@
 import type { ShellApi } from "../api.mjs";
-import { noteBanner, statusMark } from "./components.mjs";
+import { noteBanner, panel, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { parseSettings, parseStatus, projectMeta, stripOf, type StripStep } from "./projects-model.mjs";
+import { parseSections, sectionHash, type SectionEntry } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
 export interface ProjectScreen extends Screen {
@@ -19,7 +20,20 @@ function stripStep(step: StripStep): HTMLElement {
   );
 }
 
-/** One project: its name, what was said of its images, and how far each step is. */
+function sectionRow(folder: string, section: SectionEntry): HTMLElement {
+  return el(
+    "li",
+    {},
+    el(
+      "a",
+      { class: "section-row", href: sectionHash(folder, section.stem) },
+      el("span", { class: "section-row__name" }, section.stem),
+      el("span", { class: "section-row__meta" }, section.meta),
+    ),
+  );
+}
+
+/** One project: its name, what was said of its images, how far each step is, and its sections. */
 export function createProjectScreen(shell: ShellApi): ProjectScreen {
   // A project asked for earlier can be answered after a newer one, or after the screen was
   // left; only the newest is shown, and nothing once the screen is out of the window.
@@ -32,6 +46,9 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
   const meta = el("p", { class: "screen__meta" });
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const strip = el("ol", { class: "steps", "aria-label": "Steps" });
+  const sectionList = el("ul", { class: "section-list" });
+  const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, sectionList);
+  sections.hidden = true;
   const element = el(
     "div",
     { class: "screen" },
@@ -43,6 +60,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     ),
     bannerSlot,
     strip,
+    sections,
   );
 
   async function load(folder: string): Promise<void> {
@@ -52,9 +70,11 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     heading.textContent = "Project";
     meta.textContent = "";
     strip.replaceChildren();
+    sectionList.replaceChildren();
+    sections.hidden = true;
     bannerSlot.replaceChildren();
     // Opening comes first: it is what puts the project at the head of the recent ones.
-    const opened = await shell.invoke("project.open", { folder, sections: false });
+    const opened = await shell.invoke("project.open", { folder });
     const counted = opened.ok ? await shell.invoke("project.status", { folder }) : opened;
     if (asking !== asked) {
       return;
@@ -73,6 +93,9 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
     strip.replaceChildren(...stripOf(status).map(stripStep));
+    const listed = opened.ok ? parseSections(opened.result) : [];
+    sectionList.replaceChildren(...listed.map((section) => sectionRow(folder, section)));
+    sections.hidden = listed.length === 0;
   }
 
   shell.onServerState((server) => {
