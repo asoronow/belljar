@@ -1,3 +1,4 @@
+import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -22,8 +23,11 @@ export interface ProjectStatus {
   readonly steps: readonly StepCount[];
 }
 
-/** What is known of a listed project: its status, or why there is none. */
-export type Standing = ProjectStatus | "missing" | "unreadable" | null;
+/**
+ * What is known of a listed project: its status, or why there is none. Null
+ * while it is being asked, "unknown" when asking came to nothing.
+ */
+export type Standing = ProjectStatus | "missing" | "unreadable" | "unknown" | null;
 
 export type CellState = "done" | "failed" | "partial" | "empty";
 
@@ -90,6 +94,7 @@ const MARKS = {
   missing: { tone: "fail", icon: "cross", word: "MISSING" },
   unreadable: { tone: "fail", icon: "cross", word: "UNREADABLE" },
   checking: { tone: "plain", icon: "busy", word: "CHECKING" },
+  unknown: { tone: "plain", icon: "ring", word: "UNKNOWN" },
   pending: { tone: "plain", icon: "ring", word: "PENDING" },
 } as const satisfies Record<string, Mark>;
 
@@ -193,6 +198,9 @@ export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
   if (standing === null) {
     return { ...row, meta: "", mark: MARKS.checking, action: null };
   }
+  if (standing === "unknown") {
+    return { ...row, meta: "", mark: MARKS.unknown, action: "open" };
+  }
   const track = standing.steps.map((step) => cellOf(step, standing.sectionCount));
   const done = track.filter((cell) => cell === "done").length;
   return {
@@ -204,6 +212,60 @@ export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
     trackLabel: `${String(done)} of ${String(track.length)} steps done`,
     action: "open",
   };
+}
+
+const REFUSED_BY_SERVER = -32602;
+
+/**
+ * What an answer to `project.status` says of a project. The server refuses a
+ * folder whose project it cannot read; any other failure, a time limit among
+ * them, says nothing of the project.
+ */
+export function standingAfter(outcome: InvokeOutcome): Exclude<Standing, null> {
+  if (!outcome.ok) {
+    return outcome.error.kind === "failed" && outcome.error.code === REFUSED_BY_SERVER ? "unreadable" : "unknown";
+  }
+  return parseStatus(outcome.result) ?? "unknown";
+}
+
+/** How many projects are asked about at once. */
+export const STATUS_CALLS_AT_ONCE = 4;
+
+/** How long an answer about a project is shown again without asking anew. */
+export const STATUS_FRESH_MS = 5_000;
+
+export interface Remembered {
+  readonly standing: Exclude<Standing, null>;
+  readonly at: number;
+}
+
+/** The answer remembered for a project, while it is fresh and says something of it. */
+export function freshStanding(remembered: Remembered | undefined, now: number): Exclude<Standing, null> | null {
+  if (remembered === undefined || remembered.standing === "unknown") {
+    return null;
+  }
+  return now - remembered.at < STATUS_FRESH_MS ? remembered.standing : null;
+}
+
+/**
+ * Run a task for each item, `limit` at most at a time, in the order of the
+ * items. A task is expected not to reject.
+ */
+export async function eachLimited<Item>(
+  items: readonly Item[],
+  limit: number,
+  task: (item: Item) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  async function work(): Promise<void> {
+    while (next < items.length) {
+      const item = items[next++];
+      if (item !== undefined) {
+        await task(item);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, work));
 }
 
 const STRIP_MARKS: Readonly<Record<CellState, Mark>> = {

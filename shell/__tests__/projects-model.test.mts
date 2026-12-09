@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  STATUS_FRESH_MS,
+  eachLimited,
   folderOfHash,
+  freshStanding,
   markOf,
   parseRecent,
   parseSettings,
@@ -10,6 +13,7 @@ import {
   projectHash,
   projectMeta,
   rowOf,
+  standingAfter,
   stripOf,
   type ProjectStatus,
 } from "../renderer/projects-model.mjs";
@@ -139,6 +143,78 @@ test("a project that cannot be read says so and can be removed", () => {
 
   assert.equal(row.mark.word, "UNREADABLE");
   assert.equal(row.action, "remove");
+});
+
+test("a project of which nothing could be learned is UNKNOWN, plain, and can still be opened", () => {
+  const row = rowOf(RECENT, "unknown");
+
+  assert.deepEqual(row.mark, { tone: "plain", icon: "ring", word: "UNKNOWN" });
+  assert.equal(row.action, "open");
+});
+
+test("an answer the server refused says the project cannot be read", () => {
+  const refused = { ok: false, error: { kind: "failed", code: -32602, message: "cannot be read" } } as const;
+
+  assert.equal(standingAfter(refused), "unreadable");
+});
+
+test("an answer that failed otherwise, ran out of time or makes no sense leaves the project unknown", () => {
+  const internal = { ok: false, error: { kind: "failed", code: -32603, message: "disk" } } as const;
+  const late = { ok: false, error: { kind: "unavailable", code: null, message: "The server did not answer in time" } } as const;
+
+  assert.equal(standingAfter(internal), "unknown");
+  assert.equal(standingAfter(late), "unknown");
+  assert.equal(standingAfter({ ok: true, result: { name: 3 } }), "unknown");
+});
+
+test("an answer with a status gives that status", () => {
+  const answered = standingAfter({
+    ok: true,
+    result: { name: "Brain 6", section_count: 2, steps: { align: { pending: 0, done: 2, failed: 0 } } },
+  });
+
+  assert.equal(typeof answered === "object" ? answered.sectionCount : null, 2);
+});
+
+test("an answer is shown again for five seconds, and an unknown one is asked anew at once", () => {
+  const known = status([]);
+
+  assert.equal(freshStanding({ standing: known, at: 1_000 }, 1_000 + STATUS_FRESH_MS - 1), known);
+  assert.equal(freshStanding({ standing: known, at: 1_000 }, 1_000 + STATUS_FRESH_MS), null);
+  assert.equal(freshStanding({ standing: "unreadable", at: 1_000 }, 2_000), "unreadable");
+  assert.equal(freshStanding({ standing: "unknown", at: 1_000 }, 1_001), null);
+  assert.equal(freshStanding(undefined, 1_000), null);
+  assert.equal(STATUS_FRESH_MS, 5_000);
+});
+
+test("tasks run four at most at a time, each item once, and a slow one holds up no other", async () => {
+  const items = Array.from({ length: 11 }, (_item, index) => index);
+  const done: number[] = [];
+  let running = 0;
+  let most = 0;
+
+  await eachLimited(items, 4, async (item) => {
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise((resolve) => setTimeout(resolve, item === 0 ? 40 : 2));
+    running -= 1;
+    done.push(item);
+  });
+
+  assert.equal(most, 4);
+  assert.deepEqual([...done].sort((a, b) => a - b), items);
+  assert.equal(done.at(-1), 0);
+});
+
+test("no task runs for no items", async () => {
+  let ran = 0;
+
+  await eachLimited([], 4, async () => {
+    ran += 1;
+    await Promise.resolve();
+  });
+
+  assert.equal(ran, 0);
 });
 
 test("a project not yet asked about offers nothing", () => {

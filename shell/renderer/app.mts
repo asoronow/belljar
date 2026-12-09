@@ -49,12 +49,17 @@ function start(root: HTMLElement, shell: ShellApi): void {
   };
   const main = el("main", { class: "main" });
   const project = createProjectScreen(shell);
+  const projects = createProjectsScreen(shell);
+  let shownRoute: Route | null = null;
   const screens: Readonly<Record<Route, Screen>> = {
-    projects: createProjectsScreen(shell),
+    projects,
     "new-project": createNewProjectScreen(shell, (folder) => {
-      // A creation the user walked away from does not pull them back.
-      if (routeOf(window.location.hash) === "new-project") {
+      // A creation the user walked away from does not pull them back: the Projects screen
+      // tells of it instead.
+      if (shownRoute === "new-project") {
         window.location.hash = projectHash(folder);
+      } else {
+        projects.created(folder, shownRoute === "projects");
       }
     }),
     project,
@@ -73,6 +78,10 @@ function start(root: HTMLElement, shell: ShellApi): void {
         links[candidate].removeAttribute("aria-current");
       }
     }
+    if (shownRoute !== null) {
+      screens[shownRoute].hidden?.();
+    }
+    shownRoute = route;
     main.replaceChildren(screens[route].element);
     document.title = `${TITLES[route]} · Belljar`;
     const folder = folderOfHash(window.location.hash);

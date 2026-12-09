@@ -119,6 +119,7 @@ const projects = new Map<string, FakeProject>(
       ]
     : [],
 );
+const recentFails = env["FAKE_SERVER_RECENT_FAILS"] === "1";
 const createStepMs = Number(env["FAKE_SERVER_CREATE_STEP_MS"] ?? "0");
 const createImages = Number(env["FAKE_SERVER_CREATE_IMAGES"] ?? "3");
 const cancelled = new Set<unknown>();
@@ -212,6 +213,10 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
   };
   switch (method) {
     case "projects.recent":
+      if (recentFails) {
+        send({ jsonrpc: "2.0", id, error: { code: -32603, message: "The list of recent projects cannot be read" } });
+        break;
+      }
       result({
         projects: [...projects].map(([folder, project]) => ({
           folder,

@@ -73,8 +73,10 @@ export function lockedButton(label: string): HTMLButtonElement {
   );
 }
 
+const BANNER_ICONS = { fail: "cross", warn: "alert", good: "check" } as const satisfies Partial<Record<Tone, IconName>>;
+
 export interface ActionBannerOptions {
-  readonly tone: Extract<Tone, "fail" | "warn">;
+  readonly tone: keyof typeof BANNER_ICONS;
   readonly text: string;
   readonly action: ButtonOptions;
 }
@@ -84,7 +86,7 @@ export function actionBanner(options: ActionBannerOptions): HTMLElement {
   return el(
     "div",
     { class: "banner", "data-tone": options.tone },
-    icon(options.tone === "fail" ? "cross" : "alert", 18),
+    icon(BANNER_ICONS[options.tone], 18),
     el("span", { class: "banner__text" }, options.text),
     button(options.action),
   );
