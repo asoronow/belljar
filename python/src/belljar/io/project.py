@@ -1,69 +1,642 @@
-"""Project file management.
+"""A project: one folder that holds everything Belljar knows and makes of a set of sections.
 
-Handles saving and loading belljar project state as JSON files,
-replacing the opaque pickle-based serialization.
+The raw images stay where they are and the project records their paths.
+What the steps produce goes into fixed folders of the project::
+
+    project.json     the state: name, settings, sections in order, status of each step
+    history.jsonl    one JSON line per change, appended and never rewritten
+    max/  sharpened/  detections/  estimates/  annotations/  review/  counts/  logs/
+
+``project.json`` is replaced whole on every change, through a part file moved
+into place, so a reader finds the state before the change or after it. It
+holds one section per line.
+
+No file of the project is indexed. An output has a fixed name made from the
+stem of its section, so it is found by its path, and what an image is (its
+size, its channels) is read once, when the project is created. Opening a
+project reads ``project.json`` and nothing else. :meth:`Project.check` alone
+lists folders, each of them once.
+
+This module imports none of the libraries that read images until a project
+is created, so that the server can open a project without loading them.
 """
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import TYPE_CHECKING
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from belljar.types import BelljarProject, SliceAlignment
+from belljar.io.atomic import written_whole
+from belljar.pipeline.params import PolaritySetting
+from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Iterable, Sequence
+
+__all__ = [
+    "FOLDERS",
+    "HISTORY_FILE",
+    "PROJECT_FILE",
+    "SCHEMA_VERSION",
+    "STEPS",
+    "AgeRange",
+    "Mismatch",
+    "Project",
+    "ProjectError",
+    "ProjectFile",
+    "ProjectSettings",
+    "Section",
+    "StepState",
+    "migrate_pickle_alignment",
+    "natural_key",
+]
 
 logger = logging.getLogger(__name__)
 
+SCHEMA_VERSION = 1
+PROJECT_FILE = "project.json"
+HISTORY_FILE = "history.jsonl"
+FOLDERS = (
+    "max",
+    "sharpened",
+    "detections",
+    "estimates",
+    "annotations",
+    "review",
+    "counts",
+    "logs",
+)
 
-def save_project(project: BelljarProject, path: Path) -> None:
-    """Save a project to a JSON file.
+StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
+StepStatus = Literal["pending", "done", "failed"]
+SummaryValue = int | float | str | bool | None
 
-    Args:
-        project: Project state to save.
-        path: Output file path (typically project.belljar).
+
+@dataclass(frozen=True)
+class _Output:
+    """Where a step leaves its output for a section.
+
+    Attributes:
+        folder: The folder of the project it is in.
+        name: The name of the file, with ``{stem}`` for the stem of the
+            section.
+        per_section: Whether each section has a file of its own. A step
+            without one writes a single file for all its sections.
     """
-    project.save(path)
-    logger.info("Project saved to %s", path)
+
+    folder: str
+    name: str
+    per_section: bool = True
 
 
-def load_project(path: Path) -> BelljarProject:
-    """Load a project from a JSON file.
+_OUTPUTS: dict[str, _Output] = {
+    "max_projection": _Output("max", "{stem}.tif"),
+    "sharpen": _Output("sharpened", "{stem}.tif"),
+    "estimate": _Output("estimates", "estimates.json", per_section=False),
+    "align": _Output("annotations", "Annotation_{stem}.npy"),
+    "detect": _Output("detections", "{stem}.pkl"),
+    "count": _Output("counts", "count_results.csv", per_section=False),
+}
 
-    Args:
-        path: Path to the project file.
+STEPS: tuple[StepName, ...] = (
+    "max_projection",
+    "sharpen",
+    "estimate",
+    "align",
+    "detect",
+    "count",
+)
+"""The steps a project keeps a status of, in the order they run."""
 
-    Returns:
-        Loaded BelljarProject.
+
+class ProjectError(ValueError):
+    """A folder is not a project that can be opened, or a change does not fit the project."""
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class AgeRange(_Model):
+    """The ages of the animals, in days after birth, both ends included."""
+
+    min_days: int = Field(ge=0)
+    max_days: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> AgeRange:
+        if self.max_days < self.min_days:
+            raise ValueError("max_days is less than min_days")
+        return self
+
+
+class ProjectSettings(_Model):
+    """What the user says of the sections of a project as a whole.
+
+    Attributes:
+        pixel_size_um: Width of a pixel of the raw images in micrometres;
+            None while it has not been given.
+        age: ``"adult"``, or the range of ages of younger animals.
+        image_type: How the images show their tissue; ``"auto"`` decides
+            image by image.
+        hemispheres: Whether a section holds both hemispheres or one.
     """
-    project = BelljarProject.load(path)
-    logger.info("Project loaded from %s", project.name)
-    return project
+
+    pixel_size_um: float | None = Field(default=None, gt=0)
+    age: Literal["adult"] | AgeRange = "adult"
+    image_type: PolaritySetting = "auto"
+    hemispheres: Literal["both", "one"] = "both"
 
 
-def save_annotation(annotation: np.ndarray, path: Path) -> None:
-    """Save an annotation array as a numpy file.
+class StepState(_Model):
+    """How a step stands for one section, once it has been run.
 
-    Args:
-        annotation: 2D annotation array (uint32 region IDs).
-        path: Output path (.npy extension).
+    Attributes:
+        status: ``"done"`` or ``"failed"``. A step that has not been run has
+            no state.
+        summary: A few numbers or words of the run, by name.
     """
-    np.save(path, annotation)
+
+    status: Literal["done", "failed"]
+    summary: dict[str, SummaryValue] = Field(default_factory=dict)
 
 
-def load_annotation(path: Path) -> np.ndarray:
-    """Load an annotation array from a numpy file.
+class Section(_Model):
+    """One section and what was read of its image when the project was created.
 
-    Args:
-        path: Path to the .npy file.
-
-    Returns:
-        2D annotation array (uint32).
+    Attributes:
+        stem: The name of the image up to its first dot, which every output
+            of the section is named by.
+        source: The absolute path of the raw image.
+        width: Width of the image in pixels.
+        height: Height of the image in pixels.
+        channels: Samples per pixel.
+        bit_depth: Bits per sample.
+        planes: Number of images in the file: the planes of a stack, or 1.
+        size_bytes: Size of the file.
+        steps: The state of each step that has been run.
     """
-    return np.load(path)
+
+    # An output is named by the stem, so the stem may not lead out of the folder of the output.
+    stem: str = Field(pattern=r"^[^./\\\x00]+$")
+    source: str
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    channels: int = Field(gt=0)
+    bit_depth: int = Field(gt=0)
+    planes: int = Field(gt=0)
+    size_bytes: int = Field(ge=0)
+    steps: dict[StepName, StepState] = Field(default_factory=dict)
+
+
+class ProjectFile(_Model):
+    """The content of ``project.json``.
+
+    Attributes:
+        schema_version: The version of this layout.
+        name: The name of the project.
+        created: When it was created, in UTC, as ISO 8601.
+        settings: The settings of the project.
+        sections: The sections, in their order through the brain.
+    """
+
+    schema_version: Literal[1] = SCHEMA_VERSION
+    name: str = Field(min_length=1)
+    created: str
+    settings: ProjectSettings = Field(default_factory=ProjectSettings)
+    sections: list[Section]
+
+    @model_validator(mode="after")
+    def _stems_are_unique(self) -> ProjectFile:
+        seen: set[str] = set()
+        for section in self.sections:
+            if section.stem in seen:
+                raise ValueError(f"two sections have the stem {section.stem!r}")
+            seen.add(section.stem)
+        return self
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    """One place where the project file and the files on disk disagree.
+
+    Attributes:
+        kind: ``"source_missing"``: the raw image is not where the project
+            recorded it. ``"output_missing"``: the step is marked done and
+            its output is not there. ``"output_unrecorded"``: the output of
+            the section is there and the step is not marked done.
+        section: The stem of the section.
+        step: The step, or None for a raw image.
+        path: The file in question.
+    """
+
+    kind: Literal["source_missing", "output_missing", "output_unrecorded"]
+    section: str
+    step: StepName | None
+    path: Path
+
+
+def natural_key(name: str) -> tuple[tuple[str | int, ...], str]:
+    """Sort key that orders names as a person reads them: ``s2`` before ``s10``.
+
+    Runs of digits compare as numbers and the rest without regard to case.
+    Names that differ only in case, or in leading zeros, fall back to plain
+    order.
+    """
+    parts = re.split(r"(\d+)", name.casefold())
+    # The split alternates text and digits, so a position holds the same type in every key.
+    return tuple(int(part) if index % 2 else part for index, part in enumerate(parts)), name
+
+
+class Project:
+    """A project folder and its state, as read from or just written to ``project.json``.
+
+    Every method that changes the state writes ``project.json`` and appends
+    to the history before it returns. Two objects of one folder do not see
+    each other's changes: whoever holds one must be the only writer of the
+    folder for as long as it is held.
+
+    Attributes:
+        folder: The folder of the project.
+        state: The content of ``project.json``, to be read. It is changed
+            through the methods only: a section changed in place is written
+            as it was.
+    """
+
+    def __init__(self, folder: Path, state: ProjectFile) -> None:
+        self.folder = folder
+        self.state = state
+        self._by_stem = {section.stem: section for section in state.sections}
+        # The line of each section as project.json holds it, kept so that a save encodes only
+        # the sections that changed since the last one.
+        self._lines: dict[str, str] = {}
+
+    @classmethod
+    def create(
+        cls,
+        folder: Path,
+        images: Path | Sequence[Path],
+        *,
+        name: str | None = None,
+        settings: ProjectSettings | None = None,
+    ) -> Project:
+        """Make a project in ``folder`` of the images given, reading each image's header once.
+
+        The sections are put in the natural order of the names of their
+        images.
+
+        Args:
+            folder: Where the project goes; made if it is not there.
+            images: A folder, whose supported images are taken, or the
+                images themselves.
+            name: Name of the project; the name of the folder when None.
+            settings: Settings of the project; the defaults when None.
+
+        Raises:
+            ProjectError: If the folder holds a project already, there is no
+                image, one cannot be read, or two share a stem.
+        """
+        if (folder / PROJECT_FILE).exists():
+            raise ProjectError(f"{folder} already holds a project")
+        sources = _sources(images)
+        try:
+            state = ProjectFile(
+                name=name if name is not None else folder.absolute().name,
+                created=_now(),
+                settings=settings if settings is not None else ProjectSettings(),
+                sections=[_read_section(source) for source in sources],
+            )
+        except ValidationError as error:
+            raise ProjectError("; ".join(_messages(error))) from error
+        folder.mkdir(parents=True, exist_ok=True)
+        for sub_folder in FOLDERS:
+            (folder / sub_folder).mkdir(exist_ok=True)
+        project = cls(folder, state)
+        project._save()
+        project._record("created", name=state.name, sections=len(state.sections))
+        logger.info("Created the project %s with %d sections", folder, len(state.sections))
+        return project
+
+    @classmethod
+    def open(cls, folder: Path) -> Project:
+        """Read the project of a folder; no other file than ``project.json`` is looked at.
+
+        Raises:
+            ProjectError: If the folder holds no project, or one this code
+                cannot read: written under a newer schema, holding a field
+                it does not know, or not fitting the schema otherwise.
+        """
+        path = folder / PROJECT_FILE
+        try:
+            content = path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
+        try:
+            state = ProjectFile.model_validate_json(content)
+        except ValidationError as error:
+            raise _unreadable(path, content, error) from error
+        return cls(folder, state)
+
+    def output_path(self, step: StepName, stem: str) -> Path:
+        """Where ``step`` leaves its output for the section ``stem``."""
+        output = _output(step)
+        return self.folder / output.folder / output.name.format(stem=stem)
+
+    def is_done(self, step: StepName, stem: str) -> bool:
+        """Whether a step need not be run again for a section.
+
+        It need not when its status says done and its output is in place,
+        which is looked up by its path.
+
+        Raises:
+            ProjectError: If there is no such step or section.
+        """
+        state = self._section(stem).steps.get(step)
+        path = self.output_path(step, stem)
+        return state is not None and state.status == "done" and path.is_file()
+
+    def remaining(self, step: StepName, stems: Iterable[str] | None = None) -> list[str]:
+        """The sections among ``stems`` a step has yet to be run for, in the order given.
+
+        Args:
+            step: The step.
+            stems: The sections asked about; all of them, in the order of
+                the project, when None. One file is looked up per section.
+
+        Raises:
+            ProjectError: If there is no such step or section.
+        """
+        asked = [section.stem for section in self.state.sections] if stems is None else stems
+        return [stem for stem in asked if not self.is_done(step, stem)]
+
+    def mark(
+        self,
+        step: StepName,
+        stem: str,
+        status: StepStatus,
+        summary: dict[str, Any] | None = None,
+    ) -> None:
+        """Record how a step stands for a section.
+
+        Args:
+            step: The step.
+            stem: The section.
+            status: ``"pending"`` forgets the state of the step.
+            summary: A few numbers or words of the run, built in or NumPy's;
+                a number that is not finite is kept as None.
+
+        Raises:
+            ProjectError: If there is no such step or section, or the
+                summary holds a value of another kind.
+        """
+        _output(step)
+        section = self._section(stem)
+        kept: dict[str, Any] = {}
+        if summary:
+            from belljar.io.strict_json import strict
+
+            try:
+                kept = strict(summary)
+            except TypeError as error:
+                raise ProjectError(f"summary: {error}") from error
+        if status == "pending":
+            section.steps.pop(step, None)
+        else:
+            try:
+                section.steps[step] = StepState(status=status, summary=kept)
+            except ValidationError as error:
+                raise ProjectError("; ".join(_messages(error))) from error
+        self._lines.pop(stem, None)
+        self._save()
+        self._record("step", step=step, section=stem, status=status, summary=kept)
+
+    def set_order(self, stems: Sequence[str]) -> None:
+        """Put the sections in the order given.
+
+        Raises:
+            ProjectError: If ``stems`` is not every section of the project,
+                each once.
+        """
+        given = set(stems)
+        problems: list[str] = []
+        if len(given) != len(stems):
+            problems.append("a section is named more than once")
+        unknown = sorted(given - self._by_stem.keys(), key=natural_key)
+        if unknown:
+            problems.append("not in the project: " + _listed(unknown))
+        missing = [stem for stem in self._by_stem if stem not in given]
+        if missing:
+            problems.append("left out: " + _listed(missing))
+        if problems:
+            raise ProjectError("order: " + "; ".join(problems))
+        order = list(stems)
+        if order == [section.stem for section in self.state.sections]:
+            return
+        self.state.sections = [self._by_stem[stem] for stem in order]
+        self._save()
+        self._record("order", order=order)
+
+    def set_settings(self, settings: ProjectSettings) -> None:
+        """Replace the settings; the history takes the fields that changed."""
+        before = self.state.settings.model_dump(mode="json")
+        after = settings.model_dump(mode="json")
+        changed = {
+            field: {"from": before[field], "to": value}
+            for field, value in after.items()
+            if before[field] != value
+        }
+        if not changed:
+            return
+        self.state.settings = settings
+        self._save()
+        self._record("settings", changed=changed)
+
+    def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
+        """How many sections each step is pending, done and failed for, by the status alone."""
+        counts: dict[StepName, dict[StepStatus, int]] = {
+            step: {"pending": 0, "done": 0, "failed": 0} for step in STEPS
+        }
+        for section in self.state.sections:
+            for step in STEPS:
+                state = section.steps.get(step)
+                counts[step]["pending" if state is None else state.status] += 1
+        return counts
+
+    def check(self) -> list[Mismatch]:
+        """Compare the project file with the files on disk, changing neither.
+
+        Each folder of outputs, and each folder that holds raw images, is
+        listed once. An output that every section of a step shares is
+        reported when it is missing, never as unrecorded: its being there
+        says nothing of any one section.
+
+        Returns:
+            The mismatches, section by section in the order of the project.
+        """
+        listings: dict[str, frozenset[str]] = {}
+
+        def present(path: Path) -> bool:
+            parent = str(path.parent)
+            names = listings.get(parent)
+            if names is None:
+                names = listings[parent] = _names(parent)
+            return path.name in names
+
+        found: list[Mismatch] = []
+        for section in self.state.sections:
+            source = Path(section.source)
+            if not present(source):
+                found.append(Mismatch("source_missing", section.stem, None, source))
+            for step in STEPS:
+                state = section.steps.get(step)
+                done = state is not None and state.status == "done"
+                path = self.output_path(step, section.stem)
+                if done and not present(path):
+                    found.append(Mismatch("output_missing", section.stem, step, path))
+                elif not done and _OUTPUTS[step].per_section and present(path):
+                    found.append(Mismatch("output_unrecorded", section.stem, step, path))
+        return found
+
+    def _section(self, stem: str) -> Section:
+        section = self._by_stem.get(stem)
+        if section is None:
+            raise ProjectError(f"the project has no section {stem!r}")
+        return section
+
+    def _save(self) -> None:
+        lines = self._lines
+        for section in self.state.sections:
+            if section.stem not in lines:
+                lines[section.stem] = section.model_dump_json()
+        head = self.state.model_dump_json(exclude={"sections"})
+        sections = ",\n".join([lines[section.stem] for section in self.state.sections])
+        content = f'{head[:-1]},"sections":[\n{sections}\n]}}\n'
+        with written_whole(self.folder / PROJECT_FILE) as part:
+            part.write_text(content, encoding="utf-8")
+
+    def _record(self, event: str, **details: Any) -> None:
+        line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
+        with open(self.folder / HISTORY_FILE, "a", encoding="utf-8") as history:
+            history.write(line + "\n")
+
+
+def _output(step: str) -> _Output:
+    output = _OUTPUTS.get(step)
+    if output is None:
+        raise ProjectError(f"a project has no step {step!r}; its steps are {', '.join(STEPS)}")
+    return output
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _listed(names: Sequence[str], limit: int = 5) -> str:
+    shown = ", ".join(names[:limit])
+    return shown if len(names) <= limit else f"{shown} and {len(names) - limit} more"
+
+
+def _messages(error: ValidationError) -> list[str]:
+    return [
+        f"{'.'.join(str(part) for part in item['loc']) or 'project'}: {item['msg']}"
+        for item in error.errors()
+    ]
+
+
+def _names(folder: str) -> frozenset[str]:
+    try:
+        return frozenset(os.listdir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return frozenset()
+
+
+def _unreadable(path: Path, content: bytes, error: ValidationError) -> ProjectError:
+    """Say why a project file cannot be read, a newer schema first of all."""
+    try:
+        written = json.loads(content)
+    except ValueError:
+        return ProjectError(f"{path} is not JSON")
+    version = written.get("schema_version") if isinstance(written, dict) else None
+    if type(version) is int and version > SCHEMA_VERSION:
+        return ProjectError(
+            f"{path} was written by a newer Belljar (schema version {version}); this one reads "
+            f"projects up to schema version {SCHEMA_VERSION}"
+        )
+    return ProjectError(f"{path} is not a project file: " + _listed(_messages(error)))
+
+
+def _sources(images: Path | Sequence[Path]) -> list[Path]:
+    """The images of a new project, as absolute paths in natural order of their names."""
+    from belljar.io.formats import is_supported_image, list_images, section_stem
+
+    if isinstance(images, Path):
+        if not images.is_dir():
+            raise ProjectError(f"the folder of images does not exist: {images}")
+        sources = list_images(images)
+        if not sources:
+            raise ProjectError(f"the folder holds no image: {images}")
+    else:
+        sources = list(images)
+        if not sources:
+            raise ProjectError("no image was given")
+        unsupported = [str(path) for path in sources if not is_supported_image(path)]
+        if unsupported:
+            raise ProjectError("not an image Belljar reads: " + _listed(unsupported))
+
+    by_stem: dict[str, list[str]] = {}
+    for path in sources:
+        by_stem.setdefault(section_stem(path), []).append(path.name)
+    shared = [f"{stem} ({', '.join(names)})" for stem, names in by_stem.items() if len(names) > 1]
+    if shared:
+        raise ProjectError(
+            "images whose names are the same up to the first dot would share their outputs: "
+            + _listed(shared)
+        )
+    return sorted((path.absolute() for path in sources), key=lambda path: natural_key(path.name))
+
+
+def _read_section(source: Path) -> Section:
+    """Describe an image from its header; no pixel is decoded."""
+    from belljar.io.formats import is_tiff, section_stem
+
+    try:
+        size_bytes = source.stat().st_size
+        if is_tiff(source):
+            import tifffile
+
+            with tifffile.TiffFile(source) as file:
+                page = file.pages.first
+                width, height = page.imagewidth, page.imagelength
+                channels, bit_depth = page.samplesperpixel, page.bitspersample
+                planes = len(file.pages)
+        else:
+            from PIL import Image
+
+            with Image.open(source) as image:
+                width, height = image.size
+                channels = len(image.getbands())
+                bit_depth = 16 if image.mode.startswith("I;16") else 8
+                planes = getattr(image, "n_frames", 1)
+    except (OSError, ValueError) as error:
+        raise ProjectError(f"{source} cannot be read as an image: {error}") from error
+    return Section(
+        stem=section_stem(source),
+        source=str(source),
+        width=width,
+        height=height,
+        channels=channels,
+        bit_depth=bit_depth,
+        planes=planes,
+        size_bytes=size_bytes,
+    )
 
 
 def migrate_pickle_alignment(pickle_path: Path) -> dict[str, SliceAlignment]:
