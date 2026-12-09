@@ -361,6 +361,35 @@ class TestSystemStatus:
 
         assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
 
+    def test_torch_whose_import_fails_in_a_library_is_no_gpu_and_no_error(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class BrokenInstall:
+            def find_spec(self, name: str, path: object = None, target: object = None) -> None:
+                if name == "torch":
+                    raise OSError("libcudnn.so.8: cannot open shared object file")
+
+        monkeypatch.delitem(sys.modules, "torch", raising=False)
+        monkeypatch.setattr(sys, "meta_path", [BrokenInstall(), *sys.meta_path])
+
+        response = client.call("system.status")
+
+        assert response["result"]["gpu"] == {"available": False, "name": None}
+        assert isinstance(response["result"]["disk"]["free_bytes"], int)
+
+    @pytest.mark.parametrize("failing", ["is_available", "get_device_name"])
+    def test_driver_that_raises_when_asked_is_no_gpu_and_no_error(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch, failing: str
+    ) -> None:
+        def raises(*args: object) -> None:
+            raise RuntimeError("CUDA driver initialization failed")
+
+        torch = _torch(cuda=True, name="Tesla T4")
+        setattr(torch.cuda, failing, raises)
+        monkeypatch.setitem(sys.modules, "torch", torch)
+
+        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+
     def test_free_space_is_that_of_the_nearest_directory_that_exists(
         self, client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

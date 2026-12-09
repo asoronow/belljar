@@ -789,16 +789,19 @@ def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
 def _cuda_gpu() -> dict[str, Any]:
     """Describe the first CUDA device, or say that there is none.
 
-    An installation whose torch cannot be imported has no GPU to run on
-    either, so that is reported the same way and not as an error.
+    An installation whose torch cannot be imported, or whose driver fails
+    when asked, has no GPU to run on either, so every such failure is
+    reported the same way and not as an error: a missing package, a library
+    that does not load (an ``OSError``), a driver that raises.
     """
     try:
         import torch
-    except ImportError:
-        return {"available": False, "name": None}
-    if not torch.cuda.is_available():
-        return {"available": False, "name": None}
-    return {"available": True, "name": torch.cuda.get_device_name(0)}
+
+        if torch.cuda.is_available():
+            return {"available": True, "name": str(torch.cuda.get_device_name(0))}
+    except Exception as error:
+        logger.warning("No GPU can be told of (%s: %s)", type(error).__name__, error)
+    return {"available": False, "name": None}
 
 
 def _free_disk(directory: Path) -> dict[str, Any]:
