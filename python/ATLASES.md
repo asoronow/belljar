@@ -113,7 +113,18 @@ A position (`ap_position`) counts the coronal planes of one atlas, and a set of 
 
 When the align step runs on another atlas than the positions are stated in, it converts each position: the section keeps its share of the way from the first plane to the last, so plane 660 of the adult atlas becomes plane 352.5 of a young one. The angles are kept. This is how `belljar run --age-range p4_6` places its sections. The conversion compares nothing but the numbers of planes. A young brain does not fill its volume as the adult brain fills its own, so a converted position is a first guess. The report of such a section says so under `slice.converted_from`, with the atlas and the position stated, its `check_position` is true, and the warning of the run names the section. Alignments stated in the planes of the young atlas itself, with that atlas as their `positions_atlas`, are used as they are.
 
-The atlas slice of a young atlas has half as many pixels in each direction as one of the adult atlas. The lengths the atlas cut is defined by (`belljar.registration.atlas_cut`) are in pixels of the atlas slice and are not scaled, so on a young atlas they span twice the tissue.
+The atlas slice of a young atlas has half as many pixels in each direction as one of the adult atlas. The limits the atlas cut works by on the atlas slice (`belljar.registration.atlas_cut`) are lengths in the brain, in micrometres, and are counted out in pixels of the slice in use from the voxel size of its atlas, so the cut of a young atlas is as wide in the brain as that of the adult one:
+
+| Limit | Micrometres | Pixels at 10 micrometres | Pixels at 20 micrometres |
+| --- | --- | --- | --- |
+| Margin kept clear around an atlas ventricle (`VENTRICLE_MARGIN_UM`) | 190 | 19 | 9 |
+| Square the hits of a tear are closed with (`CUT_CLOSING_UM`) | 70 | 7 | 3 |
+| Width of the cut line (`CUT_WIDTH_UM`) | 50 | 5 | 3 |
+| Area under which a band is dropped (`MIN_BAND_UM2`) | 6000 square | 60 | 15 |
+| Length of skeleton under which a band is kept whole (`MIN_SKELETON_UM`) | 80 | 8 | 4 |
+| Smoothing of the atlas the line is routed over (`RIDGE_SIGMA_UM`) | 15 | 1.5 | 0.75 |
+
+The three widths become kernels, so each is the odd number of pixels nearest to it and at least one pixel. The margin around a ventricle label on the section itself (`VENTRICLE_MARGIN_PX`, 19) is in pixels of the section image, which states no pixel size, and does not depend on the atlas.
 
 ## Choosing the atlas
 

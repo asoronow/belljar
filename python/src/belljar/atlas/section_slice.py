@@ -60,10 +60,12 @@ class AtlasSlice:
         reference: 8-bit reference slice, stretched to its own range.
         labels: Structure id of every pixel of ``reference``; zero outside
             the brain and outside the region the alignment names.
+        pixel_um: Size of a pixel of the slice, in micrometres.
     """
 
     reference: NDArray[np.uint8]
     labels: NDArray[np.uint32]
+    pixel_um: float
 
 
 def slice_for_alignment(
@@ -165,7 +167,7 @@ def slice_for_alignment(
                 f"{position} gives a slice with no structure of the region "
                 f"{alignment.region!r}: it holds no labelled pixel"
             )
-    return AtlasSlice(reference=reference_slice, labels=labels)
+    return AtlasSlice(reference=reference_slice, labels=labels, pixel_um=float(atlas.resolution[1]))
 
 
 def _cut(volume: NDArray, alignment: SliceAlignment, *, order: int) -> NDArray:

@@ -56,6 +56,16 @@ class TestPlane:
         np.testing.assert_array_equal(cut.labels, labels)
         assert cut.reference.dtype == np.uint8 and cut.labels.dtype == np.uint32
 
+    @pytest.mark.parametrize("tilt_model", ["rotation", "linear"])
+    def test_slice_carries_the_size_of_a_pixel_of_its_atlas(
+        self, atlas: ArrayAtlas, monkeypatch: pytest.MonkeyPatch, tilt_model: str
+    ) -> None:
+        assert slice_for_alignment(atlas, _alignment(tilt_model=tilt_model)).pixel_um == 10.0
+
+        monkeypatch.setattr(ArrayAtlas, "resolution", property(lambda self: (20.0, 20.0, 20.0)))
+
+        assert slice_for_alignment(atlas, _alignment(tilt_model=tilt_model)).pixel_um == 20.0
+
     def test_position_in_the_rotation_model_is_rounded_to_a_whole_plane(
         self, atlas: ArrayAtlas
     ) -> None:

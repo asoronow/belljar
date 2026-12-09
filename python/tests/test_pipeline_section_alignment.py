@@ -290,6 +290,7 @@ class TestDenseRegistrar:
             slide.tissue,
             atlas_slice.reference,
             atlas_slice.labels,
+            atlas_pixel_um=atlas_slice.pixel_um,
             predictor=synthetic.ScriptedPredictor([slide.section]),
             extractor=synthetic.derivative_features,
             ventricle_ids=groups.ventricles,
@@ -306,6 +307,26 @@ class TestDenseRegistrar:
         assert registered.dense.report.refined is True
         assert registered.labels.dtype == np.uint32
         assert (registered.labels == synthetic.STRIATUM).sum() > 1000
+
+    def test_alignment_is_told_the_size_of_a_pixel_of_the_atlas_slice(
+        self,
+        atlas: ArrayAtlas,
+        registrar: DenseRegistrar,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        told: list[float] = []
+
+        def recording(*arguments: Any, atlas_pixel_um: float, **keywords: Any) -> Any:
+            told.append(atlas_pixel_um)
+            return align_section(*arguments, atlas_pixel_um=atlas_pixel_um, **keywords)
+
+        monkeypatch.setattr(section_alignment, "align_section", recording)
+        slide = synthetic.synthetic_slide(torn=False)
+        atlas_slice = replace(slice_for_alignment(atlas, _alignment()), pixel_um=20.0)
+
+        registrar.register(slide.tissue, atlas_slice)
+
+        assert told == [20.0]
 
     def test_atlas_is_laid_on_the_section_through_the_final_map(
         self, atlas: ArrayAtlas, intact: AlignedSection

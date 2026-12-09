@@ -338,6 +338,7 @@ class DenseRegistrar:
             tissue,
             atlas_slice.reference,
             atlas_slice.labels,
+            atlas_pixel_um=atlas_slice.pixel_um,
             predictor=self._predictor,
             extractor=self._extractor,
             ventricle_ids=self._ventricle_ids,

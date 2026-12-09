@@ -404,6 +404,7 @@ class TestRefinerInAnAlignment:
             slide.tissue,
             slide.atlas,
             slide.atlas_labels,
+            atlas_pixel_um=10.0,
             predictor=synthetic.ScriptedPredictor([slide.section]),
             extractor=synthetic.derivative_features,
             ventricle_ids=self.VENTRICLE_IDS,
