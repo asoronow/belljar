@@ -417,6 +417,7 @@ class TestStep:
             "tilt_model": "linear",
             "hemisphere": "L",
             "region": "A",
+            "converted_from": None,
         }
         assert report["atlas"] == {
             "name": "allen_ccfv3_2022_10um",

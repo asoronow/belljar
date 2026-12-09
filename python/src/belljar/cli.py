@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import ValidationError
 
-from belljar.config import ADULT, AGE_RANGE_ATLASES, BelljarConfig
+from belljar.config import AGE_RANGE_ATLASES, BelljarConfig
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
@@ -89,7 +89,14 @@ class InputError(Exception):
     """An input file could not be read or does not have the expected shape."""
 
 
-def _load_alignments(estimates_path: Path) -> list[dict[str, Any]]:
+def _load_estimates(estimates_path: Path) -> dict[str, Any]:
+    """Read from an estimates file what the align step takes from it.
+
+    Returns:
+        Its ``alignments`` and, when the file names it, the
+        ``positions_atlas`` their positions are stated in. A file that names
+        none states them in the adult atlas.
+    """
     try:
         with open(estimates_path) as f:
             data = json.load(f)
@@ -97,7 +104,7 @@ def _load_alignments(estimates_path: Path) -> list[dict[str, Any]]:
         raise InputError(f"Could not read {estimates_path}: {e}") from e
     if not isinstance(data, dict) or "alignments" not in data:
         raise InputError(f"{estimates_path} has no 'alignments' list")
-    return data["alignments"]
+    return {key: data[key] for key in ("alignments", "positions_atlas") if key in data}
 
 
 def _max_projection_params(args: argparse.Namespace) -> StepParams:
@@ -135,7 +142,7 @@ def _align_params_from(
         {
             "input_dir": input_dir,
             "output_dir": output_dir,
-            "alignments": _load_alignments(estimates),
+            **_load_estimates(estimates),
             "polarity": polarity,
         }
     )
@@ -268,15 +275,6 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     # Built before anything is written, so that a run without a pixel size leaves no trace.
     count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    if config.atlas.age_range != ADULT:
-        logger.warning(
-            "The estimate step places sections along the adult atlas, and the align step reads "
-            "its positions as planes of %s, the atlas of the age range %s. Align sections of "
-            "this age with 'belljar align' and estimates stated in planes of that atlas.",
-            config.atlas.selected_atlas_name,
-            config.atlas.age_range,
-        )
 
     logger.info("=== Step 1/5: Estimate ===")
     estimate = EstimateParams(

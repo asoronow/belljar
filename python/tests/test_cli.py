@@ -17,7 +17,13 @@ from belljar.cli import build_step_params, main, parse_args
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.params import AlignParams, CollateParams, CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
-from belljar.types import DetectionResult, SliceAlignment, StepResult
+from belljar.types import (
+    ADULT_POSITION_ATLAS,
+    DetectionResult,
+    PositionAtlas,
+    SliceAlignment,
+    StepResult,
+)
 from tests.atlas_source import BrainGlobe
 from tests.weights_source import LocalSource
 
@@ -203,7 +209,7 @@ class TestParamConstruction:
 
         with (
             patch("belljar.cli._execute", side_effect=execute),
-            patch("belljar.cli._load_alignments", return_value=[]),
+            patch("belljar.cli._load_estimates", return_value={"alignments": []}),
         ):
             code = main(
                 [
@@ -268,6 +274,54 @@ class TestParamConstruction:
         assert params.polarity == "auto"
         assert [row.section_name for row in params.alignments] == ["s0"]
         assert args.no_fetch is False
+
+    def test_estimates_that_name_no_atlas_are_read_in_the_adult_one(self, estimates: Path) -> None:
+        args = parse_args(
+            ["align", "--input-dir", "/i", "--output-dir", "/o", "--estimates", str(estimates)]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, AlignParams)
+        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+
+    def test_align_reads_the_atlas_the_estimates_are_stated_in(self, tmp_path: Path) -> None:
+        estimates = tmp_path / "estimates.json"
+        row = {"section_name": "s0", "ap_position": 300, "x_angle": 0.0, "y_angle": 0.0}
+        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+        estimates.write_text(
+            json.dumps({"alignments": [row], "positions_atlas": stated, "metadata": {}})
+        )
+        args = parse_args(
+            ["align", "--input-dir", "/i", "--output-dir", "/o", "--estimates", str(estimates)]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, AlignParams)
+        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+        assert params.alignments[0].ap_position == 300.0
+
+    def test_estimates_with_an_atlas_that_cannot_be_read_are_refused(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        estimates = tmp_path / "estimates.json"
+        estimates.write_text(json.dumps({"alignments": [], "positions_atlas": {"planes": 705}}))
+        (tmp_path / "sections").mkdir()
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(
+                [
+                    "align",
+                    "--input-dir", str(tmp_path / "sections"),
+                    "--output-dir", str(tmp_path / "out"),
+                    "--estimates", str(estimates),
+                ]
+            )
+
+        assert code == 1
+        assert "positions_atlas" in caplog.text
+        assert not (tmp_path / "out").exists()
 
     @pytest.mark.parametrize("polarity", ["fluorescence", "brightfield"])
     def test_align_takes_the_polarity_of_the_project(self, estimates: Path, polarity: str) -> None:
@@ -369,18 +423,27 @@ class TestParamConstruction:
         assert config.atlas.age_range == age_range
         assert config.atlas.selected_atlas_name == atlas_name
 
-    def test_run_takes_the_age_range_and_warns_that_the_estimates_are_of_the_adult_atlas(
+    def test_run_hands_the_adult_positions_of_its_estimates_to_the_atlas_of_the_age_range(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        ran_with: list[BelljarConfig] = []
+        aligned_with: list[tuple[BelljarConfig, AlignParams]] = []
+        row = {"section_name": "s0", "ap_position": 660.0, "x_angle": 0.0, "y_angle": 0.0}
 
-        def run(step, progress, params) -> StepResult:
-            ran_with.append(step.config)
+        def estimate(step, progress, params) -> StepResult:
+            params.output_dir.mkdir(parents=True)
+            positions_atlas = dataclasses.asdict(ADULT_POSITION_ATLAS)
+            written = {"alignments": [row], "positions_atlas": positions_atlas}
+            (params.output_dir / "estimates.json").write_text(json.dumps(written))
+            return StepResult(success=True)
+
+        def align(step, progress, params) -> StepResult:
+            aligned_with.append((step.config, params))
             return StepResult(success=False, errors=["stopped by the test"])
 
         (tmp_path / "sections").mkdir()
         with (
-            patch("belljar.pipeline.estimate.EstimateStep.run", run),
+            patch("belljar.pipeline.estimate.EstimateStep.run", estimate),
+            patch("belljar.pipeline.align.AlignStep.run", align),
             caplog.at_level("WARNING", logger="belljar.cli"),
         ):
             code = main(
@@ -390,14 +453,16 @@ class TestParamConstruction:
                     "--output-dir", str(tmp_path / "out"),
                     "--detections-dir", str(tmp_path),
                     "--age-range", "p4_6",
+                    "--pixel-size-um", "0.65",
                 ]
             )
 
         assert code == 1
-        (config,) = ran_with
-        assert config.atlas.age_range == "p4_6"
-        assert "places sections along the adult atlas" in caplog.text
-        assert "demba_allen_seg_dev_mouse_p4_20um" in caplog.text
+        ((config, params),) = aligned_with
+        assert config.atlas.selected_atlas_name == "demba_allen_seg_dev_mouse_p4_20um"
+        assert params.positions_atlas == ADULT_POSITION_ATLAS
+        assert params.alignments[0].ap_position == 660.0
+        assert "adult atlas" not in caplog.text
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(

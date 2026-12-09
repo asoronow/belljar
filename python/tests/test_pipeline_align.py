@@ -171,6 +171,7 @@ class TestRun:
                 "tilt_model": "rotation",
                 "hemisphere": "L",
                 "region": "A",
+                "converted_from": None,
             }
             assert report["alignment"]["refined"] is True
             assert report["classical"] is None
@@ -320,6 +321,7 @@ class TestSettings:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["intact"], region="C", tilt_model="linear"),
             }
         )
@@ -354,6 +356,61 @@ class TestSettings:
         (row,) = result.metrics["per_section"]
         assert row["check_position"] is True and row["check_folding"] is False
         assert _report(tmp_path / "aligned", "intact")["check_position"] is True
+
+    def test_positions_of_another_atlas_are_converted_and_their_sections_named(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "positions_atlas": {"name": "allen_ccfv3_2022_10um", "planes": 1320},
+                "alignments": world.rows(["intact"], ap_position=825.0),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(), params
+        )
+
+        assert result.success, result.warnings
+        assert result.warnings == [
+            "Check intact: its position, plane 5, was converted from plane 825 of the 1320 of "
+            "allen_ccfv3_2022_10um"
+        ]
+        (row,) = result.metrics["per_section"]
+        assert row["check_position"] is True
+        stated = _report(tmp_path / "aligned", "intact")["slice"]
+        assert stated["ap_position"] == 5.0
+        assert stated["converted_from"] == {
+            "atlas": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "ap_position": 825.0,
+        }
+
+    def test_alignments_that_name_no_atlas_are_read_as_planes_of_the_adult_atlas(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": world.rows(["intact"], ap_position=330.0),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(), params
+        )
+
+        assert result.success, result.warnings
+        stated = _report(tmp_path / "aligned", "intact")["slice"]
+        assert stated["ap_position"] == 2.0
+        assert stated["converted_from"]["atlas"] == "allen_ccfv3_2022_10um"
 
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
@@ -927,6 +984,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["intact"], hemisphere="R"),
             }
         )
@@ -952,6 +1010,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": [*world.rows(["intact"], hemisphere="R"), *world.rows(absent)],
             }
         )
@@ -1022,6 +1081,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": [*world.rows(["intact"], **stated), *world.rows(["brightfield"])],
             }
         )
@@ -1052,6 +1112,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": output_dir,
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["../elsewhere/intact", "..", "intact"]),
             }
         )
@@ -1103,7 +1164,12 @@ class TestFilesOfARun:
 
     def _run(self, home: Path, sections: Path, output_dir: Path, rows: list[dict]) -> StepResult:
         params = AlignParams.model_validate(
-            {"input_dir": sections, "output_dir": output_dir, "alignments": rows}
+            {
+                "input_dir": sections,
+                "output_dir": output_dir,
+                "positions_atlas": world.POSITIONS_ATLAS,
+                "alignments": rows,
+            }
         )
         return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
             NoProgress(), params

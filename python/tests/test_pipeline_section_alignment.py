@@ -29,6 +29,7 @@ from belljar.pipeline.section_alignment import (
     REPORT_SCHEMA,
     AlignedSection,
     ClassicalRegistrar,
+    ConvertedPosition,
     DenseRegistrar,
     Method,
     PreparedTissue,
@@ -46,7 +47,7 @@ from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
 from belljar.registration.section_mask import SectionNotFoundError
-from belljar.types import RegistrationMetrics, SliceAlignment
+from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 
@@ -503,6 +504,57 @@ class TestAlign:
             assert set(np.unique(handed.labels)) == ids
         assert aligned.alignment is alignment
 
+    def test_position_of_another_atlas_is_converted_to_the_atlas_of_the_run(
+        self,
+        atlas: ArrayAtlas,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+    ) -> None:
+        aligner, registrar, tissue = scripted
+        planes = atlas.shape[0]
+        stated = _alignment(ap_position=3.0 * 165, x_angle=1.0, y_angle=-0.5)
+
+        aligned = aligner.align(tissue, stated, PositionAtlas("another_atlas", planes * 165))
+
+        assert aligned.alignment == replace(stated, ap_position=3.0)
+        assert aligned.converted_from == ConvertedPosition("another_atlas", planes * 165, 495.0)
+        (handed,) = registrar.slices
+        expected = slice_for_alignment(atlas, aligned.alignment, [str(synthetic.CORTEX)])
+        np.testing.assert_array_equal(handed.labels, expected.labels)
+
+    def test_converted_position_asks_to_be_checked_whatever_the_measures_say(
+        self, scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue]
+    ) -> None:
+        aligner, _, tissue = scripted
+
+        aligned = aligner.align(tissue, _alignment(), PositionAtlas("another_atlas", 8))
+
+        assert not position_wants_checking(aligned.measures)
+        assert aligned.check_position is True
+
+    @pytest.mark.parametrize("planes", [world.PLANES, 1320])
+    def test_position_stated_in_the_atlas_of_the_run_is_used_as_it_is(
+        self,
+        atlas: ArrayAtlas,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+        planes: int,
+    ) -> None:
+        aligner, _, tissue = scripted
+        stated = _alignment()
+
+        aligned = aligner.align(tissue, stated, PositionAtlas(atlas.atlas_name, planes))
+
+        assert aligned.alignment is stated
+        assert aligned.converted_from is None and aligned.check_position is False
+
+    def test_position_that_names_no_atlas_counts_the_planes_of_the_run(
+        self, scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue]
+    ) -> None:
+        aligner, _, tissue = scripted
+
+        aligned = aligner.align(tissue, _alignment())
+
+        assert aligned.converted_from is None
+
     def test_measures_are_those_of_the_labels_on_the_prepared_tissue(
         self,
         groups: StructureGroups,
@@ -773,6 +825,7 @@ class TestReport:
             "tilt_model": "linear",
             "hemisphere": "W",
             "region": "NC",
+            "converted_from": None,
         }
 
     def test_report_states_the_polarity_and_what_decided_it(
@@ -1409,6 +1462,43 @@ class TestSummaryAndWarning:
             f"Check intact: its layer 4 label lies {abs(offset):.0f}% of the cortical thickness "
             "or more off the bright band, the end of the range searched"
         )
+
+    def test_report_says_where_a_converted_position_was_stated(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        converted = replace(
+            intact,
+            alignment=replace(intact.alignment, ap_position=2.5),
+            converted_from=ConvertedPosition("allen_ccfv3_2022_10um", 1320, 412.5),
+            check_position=True,
+        )
+
+        report = aligner.report(converted, 1.0)
+
+        assert report["slice"]["ap_position"] == 2.5
+        assert report["slice"]["converted_from"] == {
+            "atlas": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "ap_position": 412.5,
+        }
+        assert section_summary(report)["check_position"] is True
+        assert check_warning(report) == (
+            "Check intact: its position, plane 2, was converted from plane 412 of the 1320 of "
+            "allen_ccfv3_2022_10um"
+        )
+
+    def test_report_of_a_position_that_was_not_converted_says_so(
+        self, report: dict[str, Any]
+    ) -> None:
+        assert report["slice"]["converted_from"] is None
+
+    def test_report_written_before_positions_were_converted_gets_no_warning(
+        self, report: dict[str, Any]
+    ) -> None:
+        earlier = json.loads(json.dumps(report))
+        del earlier["slice"]["converted_from"]
+
+        assert check_warning(earlier) is None
 
     def test_poor_overlap_with_the_tissue_is_named_beside_the_folding(
         self, report: dict[str, Any]

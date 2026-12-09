@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -29,7 +30,7 @@ from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams
-from belljar.types import StepResult
+from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
     from belljar.pipeline.progress import Progress
@@ -162,6 +163,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         output_file = output_dir / "estimates.json"
         output_data = {
             "alignments": alignments,
+            "positions_atlas": asdict(ADULT_POSITION_ATLAS),
             "metadata": {
                 "total_sections": len(alignments),
                 "model_path": str(model_path),

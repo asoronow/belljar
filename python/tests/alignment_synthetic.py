@@ -57,6 +57,10 @@ SAM_FILE, SAM_BODY = "sam_stand_in.pth", b"stand-in for the segmentation weights
 DINOV2_FILE, DINOV2_BODY = "dinov2_stand_in.safetensors", b"stand-in for the feature weights\n" * 15
 
 
+POSITIONS_ATLAS = {"name": ArrayAtlas.atlas_name, "planes": PLANES}
+"""The atlas of :func:`atlas`, as the alignments of a run name the one their positions count."""
+
+
 def atlas() -> ArrayAtlas:
     """The atlas the synthetic slide was cut from."""
     reference, labels = synthetic.atlas_slice()
@@ -187,7 +191,13 @@ def write_slides(folder: Path, names: list[str]) -> Path:
 def params(input_dir: Path, output_dir: Path, names: list[str], **more: Any) -> AlignParams:
     """The parameters of a run of the step over the named sections."""
     return AlignParams.model_validate(
-        {"input_dir": input_dir, "output_dir": output_dir, "alignments": rows(names), **more}
+        {
+            "input_dir": input_dir,
+            "output_dir": output_dir,
+            "alignments": rows(names),
+            "positions_atlas": POSITIONS_ATLAS,
+            **more,
+        }
     )
 
 

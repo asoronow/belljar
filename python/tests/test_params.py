@@ -23,7 +23,7 @@ from belljar.pipeline.params import (
     MaxProjectionParams,
     SharpenParams,
 )
-from belljar.types import SliceAlignment
+from belljar.types import ADULT_POSITION_ATLAS, PositionAtlas, SliceAlignment
 
 
 @dataclass
@@ -194,6 +194,53 @@ class TestCountUsesProviderStructureMap:
         csv_text = (tmp_path / "out" / "count_results.csv").read_text()
         assert "TOP,Top" in csv_text
         assert "BOT,Bottom" in csv_text
+
+
+class TestPositionsAtlas:
+    BASE = {"input_dir": "/i", "output_dir": "/o", "alignments": []}
+
+    def test_alignments_that_name_no_atlas_are_in_the_adult_one(self) -> None:
+        params = AlignParams.model_validate(self.BASE)
+
+        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+        assert params.positions_atlas == ADULT_POSITION_ATLAS
+
+    def test_alignments_name_the_atlas_of_their_positions(self) -> None:
+        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+
+        params = AlignParams.model_validate({**self.BASE, "positions_atlas": stated})
+
+        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+
+    @pytest.mark.parametrize(
+        "stated",
+        [
+            {"name": "some_atlas"},
+            {"planes": 705},
+            {"name": "", "planes": 705},
+            {"name": "some_atlas", "planes": 0},
+            {"name": "some_atlas", "planes": 705, "resolution": 20},
+            "some_atlas",
+        ],
+        ids=["no planes", "no name", "empty name", "no plane at all", "unknown field", "a name"],
+    )
+    def test_atlas_that_is_not_a_name_and_a_number_of_planes_is_refused(
+        self, stated: object
+    ) -> None:
+        with pytest.raises(ValidationError):
+            AlignParams.model_validate({**self.BASE, "positions_atlas": stated})
+
+    def test_position_keeps_its_share_of_the_way_through_another_atlas(self) -> None:
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320)
+
+        assert adult.plane_in("demba_allen_seg_dev_mouse_p4_20um", 705, 660.0) == 352.5
+        assert adult.plane_in("demba_allen_seg_dev_mouse_p4_20um", 705, 0.0) == 0.0
+        assert adult.plane_in("some_atlas", 2640, 100.5) == 201.0
+
+    def test_position_in_its_own_atlas_is_left_as_it_is(self) -> None:
+        adult = PositionAtlas("allen_ccfv3_2022_10um", 1320)
+
+        assert adult.plane_in("allen_ccfv3_2022_10um", 1320, 431.7) == 431.7
 
 
 class TestSliceAlignmentRows:

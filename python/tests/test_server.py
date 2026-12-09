@@ -19,7 +19,7 @@ from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
-from belljar.types import StepResult
+from belljar.types import PositionAtlas, StepResult
 from tests.atlas_source import BrainGlobe
 from tests.server_client import Client
 from tests.weights_source import LocalSource
@@ -208,6 +208,34 @@ class TestAlign:
         assert params.polarity == "auto"
         assert params.alignments[0].tilt_model == "rotation"
         assert config.align.fetch_weights is True
+
+    def test_align_with_its_former_params_reads_the_positions_in_the_adult_atlas(
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        self._align(client)
+
+        ((_, params),) = runs
+        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+
+    def test_align_takes_the_atlas_its_positions_are_stated_in(
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        stated = {"name": "demba_allen_seg_dev_mouse_p4_20um", "planes": 705}
+
+        response = self._align(client, positions_atlas=stated)
+
+        assert response["result"]["success"] is True
+        ((_, params),) = runs
+        assert params.positions_atlas == PositionAtlas("demba_allen_seg_dev_mouse_p4_20um", 705)
+
+    def test_atlas_of_the_positions_without_its_planes_is_invalid_params(
+        self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
+    ) -> None:
+        response = self._align(client, positions_atlas={"name": "some_atlas"})
+
+        assert response["error"]["code"] == -32602
+        assert "positions_atlas" in response["error"]["message"]
+        assert runs == []
 
     def test_align_takes_the_polarity_of_the_project_and_the_tilt_model_of_an_alignment(
         self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
