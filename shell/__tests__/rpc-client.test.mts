@@ -358,3 +358,56 @@ test("a frame far longer than one read of the pipe is put together whole", async
 
   assert.deepEqual(await rpc.call("test.echo", { text }), { text });
 });
+
+async function wait(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+test("a server killed outright is not started again, by a restart or on request", async () => {
+  const rpc = client();
+  const seen = statuses(rpc);
+  rpc.start();
+  await reached(rpc, "ready");
+  const pid = rpc.pid;
+  assert.ok(pid !== null);
+
+  rpc.killNow();
+  await reached(rpc, "stopped");
+  rpc.start();
+  await wait(60);
+
+  assert.deepEqual(seen, ["starting", "ready", "stopped"]);
+  assert.equal(rpc.pid, null);
+  assert.equal(isRunning(pid), false);
+  await assert.rejects(rpc.call("ping"), ServerGoneError);
+});
+
+test("killing outright while a restart is due calls the restart off", async () => {
+  const rpc = client({}, { restartDelayMs: 40 });
+  const seen = statuses(rpc);
+  rpc.start();
+  await reached(rpc, "ready");
+  await assert.rejects(rpc.call("test.crash"), ServerGoneError);
+  await reached(rpc, "restarting");
+
+  rpc.killNow();
+  await wait(120);
+
+  assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
+  assert.equal(rpc.pid, null);
+});
+
+test("stopping while a restart is due calls the restart off", async () => {
+  const rpc = client({}, { restartDelayMs: 40 });
+  const seen = statuses(rpc);
+  rpc.start();
+  await reached(rpc, "ready");
+  await assert.rejects(rpc.call("test.crash"), ServerGoneError);
+  await reached(rpc, "restarting");
+
+  await rpc.stop();
+  await wait(120);
+
+  assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
+  assert.equal(rpc.pid, null);
+});

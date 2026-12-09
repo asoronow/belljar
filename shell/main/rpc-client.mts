@@ -153,6 +153,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
   #restartTimer: NodeJS.Timeout | null = null;
   #stopping: Promise<void> | null = null;
   #onEnded: (() => void) | null = null;
+  #killed = false;
 
   constructor(options: RpcClientOptions) {
     super();
@@ -175,10 +176,10 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
 
   /**
    * Start the server unless it is running. A server that had failed is given
-   * its full number of restarts again.
+   * its full number of restarts again. Nothing is started after `killNow`.
    */
   start(): void {
-    if (this.#child !== null || this.#stopping !== null) {
+    if (this.#killed || this.#child !== null || this.#stopping !== null) {
       return;
     }
     this.#clearRestartTimer();
@@ -255,10 +256,19 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     return stopping;
   }
 
-  /** End the process at once, without a word to it; for when the caller cannot wait. */
+  /**
+   * End the process at once, without a word to it; for when the caller cannot
+   * wait. It is the last thing the client does: no server is started after it,
+   * by a restart or on request.
+   */
   killNow(): void {
+    this.#killed = true;
     this.#clearRestartTimer();
-    this.#child?.kill("SIGKILL");
+    if (this.#child === null) {
+      this.#setStatus("stopped");
+    } else {
+      this.#child.kill("SIGKILL");
+    }
   }
 
   #launch(status: "starting" | "restarting"): void {
@@ -330,9 +340,9 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       this.#take(id)?.reject(gone);
     }
 
-    if (this.#onEnded !== null) {
+    if (this.#onEnded !== null || this.#killed) {
       this.#setStatus("stopped");
-      this.#onEnded();
+      this.#onEnded?.();
       return;
     }
     this.emit("log", `The server ended (${reason})`);
