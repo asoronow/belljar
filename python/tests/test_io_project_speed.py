@@ -1,11 +1,15 @@
 """How long a large project takes to open and to change.
 
 Each time is the best of a few repeats, so that a pause of the machine in
-one of them does not fail the test.
+one of them does not fail the test. The bounds are on what the code does:
+encoding, writing and moving into place. The flush to the disk is left out,
+since what it costs belongs to the disk and runs from under a millisecond to
+tens of them; that the flushes are made is checked in ``test_io_project.py``.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from typing import TYPE_CHECKING
@@ -40,6 +44,11 @@ def _best(action: Callable[[], object], repeats: int = REPEATS) -> float:
         action()
         times.append(time.perf_counter() - started)
     return min(times)
+
+
+@pytest.fixture(autouse=True)
+def no_flush_to_the_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "fsync", lambda descriptor: None)
 
 
 @pytest.fixture(scope="module")
