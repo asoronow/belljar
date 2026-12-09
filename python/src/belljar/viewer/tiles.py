@@ -30,7 +30,10 @@ for nothing in the range and are shown as 0.
      "display_range": [[low, high], ...]}
 
 with one entry of ``levels`` per level, level 0 first, and one of
-``display_range`` per channel.
+``display_range`` per channel. The path of a source inside the project
+folder is written from that folder, with forward slashes, so that the tiles
+of a project that is moved stay those of its images; any other is written
+whole.
 
 The folder of a section appears whole: it is built beside it as
 ``.<stem>.building`` and renamed when the last file is written, the tiles it
@@ -270,7 +273,7 @@ def is_current(folder: Path, source: TileSource) -> bool:
             meta["version"] == VERSION
             and meta["tile_size"] == TILE_SIZE
             and made_of["kind"] == source.kind
-            and made_of["path"] == str(source.path)
+            and made_of["path"] == _recorded_path(source.path, folder)
             and made_of["size_bytes"] == stat.st_size
             and made_of["mtime_ns"] == stat.st_mtime_ns
             and all(
@@ -282,13 +285,22 @@ def is_current(folder: Path, source: TileSource) -> bool:
         return False
 
 
+def _recorded_path(path: Path, folder: Path) -> str:
+    """How the ``meta.json`` of the tiles in ``folder`` names the source at ``path``."""
+    project_folder = folder.parent.parent
+    try:
+        return path.relative_to(project_folder).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[str, Any]:
     """Build the tiles of one section and put them in place whole.
 
     Args:
-        folder: Where the tiles of the section go; its parent is made when
-            it is not there. Tiles already there are replaced once the new
-            ones are complete.
+        folder: Where the tiles of the section go, ``tiles/<stem>`` in the
+            folder of its project; its parent is made when it is not there.
+            Tiles already there are replaced once the new ones are complete.
         source: The image to cut.
         progress: Asked, between the levels of a channel, whether the build
             was cancelled.
@@ -307,7 +319,7 @@ def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[
         shutil.rmtree(leftover, ignore_errors=True)
     try:
         building.mkdir()
-        meta = _write_pyramid(building, source, progress)
+        meta = _write_pyramid(building, source, _recorded_path(source.path, folder), progress)
         _put_in_place(building, folder)
     except BaseException:
         shutil.rmtree(building, ignore_errors=True)
@@ -371,7 +383,9 @@ def build_tiles(
     return {"built": built, "current": current, "failed": failed}
 
 
-def _write_pyramid(building: Path, source: TileSource, progress: Progress) -> dict[str, Any]:
+def _write_pyramid(
+    building: Path, source: TileSource, recorded_path: str, progress: Progress
+) -> dict[str, Any]:
     # Taken before the image is read: a file that changes meanwhile leaves tiles that are stale
     # by their own record.
     stat = source.path.stat()
@@ -396,7 +410,7 @@ def _write_pyramid(building: Path, source: TileSource, progress: Progress) -> di
         "version": VERSION,
         "source": {
             "kind": source.kind,
-            "path": str(source.path),
+            "path": recorded_path,
             "size_bytes": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
         },

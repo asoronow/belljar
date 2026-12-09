@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -332,7 +333,7 @@ class TestPyramid:
     def test_meta_says_what_the_tiles_were_made_of(self, tmp_path: Path) -> None:
         source = tmp_path / "image.tif"
         tifffile.imwrite(source, _textured(30, 20, np.uint16))
-        folder = tmp_path / "tiles" / "image"
+        folder = tmp_path / "project" / "tiles" / "image"
 
         meta = build_section(folder, TileSource("max", source), NoProgress())
 
@@ -475,6 +476,28 @@ class TestBuildTiles:
         (project.tiles_folder("s1") / META_FILE).write_text("{")
 
         assert not is_current(project.tiles_folder("s1"), source)
+
+    def test_source_inside_the_project_is_named_from_its_folder(self, project: Project) -> None:
+        projected = project.output_path("max_projection", "s1")
+        tifffile.imwrite(projected, _textured(30, 20))
+
+        build_tiles(project, ["s1", "s2"], NoProgress())
+
+        inside = json.loads((project.tiles_folder("s1") / META_FILE).read_text())
+        outside = json.loads((project.tiles_folder("s2") / META_FILE).read_text())
+        assert inside["source"]["path"] == "max/s1.tif"
+        assert outside["source"]["path"] == str(project.folder.parent / "raw" / "s2.tif")
+
+    def test_project_that_is_moved_keeps_its_tiles(self, project: Project, tmp_path: Path) -> None:
+        tifffile.imwrite(project.output_path("max_projection", "s1"), _textured(30, 20))
+        build_tiles(project, None, NoProgress())
+
+        shutil.move(project.folder, tmp_path / "elsewhere")
+        moved = Project.open(tmp_path / "elsewhere")
+
+        report = build_tiles(moved, None, NoProgress())
+
+        assert report == {"built": [], "current": ["s1", "s2", "s3"], "failed": []}
 
     def test_tiles_that_lack_the_first_tile_of_a_channel_are_built_again(
         self, tmp_path: Path, images: Path
