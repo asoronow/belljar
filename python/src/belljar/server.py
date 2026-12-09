@@ -50,10 +50,25 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
 ``project.open``
-    Params ``{"folder": str}``; the folder and the content of its
-    ``project.json``, which is the only file read: the name, the settings and
-    the sections in order, each with what was read of its image and the state
-    of the steps run for it.
+    Params ``{"folder": str, "sections": bool}``; the folder and the content
+    of its ``project.json``, which is the only file read: the name, the
+    settings and the sections in order, each with what was read of its image
+    and the state of the steps run for it. With ``sections`` false, the
+    sections are left out of the answer. A project that opens is put at the head of the
+    recent projects.
+``projects.recent``
+    ``{"projects": [{"folder": str, "name": str, "last_opened": str,
+    "missing": bool}]}``: the projects opened or made through this server,
+    newest first and 50 at most, from a list kept in the data directory.
+    ``missing`` is true for a folder that holds no ``project.json`` any more;
+    such a project stays on the list until it is forgotten. No project is
+    read and no folder looked into. A list that is there and cannot be read is
+    answered with -32603 and a message fit to show, and is left as it is.
+``projects.forget``
+    Params ``{"folder": str}``; takes the folder off the recent projects and
+    touches nothing in it: ``{"forgotten": bool}``, false when it was not on
+    the list. A list that cannot be read or written is answered with -32603
+    and a message fit to show.
 ``project.status``
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
     step, the sections it is pending, done and failed for. With ``sections``
@@ -106,8 +121,9 @@ half written under its final name.
 str, "settings": {...}}``, the last two optional, and makes a project in the
 folder, of the images of a folder or of the images listed. It reads the
 header of every image, as a step works through sections, and answers with
-the project as ``project.open`` gives it. Cancelled, or failed, it leaves no
-``project.json`` and no folder it made.
+the project as ``project.open`` gives it, and puts it at the head of the
+recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
+folder it made, and the recent projects as they were.
 
 A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
 before the next section of a step, the next chunk of a download or the next
@@ -185,6 +201,7 @@ from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, TypeVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 from belljar.config import BelljarConfig
+from belljar.io import recent_projects
 from belljar.io.project import (
     STEPS,
     Project,
@@ -398,14 +415,16 @@ class BelljarServer:
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
-        self.register_control("project.open", _project_open)
+        self.register_control("project.open", self._project_open)
+        self.register_control("projects.recent", self._projects_recent)
+        self.register_control("projects.forget", self._projects_forget)
         self.register_control("project.status", _project_status)
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
         self.register_control("project.check", _project_check)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
-        self.register_job("project.create", _project_create)
+        self.register_job("project.create", self._project_create)
         for step_name in STEP_NAMES:
             self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
 
@@ -577,6 +596,29 @@ class BelljarServer:
     def _system_status(self, params: Any = None) -> dict[str, Any]:
         """Report whether a CUDA GPU is there, and the space left for the data directory."""
         return {"gpu": _cuda_gpu(), "disk": _free_disk(self.config.home_dir)}
+
+    def _project_open(self, params: Any) -> dict[str, Any]:
+        opened = _project_open(params)
+        _remember(self.config.home_dir, opened)
+        return opened
+
+    def _project_create(self, params: Any) -> JobRun:
+        create = _project_create(params)
+        home_dir = self.config.home_dir
+
+        def run(progress: Progress) -> dict[str, Any]:
+            created = create(progress)
+            _remember(home_dir, created)
+            return created
+
+        return run
+
+    def _projects_recent(self, params: Any = None) -> dict[str, Any]:
+        return {"projects": recent_projects.listed(self.config.home_dir)}
+
+    def _projects_forget(self, params: Any) -> dict[str, bool]:
+        request = _project_request(_ProjectParams, "projects.forget", params)
+        return {"forgotten": recent_projects.forget(self.config.home_dir, request.folder)}
 
     def _atlas_fetch(self, params: Any) -> JobRun:
         """Make the configured atlas ready: fetch and verify its files, then decode them.
@@ -893,6 +935,10 @@ class _ProjectStatusParams(_ProjectParams):
     sections: bool = False
 
 
+class _ProjectOpenParams(_ProjectParams):
+    sections: bool = True
+
+
 class _ProjectSetOrderParams(_ProjectParams):
     order: list[str]
 
@@ -924,6 +970,20 @@ def _project_to_dict(project: Project) -> dict[str, Any]:
     return {"folder": str(project.folder), **project.state.model_dump(mode="json")}
 
 
+def _remember(home_dir: Path, project: dict[str, Any]) -> None:
+    """Put a project that was opened or made on the recent projects.
+
+    The project is there and its request is answered whether or not the list
+    can be written: a home that is read-only loses the list, not the work.
+    """
+    try:
+        recent_projects.record(home_dir, Path(project["folder"]), project["name"])
+    except OSError as error:
+        logger.warning(
+            "The recent projects cannot be written (%s: %s)", type(error).__name__, error
+        )
+
+
 def _project_create(params: Any) -> JobRun:
     """Make a project of the images of a folder, or of the images listed.
 
@@ -953,9 +1013,12 @@ def _project_create(params: Any) -> JobRun:
 
 
 def _project_open(params: Any) -> dict[str, Any]:
-    request = _project_request(_ProjectParams, "project.open", params)
+    request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
-        return _project_to_dict(Project.open(request.folder))
+        opened = _project_to_dict(Project.open(request.folder))
+    if not request.sections:
+        del opened["sections"]
+    return opened
 
 
 def _project_status(params: Any) -> dict[str, Any]:

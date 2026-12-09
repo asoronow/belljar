@@ -36,11 +36,29 @@ export const SERVER_METHODS = [
   "system.status",
   "models.fetch",
   "atlas.fetch",
+  "projects.recent",
+  "projects.forget",
+  "project.open",
+  "project.status",
+  "project.create",
 ] as const;
 
-export const SHELL_METHODS = ["shell.restartServer"] as const;
+/** The methods of the server that run as jobs, which the window may cancel once it started them. */
+export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create"] as const;
+
+/**
+ * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
+ * answers with the absolute path of the folder the user chose, or null;
+ * `shell.cancel` takes `{method}` and stops the jobs of that method this
+ * window started, answering with how many it asked to stop.
+ */
+export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel"] as const;
+
+export const FOLDER_PURPOSES = ["images", "project"] as const;
+export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];
+export type JobMethod = (typeof JOB_METHODS)[number];
 export type ShellMethod = (typeof SHELL_METHODS)[number];
 export type Method = ServerMethod | ShellMethod;
 

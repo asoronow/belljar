@@ -1,11 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { app, BrowserWindow, ipcMain, protocol, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
 
-import { CHANNELS, type InvokeOutcome, type StampedStatus } from "../api.mjs";
+import { CHANNELS, type FolderPurpose, type InvokeOutcome, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset } from "./assets.mjs";
-import { invoke } from "./bridge.mjs";
+import { createBridge } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
 import { serverCommand } from "./server-command.mjs";
 import { windowPreferences } from "./window.mjs";
@@ -14,6 +14,17 @@ const SHELL_ROOT = join(import.meta.dirname, "..");
 const RENDERER_ROOT = join(SHELL_ROOT, "renderer");
 const PRELOAD = join(SHELL_ROOT, "preload", "preload.cjs");
 const GROUND = "#0E141A";
+const CANCEL_TIME_LIMIT_MS = 30_000;
+
+const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
+  images: { title: "Images folder", buttonLabel: "Choose", properties: ["openDirectory"] },
+  // The folder of a project may be one made on the spot.
+  project: {
+    title: "Save the project to",
+    buttonLabel: "Choose",
+    properties: ["openDirectory", "createDirectory", "promptToCreate"],
+  },
+};
 
 async function serveAsset(request: Request): Promise<Response> {
   const asset = resolveAsset(RENDERER_ROOT, request.url);
@@ -101,6 +112,20 @@ export function startShell(): void {
     console.error(line);
   });
 
+  const bridge = createBridge({
+    request: (allowed, named, options) => client.request(allowed, named, options),
+    cancel: (id) => client.call("cancel", { id }, { timeoutMs: CANCEL_TIME_LIMIT_MS }),
+    restartServer: () => {
+      client.start();
+    },
+    chooseFolder: async (purpose) => {
+      if (window === null || window.isDestroyed()) {
+        return null;
+      }
+      const chosen = await dialog.showOpenDialog(window, FOLDER_DIALOGS[purpose]);
+      return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+    },
+  });
   ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (!isAppUrl(event.senderFrame?.url)) {
       return Promise.resolve({
@@ -108,16 +133,7 @@ export function startShell(): void {
         error: { kind: "refused", code: null, message: "Requests are taken from the window only" },
       });
     }
-    return invoke(
-      {
-        call: (allowed, named, options) => client.call(allowed, named, options),
-        restartServer: () => {
-          client.start();
-        },
-      },
-      method,
-      params,
-    );
+    return bridge(method, params);
   });
   ipcMain.handle(CHANNELS.serverState, (): StampedStatus => stamped);
 

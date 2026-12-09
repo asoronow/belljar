@@ -69,11 +69,203 @@ async function fetchFiles(id: unknown, names: readonly string[], status: () => R
   send({ jsonrpc: "2.0", id, result: { success: errors.length === 0, errors, ...status() } });
 }
 
+const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
+const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" };
+
+interface FakeProject {
+  name: string;
+  sections: number;
+  /** For each step in order, the sections it is done and failed for. */
+  steps: readonly (readonly [number, number])[];
+  settings: Record<string, unknown>;
+  missing: boolean;
+  unreadable: boolean;
+}
+
+function fakeProject(name: string, sections: number, done: readonly number[], extra: Partial<FakeProject> = {}): FakeProject {
+  return {
+    name,
+    sections,
+    steps: STEPS.map((_step, index) => [done[index] ?? 0, 0]),
+    settings: DEFAULT_SETTINGS,
+    missing: false,
+    unreadable: false,
+    ...extra,
+  };
+}
+
+/** The recent projects, newest first, by folder. FAKE_SERVER_PROJECTS=some starts with one of each state. */
+const projects = new Map<string, FakeProject>(
+  env["FAKE_SERVER_PROJECTS"] === "some"
+    ? [
+        ["/data/cohort-b/brain-6", fakeProject("Brain 6", 41, [41, 41, 41, 28])],
+        ["/data/cohort-b/brain-5", fakeProject("Brain 5", 38, [38, 38, 38, 38, 38, 38])],
+        [
+          "/data/cohort-b/brain-4",
+          fakeProject("Brain 4", 40, [], {
+            steps: [
+              [40, 0],
+              [40, 0],
+              [37, 3],
+              [0, 0],
+              [0, 0],
+              [0, 0],
+            ],
+            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+          }),
+        ],
+        ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],
+        ["/Volumes/Scope/brain-2", fakeProject("Brain 2", 0, [], { missing: true })],
+      ]
+    : [],
+);
+const recentFails = env["FAKE_SERVER_RECENT_FAILS"] === "1";
+const createStepMs = Number(env["FAKE_SERVER_CREATE_STEP_MS"] ?? "0");
+const createImages = Number(env["FAKE_SERVER_CREATE_IMAGES"] ?? "3");
+const cancelled = new Set<unknown>();
+const runningJobs = new Set<unknown>();
+
+function refuse(id: unknown, message: string): void {
+  send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
+}
+
+/** The project of a folder, or null once the request was refused for there being none to read. */
+function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeProject] | null {
+  const folder = params["folder"];
+  if (typeof folder !== "string" || !folder.startsWith("/")) {
+    refuse(id, "Invalid params: folder: an absolute path is required");
+    return null;
+  }
+  const project = projects.get(folder);
+  if (project === undefined || project.missing) {
+    refuse(id, `${folder} holds no project`);
+    return null;
+  }
+  if (project.unreadable) {
+    refuse(id, `${folder}/project.json cannot be read as a project`);
+    return null;
+  }
+  return [folder, project];
+}
+
+function opened(folder: string, project: FakeProject, sections = true): Record<string, unknown> {
+  const answer = { folder, schema_version: 1, name: project.name, settings: project.settings };
+  return sections
+    ? { ...answer, sections: Array.from({ length: project.sections }, (_section, index) => ({ stem: `s${String(index + 1)}` })) }
+    : answer;
+}
+
+function toHead(folder: string, project: FakeProject): void {
+  const rest = [...projects].filter(([other]) => other !== folder);
+  projects.clear();
+  projects.set(folder, project);
+  for (const [other, kept] of rest) {
+    projects.set(other, kept);
+  }
+}
+
+async function createProject(id: unknown, params: Record<string, unknown>): Promise<void> {
+  const folder = String(params["folder"]);
+  const images = String(params["images"]);
+  runningJobs.add(id);
+  try {
+    if (projects.has(folder) && projects.get(folder)?.missing !== true) {
+      refuse(id, `${folder} already holds a project`);
+      return;
+    }
+    if (images.endsWith("/empty")) {
+      refuse(id, `${images} holds no image that can be read`);
+      return;
+    }
+    for (let index = 0; index < createImages; index++) {
+      if (cancelled.has(id)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        method: "progress",
+        params: {
+          id,
+          current: index,
+          total: createImages,
+          message: `Reading s${String(index + 1)}.tif`,
+          section: `s${String(index + 1)}`,
+          eta_seconds: null,
+        },
+      });
+      await delay(createStepMs);
+    }
+    const settings = typeof params["settings"] === "object" && params["settings"] !== null ? params["settings"] : {};
+    const project = fakeProject(typeof params["name"] === "string" ? params["name"] : (folder.split("/").pop() ?? folder), createImages, [], {
+      settings: { ...DEFAULT_SETTINGS, ...settings },
+    });
+    toHead(folder, project);
+    send({ jsonrpc: "2.0", id, result: opened(folder, project) });
+  } finally {
+    runningJobs.delete(id);
+  }
+}
+
 function answer(id: unknown, method: unknown, params: Record<string, unknown>): void {
   const result = (value: unknown): void => {
     send({ jsonrpc: "2.0", id, result: value });
   };
   switch (method) {
+    case "projects.recent":
+      if (recentFails) {
+        send({ jsonrpc: "2.0", id, error: { code: -32603, message: "The list of recent projects cannot be read" } });
+        break;
+      }
+      result({
+        projects: [...projects].map(([folder, project]) => ({
+          folder,
+          name: project.name,
+          last_opened: "2026-12-01T10:00:00+00:00",
+          missing: project.missing,
+        })),
+      });
+      break;
+    case "projects.forget":
+      result({ forgotten: projects.delete(String(params["folder"])) });
+      break;
+    case "project.open": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        toHead(...found);
+        result(opened(...found, params["sections"] !== false));
+      }
+      break;
+    }
+    case "project.status": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        const [folder, project] = found;
+        result({
+          folder,
+          name: project.name,
+          section_count: project.sections,
+          steps: Object.fromEntries(
+            STEPS.map((step, index) => {
+              const [done, failed] = project.steps[index] ?? [0, 0];
+              return [step, { pending: project.sections - done - failed, done, failed }];
+            }),
+          ),
+        });
+      }
+      break;
+    }
+    case "project.create":
+      void createProject(id, params);
+      break;
+    case "cancel": {
+      const running = runningJobs.has(params["id"]);
+      if (running) {
+        cancelled.add(params["id"]);
+      }
+      result({ cancelled: running });
+      break;
+    }
     case "ping":
       result("pong");
       break;

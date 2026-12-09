@@ -1,37 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SERVER_METHODS, type Params } from "../api.mjs";
-import { invoke, TIME_LIMITS_MS, type BridgeTargets } from "../main/bridge.mjs";
-import { RpcError, RpcTimeoutError, ServerGoneError, type CallOptions } from "../main/rpc-client.mjs";
+import { JOB_METHODS, SERVER_METHODS, type Params } from "../api.mjs";
+import { TIME_LIMITS_MS } from "../main/bridge.mjs";
+import { RpcError, RpcTimeoutError, ServerGoneError } from "../main/rpc-client.mjs";
+import { invoke, invokeChosen, targets } from "./bridge-targets.mjs";
 
-interface Recorded {
-  readonly calls: [string, Params | undefined][];
-  readonly limits: Map<string, CallOptions>;
-  restarts: number;
-}
+const NO_PARAMS_METHODS = [
+  "ping",
+  "config.get",
+  "models.status",
+  "atlas.status",
+  "system.status",
+  "models.fetch",
+  "atlas.fetch",
+  "projects.recent",
+  "shell.restartServer",
+];
 
-function targets(answer: (method: string) => Promise<unknown> = () => Promise.resolve("answered")): BridgeTargets & Recorded {
-  const recorded: BridgeTargets & Recorded = {
-    calls: [],
-    limits: new Map(),
-    restarts: 0,
-    call(method, params, options) {
-      recorded.calls.push([method, params]);
-      recorded.limits.set(method, options);
-      return answer(method);
-    },
-    restartServer() {
-      recorded.restarts += 1;
-    },
-  };
-  return recorded;
-}
-
-test("the window reaches the status and fetch methods and no step of the pipeline", () => {
+test("the window reaches the status, fetch and project methods and no step of the pipeline", () => {
   assert.deepEqual(
     [...SERVER_METHODS],
-    ["ping", "config.get", "models.status", "atlas.status", "system.status", "models.fetch", "atlas.fetch"],
+    [
+      "ping",
+      "config.get",
+      "models.status",
+      "atlas.status",
+      "system.status",
+      "models.fetch",
+      "atlas.fetch",
+      "projects.recent",
+      "projects.forget",
+      "project.open",
+      "project.status",
+      "project.create",
+    ],
   );
 });
 
@@ -46,7 +49,7 @@ test("an allowed method is passed on without params and its result returned", as
   ]);
 });
 
-for (const method of [...SERVER_METHODS, "shell.restartServer"]) {
+for (const method of NO_PARAMS_METHODS) {
   test(`${method} takes no params: a request that names any is refused`, async () => {
     const server = targets();
 
@@ -61,7 +64,20 @@ for (const method of [...SERVER_METHODS, "shell.restartServer"]) {
   });
 }
 
-for (const method of ["shutdown", "cancel", "config.set", "pipeline.align", "constructor", "", 7, null, ["ping"]]) {
+for (const method of [
+  "shutdown",
+  "cancel",
+  "config.set",
+  "pipeline.align",
+  "project.set_order",
+  "project.set_settings",
+  "project.check",
+  "constructor",
+  "",
+  7,
+  null,
+  ["ping"],
+]) {
   test(`${JSON.stringify(method)} is refused without reaching the server`, async () => {
     const server = targets();
 
@@ -115,11 +131,17 @@ test("restarting the server is done here and not asked of the server", async () 
   assert.deepEqual(server.calls, []);
 });
 
-test("the control methods are given a time limit and the fetches, which are jobs, none", async () => {
+test("the control methods are given a time limit and the jobs none", async () => {
   const server = targets();
+  const params: Readonly<Record<string, Params>> = {
+    "projects.forget": { folder: "/data/brain" },
+    "project.open": { folder: "/data/brain" },
+    "project.status": { folder: "/data/brain" },
+    "project.create": { folder: "/data/brain", images: "/data/raw" },
+  };
 
   for (const method of SERVER_METHODS) {
-    await invoke(server, method, undefined);
+    assert.equal((await invokeChosen(server, method, params[method])).ok, true, method);
   }
 
   assert.deepEqual(Object.fromEntries(server.limits), {
@@ -130,8 +152,16 @@ test("the control methods are given a time limit and the fetches, which are jobs
     "system.status": { timeoutMs: 120_000 },
     "models.fetch": {},
     "atlas.fetch": {},
+    "projects.recent": { timeoutMs: 30_000 },
+    "projects.forget": { timeoutMs: 30_000 },
+    "project.open": { timeoutMs: 30_000 },
+    "project.status": { timeoutMs: 30_000 },
+    "project.create": {},
   });
-  assert.deepEqual(Object.keys(TIME_LIMITS_MS).filter((method) => method.endsWith(".fetch")), []);
+  assert.deepEqual(
+    JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),
+    [],
+  );
 });
 
 test("a call that ran out of time comes back as unavailable", async () => {

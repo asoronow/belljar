@@ -2,7 +2,7 @@ import type { InvokeOutcome, ServerStatus } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
-export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus";
+export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half";
 
 export type FileGroup = "models" | "atlas";
 
