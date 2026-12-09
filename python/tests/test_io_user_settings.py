@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import pytest
 from belljar.config import AtlasConfig, BelljarConfig, DetectionConfig
 from belljar.io import atomic, user_settings
 from belljar.io.user_settings import (
+    LOCK_SUFFIX,
     SCHEMA_VERSION,
     SET_ASIDE_SUFFIX,
     SETTINGS_FILE,
@@ -36,6 +38,15 @@ def _write(home: Path, content: Any) -> bytes:
     raw = content if isinstance(content, bytes) else json.dumps(content).encode()
     (home / SETTINGS_FILE).write_bytes(raw)
     return raw
+
+
+def _names(home: Path) -> list[str]:
+    """What is in the home beside the lock, which stays once a change was made."""
+    return sorted(path.name for path in home.iterdir() if path != _lock_file(home))
+
+
+def _lock_file(home: Path) -> Path:
+    return home / (SETTINGS_FILE + LOCK_SUFFIX)
 
 
 def _file(home: Path) -> Any:
@@ -107,7 +118,7 @@ class TestFile:
         _settings(home).set({"align": {"torch_threads": 2}})
 
         assert flushed
-        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert _names(home) == [SETTINGS_FILE]
         assert (home / SETTINGS_FILE).read_bytes().endswith(b"}\n")
 
     def test_file_that_cannot_be_written_changes_nothing(
@@ -292,7 +303,7 @@ class TestFileThatCannotBeRead:
         assert settings.values == {}
         assert settings.applied(config) is config
         assert (home / SETTINGS_FILE).read_bytes() == raw
-        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert _names(home) == [SETTINGS_FILE]
 
     def test_file_is_kept_aside_when_a_new_one_is_written(self, home: Path) -> None:
         raw = _write(home, {"schema_version": 2, "values": {"align": {"speed": "fast"}}})
@@ -305,6 +316,85 @@ class TestFileThatCannotBeRead:
         assert (settings.status, settings.problem) == ("ok", None)
         assert _settings(home).status == "ok"
 
+    def test_change_is_laid_over_what_another_wrote_since_the_file_was_read(
+        self, home: Path
+    ) -> None:
+        first, second = _settings(home), _settings(home)
+
+        first.set({"align": {"torch_threads": 2}})
+        second.set({"detection": {"tile_size": 512}})
+        first.reset(["align.torch_threads"])
+        second.set({"detection": {"overlap_ratio": 0.3}})
+
+        assert _file(home)["values"] == {"detection": {"tile_size": 512, "overlap_ratio": 0.3}}
+        assert second.values == _file(home)["values"]
+        assert _lock_file(home).read_bytes() == b""
+
+    def test_change_waits_for_the_one_another_is_making(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        first, second = _settings(home), _settings(home)
+        writing, go_on = threading.Event(), threading.Event()
+        write_durably = user_settings.write_durably
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            writing.set()
+            assert go_on.wait(10)
+            return write_durably(*args, **kwargs)
+
+        monkeypatch.setattr(user_settings, "write_durably", held)
+        slow = threading.Thread(target=first.set, args=({"align": {"torch_threads": 2}},))
+        slow.start()
+        assert writing.wait(10)
+        monkeypatch.setattr(user_settings, "write_durably", write_durably)
+        waiting = threading.Thread(target=second.set, args=({"detection": {"tile_size": 512}},))
+        waiting.start()
+
+        waiting.join(0.2)
+        assert waiting.is_alive()
+        assert not (home / SETTINGS_FILE).exists()
+        go_on.set()
+        slow.join(10)
+        waiting.join(10)
+
+        assert not waiting.is_alive()
+        assert _file(home)["values"] == {
+            "align": {"torch_threads": 2},
+            "detection": {"tile_size": 512},
+        }
+
+    def test_values_set_by_two_at_once_are_all_kept(self, home: Path) -> None:
+        def set_all(section: str, field: str, values: list[Any]) -> None:
+            settings = _settings(home)
+            for value in values:
+                settings.set({section: {field: value}})
+
+        threads = [
+            threading.Thread(target=set_all, args=("align", "torch_threads", list(range(1, 21)))),
+            threading.Thread(
+                target=set_all, args=("detection", "tile_size", list(range(300, 320)))
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+
+        assert _file(home)["values"] == {
+            "align": {"torch_threads": 20},
+            "detection": {"tile_size": 319},
+        }
+
+    def test_home_that_cannot_hold_the_lock_is_an_error(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        settings = _settings(home)
+        home.write_text("a file where the home should be")
+
+        with pytest.raises(SettingsError, match="cannot be written"):
+            settings.set({"align": {"torch_threads": 2}})
+
+        assert home.read_text() == "a file where the home should be"
+
     def test_file_kept_aside_earlier_is_never_written_over(self, home: Path) -> None:
         kept = []
         for content in (b"{", b"[1]", b"not json"):
@@ -313,7 +403,7 @@ class TestFileThatCannotBeRead:
 
         aside = home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)
         assert [aside.read_bytes(), *(Path(f"{aside}.{n}").read_bytes() for n in (1, 2))] == kept
-        assert len(list(home.iterdir())) == 4
+        assert len(_names(home)) == 4
         assert _settings(home).status == "ok"
 
     def test_two_that_read_the_same_bad_file_set_it_aside_once_and_keep_both_values(
@@ -328,7 +418,7 @@ class TestFileThatCannotBeRead:
         both = {"align": {"torch_threads": 2}, "detection": {"tile_size": 512}}
         assert _file(home)["values"] == second.values == both
         assert second.status == "ok"
-        assert sorted(path.name for path in home.iterdir()) == [
+        assert _names(home) == [
             SETTINGS_FILE,
             SETTINGS_FILE + SET_ASIDE_SUFFIX,
         ]
@@ -358,7 +448,7 @@ class TestFileThatCannotBeRead:
         with pytest.raises(SettingsError, match="keeps being changed"):
             settings.set({"align": {"torch_threads": 2}})
 
-        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert _names(home) == [SETTINGS_FILE]
         assert (home / SETTINGS_FILE).read_bytes() == raw
 
     def test_file_that_cannot_be_read_is_reported_and_kept_aside(self, home: Path) -> None:
@@ -396,7 +486,7 @@ class TestFileThatCannotBeRead:
 
         assert _file(home)["values"] == {"align": {"torch_threads": 2}}
         assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
-        assert sorted(path.name for path in home.iterdir()) == [
+        assert _names(home) == [
             SETTINGS_FILE,
             SETTINGS_FILE + SET_ASIDE_SUFFIX,
         ]
@@ -419,7 +509,7 @@ class TestFileThatCannotBeRead:
         with pytest.raises(SettingsError):
             settings.set({"align": {"torch_threads": 2}})
 
-        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert _names(home) == [SETTINGS_FILE]
         assert (home / SETTINGS_FILE).read_bytes() == raw
         assert (settings.status, settings.values) == ("malformed", {})
 
@@ -448,7 +538,7 @@ class TestFileThatCannotBeRead:
 
         settings.set({"align": {"torch_threads": 2}})
 
-        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert _names(home) == [SETTINGS_FILE]
         assert settings.status == "ok"
 
     def test_values_that_are_no_settings_are_left_out_and_the_rest_are_in_force(

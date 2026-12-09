@@ -124,6 +124,15 @@ class TestSet:
         assert client.call("config.get")["result"] == before
         assert not (home / SETTINGS_FILE).exists()
 
+    def test_two_servers_on_one_home_keep_what_each_other_set(self, home: Path) -> None:
+        with Client(_server(home)) as first, Client(_server(home)) as second:
+            first.call("settings.set", {"values": {"align": {"torch_threads": 2}}})
+            answer = second.call("settings.set", {"values": {"detection": {"tile_size": 512}}})
+
+        both = {"align": {"torch_threads": 2}, "detection": {"tile_size": 512}}
+        assert answer["result"]["values"] == both
+        assert _file(home)["values"] == both
+
     def test_age_range_selects_its_atlas_and_is_kept(self, home: Path) -> None:
         answer = _call(home, "settings.set", {"values": {"atlas": {"age_range": "p4_6"}}})
 

@@ -38,6 +38,11 @@ never written over: the next ones are ``settings.json.set-aside.1``,
 ``.2`` and so on. Only the file that was read is set aside. When another
 one has taken its place since, that one is read and the change made to what
 it holds.
+
+Two servers may run on one home. Each change is made under a lock on
+``settings.json.lock``, which the system releases when its holder ends: the
+file is read again, the change laid over what it holds now, and the whole
+checked and written, so that neither server drops what the other set.
 """
 
 from __future__ import annotations
@@ -49,7 +54,8 @@ import itertools
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Literal
+import sys
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from pydantic import ValidationError
 
@@ -57,12 +63,13 @@ from belljar.config import BelljarConfig
 from belljar.io.atomic import file_token, write_durably
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from belljar.io.atomic import FileToken
 
 __all__ = [
+    "LOCK_SUFFIX",
     "SCHEMA_VERSION",
     "SETTINGS_FILE",
     "SET_ASIDE_SUFFIX",
@@ -76,6 +83,7 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_FILE = "settings.json"
 SET_ASIDE_SUFFIX = ".set-aside"
+LOCK_SUFFIX = ".lock"
 SCHEMA_VERSION = 1
 
 NOT_SETTINGS = frozenset({"home_dir"})
@@ -127,6 +135,7 @@ class UserSettings:
     def __init__(self, home_dir: Path, base: BelljarConfig) -> None:
         self.path = home_dir / SETTINGS_FILE
         self.set_aside_path = self.path.with_name(self.path.name + SET_ASIDE_SUFFIX)
+        self.lock_path = self.path.with_name(self.path.name + LOCK_SUFFIX)
         self._base = _dump(base)
         self.values: dict[str, Any] = {}
         self.status: Status = "missing"
@@ -270,21 +279,37 @@ class UserSettings:
         logger.warning("%s: %s", self.path, self.problem)
 
     def _change(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
-        """Write what ``change`` makes of the values kept, read again if the file changed."""
-        for _ in range(_TRIES):
-            if self._write(change(self.values)):
-                return
-            self._read()
+        """Write what ``change`` makes of the values the file holds now."""
+        with self._locked():
+            # The lock keeps out a server, and not whoever else writes the file.
+            for _ in range(_TRIES):
+                self._read()
+                if self._write(change(self.values)):
+                    return
         raise SettingsError(
             "The settings cannot be written (the settings file keeps being changed)"
         )
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            file = open(self.lock_path, "ab")  # noqa: SIM115
+        except OSError as error:
+            logger.warning("The settings cannot be written (%s)", error)
+            raise SettingsError(f"The settings cannot be written ({error})") from error
+        with file:
+            _lock(file)
+            try:
+                yield
+            finally:
+                _unlock(file)
 
     def _write(self, values: dict[str, Any]) -> bool:
         """Write the file; False, with nothing written, if it is not the file that was read."""
         content = {"schema_version": SCHEMA_VERSION, "values": values}
         encoded = (json.dumps(content, indent=2, allow_nan=False) + "\n").encode()
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
             set_aside = self.status not in ("ok", "missing")
             write_durably(self.path, encoded, before_placing=self._set_aside if set_aside else None)
         except _NotTheFileRead:
@@ -327,6 +352,37 @@ def _same(path: Path, other: Path) -> bool:
         return path.is_file() and other.is_file() and path.read_bytes() == other.read_bytes()
     except OSError:
         return False
+
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(file: BinaryIO) -> None:
+        while True:
+            file.seek(0)
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError as error:
+                # The call gives up after ten seconds of waiting for the holder.
+                if error.errno not in (errno.EACCES, errno.EDEADLK):
+                    raise
+            else:
+                return
+
+    def _unlock(file: BinaryIO) -> None:
+        file.seek(0)
+        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _lock(file: BinaryIO) -> None:
+        # A lock of the open file, so that two in one process keep each other out as two
+        # processes do.
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
+
+    def _unlock(file: BinaryIO) -> None:
+        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
 
 
 def _keep(source: Path, target: Path) -> None:
