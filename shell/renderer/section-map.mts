@@ -105,7 +105,6 @@ export function createSectionMap(): SectionMap {
           "data-index": String(index),
           tabindex: index === 0 ? "0" : "-1",
           "aria-label": `${section.stem}, ${SECTION_STATE_WORDS[section.state]}`,
-          title: section.stem,
         }),
       );
       grid.dataset["density"] = mapDensity(sections.length);
