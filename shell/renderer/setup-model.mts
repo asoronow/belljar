@@ -62,7 +62,7 @@ export interface Tile {
 export type BannerAction = "fetch" | "restart";
 
 export type Banner =
-  | { readonly kind: "action"; readonly text: string; readonly action: BannerAction }
+  | { readonly kind: "action"; readonly text: string; readonly action: BannerAction; readonly label: string }
   | { readonly kind: "progress"; readonly text: string; readonly fraction: number | null };
 
 export interface SetupView {
@@ -208,7 +208,7 @@ function diskTile(system: SystemKnowledge): Tile {
 
 function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   if (state.server === "failed" || state.server === "stopped") {
-    return { kind: "action", text: "The environment did not start", action: "restart" };
+    return { kind: "action", text: "The environment did not start", action: "restart", label: "Try again" };
   }
   if (state.activity !== null) {
     return {
@@ -223,7 +223,8 @@ function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   const [only] = missing;
   const what = missing.length === 1 && only !== undefined ? only.label : `${String(missing.length)} files`;
   const happened = state.fetchFailed ? "did not download" : missing.length === 1 ? "is missing" : "are missing";
-  return { kind: "action", text: `${what} ${happened}`, action: "fetch" };
+  // "Try again" is for what has been tried: before the first fetch the action is a download.
+  return { kind: "action", text: `${what} ${happened}`, action: "fetch", label: state.fetchFailed ? "Try again" : "Download" };
 }
 
 function summary(state: SetupState, missing: readonly FileRow[]): Mark {

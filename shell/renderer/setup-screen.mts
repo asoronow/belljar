@@ -48,7 +48,9 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
   let asked: string | null = null;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Setup");
-  const bannerSlot = el("div", { class: "banner-slot" });
+  // The slot stays in the page and only what is in it changes: a live region is read out
+  // when its content changes, not when it is itself put in.
+  const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const tiles = el("dl", { class: "tiles" });
   const files = el("ul", { class: "file-list" });
   const element = el(
@@ -84,15 +86,16 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
       running.update(banner.text, banner.fraction);
     } else {
       running = null;
-      // Built again only when it says something else: an alert is read out each time it appears.
-      const asking = `${banner.action}:${banner.text}`;
+      // Built again only when it says something else, so that the button keeps the focus and
+      // the same words are not read out twice.
+      const asking = `${banner.action}:${banner.label}:${banner.text}`;
       if (asked !== asking) {
         asked = asking;
         bannerSlot.replaceChildren(
           actionBanner({
             tone: "fail",
             text: banner.text,
-            action: { label: "Try again", variant: "primary", onPress: act[banner.action] },
+            action: { label: banner.label, variant: "primary", onPress: act[banner.action] },
           }),
         );
       }

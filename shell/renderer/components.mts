@@ -58,11 +58,15 @@ export function button(options: ButtonOptions): HTMLButtonElement {
   return made;
 }
 
-/** An action that cannot be taken: dashed, with a lock, and out of reach of a press. */
+/**
+ * An action that cannot be taken: dashed, with a lock. It stays in the tab
+ * order, so that a keyboard finds it and hears that it is locked, and a press
+ * does nothing.
+ */
 export function lockedButton(label: string): HTMLButtonElement {
   return el(
     "button",
-    { type: "button", class: "button button--locked", disabled: "" },
+    { type: "button", class: "button button--locked", "aria-disabled": "true" },
     icon("lock"),
     el("span", {}, label),
     el("span", { class: "visually-hidden" }, " (locked)"),
@@ -79,7 +83,7 @@ export interface ActionBannerOptions {
 export function actionBanner(options: ActionBannerOptions): HTMLElement {
   return el(
     "div",
-    { class: "banner", "data-tone": options.tone, role: "alert" },
+    { class: "banner", "data-tone": options.tone },
     icon(options.tone === "fail" ? "cross" : "alert", 18),
     el("span", { class: "banner__text" }, options.text),
     button(options.action),
@@ -93,8 +97,8 @@ export interface ProgressBanner {
 }
 
 export function progressBanner(): ProgressBanner {
-  // Only the text is announced when it changes; the bar carries the figure.
-  const text = el("span", { class: "banner__text", role: "status" });
+  // The figure is left to the bar, so that a reader is not told each percent.
+  const text = el("span", { class: "banner__text" });
   const percent = el("span", { class: "banner__percent", "aria-hidden": "true" });
   const bar = el("progress", { class: "banner__bar", max: "1", "aria-label": "Progress" });
   const element = el("div", { class: "banner", "data-tone": "run" }, icon("busy", 18), text, percent, bar);

@@ -64,3 +64,20 @@ test("each vendored font family comes with its licence", async () => {
     assert.match(licence, /SIL OPEN FONT LICENSE Version 1\.1/);
   }
 });
+
+function rule(sheet: string, selector: string): string {
+  const start = sheet.indexOf(`${selector} {`);
+  assert.ok(start >= 0, `no rule for ${selector}`);
+  return sheet.slice(start, sheet.indexOf("}", start));
+}
+
+test("the focus ring has an outline for forced colours to paint, and no rule takes it from a control", async () => {
+  const base = await readFile(join(RENDERER, "styles", "base.css"), "utf8");
+  const components = await readFile(join(RENDERER, "styles", "components.css"), "utf8");
+
+  assert.match(rule(base, "\n:focus-visible"), /outline: 2px solid transparent;/);
+  const removals = [...`${base}\n${components}`.matchAll(/([^{}]+)\{[^}]*outline: (?:none|0);/g)].map((match) =>
+    (match[1] ?? "").replace(/\/\*[^]*?\*\//g, "").trim(),
+  );
+  assert.deepEqual(removals, [".screen__heading:focus,\n.screen__heading:focus-visible"]);
+});
