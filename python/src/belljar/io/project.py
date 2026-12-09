@@ -7,9 +7,12 @@ What the steps produce goes into fixed folders of the project::
     history.jsonl    one JSON line per change, appended and never rewritten
     max/  sharpened/  detections/  estimates/  annotations/  review/  counts/  logs/
 
-``project.json`` is replaced whole on every change, through a part file moved
-into place, so a reader finds the state before the change or after it. It
-holds one section per line.
+``project.json`` is replaced whole on every change: the new content is
+written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
+flushed to the disk, and moved into place, so a reader finds the state before
+the change or after it. It holds one section per line. A line of the history
+is flushed to the disk before the change it records is reported as made.
+Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 
 No file of the project is indexed. An output has a fixed name made from the
 stem of its section, so it is found by its path, and what an image is (its
@@ -28,6 +31,8 @@ import json
 import logging
 import os
 import re
+import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,7 +40,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from belljar.io.atomic import written_whole
 from belljar.pipeline.params import PolaritySetting
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
@@ -550,13 +554,50 @@ class Project:
         head = self.state.model_dump_json(exclude={"sections"})
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
         content = f'{head[:-1]},"sections":[\n{sections}\n]}}\n'
-        with written_whole(self.folder / PROJECT_FILE) as part:
-            part.write_text(content, encoding="utf-8")
+        _write_whole(self.folder / PROJECT_FILE, content.encode("utf-8"))
 
     def _record(self, event: str, **details: Any) -> None:
         line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
-        with open(self.folder / HISTORY_FILE, "a", encoding="utf-8") as history:
-            history.write(line + "\n")
+        with open(self.folder / HISTORY_FILE, "ab") as history:
+            history.write(f"{line}\n".encode())
+            history.flush()
+            os.fsync(history.fileno())
+
+
+_REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
+"""Seconds waited after each refusal to move a file into place, before the last try."""
+
+
+def _write_whole(path: Path, content: bytes) -> None:
+    """Put a file in its place whole and on the disk, or leave its place as it was.
+
+    The content goes to a file of its own beside ``path``, under a name no
+    other write has, so that two writes never share a file.
+    """
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(temp, "xb") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        _replace(temp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temp.unlink()
+        raise
+
+
+def _replace(temp: Path, path: Path) -> None:
+    # Windows refuses to replace a file that a reader, a virus scanner or an indexer has open,
+    # and lets go of it within moments.
+    for pause in (*_REPLACE_PAUSES, None):
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if pause is None:
+                raise
+            time.sleep(pause)
 
 
 def _output(step: str) -> _Output:

@@ -32,6 +32,10 @@ def _history(folder: Path) -> list[dict]:
     return [json.loads(line) for line in (folder / HISTORY_FILE).read_text().splitlines()]
 
 
+def _names(folder: Path) -> list[str]:
+    return sorted(path.name for path in folder.iterdir())
+
+
 def _stems(project: Project) -> list[str]:
     return [section.stem for section in project.state.sections]
 
@@ -380,10 +384,11 @@ class TestSaving:
         assert [section["stem"] for section in written["sections"]] == ["s1", "s2", "s10"]
         assert text.count("\n") == 2 + len(written["sections"])
 
-    def test_no_part_file_is_left_beside_the_project_file(self, project: Project) -> None:
+    def test_no_other_file_is_left_beside_the_project_file(self, project: Project) -> None:
         project.mark("align", "s2", "done")
+        project.set_order(["s10", "s2", "s1"])
 
-        assert not list(project.folder.glob("*.part"))
+        assert _names(project.folder) == sorted([*FOLDERS, PROJECT_FILE, HISTORY_FILE])
 
     def test_change_that_cannot_be_written_leaves_the_file_as_it_was(
         self, project: Project, monkeypatch: pytest.MonkeyPatch
@@ -398,7 +403,114 @@ class TestSaving:
             project.mark("align", "s2", "done")
 
         assert (project.folder / PROJECT_FILE).read_bytes() == before
-        assert not list(project.folder.glob("*.part"))
+        assert _names(project.folder) == sorted([*FOLDERS, PROJECT_FILE, HISTORY_FILE])
+
+    def test_each_write_goes_through_a_file_of_its_own_beside_the_project_file(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        moved: list[tuple[Path, Path]] = []
+        replace = os.replace
+
+        def recording(source: Path, target: Path) -> None:
+            moved.append((Path(source), Path(target)))
+            replace(source, target)
+
+        monkeypatch.setattr(os, "replace", recording)
+        project.mark("align", "s1", "done")
+        project.mark("align", "s2", "done")
+
+        (first, target), (second, _) = moved
+        assert target == project.folder / PROJECT_FILE
+        assert first != second
+        for temp in (first, second):
+            assert temp.parent == project.folder
+            assert temp.name.startswith(".project.json.")
+            assert temp.name.endswith(".tmp")
+
+    def test_state_is_on_the_disk_before_it_is_moved_into_place_and_so_is_the_history(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        done: list[str] = []
+        replace, fsync = os.replace, os.fsync
+        sizes = {HISTORY_FILE: (project.folder / HISTORY_FILE).stat().st_size}
+
+        def synced(descriptor: int) -> None:
+            fsync(descriptor)
+            size = os.fstat(descriptor).st_size
+            done.append("history" if size < 4 * sizes[HISTORY_FILE] else "state")
+
+        def replaced(source: Path, target: Path) -> None:
+            done.append("moved")
+            replace(source, target)
+
+        monkeypatch.setattr(os, "fsync", synced)
+        monkeypatch.setattr(os, "replace", replaced)
+        project.set_order(["s10", "s2", "s1"])
+
+        assert done == ["state", "moved", "history"]
+
+    def test_move_that_is_refused_for_a_moment_is_tried_again(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pauses: list[float] = []
+        refusals = iter([PermissionError("in use"), PermissionError("in use")])
+        replace = os.replace
+
+        def refusing(source: Path, target: Path) -> None:
+            refusal = next(refusals, None)
+            if refusal is not None:
+                raise refusal
+            replace(source, target)
+
+        monkeypatch.setattr(os, "replace", refusing)
+        monkeypatch.setattr(project_module.time, "sleep", pauses.append)
+        project.mark("align", "s2", "done")
+
+        assert len(pauses) == 2
+        assert Project.open(project.folder).state.sections[1].steps["align"].status == "done"
+
+    def test_move_that_is_refused_every_time_fails_after_five_tries_within_100_ms(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = (project.folder / PROJECT_FILE).read_bytes()
+        pauses: list[float] = []
+        tries: list[Path] = []
+
+        def refusing(source: Path, target: Path) -> None:
+            tries.append(Path(source))
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(os, "replace", refusing)
+        monkeypatch.setattr(project_module.time, "sleep", pauses.append)
+        with pytest.raises(PermissionError, match="in use"):
+            project.mark("align", "s2", "done")
+
+        assert len(tries) == 5
+        assert len(pauses) == 4
+        assert sum(pauses) <= 0.1
+        assert (project.folder / PROJECT_FILE).read_bytes() == before
+        assert _names(project.folder) == sorted([*FOLDERS, PROJECT_FILE, HISTORY_FILE])
+
+    def test_both_files_are_written_as_bytes_so_that_lines_end_the_same_everywhere(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        modes: list[str] = []
+
+        def recording(file: object, mode: str = "r", *args: object, **kwargs: object) -> object:
+            if Path(str(file)).parent == tmp_path / "p":
+                modes.append(mode)
+            return open(file, mode, *args, **kwargs)  # type: ignore[call-overload]
+
+        monkeypatch.setattr(project_module, "open", recording, raising=False)
+        created = Project.create(tmp_path / "p", images)
+        created.mark("align", "s2", "done", {"note": "a\nb"})
+
+        assert len(modes) == 4
+        assert all("b" in mode for mode in modes)
+        for name in (PROJECT_FILE, HISTORY_FILE):
+            content = (created.folder / name).read_bytes()
+            assert content.endswith(b"\n")
+            assert b"\r" not in content
 
     def test_history_is_appended_to_and_what_it_held_is_kept(self, project: Project) -> None:
         held = (project.folder / HISTORY_FILE).read_text()
