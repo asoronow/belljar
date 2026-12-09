@@ -22,6 +22,26 @@ WINDOW_CALLS = (
     "cv2.namedWindow",
 )
 
+COMPUTED_IMPORTS = {
+    # The steps are imported by the names the same module registers them under, which are
+    # constants there and are followed as such.
+    ("belljar.pipeline.steps", "registered.module"),
+}
+"""The imports of a name that is not a constant, each known to stay inside the package."""
+
+FOLLOWED_STARTS = ("belljar.",)
+"""What a name put together has to start with: every module under the start is followed."""
+
+
+def _imports_the_unknown(module: ModuleImports) -> list[str]:
+    """The imports of a module by a name that cannot be told from its source."""
+    return [
+        f"{module.name} imports {computed}"
+        for computed in sorted(module.computed)
+        if (module.name, computed) not in COMPUTED_IMPORTS
+        and not (computed.endswith("*") and computed.startswith(FOLLOWED_STARTS))
+    ]
+
 
 def _opens_a_window(module: ModuleImports) -> list[str]:
     """What a module imports or calls that can open a window, each named with the module."""
@@ -59,14 +79,85 @@ class TestReader:
             found.external
         )
         assert found.third_party == {"numpy", "matplotlib", "napari", "qtpy"}
-        assert {"plt.show", "cv2.imshow"} <= found.calls
+        assert {"plt.show", "matplotlib.pyplot.show", "cv2.imshow"} <= found.calls
         assert _opens_a_window(found) == [
             "belljar.made_up imports matplotlib.pyplot",
             "belljar.made_up imports napari.viewer",
             "belljar.made_up imports qtpy.QtWidgets",
             "belljar.made_up imports qtpy.QtWidgets.QApplication",
             "belljar.made_up calls cv2.imshow",
+            "belljar.made_up calls matplotlib.pyplot.show",
             "belljar.made_up calls plt.show",
+        ]
+
+    def test_call_is_found_under_whatever_name_the_module_gave_what_it_imported(self) -> None:
+        text = (
+            "import cv2 as cv\n"
+            "from cv2 import imshow, waitKey as wait\n"
+            "from matplotlib.pyplot import show\n"
+            "import matplotlib.pyplot as drawing\n"
+            "def late():\n"
+            "    from cv2 import namedWindow\n"
+            "    namedWindow('window')\n"
+            "    imshow('window', None)\n"
+            "    wait(0)\n"
+            "    cv.imshow('window', None)\n"
+            "    show()\n"
+            "    drawing.show()\n"
+            "    print(len('not imported'))\n"
+        )
+
+        found = read_source("belljar.made_up", text, "belljar")
+
+        assert [problem for problem in _opens_a_window(found) if " calls " in problem] == [
+            "belljar.made_up calls cv2.imshow",
+            "belljar.made_up calls cv2.namedWindow",
+            "belljar.made_up calls cv2.waitKey",
+            "belljar.made_up calls matplotlib.pyplot.show",
+        ]
+
+    def test_import_by_a_constant_name_is_an_import_like_any_other(self) -> None:
+        text = (
+            "import importlib\n"
+            "from importlib import import_module as load\n"
+            "importlib.import_module('napari')\n"
+            "load(name='matplotlib.pyplot')\n"
+            "__import__('belljar.viewer.tiles')\n"
+            "importlib.import_module('belljar.config')\n"
+        )
+
+        found = read_source("belljar.made_up", text, "belljar")
+
+        assert {"napari", "matplotlib.pyplot"} <= found.external
+        assert found.internal == {"belljar.viewer.tiles", "belljar.config"}
+        assert found.computed == set()
+        assert _imports_the_unknown(found) == []
+        assert _opens_a_window(found) == [
+            "belljar.made_up imports matplotlib.pyplot",
+            "belljar.made_up imports napari",
+        ]
+
+    def test_import_by_a_name_put_together_is_followed_under_its_start_or_flagged(self) -> None:
+        text = (
+            "import importlib\n"
+            "def load(step, name):\n"
+            "    importlib.import_module(f'belljar.viewer.{step}')\n"
+            "    importlib.import_module('belljar.io.' + step)\n"
+            "    importlib.import_module(f'matplotlib.{step}')\n"
+            "    importlib.import_module(name)\n"
+            "    __import__(name.lower())\n"
+        )
+
+        found = read_source("belljar.made_up", text, "belljar")
+
+        assert {"belljar.viewer.tiles", "belljar.viewer.atlas_view", "belljar.io.project"} <= (
+            found.internal
+        )
+        assert "belljar.config" not in found.internal
+        assert _imports_the_unknown(found) == [
+            "belljar.made_up imports f'matplotlib.{step}'",
+            "belljar.made_up imports name",
+            "belljar.made_up imports name.lower()",
         ]
 
     def test_modules_of_the_package_are_followed_however_they_are_named(self) -> None:
@@ -114,6 +205,16 @@ class TestReader:
 
 
 class TestHeadless:
+    def test_nothing_in_the_package_imports_by_a_name_that_cannot_be_followed(self) -> None:
+        modules = every_module()
+        found = [problem for module in modules.values() for problem in _imports_the_unknown(module)]
+        known = {
+            (module.name, computed) for module in modules.values() for computed in module.computed
+        }
+
+        assert found == []
+        assert known >= COMPUTED_IMPORTS
+
     def test_nothing_the_server_or_the_command_line_reaches_can_open_a_window(self) -> None:
         found = [
             problem
