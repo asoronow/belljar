@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from belljar.atlas.brainglobe_files import atlas_directory, brainglobe_directory
+from belljar.atlas.brainglobe_files import REQUIRED_FILES, brainglobe_directory, local_atlas
 from belljar.atlas.factory import create_atlas_provider
 from belljar.atlas.file_provider import FileAtlasProvider, load_structure_map
 from belljar.atlas.files import ANNOTATION_2022, reference_file, required_atlas_files
@@ -210,14 +210,111 @@ class TestProviders:
 class TestBrainGlobeOnDisk:
     def test_directory_is_the_one_of_brainglobes_own_settings(self, brainglobe: BrainGlobe) -> None:
         assert brainglobe_directory() == brainglobe.directory
-        assert atlas_directory(P4) is None
+        assert local_atlas(P4) == ((), ())
+        assert not local_atlas(P4).ready
         assert not brainglobe.directory.exists()
 
     def test_atlas_is_found_by_its_name_whatever_its_version(self, brainglobe: BrainGlobe) -> None:
         folder = brainglobe.place(P4, version="1.3")
         brainglobe.place("demba_allen_seg_dev_mouse_p4_25um")
 
-        assert atlas_directory(P4) == folder
+        assert local_atlas(P4) == ((folder,), ())
+        assert local_atlas(P4).ready
+
+    def test_files_brainglobe_reads_an_atlas_from_are_the_ones_asked_of_a_folder(self) -> None:
+        from brainglobe_atlasapi import descriptors
+
+        assert REQUIRED_FILES == (
+            descriptors.METADATA_FILENAME,
+            descriptors.STRUCTURES_FILENAME,
+            descriptors.ANNOTATION_FILENAME,
+        )
+
+    def test_empty_folder_is_not_an_atlas_that_is_ready(self, brainglobe: BrainGlobe) -> None:
+        folder = brainglobe.place(P4, files=())
+
+        found = local_atlas(P4)
+
+        assert not found.ready
+        assert found == ((folder,), ("metadata.json", "structures.json", "annotation.tiff"))
+
+    @pytest.mark.parametrize("absent", REQUIRED_FILES)
+    def test_folder_that_lacks_a_file_is_not_ready(
+        self, brainglobe: BrainGlobe, absent: str
+    ) -> None:
+        brainglobe.place(P4, files=tuple(name for name in REQUIRED_FILES if name != absent))
+
+        found = local_atlas(P4)
+
+        assert not found.ready
+        assert found.missing == (absent,)
+
+    def test_metadata_that_is_not_json_is_named_with_the_reason(
+        self, brainglobe: BrainGlobe
+    ) -> None:
+        folder = brainglobe.place(P4)
+        (folder / "metadata.json").write_text("{cut off", encoding="utf-8")
+
+        assert local_atlas(P4).missing == ("metadata.json (it is not JSON)",)
+
+    def test_two_versions_are_both_found_and_neither_is_ready(
+        self, brainglobe: BrainGlobe
+    ) -> None:
+        older = brainglobe.place(P4, version="1.0")
+        newer = brainglobe.place(P4, version="1.1")
+
+        found = local_atlas(P4)
+
+        assert found.folders == (older, newer)
+        assert not found.ready
+
+    def test_incomplete_atlas_is_refused_with_fetching_off_and_left_as_it_is(
+        self, brainglobe: BrainGlobe
+    ) -> None:
+        folder = brainglobe.place(P4, files=("metadata.json", "structures.json"))
+        provider = AtlasProvider(P4, reference_name="painted")
+
+        with pytest.raises(AtlasUnavailableError) as raised:
+            provider.prepare(fetch=False)
+
+        message = str(raised.value)
+        assert f"The atlas {P4} is incomplete on this machine" in message
+        assert f"{folder} lacks annotation.tiff" in message
+        assert "belljar atlas fetch --age-range p4_6" in message
+        assert sorted(path.name for path in folder.iterdir()) == [
+            "metadata.json",
+            "structures.json",
+        ]
+        assert brainglobe.loaded == [] and brainglobe.downloaded == []
+
+    @pytest.mark.parametrize("files", [(), ("metadata.json", "structures.json")])
+    def test_incomplete_atlas_is_fetched_again_with_fetching_on(
+        self, brainglobe: BrainGlobe, files: tuple[str, ...]
+    ) -> None:
+        folder = brainglobe.place(P4, files=files)
+        (folder / "left_over").write_text("of a download that stopped", encoding="utf-8")
+
+        AtlasProvider(P4, reference_name="painted").prepare(fetch=True)
+
+        assert brainglobe.downloaded == [P4]
+        assert local_atlas(P4).ready
+        assert not (folder / "left_over").exists()
+
+    @pytest.mark.parametrize("fetch", [False, True])
+    def test_two_versions_are_refused_as_brainglobe_refuses_them_and_both_are_kept(
+        self, brainglobe: BrainGlobe, fetch: bool
+    ) -> None:
+        older = brainglobe.place(P4, version="1.0")
+        newer = brainglobe.place(P4, version="1.1")
+
+        with pytest.raises(AtlasUnavailableError) as raised:
+            AtlasProvider(P4, reference_name="painted").prepare(fetch=fetch)
+
+        message = str(raised.value)
+        assert "several versions" in message and "Remove all but one" in message
+        assert str(older) in message and str(newer) in message
+        assert older.is_dir() and newer.is_dir()
+        assert brainglobe.loaded == [] and brainglobe.downloaded == []
 
     def test_directory_is_brainglobes_default_without_settings(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

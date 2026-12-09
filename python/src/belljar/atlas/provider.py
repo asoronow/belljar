@@ -9,13 +9,14 @@ adult mouse atlas Belljar keeps as files of its own is served by
 from __future__ import annotations
 
 import logging
+import shutil
 import tarfile
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from brainglobe_atlasapi.atlas_name import AtlasName
 
-from belljar.atlas.brainglobe_files import atlas_directory
+from belljar.atlas.brainglobe_files import local_atlas
 from belljar.atlas.file_provider import load_structure_map
 from belljar.atlas.intensity import rescale_reference
 from belljar.atlas.source import (
@@ -46,7 +47,7 @@ def known_atlas_name(name: str) -> AtlasName:
 
 
 class AtlasUnavailableError(OSError):
-    """A BrainGlobe atlas is not on this machine and was not downloaded."""
+    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded."""
 
 
 def fetch_command(atlas_name: str) -> str:
@@ -61,8 +62,8 @@ class AtlasProvider(AtlasSource):
     """Wrapper around BrainGlobe Atlas API for belljar.
 
     Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline. An atlas that is not on
-    this machine is downloaded by BrainGlobe, into BrainGlobe's own
+    compatible with the existing belljar pipeline. An atlas that is not
+    ready on this machine is downloaded by BrainGlobe, into BrainGlobe's own
     directory, when it is first loaded; :meth:`prepare` loads it ahead of
     that, or refuses to download.
 
@@ -91,15 +92,22 @@ class AtlasProvider(AtlasSource):
         return self._atlas
 
     def prepare(self, *, fetch: bool = True) -> None:
-        """Load the atlas, downloading it through BrainGlobe when it is not on this machine.
+        """Load the atlas, downloading it through BrainGlobe when it is not ready on this machine.
+
+        An atlas is ready when BrainGlobe's directory holds one folder of it
+        with the files :data:`belljar.atlas.brainglobe_files.REQUIRED_FILES`
+        names. A folder that lacks one is removed and the atlas downloaded
+        again when ``fetch`` is on, and left as it is when ``fetch`` is off.
+        Several versions of the atlas are never touched: BrainGlobe loads
+        none of them, and which to keep is not decided here.
 
         Args:
-            fetch: Whether a missing atlas may be downloaded.
+            fetch: Whether an atlas that is not ready may be downloaded.
 
         Raises:
-            AtlasUnavailableError: If the atlas is missing and ``fetch`` is
-                off, or its download failed. The message names the atlas and
-                the command that fetches it.
+            AtlasUnavailableError: If the atlas is not ready and ``fetch`` is
+                off, its download failed, or there are several versions of
+                it. The message names the atlas and what to do.
             ValueError: If BrainGlobe knows no atlas of this name.
         """
         if self._atlas is not None:
@@ -107,8 +115,30 @@ class AtlasProvider(AtlasSource):
         from brainglobe_atlasapi import BrainGlobeAtlas
 
         name = known_atlas_name(self.atlas_name)
-        on_disk = atlas_directory(name) is not None
-        if not on_disk and not fetch:
+        local = local_atlas(name)
+        if len(local.folders) > 1:
+            raise AtlasUnavailableError(
+                f"BrainGlobe's directory holds several versions of the atlas {name}, and "
+                "BrainGlobe loads none of them: "
+                f"{', '.join(str(folder) for folder in local.folders)}. Remove all but one."
+            )
+        folder = local.folders[0] if local.folders else None
+        if folder is not None and local.missing:
+            lacks = f"{folder} lacks {', '.join(local.missing)}"
+            if not fetch:
+                raise AtlasUnavailableError(
+                    f"The atlas {name} is incomplete on this machine: {lacks}. Nothing is "
+                    f"downloaded with fetching off. Run {fetch_command(name)} to download it "
+                    "again."
+                )
+            logger.warning(
+                "The atlas %s is incomplete: %s. It is removed and downloaded again.", name, lacks
+            )
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder)
+            else:
+                folder.unlink()
+        if folder is None and not fetch:
             raise AtlasUnavailableError(
                 f"The atlas {name} is not on this machine, and nothing is downloaded with "
                 f"fetching off. Run {fetch_command(name)} to download it."
@@ -119,7 +149,7 @@ class AtlasProvider(AtlasSource):
             # every load on the network.
             atlas = BrainGlobeAtlas(name, check_latest=False)
         except (OSError, tarfile.TarError) as error:
-            if on_disk:
+            if local.ready:
                 raise
             raise AtlasUnavailableError(
                 f"The atlas {name} is not on this machine and could not be downloaded through "

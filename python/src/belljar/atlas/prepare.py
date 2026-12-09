@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belljar.atlas.brainglobe_files import atlas_directory
+from belljar.atlas.brainglobe_files import local_atlas
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import is_file_atlas, required_atlas_files
 from belljar.atlas.nrrd_cache import cache_path, is_cached
@@ -63,7 +63,8 @@ class AgeRangeStatus:
         atlas_name: Name of its atlas.
         on_disk: Whether the atlas is there: for the atlas kept as files,
             every file it is read from, of the registered size; for a
-            BrainGlobe atlas, its folder in BrainGlobe's directory.
+            BrainGlobe atlas, one folder of it in BrainGlobe's directory
+            with the files BrainGlobe reads it from.
     """
 
     age_range: AgeRange
@@ -94,7 +95,7 @@ def age_range_status(config: BelljarConfig) -> list[AgeRangeStatus]:
 
 def _on_disk(atlas: AtlasConfig, config: BelljarConfig) -> bool:
     if not is_file_atlas(atlas):
-        return atlas_directory(atlas.selected_atlas_name) is not None
+        return local_atlas(atlas.selected_atlas_name).ready
     return all(
         file_status(file, config.atlas_files_dir).state in ("verified", "unverified")
         for file in required_atlas_files(atlas)

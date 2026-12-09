@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import nrrd
 import numpy as np
 
+from belljar.atlas import brainglobe_files
 from belljar.atlas.files import AtlasFile
 from belljar.atlas.source import (
     LOST_IN_WARP_ID,
@@ -102,17 +103,37 @@ class BrainGlobe:
         self.loaded: list[str] = []
         self.downloaded: list[str] = []
 
-    def place(self, atlas_name: str, version: str = "1.0") -> Path:
-        """Put the folder of an atlas in the directory, as if it had been downloaded."""
+    def place(
+        self,
+        atlas_name: str,
+        version: str = "1.0",
+        *,
+        files: tuple[str, ...] = brainglobe_files.REQUIRED_FILES,
+    ) -> Path:
+        """Put the folder of an atlas in the directory, as if it had been downloaded.
+
+        Args:
+            atlas_name: The atlas.
+            version: The version its folder is named after.
+            files: The files the folder holds; all it needs unless given.
+        """
         folder = self.directory / f"{atlas_name}_v{version}"
         folder.mkdir(parents=True)
+        for name in files:
+            content = "[]" if name.endswith(".json") else "stand-in for a volume"
+            (folder / name).write_text(content, encoding="utf-8")
         return folder
 
     def load(self, atlas_name: str, *, check_latest: bool = True) -> MagicMock:
         """What ``BrainGlobeAtlas`` is replaced by."""
         if check_latest:
             raise AssertionError("the latest version of an atlas is asked for over the network")
-        if not list(self.directory.glob(f"{atlas_name}_v*")):
+        folders = list(self.directory.glob(f"{atlas_name}_v*"))
+        if len(folders) > 1:
+            raise FileExistsError(f"Multiple versions of atlas {atlas_name} in {self.directory}")
+        if folders and not brainglobe_files.local_atlas(atlas_name).ready:
+            raise AssertionError(f"BrainGlobe was handed the incomplete folder {folders[0]}")
+        if not folders:
             if not self.online:
                 raise ConnectionError("No internet connection")
             self.place(atlas_name)
