@@ -49,24 +49,30 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     the defaults when the server started. A file that could not be made
     sense of does not keep the server from starting: ``status`` says what was
     found and ``problem`` is a sentence fit to show, the defaults are in force
-    in its place, and the file is kept, moved to ``<path>.set-aside`` when a
-    new one is first written. :mod:`belljar.io.user_settings` describes the
-    file. The settings of a project are not among these and go on counting
-    for that project.
+    in its place, and the file is kept, under the name ``<path>.set-aside``,
+    when a new one is first written. :mod:`belljar.io.user_settings` describes
+    the file and says which sections of the configuration it keeps: those of
+    the app, and not ``training`` or ``estimation.data_generation``. The
+    settings of a project are not among these and go on counting for that
+    project.
 ``settings.set``
     Params ``{"values": {...}}``, nested as the settings are; lays them over
     the values kept, writes the file, and puts them in force for the requests
     that follow, as ``config.set`` does. Answers as ``settings.get``. A name
-    that is no setting, ``home_dir`` among them, or a value its setting does
-    not take, is answered with -32602, each problem starting with the name of
-    its setting; nothing is then written or changed. A file that cannot be
-    written is answered with -32603 and a message fit to show, and nothing is
-    changed.
+    that is no setting, ``home_dir`` and what is not kept among them, or a
+    value its setting does not take, is answered with -32602, each problem
+    starting with the name of its setting; nothing is then written or
+    changed. A file that cannot be written is answered with -32603 and a
+    message fit to show, and nothing is changed. The change is laid over the
+    file as it is then, which another server on the same data directory may
+    have written since this one started.
 ``settings.reset``
     Params ``{"keys": [str]}``, each a setting named by its fields joined by
     dots, or a name above several settings for all of them; left out, every
     value is taken. Takes them out of the file and puts their defaults in
-    force. Answers as ``settings.get``.
+    force. Answers as ``settings.get``. A name that is no setting, or a reset
+    that would leave settings that do not go together, is answered with
+    -32602 and changes nothing.
 ``pipeline.validate``
     Params ``{"step": <name>, "params": {...}}``; checks the params of a step
     and that its inputs are there, without running it: ``{"valid": bool,

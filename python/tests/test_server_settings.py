@@ -54,10 +54,12 @@ class TestGet:
         self, client: Client, home: Path
     ) -> None:
         answer = client.call("settings.get")["result"]
+        defaults = BelljarConfig().model_dump(mode="json", exclude={"home_dir", "training"})
+        del defaults["estimation"]["data_generation"]
 
         assert answer == {
             "values": {},
-            "defaults": BelljarConfig().model_dump(mode="json", exclude={"home_dir"}),
+            "defaults": defaults,
             "path": str(home / SETTINGS_FILE),
             "status": "missing",
             "problem": None,
@@ -109,6 +111,11 @@ class TestSet:
             ({"align": {"nonsense": 1}}, "align.nonsense"),
             ({"align": {"torch_threads": "many"}}, "align.torch_threads"),
             ({"home_dir": "/elsewhere"}, "home_dir"),
+            ({"training": {"wandb_project": "mine"}}, "training: is not kept"),
+            (
+                {"estimation": {"data_generation": {"num_samples": 3}}},
+                "estimation.data_generation: is not kept",
+            ),
         ],
     )
     def test_what_is_no_setting_is_refused_by_name(
@@ -267,6 +274,13 @@ class TestReset:
             assert (home / SETTINGS_FILE).read_bytes() == file
             assert client.call("config.get")["result"] == config
             assert "result" in client.call("settings.reset", {"keys": ["atlas"]})
+
+    @pytest.mark.parametrize("key", ["training", "estimation.data_generation.num_samples"])
+    def test_what_is_not_kept_cannot_be_reset(self, client: Client, key: str) -> None:
+        answer = client.call("settings.reset", {"keys": [key]})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert f"{key}: no such setting" in answer["error"]["message"]
 
     def test_name_that_is_no_setting_is_refused(self, client: Client, home: Path) -> None:
         answer = client.call("settings.reset", {"keys": ["align.nonsense"]})

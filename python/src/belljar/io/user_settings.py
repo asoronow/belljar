@@ -8,8 +8,15 @@ The file is ``settings.json`` in the home, beside the recent projects::
 ``values`` holds only what the user set, nested as the configuration is, and
 is laid over the defaults when the server starts: a setting the user never
 touched follows the default of the version that runs, whatever it was when
-the file was written. ``home_dir`` is not a setting: it says where the file
-is.
+the file was written.
+
+The settings kept are those of the app: of the alignment (``registration``,
+``dense_registration``, ``atlas_cut``, ``refinement``, ``align``), of the
+detection, of the atlas and of the estimate of where a section lies.
+``home_dir`` is not one: it says where the file is. Neither is what
+configures the training of a model or the generation of its training data,
+which name an experiment tracker and cloud storage and are given to the
+scripts that do those, by a configuration file.
 
 The settings of a project (pixel size, age, image type, hemispheres) are not
 kept here. They are in its ``project.json`` and are the ones that count for
@@ -86,8 +93,25 @@ SET_ASIDE_SUFFIX = ".set-aside"
 LOCK_SUFFIX = ".lock"
 SCHEMA_VERSION = 1
 
-NOT_SETTINGS = frozenset({"home_dir"})
-"""The fields of the configuration that are not kept in the file."""
+SECTIONS = frozenset(
+    {
+        "registration",
+        "dense_registration",
+        "atlas_cut",
+        "refinement",
+        "align",
+        "detection",
+        "atlas",
+        "estimation",
+    }
+)
+"""The sections of the configuration whose settings are kept in the file.
+
+A section added to the configuration is kept only once it is named here.
+"""
+
+NOT_KEPT = (("estimation", "data_generation"),)
+"""What lies inside a section that is kept and is not kept itself."""
 
 _TRIES = 5
 """How often a change is made anew to a file that another writer keeps replacing."""
@@ -433,14 +457,41 @@ def merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
 
 
 def _dump(config: BelljarConfig) -> dict[str, Any]:
-    return config.model_dump(mode="json", exclude=set(NOT_SETTINGS))
+    kept = config.model_dump(mode="json", include=set(SECTIONS))
+    for fields in NOT_KEPT:
+        _remove(kept, list(fields))
+    return kept
+
+
+def _not_kept(values: dict[str, Any]) -> list[tuple[list[str], str]]:
+    """The fields of the configuration among the values that the file does not keep."""
+    what = (
+        "is not kept as a user setting; the settings kept are those of "
+        + ", ".join(sorted(SECTIONS))
+        + " (without "
+        + ", ".join(".".join(fields) for fields in NOT_KEPT)
+        + ")"
+    )
+    found = [
+        ([name], what)
+        for name in values
+        if name in BelljarConfig.model_fields and name not in SECTIONS
+    ]
+    for fields in NOT_KEPT:
+        inside: Any = values
+        for field in fields:
+            inside = inside.get(field, _ABSENT) if isinstance(inside, dict) else _ABSENT
+        if inside is not _ABSENT:
+            found.append((list(fields), what))
+    return found
+
+
+_ABSENT = object()
 
 
 def _errors(base: dict[str, Any], values: dict[str, Any]) -> list[tuple[list[str], str]]:
     """What keeps values from being settings: the fields each problem is at, and what it is."""
-    found: list[tuple[list[str], str]] = [
-        ([name], "is not a setting") for name in values if name in NOT_SETTINGS
-    ]
+    found = _not_kept(values)
     try:
         BelljarConfig.model_validate(merge(base, values))
     except ValidationError as error:

@@ -16,6 +16,7 @@ from belljar.io import atomic, user_settings
 from belljar.io.user_settings import (
     LOCK_SUFFIX,
     SCHEMA_VERSION,
+    SECTIONS,
     SET_ASIDE_SUFFIX,
     SETTINGS_FILE,
     NotASetting,
@@ -106,7 +107,10 @@ class TestFile:
         defaults = _settings(home).defaults
 
         assert "home_dir" not in defaults
-        assert defaults == BelljarConfig().model_dump(mode="json", exclude={"home_dir"})
+        every = BelljarConfig().model_dump(mode="json")
+        del every["estimation"]["data_generation"]
+        assert defaults == {section: every[section] for section in SECTIONS}
+        assert sorted(set(every) - SECTIONS) == ["home_dir", "training"]
 
     def test_file_is_flushed_and_moved_into_place_whole(
         self, home: Path, monkeypatch: pytest.MonkeyPatch
@@ -149,6 +153,13 @@ class TestSet:
             ({"align": {"torch_threads": "many"}}, "align.torch_threads"),
             ({"detection": 5}, "detection"),
             ({"home_dir": "/elsewhere"}, "home_dir"),
+            ({"training": {"num_epochs": 3}}, "training"),
+            ({"training": {"wandb_project": "mine"}}, "training"),
+            ({"training": {"gcs_checkpoint_bucket": "gs://mine"}}, "training"),
+            (
+                {"estimation": {"data_generation": {"num_samples": 3}}},
+                "estimation.data_generation",
+            ),
         ],
     )
     def test_what_is_no_setting_is_refused_by_name_and_nothing_is_written(
@@ -572,6 +583,30 @@ class TestFileThatCannotBeRead:
             "align": {"torch_threads": 2},
             "detection": {"tile_size": 512},
         }
+
+    def test_values_the_file_does_not_keep_are_left_out_of_what_is_in_force(
+        self, home: Path
+    ) -> None:
+        _write(
+            home,
+            {
+                "schema_version": 1,
+                "values": {
+                    "training": {"gcs_checkpoint_bucket": "gs://mine"},
+                    "estimation": {"data_generation": {"num_samples": 3}, "input_size": 128},
+                },
+            },
+        )
+
+        settings = _settings(home)
+        applied = settings.applied(BelljarConfig(home_dir=home))
+
+        assert settings.status == "invalid"
+        assert settings.values == {"estimation": {"input_size": 128}}
+        assert "training: is not kept" in (settings.problem or "")
+        assert "estimation.data_generation: is not kept" in (settings.problem or "")
+        assert applied.training == BelljarConfig().training
+        assert applied.estimation.data_generation.num_samples != 3
 
     def test_values_that_do_not_go_together_are_left_out_together(self, home: Path) -> None:
         _write(
