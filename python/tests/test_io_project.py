@@ -30,6 +30,7 @@ from belljar.io.project import (
     ProjectFile,
     ProjectSettings,
     Section,
+    StepName,
     natural_key,
     project_lock,
 )
@@ -1164,10 +1165,34 @@ class TestDone:
             folder / "max" / "s2.tif",
             folder / "sharpened" / "s2.tif",
             folder / "estimates" / "estimates.json",
-            folder / "annotations" / "Annotation_s2.npy",
-            folder / "detections" / "s2.pkl",
+            folder / "annotations" / "Annotation_s2.tif",
+            folder / "detections" / "s2.json",
             folder / "counts" / "count_results.csv",
         ]
+
+    @pytest.mark.parametrize(
+        ("step", "earlier"),
+        [("align", "annotations/Annotation_s2.npy"), ("detect", "detections/s2.pkl")],
+    )
+    def test_section_done_by_an_earlier_version_is_still_done_with_the_file_it_left(
+        self, project: Project, step: StepName, earlier: str
+    ) -> None:
+        project.mark(step, "s2", "done")
+        assert not project.is_done(step, "s2")
+
+        (project.folder / earlier).write_bytes(b"")
+
+        assert Project.open(project.folder).is_done(step, "s2")
+        assert "s2" not in project.remaining(step)
+        assert project.check() == []
+
+    def test_section_done_by_this_version_needs_no_file_of_an_earlier_one(
+        self, project: Project
+    ) -> None:
+        project.mark("align", "s2", "done")
+        project.output_path("align", "s2").write_bytes(b"")
+
+        assert project.is_done("align", "s2") and project.check() == []
 
     def test_step_is_done_only_with_both_its_status_and_its_output(self, project: Project) -> None:
         output = project.output_path("sharpen", "s2")
@@ -1519,18 +1544,50 @@ class TestCheck:
         ]
 
     def test_output_of_a_step_that_is_not_done_is_reported(self, project: Project) -> None:
-        (project.folder / "annotations" / "Annotation_s10.npy").write_bytes(b"")
-        (project.folder / "detections" / "s1.pkl").write_bytes(b"")
+        (project.folder / "annotations" / "Annotation_s10.tif").write_bytes(b"")
+        (project.folder / "detections" / "s1.json").write_bytes(b"")
         project.mark("detect", "s1", "failed")
 
         assert project.check() == [
+            Mismatch(
+                "output_unrecorded", "s1", "detect", project.folder / "detections" / "s1.json"
+            ),
+            Mismatch(
+                "output_unrecorded",
+                "s10",
+                "align",
+                project.folder / "annotations" / "Annotation_s10.tif",
+            ),
+        ]
+
+    def test_output_an_earlier_version_left_of_a_step_that_is_not_done_is_reported_by_its_name(
+        self, project: Project
+    ) -> None:
+        (project.folder / "annotations" / "Annotation_s10.npy").write_bytes(b"")
+        (project.folder / "detections" / "s1.pkl").write_bytes(b"")
+        (project.folder / "detections" / "s2.pkl").write_bytes(b"")
+        (project.folder / "detections" / "s2.json").write_bytes(b"")
+
+        assert project.check() == [
             Mismatch("output_unrecorded", "s1", "detect", project.folder / "detections" / "s1.pkl"),
+            Mismatch(
+                "output_unrecorded", "s2", "detect", project.folder / "detections" / "s2.json"
+            ),
             Mismatch(
                 "output_unrecorded",
                 "s10",
                 "align",
                 project.folder / "annotations" / "Annotation_s10.npy",
             ),
+        ]
+
+    def test_done_step_without_any_file_is_reported_missing_under_the_name_of_this_version(
+        self, project: Project
+    ) -> None:
+        project.mark("detect", "s2", "done")
+
+        assert project.check() == [
+            Mismatch("output_missing", "s2", "detect", project.folder / "detections" / "s2.json")
         ]
 
     def test_raw_image_that_is_gone_is_reported(self, project: Project, images: Path) -> None:
