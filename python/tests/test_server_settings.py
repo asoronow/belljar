@@ -9,7 +9,7 @@ import pytest
 
 from belljar import cli
 from belljar import server as server_module
-from belljar.config import BelljarConfig
+from belljar.config import AGE_RANGE_ATLASES, PAINTED_REFERENCE, BelljarConfig
 from belljar.io.project import Project
 from belljar.io.user_settings import SET_ASIDE_SUFFIX, SETTINGS_FILE
 from belljar.server import BelljarServer
@@ -122,6 +122,73 @@ class TestSet:
         assert named in answer["error"]["message"]
         assert named in answer["error"]["data"]
         assert client.call("config.get")["result"] == before
+        assert not (home / SETTINGS_FILE).exists()
+
+    def test_age_range_selects_its_atlas_and_is_kept(self, home: Path) -> None:
+        answer = _call(home, "settings.set", {"values": {"atlas": {"age_range": "p4_6"}}})
+
+        config = BelljarConfig.model_validate(_call(home, "config.get")["result"])
+
+        assert answer["result"]["values"] == {"atlas": {"age_range": "p4_6"}}
+        assert answer["result"]["defaults"]["atlas"]["age_range"] == "adult"
+        assert config.atlas.selected_atlas_name == AGE_RANGE_ATLASES["p4_6"].atlas_name
+        assert config.atlas.selected_reference_name == PAINTED_REFERENCE
+
+    def test_age_range_that_is_none_is_refused_by_name(self, client: Client, home: Path) -> None:
+        answer = client.call("settings.set", {"values": {"atlas": {"age_range": "p1"}}})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert "atlas.age_range" in answer["error"]["message"]
+        assert "'p4_6'" in answer["error"]["message"]
+        assert not (home / SETTINGS_FILE).exists()
+
+    @pytest.mark.parametrize(
+        ("kept", "values"),
+        [
+            ({}, {"atlas": {"age_range": "p4_6", "atlas_name": "allen_mouse_10um"}}),
+            ({"atlas": {"age_range": "p4_6"}}, {"atlas": {"atlas_name": "allen_mouse_10um"}}),
+            ({"atlas": {"atlas_name": "allen_mouse_10um"}}, {"atlas": {"age_range": "p4_6"}}),
+        ],
+    )
+    def test_age_range_beside_an_atlas_of_its_own_is_refused_with_both_named(
+        self, client: Client, home: Path, kept: dict[str, Any], values: dict[str, Any]
+    ) -> None:
+        if kept:
+            assert "result" in client.call("settings.set", {"values": kept})
+        before = client.call("config.get")["result"]
+
+        answer = client.call("settings.set", {"values": values})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        for named in ("atlas", "age_range is 'p4_6'", "atlas_name is 'allen_mouse_10um'"):
+            assert named in answer["error"]["message"]
+            assert named in answer["error"]["data"]
+        assert client.call("config.get")["result"] == before
+        assert client.call("settings.get")["result"]["values"] == kept
+
+    def test_age_range_and_atlas_change_places_in_one_call(self, client: Client) -> None:
+        client.call("settings.set", {"values": {"atlas": {"age_range": "p4_6"}}})
+
+        answer = client.call(
+            "settings.set",
+            {"values": {"atlas": {"age_range": "adult", "atlas_name": "allen_mouse_10um"}}},
+        )
+        back = client.call("settings.reset", {"keys": ["atlas.atlas_name"]})
+        again = client.call("settings.set", {"values": {"atlas": {"age_range": "p7_10"}}})
+
+        assert answer["result"]["values"]["atlas"]["atlas_name"] == "allen_mouse_10um"
+        assert back["result"]["values"] == {"atlas": {"age_range": "adult"}}
+        assert again["result"]["values"] == {"atlas": {"age_range": "p7_10"}}
+
+    def test_age_range_is_refused_beside_an_atlas_that_config_set_named(
+        self, client: Client, home: Path
+    ) -> None:
+        client.call("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}})
+
+        answer = client.call("settings.set", {"values": {"atlas": {"age_range": "p4_6"}}})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert "age_range is 'p4_6'" in answer["error"]["message"]
         assert not (home / SETTINGS_FILE).exists()
 
     @pytest.mark.parametrize("params", [None, {}, {"values": [1]}, {"values": {}, "more": 1}])
@@ -263,6 +330,33 @@ class TestStart:
         assert found["status"] == "invalid"
         assert "align.retired" in found["problem"]
         assert found["values"] == {"align": {"torch_threads": 2}}
+        assert config["align"]["torch_threads"] == 2
+
+    def test_age_range_beside_an_atlas_in_the_file_leaves_both_out_and_says_so(
+        self, home: Path
+    ) -> None:
+        home.mkdir()
+        (home / SETTINGS_FILE).write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "values": {
+                        "atlas": {"age_range": "p4_6", "atlas_name": "allen_mouse_10um"},
+                        "align": {"torch_threads": 2},
+                    },
+                }
+            )
+        )
+
+        found = _call(home, "settings.get")["result"]
+        config = _call(home, "config.get")["result"]
+
+        assert found["status"] == "invalid"
+        assert "age_range is 'p4_6'" in found["problem"]
+        assert "atlas_name is 'allen_mouse_10um'" in found["problem"]
+        assert ".." not in found["problem"]
+        assert found["values"] == {"align": {"torch_threads": 2}}
+        assert config["atlas"] == BelljarConfig().model_dump(mode="json")["atlas"]
         assert config["align"]["torch_threads"] == 2
 
     def test_server_command_reads_the_settings_of_the_home(

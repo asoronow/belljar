@@ -267,7 +267,9 @@ def _errors(base: dict[str, Any], values: dict[str, Any]) -> list[tuple[list[str
                 if not isinstance(part, str):
                     break
                 fields.append(part)
-            found.append((fields, problem["msg"]))
+            # A check of several fields together ends its message as a sentence, and the
+            # message is set inside one here.
+            found.append((fields, problem["msg"].rstrip(".")))
     return found
 
 
