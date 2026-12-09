@@ -76,18 +76,27 @@ export function parseTileUrl(url: string): TileRequest | null {
   return INDEX.test(channel) && INDEX.test(level) && TILE.test(tile) ? { folder, stem, file: [channel, level, tile] } : null;
 }
 
+export type TileMeta =
+  | { readonly tiles: "none" }
+  | { readonly tiles: "unreadable" }
+  | { readonly tiles: "ready"; readonly meta: Record<string, unknown> };
+
+interface Found {
+  readonly path: string;
+  readonly size: number;
+}
+
 /**
- * The path of a file under the tiles of a section, or null when the folder
- * is not known to the window, the file is not there or is larger than the
- * limit, or a link leads it out of the tiles of the project.
+ * A file under the tiles of a section, or null when the folder is not known
+ * to the window, the file is not there, or a link leads it out of the tiles
+ * of the project.
  */
 async function fileUnderTiles(
   folder: string,
   stem: string,
   file: readonly string[],
-  limit: number,
   knows: (folder: string) => boolean,
-): Promise<string | null> {
+): Promise<Found | null> {
   if (!knows(folder) || !isStem(stem)) {
     return null;
   }
@@ -98,40 +107,48 @@ async function fileUnderTiles(
       return null;
     }
     const found = await stat(path);
-    return found.isFile() && found.size <= limit ? path : null;
+    return found.isFile() ? { path, size: found.size } : null;
   } catch {
     return null;
   }
 }
 
-/** The file of a tile, or null when the window is not given it. */
-export function tileFile(request: TileRequest, knows: (folder: string) => boolean): Promise<string | null> {
+/** The file of a tile, or null when the window is not given it: one larger than a tile can be among them. */
+export async function tileFile(request: TileRequest, knows: (folder: string) => boolean): Promise<string | null> {
   const [channel, level, tile] = request.file;
   if (!INDEX.test(channel) || !INDEX.test(level) || !TILE.test(tile)) {
-    return Promise.resolve(null);
+    return null;
   }
-  return fileUnderTiles(request.folder, request.stem, request.file, TILE_SIZE_LIMIT, knows);
+  const found = await fileUnderTiles(request.folder, request.stem, request.file, knows);
+  return found !== null && found.size <= TILE_SIZE_LIMIT ? found.path : null;
 }
 
 /**
  * The meta of the tiles of a section, holding only what a viewer reads of
- * one, or null while there is none to read: before the tiles are built, for
- * the moment in which they are being replaced, and when the file is not a
- * meta within the bounds of a pyramid.
+ * one. There is none before the tiles are built and for the moment in which
+ * they are being replaced. One that is there and is larger than a meta can
+ * be, or is not a meta within the bounds of a pyramid, is unreadable: the
+ * tiles are to be built again.
  */
-export async function readTileMeta(
-  folder: string,
-  stem: string,
-  knows: (folder: string) => boolean,
-): Promise<Record<string, unknown> | null> {
-  const path = await fileUnderTiles(folder, stem, ["meta.json"], META_SIZE_LIMIT, knows);
-  if (path === null) {
-    return null;
+export async function readTileMeta(folder: string, stem: string, knows: (folder: string) => boolean): Promise<TileMeta> {
+  const found = await fileUnderTiles(folder, stem, ["meta.json"], knows);
+  if (found === null) {
+    return { tiles: "none" };
+  }
+  if (found.size > META_SIZE_LIMIT) {
+    return { tiles: "unreadable" };
+  }
+  let text: string;
+  try {
+    text = await readFile(found.path, "utf8");
+  } catch {
+    // Gone between the look and the read, as when the tiles are being replaced.
+    return { tiles: "none" };
   }
   try {
-    const pyramid = parsePyramid(JSON.parse(await readFile(path, "utf8")));
-    return pyramid === null ? null : metaOf(pyramid);
+    const pyramid = parsePyramid(JSON.parse(text));
+    return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", meta: metaOf(pyramid) };
   } catch {
-    return null;
+    return { tiles: "unreadable" };
   }
 }

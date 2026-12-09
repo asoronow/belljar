@@ -9,8 +9,8 @@ import type { Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { parseTileUrl, readTileMeta, tileFile } from "../main/tiles.mjs";
-import { buildFailure, isSuperseded, parseSections } from "../renderer/section-model.mjs";
-import { parsePyramid, sourceShape, tileKey, tileOfLibrary, tileSizeOf, tilesBase, tileUrl } from "../renderer/viewer-model.mjs";
+import { buildFailure, isSuperseded, parseSections, tilesAnswer } from "../renderer/section-model.mjs";
+import { sourceShape, tileKey, tileOfLibrary, tileSizeOf, tilesBase, tileUrl } from "../renderer/viewer-model.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -68,7 +68,7 @@ test("a section has no tiles until they are built, and then every tile of its py
   assert.ok(opened.ok);
   assert.equal(parseSections(opened.result, 6)[0]?.meta, "1100 × 600 · 2 channels");
 
-  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: null });
+  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: { tiles: "none" } });
   const built = await bridge("view.build_tiles", { folder, sections: ["s1"] });
   assert.ok(built.ok);
   assert.deepEqual(built.result, { built: ["s1"], current: [], failed: [] });
@@ -77,8 +77,9 @@ test("a section has no tiles until they are built, and then every tile of its py
 
   const meta = await bridge("shell.tileMeta", { folder, stem: "s1" });
   assert.ok(meta.ok);
-  const pyramid = parsePyramid(meta.result);
-  assert.ok(pyramid !== null);
+  const answer = tilesAnswer(meta.result);
+  assert.ok(answer.tiles === "ready");
+  const { pyramid } = answer;
   assert.deepEqual(pyramid.levels, [
     { width: 1100, height: 600 },
     { width: 550, height: 300 },
@@ -116,7 +117,7 @@ test("a build that fails tells the error of the server for the section", async (
 
   assert.ok(built.ok);
   assert.equal(buildFailure(built.result, "s2"), "s2.tif cannot be read as an image");
-  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s2" }), { ok: true, result: null });
+  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s2" }), { ok: true, result: { tiles: "none" } });
 });
 
 test("a build the window stops is answered as cancelled and leaves no tiles", async () => {
@@ -133,7 +134,7 @@ test("a build the window stops is answered as cancelled and leaves no tiles", as
   const outcome = await building;
 
   assert.equal(isSuperseded(outcome), true);
-  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: null });
+  assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: { tiles: "none" } });
 });
 
 test("a newer query of the atlas takes the place of a waiting one, which is set aside without a failure", async () => {

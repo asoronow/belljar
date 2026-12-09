@@ -1,5 +1,6 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
+import { parsePyramid, type Pyramid } from "./pyramid.mjs";
 
 export type SectionState = "done" | "failed" | "partial" | "empty";
 
@@ -35,6 +36,23 @@ export const CANCELLED_CODE = -32800;
  */
 export function isSuperseded(outcome: InvokeOutcome): boolean {
   return !outcome.ok && outcome.error.code === CANCELLED_CODE;
+}
+
+export type TilesAnswer =
+  | { readonly tiles: "none" }
+  | { readonly tiles: "unreadable" }
+  | { readonly tiles: "ready"; readonly pyramid: Pyramid };
+
+/**
+ * What the main process answered of the tiles of a section. An answer that
+ * is not one of its three, or whose meta is no pyramid, is unreadable.
+ */
+export function tilesAnswer(result: unknown): TilesAnswer {
+  if (isRecord(result) && result["tiles"] === "none") {
+    return { tiles: "none" };
+  }
+  const pyramid = isRecord(result) && result["tiles"] === "ready" ? parsePyramid(result["meta"]) : null;
+  return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", pyramid };
 }
 
 export function sectionHash(folder: string, stem: string): string {

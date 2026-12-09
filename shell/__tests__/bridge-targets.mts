@@ -1,6 +1,7 @@
 import type { FolderPurpose, InvokeOutcome, Params, RequestId } from "../api.mjs";
 import { createBridge, type Bridge, type BridgeTargets } from "../main/bridge.mjs";
 import type { CallOptions } from "../main/rpc-client.mjs";
+import type { TileMeta } from "../main/tiles.mjs";
 
 export interface Recorded {
   readonly calls: [string, Params | undefined][];
@@ -12,7 +13,7 @@ export interface Recorded {
   chosen: string | null;
   readonly metas: [string, string][];
   /** What is read as the meta of the tiles of a section. */
-  meta: unknown;
+  meta: TileMeta;
 }
 
 /** Targets that record what the bridge asks of them; the ids of the requests count up from 1. */
@@ -28,7 +29,7 @@ export function targets(
     restarts: 0,
     chosen: null,
     metas: [],
-    meta: null,
+    meta: { tiles: "none" },
     request(method, params, options) {
       recorded.calls.push([method, params]);
       recorded.limits.set(method, options);

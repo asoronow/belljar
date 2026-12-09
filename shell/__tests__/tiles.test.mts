@@ -46,6 +46,9 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const NONE = { tiles: "none" };
+const UNREADABLE = { tiles: "unreadable" };
+
 test("a tile is named by the folder, the section and its place among the tiles", () => {
   assert.deepEqual(parseTileUrl(urlOf("/data/brain 6", "s 01", "2/3/10_7.png")), {
     folder: "/data/brain 6",
@@ -104,15 +107,18 @@ test("a tile of a known project is found, and its meta read as a checked pyramid
   assert.equal(await tileFile(tile, knowsProject), join(project, "tiles", "s1", "0", "0", "0_0.png"));
   const meta = await readTileMeta(project, "s1", knowsProject);
   assert.deepEqual(meta, {
-    version: 1,
-    width: 1100,
-    height: 600,
-    channels: 2,
-    tile_size: 512,
-    levels: META["levels"],
-    display_range: META["display_range"],
+    tiles: "ready",
+    meta: {
+      version: 1,
+      width: 1100,
+      height: 600,
+      channels: 2,
+      tile_size: 512,
+      levels: META["levels"],
+      display_range: META["display_range"],
+    },
   });
-  assert.equal(meta !== null && "source" in meta, false, "what a viewer does not read stays behind");
+  assert.equal(meta.tiles === "ready" && "source" in meta.meta, false, "what a viewer does not read stays behind");
 });
 
 test("nothing is given of a folder the window does not know", async () => {
@@ -120,7 +126,7 @@ test("nothing is given of a folder the window does not know", async () => {
   assert.ok(tile !== null);
 
   assert.equal(await tileFile(tile, () => false), null);
-  assert.equal(await readTileMeta(project, "s1", () => false), null);
+  assert.deepEqual(await readTileMeta(project, "s1", () => false), NONE);
   assert.equal(await tileFile({ ...tile, folder: join(project, "tiles") }, knowsProject), null);
 });
 
@@ -132,7 +138,7 @@ test("a tile or a meta that is not there is not given", async () => {
 
   assert.equal(await tileFile(absent, knowsProject), null);
   assert.equal(await tileFile({ ...folder, stem: "dir" }, knowsProject), null, "a folder named as a tile");
-  assert.equal(await readTileMeta(project, "s2", knowsProject), null);
+  assert.deepEqual(await readTileMeta(project, "s2", knowsProject), NONE);
 });
 
 for (const [name, meta] of [
@@ -141,12 +147,13 @@ for (const [name, meta] of [
   ["with a size out of bounds", JSON.stringify({ ...META, width: 2_000_000 })],
   ["with levels that are not its halves", JSON.stringify({ ...META, levels: [{ width: 1100, height: 600 }] })],
   ["that is no object", '"meta"'],
+  ["with a range that is no pair of numbers", JSON.stringify({ ...META, display_range: [[0, 1], ["low", 1]] })],
 ] as const) {
-  test(`a meta ${name} reads as none`, async () => {
+  test(`a meta ${name} is there and unreadable`, async () => {
     const stem = `bad ${name}`;
     await section(stem, meta);
 
-    assert.equal(await readTileMeta(project, stem, knowsProject), null);
+    assert.deepEqual(await readTileMeta(project, stem, knowsProject), UNREADABLE);
   });
 }
 
@@ -158,9 +165,9 @@ test("a meta larger than a meta can be is not read", async () => {
   const text = await readFile(atLimit, "utf8");
   await writeFile(atLimit, text.replace('"padding":""', `"padding":"${"x".repeat(META_SIZE_LIMIT - text.length)}"`));
 
-  assert.equal(await readTileMeta(project, "large", knowsProject), null);
+  assert.deepEqual(await readTileMeta(project, "large", knowsProject), UNREADABLE);
   assert.equal((await readFile(atLimit)).length, META_SIZE_LIMIT);
-  assert.notEqual(await readTileMeta(project, "limit", knowsProject), null);
+  assert.equal((await readTileMeta(project, "limit", knowsProject)).tiles, "ready");
 });
 
 test("a tile larger than a tile can be is not given", async () => {
@@ -188,7 +195,7 @@ test("a link that leads out of the tiles of the project is not followed", async 
   assert.equal(await tileFile({ folder: project, stem: "linked", file: ["0", "0", "0_0.png"] }, knowsProject), null);
   assert.equal(await tileFile({ folder: project, stem: "s3", file: ["0", "0", "0_0.png"] }, knowsProject), null);
   assert.equal(await tileFile({ folder: project, stem: "s3", file: ["0", "0", "1_0.png"] }, knowsProject), null, "a file of the project outside its tiles");
-  assert.equal(await readTileMeta(project, "linked", knowsProject), null);
+  assert.deepEqual(await readTileMeta(project, "linked", knowsProject), NONE);
   assert.equal(JSON.parse(await readFile(join(project, "tiles", "linked", "meta.json"), "utf8")).width, 1100, "the link itself leads to a meta");
 });
 
@@ -199,15 +206,15 @@ test("a link inside the tiles of the project is followed", async () => {
     await tileFile({ folder: project, stem: "alias", file: ["0", "0", "0_0.png"] }, knowsProject),
     join(project, "tiles", "s1", "0", "0", "0_0.png"),
   );
-  assert.notEqual(await readTileMeta(project, "alias", knowsProject), null);
+  assert.equal((await readTileMeta(project, "alias", knowsProject)).tiles, "ready");
 });
 
 test("a request made by hand cannot leave the tiles of the section", async () => {
   assert.equal(await tileFile({ folder: project, stem: "s1", file: ["..", "..", "project.json"] }, knowsProject), null);
   assert.equal(await tileFile({ folder: project, stem: "../..", file: ["0", "0", "0_0.png"] }, knowsProject), null);
   assert.equal(await tileFile({ folder: project, stem: "s1", file: ["0", "..", "0_0.png"] }, knowsProject), null);
-  assert.equal(await readTileMeta(project, "..", knowsProject), null);
-  assert.equal(await readTileMeta(project, "s1/../s1", knowsProject), null);
+  assert.deepEqual(await readTileMeta(project, "..", knowsProject), NONE);
+  assert.deepEqual(await readTileMeta(project, "s1/../s1", knowsProject), NONE);
 });
 
 test("the name of a section has no dot, slash or backslash", () => {

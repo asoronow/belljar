@@ -2,12 +2,11 @@ import type { InvokeOutcome, ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { projectHash } from "./projects-model.mjs";
-import { buildFailure, buildFraction, isSuperseded, positionText, sectionMeta } from "./section-model.mjs";
+import { buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import {
   TINTS,
   defaultChannels,
-  parsePyramid,
   tilesBase,
   tintCss,
   tintName,
@@ -176,10 +175,10 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     );
   }
 
-  function showFailure(text: string): void {
+  function showFailure(text: string, label = "Try again"): void {
     stage.hidden = true;
     viewer.setSource(null);
-    banner(actionBanner({ tone: "fail", text, action: { label: "Try again", variant: "primary", onPress: build } }));
+    banner(actionBanner({ tone: "fail", text, action: { label, variant: "primary", onPress: build } }));
   }
 
   async function readMeta(folder: string, stem: string, asking: number): Promise<InvokeOutcome | null> {
@@ -189,7 +188,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
         return null;
       }
       const delay = META_RETRY_DELAYS_MS[attempt];
-      if (!outcome.ok || outcome.result !== null || delay === undefined) {
+      if (!outcome.ok || tilesAnswer(outcome.result).tiles !== "none" || delay === undefined) {
         return outcome;
       }
       if (bannerSlot.childElementCount === 0) {
@@ -216,15 +215,16 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       }
       return;
     }
-    if (outcome.result === null) {
+    const answer = tilesAnswer(outcome.result);
+    if (answer.tiles === "none") {
       showMissing();
       return;
     }
-    const pyramid = parsePyramid(outcome.result);
-    if (pyramid === null) {
-      showFailure("The tiles cannot be read");
+    if (answer.tiles === "unreadable") {
+      showFailure("The tiles cannot be read", "Build tiles");
       return;
     }
+    const { pyramid } = answer;
     if (channels.length !== pyramid.channels) {
       channels = defaultChannels(pyramid.channels);
       renderChannels();

@@ -15,6 +15,7 @@ import {
   sectionMeta,
   sectionOfHash,
   sectionState,
+  tilesAnswer,
   type SectionEntry,
 } from "../renderer/section-model.mjs";
 
@@ -166,4 +167,22 @@ test("ten thousand sections are read in well under a tenth of a second", () => {
   assert.equal(read.length, 10_000);
   assert.equal(summary, "Sections: 8571 in progress, 1429 failed");
   assert.ok(took < 100, `took ${String(took)} ms`);
+});
+
+test("the answer of the tiles of a section is none, ready with its pyramid, or unreadable", () => {
+  const meta = {
+    version: 1,
+    width: 100,
+    height: 80,
+    channels: 1,
+    tile_size: 512,
+    levels: [{ width: 100, height: 80 }],
+    display_range: [[0, 255]],
+  };
+
+  assert.deepEqual(tilesAnswer({ tiles: "none" }), { tiles: "none" });
+  assert.equal(tilesAnswer({ tiles: "ready", meta }).tiles, "ready");
+  for (const answer of [{ tiles: "unreadable" }, { tiles: "ready", meta: { ...meta, version: 2 } }, { tiles: "ready" }, null, meta, "none"]) {
+    assert.deepEqual(tilesAnswer(answer), { tiles: "unreadable" }, JSON.stringify(answer));
+  }
 });

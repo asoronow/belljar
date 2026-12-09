@@ -54,8 +54,9 @@ export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "vi
  * answers with the absolute path of the folder the user chose, or null;
  * `shell.cancel` takes `{method}` and stops the jobs of that method this
  * window started, answering with how many it asked to stop; `shell.tileMeta`
- * takes `{folder, stem}` and answers with the meta of the tiles of that section,
- * holding only what a viewer reads of one, or null while there is none to read.
+ * takes `{folder, stem}` and answers `{tiles: "ready", meta}` with the meta of the
+ * tiles of that section, holding only what a viewer reads of one, `{tiles: "none"}`
+ * while there is none, or `{tiles: "unreadable"}` when the one there cannot be drawn from.
  */
 export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel", "shell.tileMeta"] as const;
 

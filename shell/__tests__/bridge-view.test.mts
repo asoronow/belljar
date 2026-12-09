@@ -117,12 +117,12 @@ test("a query that a newer one took the place of comes back with the code of a c
 
 test("the meta of the tiles of a section is read for a project the window knows", async () => {
   const server = targets();
-  server.meta = { version: 1, width: 10 };
+  server.meta = { tiles: "ready", meta: { version: 1, width: 10 } };
   const bridge = await bridgeWithChosen(server, [FOLDER]);
 
-  assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s1" }), { ok: true, result: { version: 1, width: 10 } });
-  server.meta = null;
-  assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s2" }), { ok: true, result: null });
+  assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s1" }), { ok: true, result: { tiles: "ready", meta: { version: 1, width: 10 } } });
+  server.meta = { tiles: "unreadable" };
+  assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s2" }), { ok: true, result: { tiles: "unreadable" } });
   assert.deepEqual(server.metas, [
     [FOLDER, "s1"],
     [FOLDER, "s2"],

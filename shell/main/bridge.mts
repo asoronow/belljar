@@ -17,7 +17,7 @@ import {
   type ShellMethod,
 } from "../api.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
-import { isStem } from "./tiles.mjs";
+import { isStem, type TileMeta } from "./tiles.mjs";
 
 export interface BridgeRequest {
   readonly id: RequestId;
@@ -32,7 +32,7 @@ export interface BridgeTargets {
   /** Let the user choose a folder; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
   /** The meta of the tiles of a section of a project, or null while there is none to read. */
-  readTileMeta(folder: string, stem: string): Promise<unknown>;
+  readTileMeta(folder: string, stem: string): Promise<TileMeta>;
 }
 
 /**
