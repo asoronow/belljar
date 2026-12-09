@@ -20,6 +20,13 @@ export interface FontCredit {
   readonly licence: string;
 }
 
+export interface LibraryCredit {
+  readonly name: string;
+  readonly version: string;
+  readonly copyright: string;
+  readonly licence: string;
+}
+
 export interface PackageCredit {
   readonly name: string;
   readonly version: string;
@@ -30,6 +37,7 @@ export interface Credits {
   readonly people: readonly Person[];
   readonly data: readonly DataCredit[];
   readonly fonts: readonly FontCredit[];
+  readonly libraries: readonly LibraryCredit[];
   readonly packages: readonly PackageCredit[];
 }
 
@@ -79,6 +87,13 @@ export function parseCredits(value: unknown): Credits | null {
       const copyright = text(entry["copyright"]);
       const licence = text(entry["licence"]);
       return name === null || copyright === null || licence === null ? null : { name, copyright, licence };
+    }),
+    libraries: each(value["libraries"], (entry) => {
+      const name = text(entry["name"]);
+      const version = text(entry["version"]);
+      const copyright = text(entry["copyright"]);
+      const licence = text(entry["licence"]);
+      return name === null || version === null || copyright === null || licence === null ? null : { name, version, copyright, licence };
     }),
     packages: each(value["packages"], (entry) => {
       const name = text(entry["name"]);

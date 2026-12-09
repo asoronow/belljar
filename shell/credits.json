@@ -68,5 +68,14 @@
       "licence": "SIL Open Font License, Version 1.1",
       "licenceFile": "ibm-plex-mono-OFL.txt"
     }
+  ],
+  "libraries": [
+    {
+      "name": "OpenSeadragon",
+      "version": "6.1.1",
+      "copyright": "Copyright (C) 2009 CodePlex Foundation; Copyright (C) 2010-2025 OpenSeadragon contributors",
+      "licence": "BSD 3-Clause License",
+      "licenceFile": "openseadragon-LICENSE.txt"
+    }
   ]
 }

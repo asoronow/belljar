@@ -2,9 +2,10 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 /**
- * The credits as the window shows them: the people, data, models and fonts
- * written by hand in `shell/credits.json`, and the packages that go into the
- * app with the licence each states of itself.
+ * The credits as the window shows them: the people, data, models, fonts and
+ * the libraries kept among the files of the window, written by hand in
+ * `shell/credits.json`, and the packages that go into the app with the
+ * licence each states of itself.
  */
 
 export interface Person {
@@ -30,6 +31,15 @@ export interface FontCredit {
   readonly licenceFile: string;
 }
 
+/** A library kept as a file among the files of the window, with its licence beside it. */
+export interface LibraryCredit {
+  readonly name: string;
+  readonly version: string;
+  readonly copyright: string;
+  readonly licence: string;
+  readonly licenceFile: string;
+}
+
 export interface PackageCredit {
   readonly name: string;
   readonly version: string;
@@ -41,6 +51,7 @@ export interface WrittenCredits {
   readonly people: readonly Person[];
   readonly data: readonly DataCredit[];
   readonly fonts: readonly FontCredit[];
+  readonly libraries: readonly LibraryCredit[];
 }
 
 export interface Credits extends WrittenCredits {
@@ -107,12 +118,27 @@ export function parseCredits(value: unknown): WrittenCredits {
       licenceFile: text(font["licenceFile"], `the licence file of ${name}`),
     };
   });
+  const libraries = list(value["libraries"] ?? [], "libraries").map((entry): LibraryCredit => {
+    const library = isRecord(entry) ? entry : {};
+    const name = text(library["name"], "the name of a library");
+    const version = text(library["version"], `the version of ${name}`);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+      throw new Error(`the version of ${name} must be one exact version`);
+    }
+    return {
+      name,
+      version,
+      copyright: text(library["copyright"], `the copyright of ${name}`),
+      licence: text(library["licence"], `the licence of ${name}`),
+      licenceFile: text(library["licenceFile"], `the licence file of ${name}`),
+    };
+  });
   const ids = data.map((item) => item.id);
   const twice = ids.find((id, index) => ids.indexOf(id) !== index);
   if (twice !== undefined) {
     throw new Error(`${twice} is credited twice`);
   }
-  return { people, data, fonts };
+  return { people, data, fonts, libraries };
 }
 
 interface Manifest {
