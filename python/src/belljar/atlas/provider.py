@@ -244,7 +244,8 @@ class AtlasProvider(AtlasSource):
         if self.atlas_name.startswith(DEMBA_ATLAS_PREFIX):
             # The DeMBA annotations carry the hippocampal strata and the olfactory bulb layers
             # of the 2022 Allen CCFv3 release, which the structure lists BrainGlobe ships with
-            # them leave out. Every structure those lists do have is in the 2022 list unchanged.
+            # them leave out. Only the ids those lists lack are taken from the 2022 list; an
+            # entry BrainGlobe has is kept as BrainGlobe states it.
             for structure_id, entry in load_structure_map().items():
                 if structure_id != LOST_IN_WARP_ID:
                     smap.setdefault(structure_id, entry)

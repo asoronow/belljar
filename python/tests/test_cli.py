@@ -469,7 +469,7 @@ class TestParamConstruction:
         assert config.atlas.selected_atlas_name == "demba_allen_seg_dev_mouse_p4_20um"
         assert params.positions_atlas == ADULT_POSITION_ATLAS
         assert params.alignments[0].ap_position == 660.0
-        assert "adult atlas" not in caplog.text
+        assert [record for record in caplog.records if record.levelname == "WARNING"] == []
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(
