@@ -103,6 +103,7 @@ StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "
 StepStatus = Literal["pending", "done", "failed"]
 SummaryValue = int | float | str | bool | None
 
+
 @dataclass(frozen=True)
 class _Output:
     """Where a step leaves its output for a section.
