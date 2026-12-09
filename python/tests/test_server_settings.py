@@ -9,7 +9,7 @@ import pytest
 
 from belljar import cli
 from belljar import server as server_module
-from belljar.config import AGE_RANGE_ATLASES, PAINTED_REFERENCE, BelljarConfig
+from belljar.config import AGE_RANGE_ATLASES, PAINTED_REFERENCE, AtlasConfig, BelljarConfig
 from belljar.io.project import Project
 from belljar.io.user_settings import SET_ASIDE_SUFFIX, SETTINGS_FILE
 from belljar.server import BelljarServer
@@ -234,6 +234,30 @@ class TestReset:
             BelljarConfig(home_dir=home).model_dump_json()
         )
         assert _file(home)["values"] == {}
+
+    @pytest.mark.parametrize("named_by", ["settings.set", "config.set"])
+    def test_reset_that_leaves_an_age_range_beside_an_atlas_of_its_own_is_refused(
+        self, home: Path, named_by: str
+    ) -> None:
+        young = BelljarConfig(home_dir=home, atlas=AtlasConfig(age_range="p4_6"))
+        atlas = {"atlas": {"atlas_name": "allen_mouse_10um"}}
+        with Client(BelljarServer(young, user_settings=True)) as client:
+            client.call("settings.set", {"values": {"atlas": {"age_range": "adult"}}})
+            if named_by == "settings.set":
+                assert "result" in client.call("settings.set", {"values": atlas})
+            else:
+                assert "result" in client.call("config.set", atlas)
+            file, config = (home / SETTINGS_FILE).read_bytes(), client.call("config.get")["result"]
+
+            answer = client.call("settings.reset", {"keys": ["atlas.age_range"]})
+
+            assert answer["error"]["code"] == INVALID_PARAMS
+            for named in ("atlas: ", "age_range is 'p4_6'", "atlas_name is 'allen_mouse_10um'"):
+                assert named in answer["error"]["message"]
+                assert named in answer["error"]["data"]
+            assert (home / SETTINGS_FILE).read_bytes() == file
+            assert client.call("config.get")["result"] == config
+            assert "result" in client.call("settings.reset", {"keys": ["atlas"]})
 
     def test_name_that_is_no_setting_is_refused(self, client: Client, home: Path) -> None:
         answer = client.call("settings.reset", {"keys": ["align.nonsense"]})

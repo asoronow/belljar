@@ -69,6 +69,7 @@ __all__ = [
     "NotASetting",
     "SettingsError",
     "UserSettings",
+    "validation_problems",
 ]
 
 logger = logging.getLogger(__name__)
@@ -163,20 +164,25 @@ class UserSettings:
 
         self._change(change)
 
-    def reset(self, keys: list[str] | None = None) -> list[str]:
+    def reset(
+        self, keys: list[str] | None = None, check: Callable[[list[str]], None] | None = None
+    ) -> list[str]:
         """Take settings out of the file, so that they follow their defaults again.
 
         Args:
             keys: The settings, each named by its fields joined by dots; a
                 name that ends above a single setting takes every setting
                 under it. None takes all of them.
+            check: Called with the names before anything is written; what it raises
+                keeps the file as it is.
 
         Returns:
             The names that were taken out or were not in the file, as given;
             every setting that was in the file when ``keys`` is None.
 
         Raises:
-            NotASetting: If a name is no setting; nothing is changed.
+            NotASetting: If a name is no setting, or the settings left do not go with
+                the defaults the others return to; nothing is changed.
             SettingsError: If the file cannot be written; nothing is changed.
         """
         taken: list[str] = []
@@ -189,6 +195,11 @@ class UserSettings:
             remaining = copy.deepcopy(kept)
             for key in names:
                 _remove(remaining, key.split("."))
+            problems = _problems(self._base, remaining)
+            if problems:
+                raise NotASetting(problems)
+            if check is not None:
+                check(names)
             taken[:] = names
             return remaining
 
@@ -377,20 +388,35 @@ def _errors(base: dict[str, Any], values: dict[str, Any]) -> list[tuple[list[str
     try:
         BelljarConfig.model_validate(merge(base, values))
     except ValidationError as error:
-        for problem in error.errors():
-            fields: list[str] = []
-            for part in problem["loc"]:
-                if not isinstance(part, str):
-                    break
-                fields.append(part)
-            # A check of several fields together ends its message as a sentence, and the
-            # message is set inside one here.
-            found.append((fields, problem["msg"].rstrip(".")))
+        found.extend(_located(error))
     return found
 
 
+def _located(error: ValidationError) -> list[tuple[list[str], str]]:
+    found: list[tuple[list[str], str]] = []
+    for problem in error.errors():
+        fields: list[str] = []
+        for part in problem["loc"]:
+            if not isinstance(part, str):
+                break
+            fields.append(part)
+        # A check of several fields together ends its message as a sentence, and the
+        # message is set inside one here.
+        found.append((fields, problem["msg"].rstrip(".")))
+    return found
+
+
+def _lines(errors: list[tuple[list[str], str]]) -> list[str]:
+    return [f"{'.'.join(fields) or 'settings'}: {what}" for fields, what in errors]
+
+
+def validation_problems(error: ValidationError) -> list[str]:
+    """One line per problem of a configuration, each starting with the name of its setting."""
+    return _lines(_located(error))
+
+
 def _problems(base: dict[str, Any], values: dict[str, Any]) -> list[str]:
-    return [f"{'.'.join(fields) or 'settings'}: {what}" for fields, what in _errors(base, values)]
+    return _lines(_errors(base, values))
 
 
 def _valid(base: dict[str, Any], values: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:

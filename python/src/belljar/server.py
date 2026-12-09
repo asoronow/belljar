@@ -305,7 +305,7 @@ from belljar.io.project import (
     ProjectSettings,
     project_lock,
 )
-from belljar.io.user_settings import NotASetting, UserSettings
+from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
@@ -750,18 +750,28 @@ class BelljarServer:
     def _settings_reset(self, params: Any = None) -> dict[str, Any]:
         request = _project_request(_SettingsResetParams, "settings.reset", params or {})
         kept = self._kept_settings()
+        restored = [self.config]
+
+        def check(keys: list[str]) -> None:
+            # The settings in force may differ from the file by what ``config.set`` changed,
+            # and have to go with the defaults that return as well.
+            values = self.config.model_dump(mode="json")
+            for key in keys:
+                *above, last = key.split(".")
+                holder = values
+                for name in above:
+                    holder = holder[name]
+                holder[last] = kept.default_of(key)
+            try:
+                restored[0] = BelljarConfig.model_validate(values)
+            except ValidationError as error:
+                raise NotASetting(validation_problems(error)) from error
+
         try:
-            keys = kept.reset(request.keys)
+            kept.reset(request.keys, check)
         except NotASetting as error:
             raise _not_a_setting("settings.reset", error.problems) from error
-        restored = self.config.model_dump(mode="json")
-        for key in keys:
-            *above, last = key.split(".")
-            holder = restored
-            for name in above:
-                holder = holder[name]
-            holder[last] = kept.default_of(key)
-        self.config = BelljarConfig.model_validate(restored)
+        self.config = restored[0]
         return self._settings_get()
 
     def _validate_step(self, params: Any) -> dict[str, Any]:

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from belljar.config import BelljarConfig, DetectionConfig
+from belljar.config import AtlasConfig, BelljarConfig, DetectionConfig
 from belljar.io import atomic, user_settings
 from belljar.io.user_settings import (
     SCHEMA_VERSION,
@@ -205,6 +205,38 @@ class TestReset:
         assert sorted(settings.reset()) == ["align", "detection"]
 
         assert _file(home) == {"schema_version": SCHEMA_VERSION, "values": {}}
+
+    def test_reset_that_leaves_settings_that_do_not_go_together_is_refused(
+        self, home: Path
+    ) -> None:
+        young = BelljarConfig(home_dir=home, atlas=AtlasConfig(age_range="p4_6"))
+        settings = _settings(home, young)
+        settings.set({"atlas": {"age_range": "adult", "atlas_name": "allen_mouse_10um"}})
+        before = (home / SETTINGS_FILE).read_bytes()
+
+        with pytest.raises(NotASetting, match="atlas: .*age_range is 'p4_6'") as refused:
+            settings.reset(["atlas.age_range"])
+
+        assert "atlas_name is 'allen_mouse_10um'" in refused.value.problems[0]
+        assert (home / SETTINGS_FILE).read_bytes() == before
+        assert settings.values["atlas"]["age_range"] == "adult"
+        assert settings.reset(["atlas"]) == ["atlas"]
+
+    def test_reset_asks_its_check_before_it_writes(
+        self, settings: UserSettings, home: Path
+    ) -> None:
+        before = (home / SETTINGS_FILE).read_bytes()
+        asked: list[list[str]] = []
+
+        def refuse(keys: list[str]) -> None:
+            asked.append(keys)
+            raise NotASetting(["align: no"])
+
+        with pytest.raises(NotASetting):
+            settings.reset(["align"], refuse)
+
+        assert asked == [["align"]]
+        assert (home / SETTINGS_FILE).read_bytes() == before
 
     def test_setting_that_was_never_set_is_reset_without_harm(self, settings: UserSettings) -> None:
         before = dict(settings.values)
