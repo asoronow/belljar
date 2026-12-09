@@ -476,6 +476,25 @@ class TestBuildTiles:
 
         assert not is_current(project.tiles_folder("s1"), source)
 
+    def test_tiles_that_lack_the_first_tile_of_a_channel_are_built_again(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        colour = np.stack([_textured(40, 60, np.uint16, seed) for seed in range(2)])
+        tifffile.imwrite(
+            images / "s1.tif", colour, photometric="minisblack", metadata={"axes": "CYX"}
+        )
+        project = Project.create(tmp_path / "two", images)
+        build_tiles(project, ["s1"], NoProgress())
+        source = best_image(project, project.state.sections[0])
+        first_of_second = project.tiles_folder("s1") / "1" / "0" / "0_0.png"
+        assert is_current(project.tiles_folder("s1"), source)
+
+        first_of_second.unlink()
+
+        assert not is_current(project.tiles_folder("s1"), source)
+        assert build_tiles(project, ["s1"], NoProgress())["built"] == ["s1"]
+        assert first_of_second.is_file()
+
     def test_section_that_cannot_be_read_is_reported_and_the_rest_built(
         self, project: Project, images: Path
     ) -> None:
@@ -581,6 +600,18 @@ class TestAppearsWhole:
         )
 
         assert seen == [False]
+
+    def test_meta_is_flushed_to_the_disk(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tifffile.imwrite(tmp_path / "image.tif", _textured(30, 20))
+        flushed: list[int] = []
+        monkeypatch.setattr(os, "fsync", lambda fd: flushed.append(os.fstat(fd).st_ino))
+        folder = tmp_path / "tiles" / "image"
+
+        build_section(folder, TileSource("source", tmp_path / "image.tif"), NoProgress())
+
+        assert flushed == [(folder / META_FILE).stat().st_ino]
 
     def test_what_a_killed_build_left_is_removed_by_the_next(self, project: Project) -> None:
         for name in (".s1.building", ".s1.replaced", ".s2.building"):

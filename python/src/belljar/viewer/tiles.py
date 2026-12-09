@@ -257,7 +257,11 @@ def to_display(channel: NDArray[Any], low: float, high: float) -> NDArray[np.uin
 
 
 def is_current(folder: Path, source: TileSource) -> bool:
-    """Whether the tiles in ``folder`` were made of ``source`` as its file stands now."""
+    """Whether the tiles in ``folder`` were made of ``source`` as its file stands now.
+
+    They were when ``meta.json`` says so and the first tile of every channel
+    is there, each looked up by its path.
+    """
     try:
         meta = json.loads((folder / META_FILE).read_text(encoding="utf-8"))
         made_of = meta["source"]
@@ -269,6 +273,10 @@ def is_current(folder: Path, source: TileSource) -> bool:
             and made_of["path"] == str(source.path)
             and made_of["size_bytes"] == stat.st_size
             and made_of["mtime_ns"] == stat.st_mtime_ns
+            and all(
+                (folder / str(channel) / "0" / "0_0.png").is_file()
+                for channel in range(meta["channels"])
+            )
         )
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -400,7 +408,12 @@ def _write_pyramid(building: Path, source: TileSource, progress: Progress) -> di
         "levels": [{"width": w, "height": h} for w, h in sizes],
         "display_range": [list(bounds) for bounds in ranges],
     }
-    (building / META_FILE).write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
+    # Written last and flushed to the disk: tiles with a ``meta.json`` are complete, after a
+    # power cut too.
+    with open(building / META_FILE, "w", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(meta, indent=1) + "\n")
+        file.flush()
+        os.fsync(file.fileno())
     return meta
 
 
