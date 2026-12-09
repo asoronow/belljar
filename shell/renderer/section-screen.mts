@@ -2,13 +2,7 @@ import type { InvokeOutcome, ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { projectHash } from "./projects-model.mjs";
-import {
-  buildFailure,
-  buildFraction,
-  isSuperseded,
-  positionText,
-  sectionMeta,
-} from "./section-model.mjs";
+import { buildFailure, buildFraction, isSuperseded, positionText, sectionMeta } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import {
   TINTS,
@@ -35,6 +29,12 @@ function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+interface ChannelControl {
+  readonly toggle: HTMLButtonElement;
+  readonly swatch: HTMLElement;
+  readonly tint: HTMLSelectElement;
+}
+
 /** One section: its image in the viewer, with its channels, or the one thing that stands in the way of it. */
 export function createSectionScreen(shell: ShellApi): SectionScreen {
   // An answer for a section asked for earlier, or after the screen was left, is not shown.
@@ -42,9 +42,15 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
   let current: { readonly folder: string; readonly stem: string } | null = null;
   let revision = 0;
   let channels: ChannelSetting[] = [];
+  let controls: ChannelControl[] = [];
   let building: ProgressBanner | null = null;
   /** The builds that are not answered yet, by section: leaving the screen does not stop one. */
   const builds = new Map<string, Promise<InvokeOutcome>>();
+  /**
+   * The sections whose build the user stopped here. Stopping stops every
+   * build under way, and only the section it was pressed on says so.
+   */
+  const stopped = new Set<string>();
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Section");
   const meta = el("p", { class: "screen__meta" });
@@ -54,7 +60,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
   const zoom = el("span", { class: "viewer-status__item" });
   const position = el("span", { class: "viewer-status__item" });
   const status = el("div", { class: "viewer-status" }, zoom, position);
-  const viewer = createViewer({ label: "Section image" });
+  const viewer = createViewer({ label: "Section" });
   const stage = el("div", { class: "stage", hidden: "" }, el("div", { class: "stage__bar" }, channelBar, status), viewer.element);
   const element = el(
     "div",
@@ -95,32 +101,27 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     return JSON.stringify([folder, stem]);
   }
 
+  /** Make the controls of the channels; they are made again only when the count of channels changes. */
   function renderChannels(): void {
     // One channel has nothing to choose: it is shown, in gray.
-    channelBar.replaceChildren(
-      ...(channels.length === 1
+    controls =
+      channels.length === 1
         ? []
-        : channels.map((setting, index) => {
-            const name = `Channel ${String(index + 1)}`;
+        : channels.map((_setting, index) => {
             const swatch = el("span", { class: "channel__swatch", "aria-hidden": "true" });
-            swatch.style.backgroundColor = tintCss(setting.tint);
             const toggle = el(
               "button",
-              { type: "button", class: "choice channel__toggle", "aria-pressed": setting.visible ? "true" : "false", "aria-label": name },
+              { type: "button", class: "choice channel__toggle", "aria-label": `Channel ${String(index + 1)}` },
               swatch,
               el("span", {}, String(index + 1)),
             );
             toggle.addEventListener("click", () => {
-              change(index, { visible: !setting.visible });
+              change(index, { visible: channels[index]?.visible !== true });
             });
             const tint = el(
               "select",
               { class: "channel__tint", "aria-label": `Tint of channel ${String(index + 1)}` },
-              ...TINTS.map((named) => {
-                const option = el("option", { value: named.name }, named.name);
-                option.selected = named.name === tintName(setting.tint);
-                return option;
-              }),
+              ...TINTS.map((named) => el("option", { value: named.name }, named.name)),
             );
             tint.addEventListener("change", () => {
               const chosen = TINTS.find((named) => named.name === tint.value);
@@ -128,32 +129,49 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
                 change(index, { tint: chosen.tint });
               }
             });
-            return el("div", { class: "channel" }, toggle, tint);
-          })),
-    );
+            return { toggle, swatch, tint };
+          });
+    channelBar.replaceChildren(...controls.map((control) => el("div", { class: "channel" }, control.toggle, control.tint)));
+    syncChannels();
   }
 
-  function change(index: number, changed: Partial<ChannelSetting>): void {
-    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.getAttribute("aria-label") : null;
-    channels = channels.map((setting, at) => (at === index ? { ...setting, ...changed } : setting));
-    viewer.setChannels(channels);
-    // The controls are made again; the one that was used keeps the focus.
-    renderChannels();
-    for (const control of channelBar.querySelectorAll<HTMLElement>("[aria-label]")) {
-      if (control.getAttribute("aria-label") === focused) {
-        control.focus();
+  function syncChannels(): void {
+    for (const [index, control] of controls.entries()) {
+      const setting = channels[index];
+      if (setting !== undefined) {
+        control.toggle.setAttribute("aria-pressed", setting.visible ? "true" : "false");
+        control.swatch.style.backgroundColor = tintCss(setting.tint);
+        control.tint.value = tintName(setting.tint);
       }
     }
   }
 
-  function showMissing(): void {
+  function change(index: number, changed: Partial<ChannelSetting>): void {
+    channels = channels.map((setting, at) => (at === index ? { ...setting, ...changed } : setting));
+    viewer.setChannels(channels);
+    syncChannels();
+  }
+
+  function showMissing(text = "No tiles yet"): void {
+    stage.hidden = true;
+    viewer.setSource(null);
+    banner(actionBanner({ tone: "warn", text, action: { label: "Build tiles", variant: "primary", onPress: build } }));
+  }
+
+  function showUnknown(): void {
     stage.hidden = true;
     viewer.setSource(null);
     banner(
       actionBanner({
         tone: "warn",
-        text: "No tiles yet",
-        action: { label: "Build tiles", variant: "primary", onPress: build },
+        text: "Open this project from Projects",
+        action: {
+          label: "Projects",
+          variant: "primary",
+          onPress: () => {
+            window.location.hash = "#projects";
+          },
+        },
       }),
     );
   }
@@ -174,6 +192,9 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       if (!outcome.ok || outcome.result !== null || delay === undefined) {
         return outcome;
       }
+      if (bannerSlot.childElementCount === 0) {
+        banner(el("p", { class: "banner-slot__note" }, "Looking for tiles"));
+      }
       await pause(delay);
       if (asking !== asked) {
         return null;
@@ -187,8 +208,12 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       return;
     }
     if (!outcome.ok) {
-      stage.hidden = true;
-      banner(noteBanner("fail", outcome.error.message));
+      if (outcome.error.kind === "unknown-folder") {
+        showUnknown();
+      } else {
+        stage.hidden = true;
+        banner(noteBanner("fail", outcome.error.message));
+      }
       return;
     }
     if (outcome.result === null) {
@@ -202,10 +227,10 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
     if (channels.length !== pyramid.channels) {
       channels = defaultChannels(pyramid.channels);
+      renderChannels();
     }
     banner(null);
     meta.textContent = sectionMeta({ ...pyramid });
-    renderChannels();
     stage.hidden = false;
     viewer.setChannels(channels);
     viewer.setSource({ pyramid, base: tilesBase(folder, stem), revision: ++revision });
@@ -219,6 +244,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       label: "Cancel",
       variant: "quiet",
       onPress: () => {
+        stopped.add(keyOf(folder, stem));
         void shell.invoke("shell.cancel", { method: BUILD });
       },
     });
@@ -230,10 +256,13 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
     building = null;
     if (!outcome.ok) {
-      if (isSuperseded(outcome)) {
-        showMissing();
-      } else {
+      if (!isSuperseded(outcome)) {
         showFailure(outcome.error.message);
+      } else if (stopped.has(keyOf(folder, stem))) {
+        showMissing("Building stopped");
+      } else {
+        // Stopped from another section: what is on the disk says how this one stands.
+        await load(folder, stem, asking);
       }
       return;
     }
@@ -260,6 +289,8 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
         if (builds.get(key) === started) {
           builds.delete(key);
         }
+        // The answer is shown before this runs; a section opened afterwards shows how it stands.
+        stopped.delete(key);
       });
     }
     void follow(folder, stem, asked, running);
@@ -270,6 +301,9 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     current = { folder, stem };
     building = null;
     channels = [];
+    controls = [];
+    channelBar.replaceChildren();
+    viewer.setLabel(stem);
     heading.textContent = stem;
     document.title = `${stem} · Belljar`;
     meta.textContent = "";

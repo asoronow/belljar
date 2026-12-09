@@ -63,13 +63,15 @@ export interface TilesReport {
 export type Unsubscribe = () => void;
 
 export interface ViewerOptions {
-  /** The accessible name of the image, such as the name of the section. */
+  /** The accessible name of the image until a section gives it its own. */
   readonly label: string;
 }
 
 export interface Viewer {
   /** The viewer fills this element, which takes the size its container gives it. */
   readonly element: HTMLElement;
+  /** Name the image, by the name of the section it shows. */
+  setLabel(label: string): void;
   /** Show the tiles of a section, or nothing. The view is kept when the size of the section is the same. */
   setSource(source: ViewerSource | null): void;
   /** One setting for each channel of the section, in order. */
@@ -121,24 +123,25 @@ function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; 
 
 function loadImage(url: string): { done: Promise<HTMLImageElement>; cancel(): void } {
   const image = new Image();
+  image.src = url;
   let giveUp: () => void = () => undefined;
   const done = new Promise<HTMLImageElement>((resolve, reject) => {
-    image.onload = () => {
-      resolve(image);
-    };
-    image.onerror = () => {
-      reject(new Error("The tile did not load"));
-    };
     giveUp = () => {
       reject(new Error("The tile is not wanted any more"));
     };
+    // A tile counts as loaded once it is decoded, so that drawing it never waits on the decoder.
+    image.decode().then(
+      () => {
+        resolve(image);
+      },
+      () => {
+        reject(new Error("The tile did not load"));
+      },
+    );
   });
-  image.src = url;
   return {
     done,
     cancel() {
-      image.onload = null;
-      image.onerror = null;
       // Taking the address away stops the request.
       image.removeAttribute("src");
       giveUp();
@@ -478,6 +481,22 @@ export function createViewer(options: ViewerOptions): Viewer {
     }
   });
 
+  let unwatchPixelRatio: () => void = () => undefined;
+
+  /** A window moved to a screen of another density is drawn again, with the tiles that fit it. */
+  function watchPixelRatio(): void {
+    const query = window.matchMedia(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
+    const changed = (): void => {
+      watchPixelRatio();
+      schedule();
+    };
+    query.addEventListener("change", changed, { once: true });
+    unwatchPixelRatio = () => {
+      query.removeEventListener("change", changed);
+    };
+  }
+  watchPixelRatio();
+
   const observer = new ResizeObserver(() => {
     const box = element.getBoundingClientRect();
     viewport = { width: box.width, height: box.height };
@@ -492,6 +511,9 @@ export function createViewer(options: ViewerOptions): Viewer {
 
   const api: Viewer = {
     element,
+    setLabel(label) {
+      canvas.setAttribute("aria-label", label);
+    },
     setSource(next) {
       const before = source?.pyramid;
       const same = before !== undefined && next !== null && before.width === next.pyramid.width && before.height === next.pyramid.height;
@@ -538,6 +560,7 @@ export function createViewer(options: ViewerOptions): Viewer {
     onTiles: (listener) => tilesListeners.add(listener),
     destroy() {
       destroyed = true;
+      unwatchPixelRatio();
       observer.disconnect();
       store.clear();
       if (frame !== null) {
@@ -557,7 +580,7 @@ export function createViewer(options: ViewerOptions): Viewer {
         api.zoomBy(KEY_ZOOM);
       }),
       tool("FIT", "Fit to the window", fit),
-      tool("1:1", "Actual size", () => {
+      tool("1:1", "Actual size (1:1)", () => {
         api.actualSize();
       }),
     ),
