@@ -1,0 +1,534 @@
+"""The tables of the count step over a section whose counts and areas add up by hand."""
+
+from __future__ import annotations
+
+import json
+import pickle
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+from pydantic import ValidationError
+
+from belljar.config import BelljarConfig
+from belljar.io.count_tables import COLOCALIZATION_COLUMNS, COUNT_TABLE_COLUMNS
+from belljar.pipeline.count import CountStep
+from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CountParams
+from belljar.pipeline.progress import NoProgress, StepCancelled
+from belljar.types import DetectionResult, StepResult
+from tests import count_synthetic as synthetic
+from tests.progress_recording import RecordingProgress, Report
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _run(root: Path, progress: Any = None, **params: Any) -> StepResult:
+    return CountStep(BelljarConfig(), atlas_provider=synthetic.atlas()).run(
+        progress or NoProgress(),
+        CountParams.model_validate(
+            {
+                "predictions_dir": root / "detections",
+                "annotations_dir": root / "aligned",
+                "output_dir": root / "out",
+                "pixel_size_um": synthetic.PIXEL_SIZE_UM,
+                **params,
+            }
+        ),
+    )
+
+
+def _counts(root: Path) -> list[dict[str, str]]:
+    return synthetic.read_table(root / "out" / "count_results.csv")
+
+
+def _by_region(rows: list[dict[str, str]], channel: int, column: str) -> dict[str, str]:
+    return {row["acronym"]: row[column] for row in rows if row["channel"] == str(channel)}
+
+
+@pytest.fixture
+def section(tmp_path: Path) -> Path:
+    synthetic.write_section(tmp_path, "s1")
+    return tmp_path
+
+
+class TestTable:
+    def test_table_has_one_header_and_a_row_per_section_region_and_channel(
+        self, section: Path
+    ) -> None:
+        synthetic.write_section(section, "s2")
+
+        result = _run(section, include_layers=True)
+
+        assert result.success and result.warnings == []
+        assert synthetic.header(section / "out" / "count_results.csv") == list(COUNT_TABLE_COLUMNS)
+        assert list(COUNT_TABLE_COLUMNS) == [
+            "section",
+            "region_id",
+            "acronym",
+            "name",
+            "parent_acronym",
+            "depth",
+            "is_leaf",
+            "channel",
+            "count",
+            "area_px",
+            "area_um2",
+            "density_per_mm2",
+        ]
+        rows = _counts(section)
+        assert [(row["section"], row["acronym"], row["channel"]) for row in rows] == [
+            (name, acronym, channel)
+            for name in ("s1", "s2")
+            for acronym in ("root", "A", "A1", "A2", "B", "outside")
+            for channel in ("0", "1")
+        ]
+
+    def test_region_columns_place_each_region_in_the_atlas(self, section: Path) -> None:
+        _run(section, include_layers=True)
+
+        rows = [row for row in _counts(section) if row["channel"] == "0"]
+        columns = ("region_id", "acronym", "name", "parent_acronym", "depth", "is_leaf")
+        assert [tuple(row[column] for column in columns) for row in rows] == [
+            ("997", "root", "root", "", "0", "false"),
+            ("10", "A", "Area A", "root", "1", "false"),
+            ("11", "A1", "Area A, layer 1", "A", "2", "true"),
+            ("12", "A2", "Area A, layer 2", "A", "2", "true"),
+            ("20", "B", "Area B", "root", "1", "true"),
+            ("0", "outside", "Outside tissue", "", "", ""),
+        ]
+
+    def test_region_without_tissue_in_the_section_has_no_row(self, tmp_path: Path) -> None:
+        image = synthetic.labels()
+        image[image == synthetic.AREA_B] = 0
+        cells = ({synthetic.LAYER_1: 1},)
+        synthetic.write_section(tmp_path, "s1", synthetic.detections(cells), image)
+
+        _run(tmp_path, include_layers=True)
+
+        assert [row["acronym"] for row in _counts(tmp_path)] == ["root", "A", "A1", "A2", "outside"]
+        assert _by_region(_counts(tmp_path), 0, "count")["A2"] == "0"
+
+
+class TestRollUp:
+    def test_cell_counts_for_its_region_and_every_region_above(self, section: Path) -> None:
+        _run(section, include_layers=True)
+
+        rows = _counts(section)
+        assert _by_region(rows, 0, "count") == {
+            "root": "10",
+            "A": "6",
+            "A1": "3",
+            "A2": "2",
+            "B": "4",
+            "outside": "2",
+        }
+        assert _by_region(rows, 1, "count") == {
+            "root": "2",
+            "A": "1",
+            "A1": "1",
+            "A2": "0",
+            "B": "1",
+            "outside": "1",
+        }
+
+    def test_pixel_counts_for_its_region_and_every_region_above(self, section: Path) -> None:
+        _run(section, include_layers=True)
+
+        assert _by_region(_counts(section), 1, "area_px") == {
+            "root": "25000",
+            "A": "20000",
+            "A1": "10000",
+            "A2": "5000",
+            "B": "5000",
+            "outside": "5000",
+        }
+
+    @pytest.mark.parametrize("include_layers", [True, False])
+    def test_parent_holds_the_sum_of_its_children(
+        self, section: Path, include_layers: bool
+    ) -> None:
+        _run(section, include_layers=include_layers)
+
+        for channel in (0, 1):
+            count = {k: int(v) for k, v in _by_region(_counts(section), channel, "count").items()}
+            area = {k: int(v) for k, v in _by_region(_counts(section), channel, "area_px").items()}
+            assert count["root"] == count["A"] + count["B"]
+            assert area["root"] == area["A"] + area["B"]
+        # Channel 1 has no cell on a pixel labelled with area A itself.
+        if include_layers:
+            assert count["A"] == count["A1"] + count["A2"]
+
+    def test_without_layers_their_cells_and_pixels_are_those_of_the_area(
+        self, section: Path
+    ) -> None:
+        _run(section, include_layers=False)
+
+        rows = _counts(section)
+        assert _by_region(rows, 0, "count") == {"root": "10", "A": "6", "B": "4", "outside": "2"}
+        assert _by_region(rows, 0, "area_px") == {
+            "root": "25000",
+            "A": "20000",
+            "B": "5000",
+            "outside": "5000",
+        }
+        assert _by_region(rows, 0, "is_leaf") == {
+            "root": "false",
+            "A": "true",
+            "B": "true",
+            "outside": "",
+        }
+
+    def test_cells_outside_the_tissue_are_in_no_region(self, section: Path) -> None:
+        result = _run(section)
+
+        rows = _counts(section)
+        cells = sum(sum(per_label.values()) for per_label in synthetic.CELLS)
+        outside = sum(int(row["count"]) for row in rows if row["region_id"] == "0")
+        roots = sum(int(row["count"]) for row in rows if row["depth"] == "0")
+        assert (cells, outside, roots) == (15, 3, 12)
+        assert result.metrics == {
+            "sections_counted": 1,
+            "total_detections_assigned": 12,
+            "detections_outside_tissue": 3,
+        }
+
+    @pytest.mark.parametrize(
+        ("centre", "on_image"),
+        [
+            ((synthetic.WIDTH - 0.5, 50.0), True),
+            ((synthetic.WIDTH - 1.0, synthetic.HEIGHT - 0.25), True),
+            ((0.0, 0.0), True),
+            ((float(synthetic.WIDTH), 50.0), False),
+            ((50.0, float(synthetic.HEIGHT)), False),
+            ((synthetic.WIDTH + 40.0, 50.0), False),
+            ((-0.5, 50.0), False),
+            ((50.0, -3.0), False),
+        ],
+    )
+    def test_cell_is_on_the_image_when_its_centre_rounds_down_onto_a_pixel_and_outside_otherwise(
+        self, tmp_path: Path, centre: tuple[float, float], on_image: bool
+    ) -> None:
+        image = np.full((synthetic.HEIGHT, synthetic.WIDTH), synthetic.AREA_B, dtype=np.uint32)
+        results = synthetic.detections(({synthetic.AREA_B: 2},))
+        results[0].boxes.append(synthetic.box(*centre))
+        synthetic.write_section(tmp_path, "s1", results, image)
+
+        result = _run(tmp_path)
+
+        count = _by_region(_counts(tmp_path), 0, "count")
+        assert (count["B"], count["root"], count["outside"]) == (
+            ("3", "3", "0") if on_image else ("2", "2", "1")
+        )
+        assert _by_region(_counts(tmp_path), 0, "area_px")["outside"] == "0"
+        assert result.metrics["detections_outside_tissue"] == (0 if on_image else 1)
+
+    def test_cells_on_a_label_the_atlas_does_not_name_are_warned_of(self, tmp_path: Path) -> None:
+        image = synthetic.labels()
+        image[image == synthetic.AREA_B] = 4242
+        synthetic.write_section(tmp_path, "s1", image=image)
+
+        result = _run(tmp_path)
+
+        assert result.success
+        assert result.warnings == [
+            "s1: 5 cells and 5000 pixels are on labels the atlas does not name and count "
+            "for no region: 4242"
+        ]
+        assert _by_region(_counts(tmp_path), 0, "count") == {"root": "6", "A": "6", "outside": "2"}
+        assert result.metrics["total_detections_assigned"] == 7
+
+
+class TestPhysicalUnits:
+    def test_region_of_100_by_100_pixels_at_0_65_um_is_4225_um2(self, section: Path) -> None:
+        _run(section, include_layers=True)
+
+        rows = _counts(section)
+        assert _by_region(rows, 0, "area_px")["A1"] == "10000"
+        assert _by_region(rows, 0, "area_um2")["A1"] == "4225"
+
+    def test_density_is_cells_per_square_millimetre(self, section: Path) -> None:
+        _run(section, include_layers=True)
+
+        density = _by_region(_counts(section), 0, "density_per_mm2")
+        assert float(density["A1"]) == pytest.approx(3 / (4225 / 1e6))
+        assert float(density["root"]) == pytest.approx(10 / (25000 * 0.65**2 / 1e6))
+        assert float(density["A1"]) == pytest.approx(710.0591716)
+
+    def test_density_of_an_area_of_zero_is_empty(self, tmp_path: Path) -> None:
+        image = np.full((synthetic.HEIGHT, synthetic.WIDTH), synthetic.AREA_B, dtype=np.uint32)
+        synthetic.write_section(tmp_path, "s1", image=image)
+
+        _run(tmp_path)
+
+        (outside, _) = (row for row in _counts(tmp_path) if row["acronym"] == "outside")
+        assert (outside["count"], outside["area_px"], outside["area_um2"]) == ("0", "0", "0")
+        assert outside["density_per_mm2"] == ""
+
+    def test_areas_are_in_pixels_of_the_image_the_cells_were_detected_on(
+        self, tmp_path: Path
+    ) -> None:
+        coarse = synthetic.labels()[::2, ::2]
+        synthetic.write_section(tmp_path, "s1", image=coarse)
+
+        _run(tmp_path)
+
+        area = {k: int(v) for k, v in _by_region(_counts(tmp_path), 0, "area_px").items()}
+        assert coarse.shape == (synthetic.HEIGHT // 2, synthetic.WIDTH // 2)
+        assert area["root"] + area["outside"] == synthetic.HEIGHT * synthetic.WIDTH
+
+    @pytest.mark.parametrize("stated", [{}, {"pixel_size_um": None}])
+    def test_missing_pixel_size_is_refused(self, stated: dict[str, Any]) -> None:
+        with pytest.raises(ValidationError) as refused:
+            CountParams.model_validate(
+                {"predictions_dir": "/p", "annotations_dir": "/a", "output_dir": "/o", **stated}
+            )
+
+        assert "pixel_size_um" in str(refused.value)
+
+    @pytest.mark.parametrize("size", [0, -0.65, float("nan"), float("inf"), "wide"])
+    def test_pixel_size_that_is_not_a_finite_number_above_zero_is_refused(self, size: Any) -> None:
+        with pytest.raises(ValidationError) as refused:
+            CountParams.model_validate(
+                {
+                    "predictions_dir": "/p",
+                    "annotations_dir": "/a",
+                    "output_dir": "/o",
+                    "pixel_size_um": size,
+                }
+            )
+
+        assert [error["loc"] for error in refused.value.errors()] == [("pixel_size_um",)]
+
+
+class TestColocalizationTable:
+    def test_table_has_a_row_per_section_and_ordered_pair_of_channels(self, section: Path) -> None:
+        _run(section)
+
+        path = section / "out" / "colocalization.csv"
+        assert synthetic.header(path) == list(COLOCALIZATION_COLUMNS)
+        assert list(COLOCALIZATION_COLUMNS) == [
+            "section",
+            "channel_a",
+            "channel_b",
+            "method",
+            "threshold",
+            "count_a",
+            "count_b",
+            "colocalized",
+            "share_of_a",
+            "share_of_b",
+        ]
+        # The first cells of a band are at the same place in both channels: one in layer
+        # 1, one in area B and one outside the tissue.
+        assert synthetic.read_table(path) == [
+            {
+                "section": "s1",
+                "channel_a": "0",
+                "channel_b": "1",
+                "method": "centroid_distance",
+                "threshold": "10",
+                "count_a": "12",
+                "count_b": "3",
+                "colocalized": "6",
+                "share_of_a": "0.5",
+                "share_of_b": "2",
+            },
+            {
+                "section": "s1",
+                "channel_a": "1",
+                "channel_b": "0",
+                "method": "centroid_distance",
+                "threshold": "10",
+                "count_a": "3",
+                "count_b": "12",
+                "colocalized": "3",
+                "share_of_a": "1",
+                "share_of_b": "0.25",
+            },
+        ]
+
+    def test_method_and_threshold_of_the_request_are_used_and_written(self, section: Path) -> None:
+        _run(section, colocalization_method="iou", colocalization_threshold=0.9)
+
+        first, second = synthetic.read_table(section / "out" / "colocalization.csv")
+        assert (first["method"], first["threshold"], first["colocalized"]) == ("iou", "0.9", "3")
+        assert (second["method"], second["threshold"], second["colocalized"]) == ("iou", "0.9", "3")
+
+    def test_method_without_a_threshold_leaves_the_cell_empty(self, section: Path) -> None:
+        _run(section, colocalization_method="centroid_in_box")
+
+        first, _ = synthetic.read_table(section / "out" / "colocalization.csv")
+        assert (first["method"], first["threshold"], first["colocalized"]) == (
+            "centroid_in_box",
+            "",
+            "3",
+        )
+
+    def test_share_of_a_channel_without_cells_is_empty(self, tmp_path: Path) -> None:
+        synthetic.write_section(tmp_path, "s1", synthetic.detections(({synthetic.LAYER_1: 2}, {})))
+
+        _run(tmp_path)
+
+        first, second = synthetic.read_table(tmp_path / "out" / "colocalization.csv")
+        assert (first["count_b"], first["colocalized"]) == ("0", "0")
+        assert (first["share_of_a"], first["share_of_b"]) == ("0", "")
+        assert (second["share_of_a"], second["share_of_b"]) == ("", "0")
+
+    def test_one_channel_leaves_the_table_with_its_header_alone(self, tmp_path: Path) -> None:
+        synthetic.write_section(tmp_path, "s1", synthetic.detections(synthetic.CELLS[:1]))
+
+        assert _run(tmp_path).success
+        assert synthetic.read_table(tmp_path / "out" / "colocalization.csv") == []
+
+    @pytest.mark.parametrize(
+        "request_",
+        [
+            {"colocalization_method": "nearest"},
+            {"colocalization_method": "centroid_in_box", "colocalization_threshold": 3},
+            {"colocalization_method": "iou", "colocalization_threshold": 1},
+            {"colocalization_method": "iou", "colocalization_threshold": 0.049},
+            {"colocalization_threshold": 0},
+            {"colocalization_threshold": float("nan")},
+        ],
+    )
+    def test_method_or_threshold_that_does_not_fit_is_refused(
+        self, request_: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValidationError):
+            CountParams.model_validate(
+                {
+                    "predictions_dir": "/p",
+                    "annotations_dir": "/a",
+                    "output_dir": "/o",
+                    "pixel_size_um": 0.65,
+                    **request_,
+                }
+            )
+
+    def test_iou_threshold_at_its_floor_is_taken(self) -> None:
+        params = CountParams(
+            predictions_dir="/p",
+            annotations_dir="/a",
+            output_dir="/o",
+            pixel_size_um=0.65,
+            colocalization_method="iou",
+            colocalization_threshold=IOU_THRESHOLD_FLOOR,
+        )
+
+        assert params.colocalization_threshold_in_use == 0.05
+
+
+class TestRun:
+    @pytest.fixture
+    def sections(self, tmp_path: Path) -> Path:
+        for name in ("s1", "s2", "s3"):
+            synthetic.write_section(tmp_path, name)
+        return tmp_path
+
+    def test_each_section_is_reported_and_both_tables_are_in_place_whole(
+        self, sections: Path
+    ) -> None:
+        progress = RecordingProgress()
+
+        result = _run(sections, progress)
+
+        assert result.success
+        assert result.output_path == str(sections / "out" / "count_results.csv")
+        assert progress.reports == [
+            *(Report(index, 3, f"Counting s{index + 1}", f"s{index + 1}") for index in range(3)),
+            Report(3, 3, "Writing output"),
+            Report(3, 3, "Done"),
+        ]
+        assert sorted(path.name for path in (sections / "out").iterdir()) == [
+            "colocalization.csv",
+            "count_results.csv",
+        ]
+
+    def test_run_cancelled_while_it_counts_leaves_no_file(self, sections: Path) -> None:
+        progress = RecordingProgress(cancel_at="s2")
+
+        with pytest.raises(StepCancelled):
+            _run(sections, progress)
+
+        assert progress.sections == ["s1", "s2"]
+        assert list((sections / "out").iterdir()) == []
+
+    def test_run_cancelled_after_the_last_section_leaves_no_file(self, sections: Path) -> None:
+        with pytest.raises(StepCancelled):
+            _run(sections, RecordingProgress(cancel_at="s3"))
+
+        assert list((sections / "out").iterdir()) == []
+
+    def test_metrics_are_strict_json(self, sections: Path) -> None:
+        metrics = _run(sections).metrics
+
+        assert json.loads(json.dumps(metrics, allow_nan=False)) == {
+            "sections_counted": 3,
+            "total_detections_assigned": 36,
+            "detections_outside_tissue": 9,
+        }
+        assert all(type(value) is int for value in metrics.values())
+
+    def test_section_whose_channels_state_two_image_sizes_is_left_out_with_a_warning(
+        self, sections: Path
+    ) -> None:
+        results = synthetic.detections()
+        results[1].image_width = synthetic.WIDTH * 2
+        with open(sections / "detections" / "Predictions_s2.pkl", "wb") as file:
+            pickle.dump(results, file)
+
+        result = _run(sections)
+
+        assert result.success
+        assert result.warnings == [
+            "Failed to count s2: the channels do not state one image size: 300x100, 600x100"
+        ]
+        assert {row["section"] for row in _counts(sections)} == {"s1", "s3"}
+
+    def test_run_that_counts_no_section_fails_and_leaves_the_tables_of_an_earlier_run(
+        self, sections: Path
+    ) -> None:
+        assert _run(sections).success
+        tables = {path.name: path.read_bytes() for path in (sections / "out").iterdir()}
+        for name in ("s1", "s2", "s3"):
+            results = synthetic.detections()
+            results[1].image_width = synthetic.WIDTH * 2
+            with open(sections / "detections" / f"Predictions_{name}.pkl", "wb") as file:
+                pickle.dump(results, file)
+        (sections / "detections" / "Predictions_s4.pkl").write_bytes(pickle.dumps([]))
+        np.save(sections / "aligned" / "Annotation_s4.npy", synthetic.labels())
+
+        result = _run(sections)
+
+        assert result.success is False
+        assert result.errors == [
+            "No section could be counted. "
+            "s1: the channels do not state one image size: 300x100, 600x100; "
+            "s2: the channels do not state one image size: 300x100, 600x100; "
+            "s3: the channels do not state one image size: 300x100, 600x100; and 1 more"
+        ]
+        assert len(result.warnings) == 4
+        assert {path.name: path.read_bytes() for path in (sections / "out").iterdir()} == tables
+
+    def test_run_that_counts_no_section_writes_no_table(self, tmp_path: Path) -> None:
+        synthetic.write_section(tmp_path, "s1", results=[])
+
+        result = _run(tmp_path)
+
+        assert result.success is False
+        assert result.errors == [
+            "No section could be counted. s1: the channels do not state one image size: none"
+        ]
+        assert list((tmp_path / "out").iterdir()) == []
+
+    def test_section_without_a_channel_is_left_out_with_a_warning(self, sections: Path) -> None:
+        with open(sections / "detections" / "Predictions_s1.pkl", "wb") as file:
+            pickle.dump(list[DetectionResult](), file)
+
+        result = _run(sections)
+
+        assert result.warnings == [
+            "Failed to count s1: the channels do not state one image size: none"
+        ]
+        assert result.metrics["sections_counted"] == 2

@@ -1,20 +1,55 @@
 """Cell counting pipeline step.
 
-Integrates detection results with warped annotation maps to count cells
-per brain region, with optional layer-level counting and colocalization
-analysis for multi-channel data.
+Reads the cells the detect step found in each section and the labels the
+align step warped onto it, and writes two tables that
+:mod:`belljar.io.count_tables` describes: ``count_results.csv``, the cells
+and the area of every region of every section, and ``colocalization.csv``,
+the cells that two channels of a section share.
+
+Regions
+-------
+A cell belongs to the label under the centre of its box: the pixel whose
+column and row are the coordinates of the centre rounded down. The cell, like
+a pixel of that label, counts for the region of the label and for every
+region above it in the atlas, so the count of a region is that of the regions
+below it plus the cells on pixels labelled with the region itself. A section
+has a row for every region with at least one pixel or one cell in it.
+
+A cell on label 0 is outside the tissue: it counts for no region and is
+reported in a row of its own. So is a cell whose centre is not on the image.
+A centre that rounds down onto the last column or row is on the image; one at
+the right or bottom edge or past it, or left of or above the first pixel, is
+not.
+
+Grid
+----
+Areas are counted in pixels of the image the cells were detected on. The
+labels are brought to the width and height the prediction file states by
+nearest-neighbour resampling before anything is counted.
 """
 
 from __future__ import annotations
 
-import csv
 import logging
 import pickle
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
+from belljar.atlas.hierarchy import RegionHierarchy
+from belljar.atlas.source import LOST_IN_WARP_ID
+from belljar.detection.colocalization import as_boxes, colocalized
 from belljar.io.atomic import written_whole
+from belljar.io.count_tables import (
+    OUTSIDE_ACRONYM,
+    OUTSIDE_ID,
+    OUTSIDE_NAME,
+    ColocalizationRow,
+    CountRow,
+    write_colocalization_table,
+    write_count_table,
+)
 from belljar.io.formats import section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
@@ -22,16 +57,24 @@ from belljar.registration.preprocessing import resize_nearest_neighbor
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
 
+    from belljar.pipeline.params import ColocalizationMethod
     from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
 
+COUNT_RESULTS_NAME = "count_results.csv"
+COLOCALIZATION_NAME = "colocalization.csv"
+
 # Output prefixes written by the v1 detection and alignment scripts.
 _SECTION_PREFIXES = ("Predictions_", "Annotation_")
+
+_LABELS_LISTED = 10
+_FAILURES_LISTED = 3
 
 
 class SectionPairingError(ValueError):
@@ -117,75 +160,200 @@ def load_annotation(path: Path) -> NDArray:
         return pickle.load(f)
 
 
-def iou(box_a: list[float], box_b: list[float]) -> float:
-    """Compute Intersection over Union between two bounding boxes.
+@dataclass
+class _Tally:
+    """Pixels or cells per region, each region holding those of the regions below it.
+
+    Attributes:
+        regions: Region id -> number, for the regions of the hierarchy.
+        outside: Number on label 0.
+        unnamed: Label -> number, for the labels the atlas does not name.
+    """
+
+    regions: dict[int, int] = field(default_factory=dict)
+    outside: int = 0
+    unnamed: dict[int, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SectionCounts:
+    """What was counted in one section.
+
+    Attributes:
+        rows: The rows of the section for ``count_results.csv``: the regions
+            from the root down, each with a row per channel, then the cells
+            outside the tissue.
+        colocalization: The rows of the section for ``colocalization.csv``.
+        assigned: Cells that count for a region, over all channels.
+        outside: Cells outside the tissue, over all channels.
+        unnamed_labels: Labels of the section that the atlas does not name.
+        unnamed_cells: Cells on those labels, which count for no region.
+        unnamed_pixels: Pixels of those labels, which are in no area.
+    """
+
+    rows: tuple[CountRow, ...]
+    colocalization: tuple[ColocalizationRow, ...]
+    assigned: int
+    outside: int
+    unnamed_labels: tuple[int, ...]
+    unnamed_cells: int
+    unnamed_pixels: int
+
+
+def count_section(
+    section: str,
+    detections: Sequence[DetectionResult],
+    annotation: NDArray,
+    hierarchy: RegionHierarchy,
+    pixel_size_um: float,
+    colocalization_method: ColocalizationMethod,
+    colocalization_threshold: float | None,
+) -> SectionCounts:
+    """Count the cells of every channel of a section in the regions of its labels.
 
     Args:
-        box_a: [x1, y1, x2, y2] for the first box.
-        box_b: [x1, y1, x2, y2] for the second box.
+        section: Name of the section.
+        detections: The cells of each channel, in the order the prediction
+            file lists the channels.
+        annotation: One atlas structure id per pixel, on a grid that covers
+            the image the cells were detected on.
+        hierarchy: The regions to report, and the region of each label.
+        pixel_size_um: Size of a pixel of the detection image in micrometres.
+        colocalization_method: The rule by which cells of two channels are
+            the same cell.
+        colocalization_threshold: The threshold of that rule; None for a
+            rule without one.
 
     Returns:
-        IoU value in [0, 1].
+        The rows of the section and what was left out of them.
+
+    Raises:
+        ValueError: If there is no channel, or the channels state images of
+            different sizes.
     """
-    x_a = max(box_a[0], box_b[0])
-    y_a = max(box_a[1], box_b[1])
-    x_b = min(box_a[2], box_b[2])
-    y_b = min(box_a[3], box_b[3])
+    sizes = {(detection.image_width, detection.image_height) for detection in detections}
+    if len(sizes) != 1:
+        stated = ", ".join(f"{width}x{height}" for width, height in sorted(sizes)) or "none"
+        raise ValueError(f"the channels do not state one image size: {stated}")
+    labels = resize_nearest_neighbor(annotation, next(iter(sizes)))
 
-    inter_area = max(0, x_b - x_a + 1) * max(0, y_b - y_a + 1)
-    area_a = (box_a[2] - box_a[0] + 1) * (box_a[3] - box_a[1] + 1)
-    area_b = (box_b[2] - box_b[0] + 1) * (box_b[3] - box_b[1] + 1)
+    present, pixels = np.unique(labels, return_counts=True)
+    area = _rolled_up(dict(zip(present.tolist(), pixels.tolist(), strict=True)), hierarchy)
+    boxes = [as_boxes(detection.boxes) for detection in detections]
+    cells = [_rolled_up(_cells_per_label(channel, labels), hierarchy) for channel in boxes]
 
-    return inter_area / float(area_a + area_b - inter_area)
+    square_um = pixel_size_um**2
+    rows = [
+        CountRow(
+            section=section,
+            region_id=region.region_id,
+            acronym=region.acronym,
+            name=region.name,
+            parent_acronym=region.parent_acronym,
+            depth=region.depth,
+            is_leaf=region.is_leaf,
+            channel=channel,
+            count=tally.regions.get(region.region_id, 0),
+            area_px=area.regions.get(region.region_id, 0),
+            area_um2=area.regions.get(region.region_id, 0) * square_um,
+        )
+        for region in hierarchy.regions.values()
+        if region.region_id in area.regions
+        or any(region.region_id in tally.regions for tally in cells)
+        for channel, tally in enumerate(cells)
+    ]
+    rows += [
+        CountRow(
+            section=section,
+            region_id=OUTSIDE_ID,
+            acronym=OUTSIDE_ACRONYM,
+            name=OUTSIDE_NAME,
+            parent_acronym="",
+            depth=None,
+            is_leaf=None,
+            channel=channel,
+            count=tally.outside,
+            area_px=area.outside,
+            area_um2=area.outside * square_um,
+        )
+        for channel, tally in enumerate(cells)
+    ]
+    shared = [
+        ColocalizationRow(
+            section=section,
+            channel_a=a,
+            channel_b=b,
+            method=colocalization_method,
+            threshold=colocalization_threshold,
+            count_a=len(boxes[a]),
+            count_b=len(boxes[b]),
+            colocalized=int(
+                colocalized(
+                    boxes[a],
+                    boxes[b],
+                    colocalization_method,
+                    colocalization_threshold,
+                    pixel_size_um,
+                ).sum()
+            ),
+        )
+        for a in range(len(boxes))
+        for b in range(len(boxes))
+        if a != b
+    ]
+    unnamed_cells = sum(sum(tally.unnamed.values()) for tally in cells)
+    outside = sum(tally.outside for tally in cells)
+    return SectionCounts(
+        rows=tuple(rows),
+        colocalization=tuple(shared),
+        assigned=sum(len(channel) for channel in boxes) - outside - unnamed_cells,
+        outside=outside,
+        unnamed_labels=tuple(sorted(set(area.unnamed).union(*(tally.unnamed for tally in cells)))),
+        unnamed_cells=unnamed_cells,
+        unnamed_pixels=sum(area.unnamed.values()),
+    )
 
 
-def compute_overlaps(boxes1: list[list[float]], boxes2: list[list[float]]) -> NDArray:
-    """Compute IoU overlap matrix between two sets of bounding boxes.
+def _cells_per_label(boxes: NDArray[np.float64], labels: NDArray) -> dict[int, int]:
+    """Label under the centre of each box -> cells.
 
-    Returns:
-        NxM overlap matrix where [i,j] is the IoU between boxes1[i] and boxes2[j].
+    A centre that is not on the image, as the module tells it, is on label 0.
     """
-    overlaps = np.zeros((len(boxes1), len(boxes2)))
-    for i, b1 in enumerate(boxes1):
-        for j, b2 in enumerate(boxes2):
-            overlaps[i, j] = iou(b1, b2)
-    return overlaps
+    centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
+    columns, rows = centres[:, 0], centres[:, 1]
+    on_image = (columns >= 0) & (columns < labels.shape[1]) & (rows >= 0) & (rows < labels.shape[0])
+    under = labels[rows[on_image].astype(np.intp), columns[on_image].astype(np.intp)]
+    present, cells = np.unique(under, return_counts=True)
+    per_label = dict(zip(present.tolist(), cells.tolist(), strict=True))
+    off_image = int(len(boxes) - on_image.sum())
+    if off_image:
+        per_label[LOST_IN_WARP_ID] = per_label.get(LOST_IN_WARP_ID, 0) + off_image
+    return per_label
 
 
-def percent_colocalized(
-    boxes1: list[list[float]], boxes2: list[list[float]], threshold: float = 0.5
-) -> float:
-    """Compute percentage of boxes1 that overlap with any box in boxes2.
-
-    Args:
-        boxes1: First set of bounding boxes.
-        boxes2: Second set of bounding boxes.
-        threshold: Minimum IoU to count as colocalized.
-
-    Returns:
-        Percentage of colocalized boxes (0-100).
-    """
-    if not boxes1 or not boxes2:
-        return 0.0
-    overlaps = compute_overlaps(boxes1, boxes2)
-    max_overlaps = np.max(overlaps, axis=1)
-    colocalized_count = int(np.sum(max_overlaps > threshold))
-    return (colocalized_count / len(boxes1)) * 100.0
+def _rolled_up(per_label: Mapping[int, int], hierarchy: RegionHierarchy) -> _Tally:
+    """Add the number of each label to its region and to every region above it."""
+    tally = _Tally()
+    for label, number in per_label.items():
+        region = hierarchy.region_of_label(label)
+        if label == LOST_IN_WARP_ID:
+            tally.outside += number
+        elif region is None:
+            tally.unnamed[label] = number
+        else:
+            for region_id in region.path:
+                tally.regions[region_id] = tally.regions.get(region_id, 0) + number
+    return tally
 
 
-def _get_parent_acronym(
-    region_info: dict, regions: dict, include_layers: bool
-) -> str:
-    """Get the appropriate acronym for counting (region or parent if layer)."""
-    if include_layers:
-        return region_info["acronym"]
-    if "layer" in region_info["name"].lower():
-        id_path = region_info.get("id_path", "").split("/")
-        if len(id_path) >= 2:
-            parent_id = int(id_path[-2])
-            if parent_id in regions:
-                return regions[parent_id]["acronym"]
-    return region_info["acronym"]
+def _unnamed_warning(section: str, counts: SectionCounts) -> str:
+    listed = ", ".join(str(label) for label in counts.unnamed_labels[:_LABELS_LISTED])
+    more = len(counts.unnamed_labels) - _LABELS_LISTED
+    return (
+        f"{section}: {counts.unnamed_cells} cells and {counts.unnamed_pixels} pixels are on "
+        f"labels the atlas does not name and count for no region: {listed}"
+        + (f" and {more} more" if more > 0 else "")
+    )
 
 
 class CountStep(PipelineStep[CountParams]):
@@ -196,30 +364,21 @@ class CountStep(PipelineStep[CountParams]):
         return "Count"
 
     def run(self, progress: Progress, params: CountParams) -> StepResult:
-        predictions_dir = params.predictions_dir
-        annotations_dir = params.annotations_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        regions = self.atlas_provider.structure_map
-        include_layers = params.include_layers
-
-        acronym_to_id: dict[str, int] = {}
-        for k, v in regions.items():
-            acronym_to_id[v["acronym"]] = k
-
         try:
-            section_pairs = pair_section_files(predictions_dir, annotations_dir)
+            section_pairs = pair_section_files(params.predictions_dir, params.annotations_dir)
         except SectionPairingError as e:
             return StepResult(success=False, errors=[str(e)])
 
         if not section_pairs:
             return StepResult(success=False, errors=["No prediction files found"])
 
+        hierarchy = RegionHierarchy(self.atlas_provider.structure_map, params.include_layers)
         warnings: list[str] = []
-        sums: dict[str, dict[int, dict[str, int]]] = {}
-        colocalized: dict[str, dict[int, dict[int, float]]] = {}
-        region_areas: dict[str, dict[str, int]] = {}
+        failures: list[str] = []
+        counted: list[SectionCounts] = []
 
         total = len(section_pairs)
         for i, (section_name, pred_path, ann_path) in enumerate(section_pairs):
@@ -229,145 +388,57 @@ class CountStep(PipelineStep[CountParams]):
             try:
                 with open(pred_path, "rb") as f:
                     predictions: list[DetectionResult] = pickle.load(f)
-
-                annotation = load_annotation(ann_path)
-
-                predicted_size = (predictions[0].image_width, predictions[0].image_height)
-                annotation_rescaled = resize_nearest_neighbor(annotation, predicted_size)
-
-                # Compute area per region
-                region_areas[section_name] = {}
-                unique_ids, counts = np.unique(annotation_rescaled, return_counts=True)
-                for uid, count in zip(unique_ids, counts, strict=True):
-                    region_id = int(uid)
-                    if region_id not in regions:
-                        continue
-                    acronym = _get_parent_acronym(regions[region_id], regions, include_layers)
-                    region_areas[section_name][acronym] = (
-                        region_areas[section_name].get(acronym, 0) + int(count)
-                    )
-
-                # Count detections per region per channel
-                sums[section_name] = {}
-                all_boxes: dict[int, list[list[float]]] = {}
-
-                for ch_idx, detection in enumerate(predictions):
-                    sums[section_name][ch_idx] = {}
-                    all_boxes[ch_idx] = detection.boxes
-
-                    for box in detection.boxes:
-                        x1, y1, x2, y2 = box
-                        cx = int((x1 + x2) / 2)
-                        cy = int((y1 + y2) / 2)
-
-                        # Clamp to annotation bounds
-                        cy = min(cy, annotation_rescaled.shape[0] - 1)
-                        cx = min(cx, annotation_rescaled.shape[1] - 1)
-
-                        atlas_id = int(annotation_rescaled[cy, cx])
-                        if atlas_id not in regions:
-                            continue
-
-                        acronym = _get_parent_acronym(
-                            regions[atlas_id], regions, include_layers
-                        )
-                        sums[section_name][ch_idx][acronym] = (
-                            sums[section_name][ch_idx].get(acronym, 0) + 1
-                        )
-
-                # Colocalization analysis
-                colocalized[section_name] = {}
-                for c1, boxes1 in all_boxes.items():
-                    colocalized[section_name][c1] = {}
-                    for c2, boxes2 in all_boxes.items():
-                        colocalized[section_name][c1][c2] = percent_colocalized(boxes1, boxes2)
-
+                counts = count_section(
+                    section_name,
+                    predictions,
+                    load_annotation(ann_path),
+                    hierarchy,
+                    params.pixel_size_um,
+                    params.colocalization_method,
+                    params.colocalization_threshold_in_use,
+                )
             except Exception as e:
+                failures.append(f"{section_name}: {e}")
                 warnings.append(f"Failed to count {section_name}: {e}")
                 logger.exception("Counting failed for %s", section_name)
+                continue
+            counted.append(counts)
+            if counts.unnamed_labels:
+                warnings.append(_unnamed_warning(section_name, counts))
 
-        # Write CSV output
+        if not counted:
+            more = len(failures) - _FAILURES_LISTED
+            return StepResult(
+                success=False,
+                errors=[
+                    "No section could be counted. "
+                    + "; ".join(failures[:_FAILURES_LISTED])
+                    + (f"; and {more} more" if more > 0 else "")
+                ],
+                warnings=warnings,
+            )
+
         progress.raise_if_cancelled()
         progress.report(total, total, "Writing output")
-        csv_path = output_dir / "count_results.csv"
-        with written_whole(csv_path) as part:
-            _write_count_csv(part, sums, colocalized, region_areas, regions, acronym_to_id)
+        csv_path = output_dir / COUNT_RESULTS_NAME
+        with (
+            written_whole(csv_path) as count_part,
+            written_whole(output_dir / COLOCALIZATION_NAME) as colocalization_part,
+        ):
+            write_count_table(count_part, (row for counts in counted for row in counts.rows))
+            write_colocalization_table(
+                colocalization_part, (row for counts in counted for row in counts.colocalization)
+            )
 
         progress.report(total, total, "Done")
-
-        # Compute total counts
-        total_counts = 0
-        for section_channels in sums.values():
-            for channel_counts in section_channels.values():
-                total_counts += sum(channel_counts.values())
 
         return StepResult(
             success=True,
             output_path=str(csv_path),
             metrics={
-                "sections_counted": len(sums),
-                "total_detections_assigned": total_counts,
+                "sections_counted": len(counted),
+                "total_detections_assigned": sum(counts.assigned for counts in counted),
+                "detections_outside_tissue": sum(counts.outside for counts in counted),
             },
             warnings=warnings,
         )
-
-
-def _write_count_csv(
-    path: Path,
-    sums: dict[str, dict[int, dict[str, int]]],
-    colocalized: dict[str, dict[int, dict[int, float]]],
-    region_areas: dict[str, dict[str, int]],
-    regions: dict[int, dict[str, Any]],
-    acronym_to_id: dict[str, int],
-) -> None:
-    """Write count results to a CSV file."""
-    with open(path, "w", newline="") as f:
-        writer = csv.writer(f)
-
-        running_counts: dict[str, int] = {}
-
-        for section_name, channels in sums.items():
-            writer.writerow([section_name])
-            num_channels = len(channels)
-            header = ["Region Acronym", "Region Name", "Area (px)"]
-            header += [f"Channel #{c}" for c in range(num_channels)]
-            writer.writerow(header)
-
-            all_acronyms: set[str] = set()
-            for ch_counts in channels.values():
-                all_acronyms.update(ch_counts.keys())
-
-            for acronym in sorted(all_acronyms):
-                region_id = acronym_to_id.get(acronym)
-                region_name = regions[region_id]["name"] if region_id in regions else "Unknown"
-                area = region_areas.get(section_name, {}).get(acronym, 0)
-
-                row: list[Any] = [acronym, region_name, area]
-                for ch in range(num_channels):
-                    count = channels[ch].get(acronym, 0)
-                    row.append(count)
-                    running_counts[acronym] = running_counts.get(acronym, 0) + count
-                writer.writerow(row)
-
-            writer.writerow([])
-
-        # Totals
-        writer.writerow(["Totals"])
-        writer.writerow(["Region Acronym", "Region Name", "Count"])
-        for acronym in sorted(running_counts):
-            region_id = acronym_to_id.get(acronym)
-            region_name = regions[region_id]["name"] if region_id in regions else "Unknown"
-            writer.writerow([acronym, region_name, running_counts[acronym]])
-
-        writer.writerow([])
-
-        # Colocalization
-        writer.writerow(["Colocalization Matrix (by Section)"])
-        for section_name, section_coloc in colocalized.items():
-            num_ch = len(section_coloc)
-            writer.writerow([section_name] + [f"Channel #{c}" for c in range(num_ch)])
-            for c1 in range(num_ch):
-                row: list[Any] = [f"Channel #{c1}"]
-                for c2 in range(num_ch):
-                    row.append(section_coloc.get(c1, {}).get(c2, 0))
-                writer.writerow(row)

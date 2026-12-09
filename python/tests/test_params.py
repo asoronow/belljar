@@ -41,7 +41,12 @@ class DesktopAppSlice:
 class TestParamsModels:
     def test_count_params_from_json_yields_paths(self) -> None:
         payload = json.dumps(
-            {"predictions_dir": "/p", "annotations_dir": "/a", "output_dir": "/o"}
+            {
+                "predictions_dir": "/p",
+                "annotations_dir": "/a",
+                "output_dir": "/o",
+                "pixel_size_um": 0.65,
+            }
         )
         params = CountParams(**json.loads(payload))
         assert params.predictions_dir == Path("/p")
@@ -51,7 +56,7 @@ class TestParamsModels:
 
     def test_missing_field_names_the_field(self) -> None:
         with pytest.raises(ValidationError) as excinfo:
-            CountParams(predictions_dir="/p", output_dir="/o")
+            CountParams(predictions_dir="/p", output_dir="/o", pixel_size_um=0.65)
         assert "annotations_dir" in str(excinfo.value)
 
     @pytest.mark.parametrize(
@@ -62,7 +67,15 @@ class TestParamsModels:
             (EstimateParams, {"input_dir": "/i", "output_dir": "/o"}),
             (AlignParams, {"input_dir": "/i", "output_dir": "/o", "alignments": []}),
             (DetectParams, {"input_dir": "/i", "output_dir": "/o", "model_path": "/m"}),
-            (CountParams, {"predictions_dir": "/p", "annotations_dir": "/a", "output_dir": "/o"}),
+            (
+                CountParams,
+                {
+                    "predictions_dir": "/p",
+                    "annotations_dir": "/a",
+                    "output_dir": "/o",
+                    "pixel_size_um": 0.65,
+                },
+            ),
             (CollateParams, {"input_csv": "/c", "output_dir": "/o"}),
         ],
     )
@@ -169,7 +182,10 @@ class TestCountUsesProviderStructureMap:
         )
         step = CountStep(BelljarConfig(), atlas_provider=provider)
         params = CountParams(
-            predictions_dir=pred_dir, annotations_dir=ann_dir, output_dir=tmp_path / "out"
+            predictions_dir=pred_dir,
+            annotations_dir=ann_dir,
+            output_dir=tmp_path / "out",
+            pixel_size_um=0.65,
         )
         result = step.run(NoProgress(), params)
 

@@ -103,7 +103,7 @@ def test_inputs_that_are_not_there_are_named_one_message_each(tmp_path: Path) ->
         input_dir=tmp_path, output_dir=tmp_path, model_path=absent
     ).input_errors() == [f"Model file does not exist: {absent}"]
     assert CountParams(
-        predictions_dir=absent, annotations_dir=absent, output_dir=tmp_path
+        predictions_dir=absent, annotations_dir=absent, output_dir=tmp_path, pixel_size_um=0.65
     ).input_errors() == [
         f"Predictions directory does not exist: {absent}",
         f"Annotations directory does not exist: {absent}",

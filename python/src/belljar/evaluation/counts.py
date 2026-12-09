@@ -2,30 +2,41 @@
 
 Files
 -----
-Either side is a CSV file read by :func:`read_region_counts`, in one of two
+Either side is a CSV file read by :func:`read_region_counts`, in one of three
 forms:
 
-``count_results.csv`` of the count step
+a table of the count or the collate step
+    The first row names the columns, ``region_id``, ``acronym``, ``channel``
+    and ``count`` among them, as in ``count_results.csv`` and
+    ``collated_results.csv``. A region has a row per section and channel
+    there, and its rows are added up. The count of a region includes the
+    regions below it, and a region that a section shows without a cell in it
+    is listed with a count of 0. The row of the cells outside the tissue is
+    left out. A ``collated_results.csv`` whose ``rollup`` column holds two
+    values is refused: its rows count the regions in two ways and are not to
+    be added up.
+``count_results.csv`` in the layout of earlier versions
     The file holds a row that says ``Totals`` and nothing else. The table
     below that row is read, down to the next empty row: the cells of every
     channel of every section, added up per region.
-a table
+a table of one row per region
     The first row names the columns. One of them is ``Region Acronym`` or
     ``Region ID``, the acronym or the id of the region in the atlas, and one
     is ``Count`` or ``Total Count``, the number of cells in it. An id may be
     written as a spreadsheet writes a whole number, ``315.0``. The names are
     matched whatever their case, other columns are ignored, and so are empty
     rows. With both region columns the acronym is read. The ``Totals`` table
-    of the count step and ``collated_results.csv`` of the collate step are
-    such tables, so hand counts can be typed into a copy of either.
+    and ``collated_results.csv`` of earlier versions are such tables, so
+    hand counts can be typed into a copy of either.
 
 A region named by its id is looked up in the structure map of the atlas, which
 is asked for only when a file names a region that way, and the two sides are
 matched by acronym: first as the acronyms are written, then
 whatever their case where that pairs one region of each file and no more, and
 a region matched the second way says so. A file without one of the columns, with
-a count that is not a number, or with a region in two rows, is refused with
-the name of the file and of what is wrong in it.
+a count that is not a number, or, in a table of one row per region, with a
+region in two rows, is refused with the name of the file and of what is wrong
+in it.
 
 Comparison
 ----------
@@ -33,9 +44,16 @@ A region in both files has its two counts, the absolute error
 ``|count - hand count|`` and the relative error, the absolute error over the
 hand count, which is undefined for a hand count of zero. A region in one file
 alone is listed with the count it has and no error: the count step lists only
-the regions it found a cell in, and a hand count seldom covers every region,
-so neither absence is a count of zero. The total adds up the regions in both
-files and is compared the same way.
+the regions of the sections it counted, and a hand count seldom covers every
+region, so neither absence is a count of zero.
+
+The total adds up regions in both files and is compared the same way. Where
+the count of a region includes the regions below it, as in a table of the
+count step, a region compared that lies below another region compared is left
+out of the total, so that no cell is in it twice: the total is that of the
+outermost regions compared. Which region lies below which is read from the
+``parent_acronym`` column of the table. In the other forms a region holds its
+own cells alone, and every region compared is in the total.
 """
 
 from __future__ import annotations
@@ -45,6 +63,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from belljar.io.count_tables import OUTSIDE_ID, CountTableError
 from belljar.io.strict_json import strict
 
 if TYPE_CHECKING:
@@ -82,10 +101,7 @@ COMPARISON_COLUMNS = (
 _TOTALS = "Totals"
 _TOTAL = "Total"
 _REGION_NAME = "Region Name"
-
-
-class CountTableError(ValueError):
-    """A file of counts does not hold a table of regions and their counts."""
+_STEP_TABLE_COLUMNS = ("region_id", "acronym", "channel", "count")
 
 
 @dataclass(frozen=True)
@@ -156,7 +172,8 @@ class CountComparison:
         regions: Every region of either file: those in both by acronym, then
             those in one file alone by acronym.
         total: The regions in both files added up, under the acronym
-            ``Total``.
+            ``Total``; where counts include the regions below, the outermost
+            of those regions alone, as the module describes.
     """
 
     regions: tuple[RegionCounts, ...]
@@ -189,6 +206,25 @@ class CountComparison:
         }
 
 
+@dataclass(frozen=True)
+class _Table:
+    """What a file of counts says.
+
+    Attributes:
+        counts: Acronym of each region -> its count, in the order of the file.
+        names: Acronym -> name, for the regions the file names.
+        parents: Acronym -> acronym of the region above it, for the regions
+            the file places in the atlas.
+        includes_regions_below: Whether the count of a region holds the
+            cells of the regions below it.
+    """
+
+    counts: dict[str, float]
+    names: dict[str, str]
+    parents: dict[str, str]
+    includes_regions_below: bool
+
+
 class _Structures:
     """The structure map of the atlas, loaded when it is first asked for and no sooner."""
 
@@ -208,7 +244,7 @@ class _Structures:
 def read_region_counts(
     path: Path, structure_map: StructureMap | Callable[[], StructureMap]
 ) -> dict[str, float]:
-    """Read the count of each region from a file of either form the module describes.
+    """Read the count of each region from a file of any form the module describes.
 
     Args:
         path: The CSV file.
@@ -227,14 +263,16 @@ def read_region_counts(
             atlas does not have, or a region in two rows. The message names
             the file and what is wrong.
     """
-    return _read_table(path, _Structures(structure_map))[0]
+    return _read_table(path, _Structures(structure_map)).counts
 
 
-def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], dict[str, str]]:
-    """The count of each region of a file, and the name the file gives each region it names."""
+def _read_table(path: Path, structures: _Structures) -> _Table:
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
     numbered = list(enumerate(rows, start=1))
+    first = next((row for row in rows if any(row)), [])
+    if set(_STEP_TABLE_COLUMNS) <= {cell.lower() for cell in first}:
+        return _read_step_table(path, [(line, row) for line, row in numbered if any(row)])
     totals = [index for index, row in enumerate(rows) if list(filter(None, row)) == [_TOTALS]]
     if totals:
         numbered = numbered[totals[0] + 1 :]
@@ -275,7 +313,49 @@ def _read_table(path: Path, structures: _Structures) -> tuple[dict[str, float], 
         counts[acronym] = _count(stated, path, line)
         if name_column is not None and name_column < len(row) and row[name_column]:
             names[acronym] = row[name_column]
-    return counts, names
+    return _Table(counts, names, parents={}, includes_regions_below=False)
+
+
+def _read_step_table(path: Path, table: list[tuple[int, list[str]]]) -> _Table:
+    """The rows of each region of a table of the count or the collate step, added up."""
+    header = [cell.lower() for cell in table[0][1]]
+    id_column, region_column, _, count_column = (header.index(name) for name in _STEP_TABLE_COLUMNS)
+    name_column = _first_of(("name",), header)
+    parent_column = _first_of(("parent_acronym",), header)
+    rollup_column = _first_of(("rollup",), header)
+
+    counts: dict[str, float] = {}
+    names: dict[str, str] = {}
+    parents: dict[str, str] = {}
+    rollups: set[str] = set()
+    for line, row in table[1:]:
+        cells = row + [""] * (len(header) - len(row))
+        if rollup_column is not None:
+            rollups.add(cells[rollup_column])
+        if _is_outside(cells[id_column]):
+            continue
+        acronym = cells[region_column]
+        if not acronym:
+            raise CountTableError(f"{path.name}, line {line}: the row names no region")
+        counts[acronym] = counts.get(acronym, 0) + _count(cells[count_column], path, line)
+        if name_column is not None and cells[name_column]:
+            names[acronym] = cells[name_column]
+        if parent_column is not None and cells[parent_column]:
+            parents[acronym] = cells[parent_column]
+    if len(rollups) > 1:
+        raise CountTableError(
+            f"{path.name} mixes counts rolled up in {'two' if len(rollups) == 2 else 'several'} "
+            f"ways, {' and '.join(sorted(value or '(none)' for value in rollups))}; collate "
+            "the count files of one layout to compare them"
+        )
+    return _Table(counts, names, parents, includes_regions_below=rollups <= {"full"})
+
+
+def _is_outside(stated_id: str) -> bool:
+    try:
+        return float(stated_id) == OUTSIDE_ID
+    except ValueError:
+        return False
 
 
 def compare_counts(
@@ -292,7 +372,7 @@ def compare_counts(
     Args:
         counts_csv: ``count_results.csv`` of the count step, or a table of
             its counts.
-        hand_counts_csv: The hand counts, in either form as well.
+        hand_counts_csv: The hand counts, in any of the forms as well.
         structure_map: Structure id -> entry with ``acronym`` and ``name``,
             of the atlas the regions are named in, or a function that
             returns it. The function is called only when a file names its
@@ -308,9 +388,10 @@ def compare_counts(
             tells.
     """
     structures = _Structures(structure_map)
-    counted, names_of_the_counts = _read_table(counts_csv, structures)
-    by_hand, names_by_hand = _read_table(hand_counts_csv, structures)
-    names = {**names_by_hand, **names_of_the_counts}
+    counts_table = _read_table(counts_csv, structures)
+    hand_table = _read_table(hand_counts_csv, structures)
+    counted, by_hand = counts_table.counts, hand_table.counts
+    names = {**hand_table.names, **counts_table.names}
     if structures.loaded is not None:
         names.update(
             {str(entry["acronym"]): str(entry["name"]) for entry in structures.loaded.values()}
@@ -341,13 +422,35 @@ def compare_counts(
         RegionCounts(acronym, names.get(acronym), counted.get(acronym), by_hand.get(acronym))
         for acronym in in_one
     ]
+    in_total = in_both
+    if counts_table.includes_regions_below or hand_table.includes_regions_below:
+        as_counted = {by_its_hand: acronym for acronym, by_its_hand in written_by_hand.items()}
+        parents = {
+            as_counted.get(acronym, acronym): as_counted.get(parent, parent)
+            for acronym, parent in hand_table.parents.items()
+        }
+        parents.update(counts_table.parents)
+        in_total = [
+            region
+            for region in in_both
+            if not any(above in written_by_hand for above in _above(region.acronym, parents))
+        ]
     total = RegionCounts(
         acronym=_TOTAL,
         name=None,
-        counted=math.fsum(region.counted or 0 for region in in_both),
-        hand_counted=math.fsum(region.hand_counted or 0 for region in in_both),
+        counted=math.fsum(region.counted or 0 for region in in_total),
+        hand_counted=math.fsum(region.hand_counted or 0 for region in in_total),
     )
     return CountComparison(regions=(*in_both, *alone), total=total)
+
+
+def _above(acronym: str, parents: Mapping[str, str]) -> list[str]:
+    """The regions above a region, the nearest first, as far as the parents are known."""
+    above: list[str] = []
+    while acronym in parents and parents[acronym] not in above and parents[acronym] != acronym:
+        acronym = parents[acronym]
+        above.append(acronym)
+    return above
 
 
 def write_count_comparison(comparison: CountComparison, path: Path) -> None:
