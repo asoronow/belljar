@@ -413,7 +413,7 @@ class TestMark:
         with pytest.raises(ProjectError, match="no section 's3'"):
             project.mark("align", "s3", "done")
 
-    def test_later_saves_write_the_sections_marked_before(self, project: Project) -> None:
+    def test_save_writes_the_sections_marked_before_it(self, project: Project) -> None:
         project.mark("align", "s1", "done")
         project.mark("align", "s2", "failed")
         project.mark("align", "s1", "pending")
