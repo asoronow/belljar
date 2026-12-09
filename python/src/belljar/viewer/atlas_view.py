@@ -66,8 +66,14 @@ class AtlasView:
         self._last: tuple[tuple[float, float, float, str, str], AtlasSlice] | None = None
 
     def load(self) -> None:
-        """Read the volumes of the atlas, which takes a while the first time."""
-        self.atlas.get_hemisphere()
+        """Read the volumes of the atlas, which takes a while the first time.
+
+        An atlas whose reference is painted has no reference volume to read.
+        """
+        if self.atlas.paints_reference:
+            self.atlas.hemisphere_annotation()
+        else:
+            self.atlas.get_hemisphere()
 
     def slice(self, request: SliceRequest) -> dict[str, Any]:
         """The reference and the region borders of a plane, as PNG images.

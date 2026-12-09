@@ -13,7 +13,7 @@ import pytest
 from belljar.atlas import file_provider
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import ensure_atlas_files
-from belljar.atlas.provider import AtlasProvider
+from belljar.atlas.provider import AtlasProvider, AtlasUnavailableError
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.progress import StepCancelled
 from belljar.viewer.shared_atlas import SharedAtlas
@@ -71,11 +71,13 @@ class StubBrainGlobeAtlas:
 
     made = 0
 
-    def __init__(self, name: str) -> None:
+    def __init__(self, name: str, *, check_latest: bool) -> None:
+        assert check_latest is False
         type(self).made += 1
         time.sleep(0.2)
         self.reference = np.arange(4 * 6 * 8, dtype=np.uint16).reshape(4, 6, 8)
         self.annotation = np.ones((4, 6, 8), dtype=np.uint32)
+        self.shape = self.annotation.shape
         self.resolution = (25.0, 25.0, 25.0)
         self.additional_references: dict[str, Any] = {}
         self.structures = {
@@ -84,8 +86,14 @@ class StubBrainGlobeAtlas:
 
 
 @pytest.fixture
-def brainglobe_config(monkeypatch: pytest.MonkeyPatch) -> BelljarConfig:
-    """Settings whose atlas is one of BrainGlobe's, served by the stub."""
+def brainglobe_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> BelljarConfig:
+    """Settings whose atlas is one of BrainGlobe's, on this machine and served by the stub."""
+    directory = tmp_path / "brainglobe" / "atlases"
+    atlas_source.BrainGlobe(directory).place("allen_mouse_25um")
+    (tmp_path / "brainglobe" / "bg_config.conf").write_text(
+        f"[default_dirs]\nbrainglobe_dir = {directory}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("BRAINGLOBE_CONFIG_DIR", str(tmp_path / "brainglobe"))
     monkeypatch.setattr(StubBrainGlobeAtlas, "made", 0)
     monkeypatch.setattr(brainglobe_atlasapi, "BrainGlobeAtlas", StubBrainGlobeAtlas)
     return BelljarConfig(atlas=AtlasConfig(atlas_name="allen_mouse_25um"))
@@ -193,3 +201,28 @@ class TestBrainGlobeProvider:
         _together(lambda: getattr(provider, first), lambda: getattr(provider, second))
 
         assert StubBrainGlobeAtlas.made == 1
+
+    def test_atlas_that_is_not_on_this_machine_is_refused_and_not_downloaded(
+        self, brainglobe: atlas_source.BrainGlobe
+    ) -> None:
+        provider = SharedAtlas().provider(
+            BelljarConfig(atlas=AtlasConfig(atlas_name="allen_mouse_25um"))
+        )
+
+        with pytest.raises(AtlasUnavailableError, match="belljar atlas fetch"):
+            provider.annotation  # noqa: B018
+
+        assert brainglobe.loaded == [] and brainglobe.downloaded == []
+
+    def test_prepare_of_the_shared_provider_fetches_the_atlas(
+        self, brainglobe: atlas_source.BrainGlobe
+    ) -> None:
+        provider = SharedAtlas().provider(
+            BelljarConfig(atlas=AtlasConfig(atlas_name="allen_mouse_25um"))
+        )
+        assert isinstance(provider, AtlasProvider)
+
+        provider.prepare()
+
+        assert brainglobe.downloaded == ["allen_mouse_25um"]
+        assert provider.shape == atlas_source.SIZES

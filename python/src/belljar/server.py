@@ -174,7 +174,12 @@ within a moment.
     one the pipeline uses and is in memory once. The first request that
     needs it loads it, and decodes its files when that was never done, and
     is answered when that is over: seconds to minutes, with no notification
-    meanwhile.
+    meanwhile. Nothing is downloaded for a slice: a BrainGlobe atlas that
+    is not ready on this machine is an error of type
+    ``AtlasUnavailableError`` whose message names the command that fetches
+    it, which ``atlas.fetch`` does from the window. The reference of an
+    atlas that has no reference volume is painted from the labels of the
+    slice.
 ``view.region_at``
     The params of ``view.atlas_slice`` and ``x`` and ``y``, a pixel of the
     images it gives for them: ``{"id": int, "acronym": str | null, "name":

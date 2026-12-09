@@ -16,6 +16,8 @@ from PIL import Image
 
 from belljar import server as server_module
 from belljar.atlas import factory
+from belljar.atlas.intensity import rescale_slice
+from belljar.atlas.painted_reference import paint_reference
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
@@ -23,7 +25,7 @@ from belljar.pipeline.align import AlignStep
 from belljar.server import BelljarServer
 from belljar.types import SliceAlignment, StepResult
 from belljar.viewer import tiles
-from tests.atlas_source import ArrayAtlas
+from tests.atlas_source import ArrayAtlas, BrainGlobe
 from tests.server_client import TIME_LIMIT, Client, HeldJob
 
 if TYPE_CHECKING:
@@ -422,6 +424,53 @@ class TestAtlasSlice:
 
         assert answer["error"]["code"] == INVALID_PARAMS
         assert atlas.loads == 0
+
+    def test_slice_of_an_atlas_without_a_reference_volume_is_painted_from_its_labels(
+        self,
+        client: Client,
+        monkeypatch: pytest.MonkeyPatch,
+        synthetic_atlas: np.ndarray,
+        synthetic_annotation: np.ndarray,
+    ) -> None:
+        painted = ArrayAtlas(synthetic_atlas, synthetic_annotation, STRUCTURES, "painted")
+        assert painted.paints_reference
+        monkeypatch.setattr(factory, "create_atlas_provider", lambda config: painted)
+
+        answer = client.call("view.atlas_slice", {"ap": 41, "angle_x": 0, "angle_y": 0})
+
+        aligned = slice_for_alignment(
+            painted,
+            SliceAlignment(section_name="s", ap_position=41, x_angle=0, y_angle=0),
+            BelljarConfig().atlas.cerebrum_parent_ids,
+        )
+        shown = answer["result"]
+        labels = synthetic_annotation[41]
+        assert np.array_equal(
+            aligned.reference, rescale_slice(paint_reference(labels, painted.structure_map, 10.0))
+        )
+        assert np.array_equal(_pixels(shown["reference_png"]), aligned.reference)
+        assert _pixels(shown["reference_png"]).any()
+        named = client.call(
+            "view.region_at", {"ap": 41, "angle_x": 0, "angle_y": 0, "x": 25, "y": 30}
+        )
+        assert named["result"]["id"] == int(labels[30, 25])
+
+    def test_brainglobe_atlas_that_is_not_on_this_machine_is_named_and_not_downloaded(
+        self, server: BelljarServer, brainglobe: BrainGlobe
+    ) -> None:
+        server.config = server.config.with_age_range("p4_6")
+
+        with Client(server) as client:
+            answer = client.call("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
+
+        assert answer["error"]["code"] == INTERNAL_ERROR
+        assert answer["error"]["data"]["type"] == "AtlasUnavailableError"
+        assert answer["error"]["message"] == (
+            "The atlas demba_allen_seg_dev_mouse_p4_20um is not on this machine, and nothing "
+            "is downloaded with fetching off. Run belljar atlas fetch --age-range p4_6 to "
+            "download it."
+        )
+        assert brainglobe.loaded == [] and brainglobe.downloaded == []
 
     def test_plane_outside_the_atlas_is_refused(self, client: Client, atlas: CountingAtlas) -> None:
         answer = client.call("view.atlas_slice", {"ap": 400, "angle_x": 0, "angle_y": 0})
