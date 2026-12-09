@@ -28,6 +28,7 @@ async function shell(
       client.start();
     },
     chooseFolder: () => Promise.resolve(answers.shift() ?? null),
+    readTileMeta: () => Promise.resolve(null),
   });
   client.start();
   assert.equal((await bridge("ping", undefined)).ok, true);

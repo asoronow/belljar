@@ -8,6 +8,7 @@ import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset
 import { createBridge } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
 import { serverCommand } from "./server-command.mjs";
+import { isTileUrl, parseTileUrl, readTileMeta, tileFile } from "./tiles.mjs";
 import { windowPreferences } from "./window.mjs";
 
 const SHELL_ROOT = join(import.meta.dirname, "..");
@@ -26,24 +27,34 @@ const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
   },
 };
 
-async function serveAsset(request: Request): Promise<Response> {
-  const asset = resolveAsset(RENDERER_ROOT, request.url);
-  if (asset === null) {
+async function served(file: { readonly path: string; readonly contentType: string } | null, more: Readonly<Record<string, string>> = {}): Promise<Response> {
+  if (file === null) {
     return new Response(null, { status: 404 });
   }
   let body: Uint8Array<ArrayBuffer>;
   try {
-    body = new Uint8Array(await readFile(asset.path));
+    body = new Uint8Array(await readFile(file.path));
   } catch {
     return new Response(null, { status: 404 });
   }
   return new Response(body, {
     headers: {
-      "content-type": asset.contentType,
+      "content-type": file.contentType,
       "content-security-policy": CONTENT_SECURITY_POLICY,
       "x-content-type-options": "nosniff",
+      ...more,
     },
   });
+}
+
+function serveAsset(request: Request): Promise<Response> {
+  return served(resolveAsset(RENDERER_ROOT, request.url));
+}
+
+/** Tiles are written again when a section is built again, so none is kept by the window's cache. */
+async function serveTile(request: Request, knows: (folder: string) => boolean): Promise<Response> {
+  const named = parseTileUrl(request.url);
+  return served(named === null ? null : await tileFile(named, knows), { "cache-control": "no-store" });
 }
 
 function createWindow(): BrowserWindow {
@@ -125,6 +136,7 @@ export function startShell(): void {
       const chosen = await dialog.showOpenDialog(window, FOLDER_DIALOGS[purpose]);
       return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
     },
+    readTileMeta: (folder, stem) => readTileMeta(folder, stem, (asked) => bridge.knowsFolder(asked)),
   });
   ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (!isAppUrl(event.senderFrame?.url)) {
@@ -165,7 +177,9 @@ export function startShell(): void {
   });
 
   void app.whenReady().then(() => {
-    protocol.handle(APP_SCHEME, serveAsset);
+    protocol.handle(APP_SCHEME, (request) =>
+      isTileUrl(request.url) ? serveTile(request, (folder) => bridge.knowsFolder(folder)) : serveAsset(request),
+    );
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => {
       decide(false);
     });

@@ -41,18 +41,23 @@ export const SERVER_METHODS = [
   "project.open",
   "project.status",
   "project.create",
+  "view.build_tiles",
+  "view.atlas_slice",
+  "view.region_at",
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
-export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create"] as const;
+export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles"] as const;
 
 /**
  * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
  * answers with the absolute path of the folder the user chose, or null;
  * `shell.cancel` takes `{method}` and stops the jobs of that method this
- * window started, answering with how many it asked to stop.
+ * window started, answering with how many it asked to stop; `shell.tileMeta`
+ * takes `{folder, stem}` and answers with the `meta.json` of the tiles of that
+ * section as it was written, or null while there is none to read.
  */
-export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel"] as const;
+export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel", "shell.tileMeta"] as const;
 
 export const FOLDER_PURPOSES = ["images", "project"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
