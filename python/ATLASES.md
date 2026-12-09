@@ -2,7 +2,7 @@
 
 The default atlas of the package is the adult mouse brain at 10 micrometres: the 2022 release of the Allen CCFv3 annotation, with a Nissl reference image on the same grid. Belljar keeps this atlas as files of its own. They are not part of the package. Belljar downloads them, checks each against the hash recorded below, and decodes each once into a cache that it reads from afterwards.
 
-Every other atlas is served by BrainGlobe, which downloads and stores its own files. This document does not cover those.
+Every other atlas is served by BrainGlobe, which downloads and stores its own files. Among them are the atlases for young animals, described under "Young animals" below.
 
 ## Why this atlas and not BrainGlobe's
 
@@ -74,6 +74,45 @@ The same facts are kept in code, in `belljar.atlas.files`, which is what the app
 
 The names, acronyms, colours and hierarchy paths of the 1327 structures of the 2022 annotation are a data file of the package, `belljar/atlas/data/allen_ccfv3_2022_structures.json`. It was converted from `csv/structure_map.pkl` of this repository and is not downloaded. Id 0, which labels pixels that no structure was warped onto, is added when the file is loaded.
 
+### Nissl intensity of each structure
+
+The mean intensity of 684 structures in the adult Nissl reference is a data file of the package, `belljar/atlas/data/allen_ccfv3_2022_nissl_by_structure.json`, which maps a structure id to its mean on a 16-bit scale. It was measured on the Blue Brain averaged Nissl reference credited above (CC BY 4.0), over the labels of the 2022 Allen CCFv3 annotation. The `painted` reference is made from it.
+
+## The painted reference
+
+The reference named `painted` is made from the labels of an atlas and needs no reference image. It goes with any atlas, and it is what gives an atlas without a Nissl image something Nissl-like to register a section against.
+
+A slice is painted when it is cut, from the labels of that slice. Every pixel takes the mean Nissl intensity of its structure. A structure that has none takes that of its nearest ancestor that has one, and the median of all the intensities when no ancestor has one. The slice is blurred with a Gaussian of 1.5 pixels, pixels outside the labels are set back to zero, and the slice is stretched like any other reference slice. No painted volume exists, in memory or on disk.
+
+With `allen_ccfv3_2022_10um` and `painted`, only `annotation_10.nrrd` is read.
+
+## Young animals
+
+The adult atlas fits the sections of a young animal badly. `age_range` under `atlas` selects an atlas of the right age:
+
+| `age_range` | Ages | Atlas |
+| --- | --- | --- |
+| `adult` (default) | P56 and older | The atlas `atlas_name` names, `allen_ccfv3_2022_10um` by default |
+| `p28_55` | P28 to P55 | `demba_allen_seg_dev_mouse_p28_20um` |
+| `p18_27` | P18 to P27 | `demba_allen_seg_dev_mouse_p21_20um` |
+| `p11_17` | P11 to P17 | `demba_allen_seg_dev_mouse_p14_20um` |
+| `p7_10` | P7 to P10 | `demba_allen_seg_dev_mouse_p8_20um` |
+| `p4_6` | P4 to P6 | `demba_allen_seg_dev_mouse_p4_20um` |
+
+The young atlases are the DeMBA developmental mouse brain atlases as BrainGlobe distributes them: 20 micrometre voxels, 705 x 400 x 570 of them, labelled with Allen CCFv3 structure ids. They have no Nissl image, so their default reference is `painted`. The table is `AGE_RANGE_ATLASES` in `belljar.config`.
+
+An age range other than `adult` names its atlas by itself. Setting `atlas_name` beside it is refused, and the message says which of the two to change.
+
+No hand-labelled sections of young animals exist to measure these alignments against, so how accurate they are is not known.
+
+A young atlas is downloaded through BrainGlobe, into BrainGlobe's own directory (`~/.brainglobe` unless BrainGlobe is configured otherwise), the first time it is needed: by `belljar atlas fetch --age-range p4_6`, by `atlas.fetch` with `{"age_range": "p4_6"}`, or by the align step before its first section. BrainGlobe shows its own progress while it downloads. With `--no-fetch`, or `align.fetch_weights` off, the align step downloads no atlas and fails with a message that names the missing atlas and the command that fetches it; so does a download that cannot reach BrainGlobe. An atlas that is on disk is used as it is, and BrainGlobe is not asked for a newer version.
+
+The DeMBA annotations label the strata of the hippocampal fields and the layers of the main olfactory bulb, as the 2022 release of the Allen annotation does, and the structure lists BrainGlobe ships with them do not name those 17 structures. Belljar names them from its own list of the 2022 structures; every structure the DeMBA lists do name is the same in both.
+
+A position (`ap_position`) counts the coronal planes of the atlas in use. Plane 300 of a young atlas, which has 705 planes of 20 micrometres, is not plane 300 of the adult atlas, which has 1320 planes of 10 micrometres. The estimate step places sections along the adult atlas only, so alignments for a young atlas have to be stated in the planes of that atlas; `belljar run` with a young age range warns that its estimates are not.
+
+The atlas slice of a young atlas has half as many pixels in each direction as one of the adult atlas. The lengths the atlas cut is defined by (`belljar.registration.atlas_cut`) are in pixels of the atlas slice and are not scaled, so on a young atlas they span twice the tissue.
+
 ## Choosing the atlas
 
 The configuration selects the atlas under `atlas`:
@@ -82,7 +121,10 @@ The configuration selects the atlas under `atlas`:
 | --- | --- | --- |
 | `allen_ccfv3_2022_10um` (default) | `default` (default) or `averaged_nissl` | `annotation_10.nrrd` and `averaged_nissl_10.nrrd` |
 | `allen_ccfv3_2022_10um` | `single_brain_nissl` | `annotation_10.nrrd` and `atlas_10.nrrd` |
-| any BrainGlobe name, such as `allen_mouse_10um` | `default`, or an additional reference of that atlas such as `nissl` | BrainGlobe's own files |
+| `allen_ccfv3_2022_10um` | `painted` | `annotation_10.nrrd` |
+| any BrainGlobe name, such as `allen_mouse_10um` | `default`, `painted`, or an additional reference of that atlas such as `nissl` | BrainGlobe's own files |
+
+`default` is the primary reference of a BrainGlobe atlas, except for a DeMBA atlas (a name starting with `demba_allen_seg_dev_mouse_`), where it is `painted`. With an `age_range` other than `adult`, `atlas_name` stays at its default and the atlas is the one of the table under "Young animals".
 
 A configuration saved with a BrainGlobe atlas name keeps loading and keeps using BrainGlobe.
 
@@ -90,11 +132,11 @@ An atlas and a reference that do not go together are refused when the configurat
 
 ## The slice of a section
 
-The align step cuts one slice of the atlas for each section, along the plane the alignment of the section states. An alignment carries the position along the anterior-posterior axis (`ap_position`, in planes of the atlas), the tilts (`x_angle` and `y_angle`, in degrees), an in-plane rotation (`z_angle`), and three choices:
+The align step cuts one slice of the atlas for each section, along the plane the alignment of the section states. An alignment carries the position along the anterior-posterior axis (`ap_position`, in planes of the atlas in use), the tilts (`x_angle` and `y_angle`, in degrees), an in-plane rotation (`z_angle`), and three choices:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `hemisphere` | `W` (default), `L` | The whole brain, or its left half: the first half of the columns of every plane. |
+| `hemisphere` | `W` (default), `L` | The whole brain, or its left half: the first half of the columns of every plane, whatever the width of the atlas. |
 | `region` | `A` (default), `C`, `NC` | All of the slice, the cerebrum alone, or everything but the cerebrum. The cerebrum is the structures under the ids in `cerebrum_parent_ids` of the atlas configuration. |
 | `tilt_model` | `rotation` (default), `linear` | Which of the two tilt models below the position and the angles are stated in. |
 
@@ -151,9 +193,11 @@ A cache is written under a name ending in `.part` and renamed when it is complet
 
 `belljar atlas fetch` makes the atlas ready to use. It downloads the files that are missing, showing progress on the terminal, and hashes the ones that are there and not yet verified. Once every file is verified it decodes each volume that is not in the cache yet, which takes longer than the check. The terminal then shows `Decoding` with the name of the file and how far along it is. Nothing is decoded while a file is missing or refused. The command exits with status 1 when a file could not be made ready or a volume could not be decoded.
 
-With a BrainGlobe atlas configured, both commands list no files and say that BrainGlobe keeps its own.
+With a BrainGlobe atlas configured, both commands list no files and say that BrainGlobe keeps its own. `belljar atlas fetch` then has BrainGlobe download the atlas when it is not on this machine, and `--age-range` makes it fetch the atlas of that age range in place of the configured one.
 
-The JSON-RPC server offers the same two operations as `atlas.status` and `atlas.fetch`. Their results carry `atlas_name`, `reference_name`, `atlas_files_dir`, `atlas_cache_dir` and `files`, and `atlas.fetch` adds `success` and `errors`. Each entry of `files` describes the file as `models.status` does, adds `cache_path` and `cache_built`, and has `credit` when the file has one. `atlas.status` is answered at once. `atlas.fetch` is queued as a job, like a pipeline step, and needs a request id, which its `progress` notifications carry. While a file downloads, the notifications have the bytes received as `current` and the size of the file as `total`. While a volume is decoded, they carry the message `Decoding`, the name of the file and `into the cache`, with the passes over the file done as `current` and the passes needed as `total`. A `cancel` of the request stops a download between two chunks and a decode between two passes, and nothing unfinished is kept.
+Both commands end with a table of the age ranges that says for each whether its atlas is on disk. For a BrainGlobe atlas that is whether its folder is in BrainGlobe's directory, which is read without loading BrainGlobe.
+
+The JSON-RPC server offers the same two operations as `atlas.status` and `atlas.fetch`. Their results carry `atlas_name` and `reference_name` (those in use, with the age range and the default reference resolved), `age_range`, `age_ranges` (for every age range its `ages`, its `atlas_name` and `on_disk`), `atlas_files_dir`, `atlas_cache_dir` and `files`, and `atlas.fetch` adds `success` and `errors`. `atlas.fetch` takes `{"age_range": <name>}` to make the atlas of that age range ready in place of the configured one, without changing the settings; the download of a BrainGlobe atlas sends no progress notifications. Each entry of `files` describes the file as `models.status` does, adds `cache_path` and `cache_built`, and has `credit` when the file has one. `atlas.status` is answered at once. `atlas.fetch` is queued as a job, like a pipeline step, and needs a request id, which its `progress` notifications carry. While a file downloads, the notifications have the bytes received as `current` and the size of the file as `total`. While a volume is decoded, they carry the message `Decoding`, the name of the file and `into the cache`, with the passes over the file done as `current` and the passes needed as `total`. A `cancel` of the request stops a download between two chunks and a decode between two passes, and nothing unfinished is kept.
 
 Code that needs the file paths calls `belljar.atlas.files.ensure_atlas_files(config)`. Code that wants the atlas ready ahead of its first use calls `belljar.atlas.prepare.prepare_atlas(config)`, which is what the fetch command runs. Code that needs the volumes calls `belljar.atlas.factory.create_atlas_provider(config)`, which returns the provider for whichever atlas is configured. The provider of the atlas files never downloads. When a file is missing it raises `AtlasFileUnavailableError`, and when a file is not the registered one it raises `AtlasFileMismatchError`. Both messages name the file and say to run `belljar atlas fetch`.
 
