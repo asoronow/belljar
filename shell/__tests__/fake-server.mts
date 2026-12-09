@@ -3,6 +3,7 @@
 import { closeSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
+import { isRecord } from "../api.mjs";
 import { syntheticOutlines, syntheticReference, writeSyntheticTiles, type SyntheticSection } from "./synthetic-pyramid.mjs";
 
 const env = process.env;
@@ -43,8 +44,30 @@ function modelsStatus(): Record<string, unknown> {
   return { files: [file("sam_vit_b", 375_042_383), file("dinov2_vit_s14", 88_240_510)] };
 }
 
+// FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
+// FAKE_SERVER_ATLAS_FAILS lists those whose download fails.
+const AGE_RANGES: readonly (readonly [string, string, string])[] = [
+  ["adult", "P56 and older", "allen_mouse_ccfv3_2022_10um"],
+  ["p28_55", "P28 to P55", "demba_allen_seg_dev_mouse_p28_20um"],
+  ["p18_27", "P18 to P27", "demba_allen_seg_dev_mouse_p21_20um"],
+  ["p11_17", "P11 to P17", "demba_allen_seg_dev_mouse_p14_20um"],
+  ["p7_10", "P7 to P10", "demba_allen_seg_dev_mouse_p8_20um"],
+  ["p4_6", "P4 to P6", "demba_allen_seg_dev_mouse_p4_20um"],
+];
+const namedAtlases = (env["FAKE_SERVER_ATLASES"] ?? "").split(",").filter((name) => name !== "");
+const youngAtlases = new Set(namedAtlases.includes("all") ? AGE_RANGES.map(([range]) => range) : namedAtlases);
+const failingAtlases = new Set((env["FAKE_SERVER_ATLAS_FAILS"] ?? "").split(",").filter((name) => name !== ""));
+
 function atlasStatus(): Record<string, unknown> {
+  const adultHere = !missing.has("annotation_10") && !missing.has("averaged_nissl_10");
   return {
+    age_range: "adult",
+    age_ranges: AGE_RANGES.map(([range, ages, atlas]) => ({
+      age_range: range,
+      ages,
+      atlas_name: atlas,
+      on_disk: range === "adult" ? adultHere : youngAtlases.has(range),
+    })),
     files: [
       file("annotation_10", 69_514_309, { cache_built: !missing.has("annotation_10") }),
       file("averaged_nissl_10", 479_037_095, { cache_built: !missing.has("averaged_nissl_10") }),
@@ -69,6 +92,110 @@ async function fetchFiles(id: unknown, names: readonly string[], status: () => R
   }
   const errors = fetchFails ? wanted.map((name) => `${name} could not be downloaded`) : [];
   send({ jsonrpc: "2.0", id, result: { success: errors.length === 0, errors, ...status() } });
+}
+
+// The settings of the server, as far as the window shows them. FAKE_SERVER_SETTINGS=none makes
+// the methods unknown, as on a server that keeps none; FAKE_SERVER_SETTINGS_STATUS sets how the
+// file was found; FAKE_SERVER_SETTINGS_REFUSE names a field every change of which is refused.
+const SETTINGS_DEFAULTS: Readonly<Record<string, Readonly<Record<string, number | boolean>>>> = {
+  align: { fetch_weights: true, classical_fallback: true, torch_threads: 4 },
+  detection: { confidence_threshold: 0.85, tile_size: 640, overlap_ratio: 0.1 },
+};
+const settingsKept = env["FAKE_SERVER_SETTINGS"] !== "none";
+const settingsStatus = env["FAKE_SERVER_SETTINGS_STATUS"] ?? "missing";
+const settingsRefused = env["FAKE_SERVER_SETTINGS_REFUSE"];
+const SETTINGS_PROBLEMS: Readonly<Record<string, string>> = {
+  unreadable: "The settings file could not be read. The defaults are in use.",
+  malformed: "The settings file was damaged and has been set aside. The defaults are in use.",
+  newer_version: "The settings file is from a newer Belljar and has been left alone. The defaults are in use.",
+  invalid: "The settings file held values that are not allowed and has been set aside. The defaults are in use.",
+};
+let settingsWritten = false;
+const settingsValues: Record<string, Record<string, number | boolean>> = Object.fromEntries(
+  Object.entries(SETTINGS_DEFAULTS).map(([section, fields]) => [section, { ...fields }]),
+);
+// FAKE_SERVER_SETTINGS_VALUES holds changes already made, as {"section": {"field": value}}.
+const settingsMade: unknown = JSON.parse(env["FAKE_SERVER_SETTINGS_VALUES"] ?? "{}");
+for (const [section, fields] of Object.entries(isRecord(settingsMade) ? settingsMade : {})) {
+  Object.assign(settingsValues[section] ?? {}, fields);
+  settingsWritten = true;
+}
+
+function settingsAnswer(): Record<string, unknown> {
+  const status = settingsStatus === "missing" && settingsWritten ? "ok" : settingsStatus;
+  return {
+    values: settingsValues,
+    defaults: SETTINGS_DEFAULTS,
+    path: "/home/user/.belljar/settings.json",
+    status,
+    problem: SETTINGS_PROBLEMS[status] ?? null,
+  };
+}
+
+/** What is wrong with a value, as the server words it, or null. */
+function settingProblem(key: string, value: unknown): string | null {
+  const [section = "", field = ""] = key.split(".");
+  const initial = SETTINGS_DEFAULTS[section]?.[field];
+  if (initial === undefined) {
+    return "Extra inputs are not permitted";
+  }
+  if (key === settingsRefused) {
+    return "Value error, this machine cannot use that value";
+  }
+  if (typeof initial === "boolean") {
+    return typeof value === "boolean" ? null : "Input should be a valid boolean";
+  }
+  if (typeof value !== "number") {
+    return "Input should be a valid number";
+  }
+  if (key === "detection.confidence_threshold") {
+    return value < 0 ? "Input should be greater than or equal to 0" : value > 1 ? "Input should be less than or equal to 1" : null;
+  }
+  if (!Number.isInteger(value)) {
+    return "Input should be a valid integer";
+  }
+  return key === "align.torch_threads" && value < 1 ? "Input should be greater than or equal to 1" : null;
+}
+
+function setSettings(id: unknown, params: Record<string, unknown>): void {
+  const values = params["values"];
+  const changes: [string, string, number | boolean][] = [];
+  const problems: string[] = [];
+  for (const [section, fields] of Object.entries(isRecord(values) ? values : {})) {
+    for (const [field, value] of Object.entries(isRecord(fields) ? fields : {})) {
+      const problem = settingProblem(`${section}.${field}`, value);
+      if (problem !== null) {
+        problems.push(`${section}.${field}: ${problem}`);
+      } else if (typeof value === "number" || typeof value === "boolean") {
+        changes.push([section, field, value]);
+      }
+    }
+  }
+  // Nothing changes when anything is refused.
+  if (problems.length > 0) {
+    refuse(id, `Invalid params for settings.set: ${problems.join("; ")}`);
+    return;
+  }
+  for (const [section, field, value] of changes) {
+    Object.assign(settingsValues[section] ?? {}, { [field]: value });
+  }
+  settingsWritten = true;
+  send({ jsonrpc: "2.0", id, result: settingsAnswer() });
+}
+
+function resetSettings(id: unknown, params: Record<string, unknown>): void {
+  const keys = Array.isArray(params["keys"]) ? params["keys"].map(String) : Object.entries(SETTINGS_DEFAULTS).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+  for (const key of keys) {
+    const [section = "", field = ""] = key.split(".");
+    const initial = SETTINGS_DEFAULTS[section]?.[field];
+    if (initial === undefined) {
+      refuse(id, `Invalid params for settings.reset: ${key}: no such setting`);
+      return;
+    }
+    Object.assign(settingsValues[section] ?? {}, { [field]: initial });
+  }
+  settingsWritten = true;
+  send({ jsonrpc: "2.0", id, result: settingsAnswer() });
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
@@ -166,6 +293,32 @@ const runningJobs = new Set<unknown>();
 
 function refuse(id: unknown, message: string): void {
   send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
+}
+
+/** Make the atlas of a young age range ready: a download that counts its bytes and can be stopped. */
+async function fetchAtlas(id: unknown, range: string): Promise<void> {
+  runningJobs.add(id);
+  try {
+    for (let step = 0; step <= 4 && !youngAtlases.has(range); step++) {
+      if (cancelled.has(id)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
+        return;
+      }
+      progress(id, step * 25, 100, `Downloading ${range}`);
+      await delay(fetchStepMs);
+    }
+    const failed = failingAtlases.has(range);
+    if (!failed) {
+      youngAtlases.add(range);
+    }
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: { success: !failed, errors: failed ? [`The atlas of ${range} could not be downloaded`] : [], ...atlasStatus(), age_range: range },
+    });
+  } finally {
+    runningJobs.delete(id);
+  }
 }
 
 /** The project of a folder, or null once the request was refused for there being none to read. */
@@ -419,7 +572,26 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14"], modelsStatus);
       break;
     case "atlas.fetch":
-      void fetchFiles(id, ["annotation_10", "averaged_nissl_10"], atlasStatus);
+      if (params["age_range"] === undefined || params["age_range"] === "adult") {
+        void fetchFiles(id, ["annotation_10", "averaged_nissl_10"], atlasStatus);
+      } else if (AGE_RANGES.some(([range]) => range === params["age_range"])) {
+        void fetchAtlas(id, String(params["age_range"]));
+      } else {
+        refuse(id, "Invalid params for atlas.fetch: atlas.age_range: Input should be an age range");
+      }
+      break;
+    case "settings.get":
+    case "settings.set":
+    case "settings.reset":
+      if (!settingsKept) {
+        send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
+      } else if (method === "settings.get") {
+        result(settingsAnswer());
+      } else if (method === "settings.set") {
+        setSettings(id, params);
+      } else {
+        resetSettings(id, params);
+      }
       break;
     case "test.echo":
       result(params);
