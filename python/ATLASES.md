@@ -76,7 +76,17 @@ The names, acronyms, colours and hierarchy paths of the 1327 structures of the 2
 
 ### Nissl intensity of each structure
 
-The mean intensity of 684 structures in the adult Nissl reference is a data file of the package, `belljar/atlas/data/allen_ccfv3_2022_nissl_by_structure.json`, which maps a structure id to its mean on a 16-bit scale. It was measured on the Blue Brain averaged Nissl reference credited above (CC BY 4.0), over the labels of the 2022 Allen CCFv3 annotation. The `painted` reference is made from it.
+The mean intensity of 687 structures in the adult Nissl reference is a data file of the package, `belljar/atlas/data/allen_ccfv3_2022_nissl_by_structure.json`, which maps a structure id to its mean on the 8-bit scale of the reference. The `painted` reference is made from it.
+
+It was measured on the two files above, `averaged_nissl_10.nrrd` and `annotation_10.nrrd`. The mean of a structure is the sum of the grey levels of the Nissl volume over every voxel the annotation labels with the id of that structure, divided by the number of those voxels, rounded to four decimals. The voxels of a structure's parts do not count towards the structure, so only the 687 ids that label voxels have a mean, and id 0 has none. `scripts/measure_nissl_by_structure.py` makes the table from the two files:
+
+```
+python scripts/measure_nissl_by_structure.py --annotation ~/.belljar/nrrd/annotation_10.nrrd --nissl ~/.belljar/nrrd/averaged_nissl_10.nrrd --output nissl_by_structure.json
+```
+
+It checks both files against their registered SHA-256 and writes nothing but the output file.
+
+The table is derived from the Blue Brain averaged Nissl reference, which is licensed under CC BY 4.0, and is distributed under the same licence with the credit given above. The text file beside it in the package, `allen_ccfv3_2022_nissl_by_structure.txt`, carries the credit, the licence and the method, so that they travel with the data.
 
 ## The painted reference
 

@@ -4,7 +4,8 @@ An atlas that has labels and no Nissl image gets one from its labels: every
 structure is filled with the mean intensity that structure has in the adult
 Nissl reference, and the steps between structures are blurred slightly. The
 intensities are a data file of the package, measured on the Blue Brain
-averaged Nissl over the 2022 Allen CCFv3 annotation, on a 16-bit scale.
+averaged Nissl over the 2022 Allen CCFv3 annotation, on its 8-bit scale. The
+text file beside the data file credits the two and states the method.
 
 The painting needs the labels of a slice and the structures of its atlas,
 never a volume.
