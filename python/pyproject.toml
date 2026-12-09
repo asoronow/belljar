@@ -18,6 +18,7 @@ dependencies = [
     "pynrrd>=1.0",
     "scikit-learn",
     "scipy",
+    # Nothing imports it by name: tifffile calls it to read a TIFF compressed with LZW or JPEG.
     "imagecodecs",
     "scikit-image",
     "tifffile",
@@ -49,7 +50,6 @@ datagen = [
 ]
 train = [
     "wandb",
-    "tensorboard",
 ]
 # What the v1 scripts in the repository's py/ directory import and the package does not;
 # tests/legacy loads those scripts and passes over the ones it cannot import.
