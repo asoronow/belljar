@@ -23,6 +23,7 @@ is created, so that the server can open a project without loading them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -36,10 +37,13 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from belljar.io.atomic import written_whole
 from belljar.pipeline.params import PolaritySetting
+from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
+
+    from belljar.pipeline.progress import Progress
 
 __all__ = [
     "FOLDERS",
@@ -281,11 +285,14 @@ class Project:
         *,
         name: str | None = None,
         settings: ProjectSettings | None = None,
+        progress: Progress | None = None,
     ) -> Project:
         """Make a project in ``folder`` of the images given, reading each image's header once.
 
         The sections are put in the natural order of the names of their
-        images.
+        images. Nothing is made in ``folder`` until every image has been
+        read, and a creation that does not finish removes what it made: the
+        folders that were not there before, ``project.json`` and the history.
 
         Args:
             folder: Where the project goes; made if it is not there.
@@ -293,29 +300,59 @@ class Project:
                 images themselves.
             name: Name of the project; the name of the folder when None.
             settings: Settings of the project; the defaults when None.
+            progress: Told of each image before it is read, and asked
+                before each whether to go on.
 
         Raises:
             ProjectError: If the folder holds a project already, there is no
                 image, one cannot be read, or two share a stem.
+            StepCancelled: If the progress cancelled the creation.
         """
+        from belljar.io.formats import section_stem
+
+        if progress is None:
+            progress = NoProgress()
         if (folder / PROJECT_FILE).exists():
             raise ProjectError(f"{folder} already holds a project")
         sources = _sources(images)
+        sections: list[Section] = []
+        for index, source in enumerate(sources):
+            progress.raise_if_cancelled()
+            progress.report(
+                index, len(sources), f"Reading {source.name}", section=section_stem(source)
+            )
+            sections.append(_read_section(source))
+        progress.raise_if_cancelled()
         try:
             state = ProjectFile(
                 name=name if name is not None else folder.absolute().name,
                 created=_now(),
                 settings=settings if settings is not None else ProjectSettings(),
-                sections=[_read_section(source) for source in sources],
+                sections=sections,
             )
         except ValidationError as error:
             raise ProjectError("; ".join(_messages(error))) from error
-        folder.mkdir(parents=True, exist_ok=True)
-        for sub_folder in FOLDERS:
-            (folder / sub_folder).mkdir(exist_ok=True)
         project = cls(folder, state)
-        project._save()
-        project._record("created", name=state.name, sections=len(state.sections))
+        made: list[Path] = []
+        try:
+            for missing in _missing(folder):
+                missing.mkdir()
+                made.append(missing)
+            for sub_folder in FOLDERS:
+                if not (folder / sub_folder).is_dir():
+                    (folder / sub_folder).mkdir()
+                    made.append(folder / sub_folder)
+            project._save()
+            project._record("created", name=state.name, sections=len(state.sections))
+        except BaseException:
+            for file_name in (PROJECT_FILE, HISTORY_FILE):
+                with contextlib.suppress(OSError):
+                    (folder / file_name).unlink()
+            for folder_made in reversed(made):
+                with contextlib.suppress(OSError):
+                    folder_made.rmdir()
+            raise
+        progress.report(len(sources), len(sources), "Project created")
         logger.info("Created the project %s with %d sections", folder, len(state.sections))
         return project
 
@@ -527,6 +564,16 @@ def _output(step: str) -> _Output:
     if output is None:
         raise ProjectError(f"a project has no step {step!r}; its steps are {', '.join(STEPS)}")
     return output
+
+
+def _missing(folder: Path) -> list[Path]:
+    """The folder and those above it that are not there, the outermost first."""
+    missing: list[Path] = []
+    current = folder.absolute()
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    return missing[::-1]
 
 
 def _now() -> str:

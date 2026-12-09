@@ -23,6 +23,8 @@ from belljar.io.project import (
     ProjectSettings,
     natural_key,
 )
+from belljar.pipeline.progress import StepCancelled
+from tests.progress_recording import RecordingProgress, Report
 from tests.project_images import write_folder, write_png, write_tiff
 
 
@@ -191,6 +193,85 @@ class TestCreate:
     def test_image_that_is_not_there_is_refused_by_name(self, tmp_path: Path) -> None:
         with pytest.raises(ProjectError, match="gone.tif cannot be read as an image"):
             Project.create(tmp_path / "p", [tmp_path / "gone.tif"])
+
+
+class TestCreateProgress:
+    def test_each_image_is_reported_before_it_is_read(self, tmp_path: Path, images: Path) -> None:
+        progress = RecordingProgress()
+
+        Project.create(tmp_path / "p", images, progress=progress)
+
+        assert progress.reports == [
+            Report(0, 3, "Reading s1.png", "s1"),
+            Report(1, 3, "Reading s2.png", "s2"),
+            Report(2, 3, "Reading s10.png", "s10"),
+            Report(3, 3, "Project created"),
+        ]
+
+    def test_cancelled_creation_stops_before_the_next_image_and_makes_nothing(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        progress = RecordingProgress(cancel_at="s2")
+
+        with pytest.raises(StepCancelled):
+            Project.create(tmp_path / "deep" / "p", images, progress=progress)
+
+        assert progress.sections == ["s1", "s2"]
+        assert not (tmp_path / "deep").exists()
+
+    def test_creation_cancelled_during_its_last_image_makes_nothing(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        with pytest.raises(StepCancelled):
+            Project.create(tmp_path / "p", images, progress=RecordingProgress(cancel_at="s10"))
+
+        assert not (tmp_path / "p").exists()
+
+    def test_cancelled_creation_leaves_a_folder_that_was_there_as_it_was(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        folder = tmp_path / "p"
+        (folder / "logs").mkdir(parents=True)
+        (folder / "notes.txt").write_text("mine")
+
+        with pytest.raises(StepCancelled):
+            Project.create(folder, images, progress=RecordingProgress(cancel_at="s2"))
+
+        assert sorted(path.name for path in folder.iterdir()) == ["logs", "notes.txt"]
+
+    @pytest.mark.parametrize("failing", ["_save", "_record"])
+    def test_creation_that_cannot_be_written_removes_what_it_made_and_no_more(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+    ) -> None:
+        folder = tmp_path / "deep" / "p"
+        (tmp_path / "deep").mkdir()
+
+        def fail(self: Project, *args: object, **kwargs: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(Project, failing, fail)
+        with pytest.raises(OSError, match="the disk is full"):
+            Project.create(folder, images)
+
+        assert (tmp_path / "deep").is_dir()
+        assert not folder.exists()
+
+    def test_failed_creation_keeps_the_folders_and_files_that_were_there(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        folder = tmp_path / "p"
+        (folder / "logs").mkdir(parents=True)
+        (folder / "logs" / "old.log").write_text("kept")
+
+        def fail(self: Project, *args: object, **kwargs: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(Project, "_record", fail)
+        with pytest.raises(OSError, match="the disk is full"):
+            Project.create(folder, images)
+
+        assert sorted(path.name for path in folder.iterdir()) == ["logs"]
+        assert (folder / "logs" / "old.log").read_text() == "kept"
 
 
 class TestOpen:
