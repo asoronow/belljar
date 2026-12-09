@@ -6,8 +6,6 @@ Align takes a folder of DAPI or Nissl-stained section images and helps you fit t
 
 Section images with a background stain, named and ordered as described in [Getting started](getting-started.md#naming-and-ordering-your-images). Each must correspond directly to the image used for [cell detection](cell-detection.md): the stain image and the image with the cells carry the same name.
 
-The guide written for version 10.1.0 requires the images to be 8-bit PNGs no larger than 2 MB each, and warns that larger images may never finish aligning.
-
 ## Options
 
 | Option | What it does |
@@ -32,8 +30,6 @@ Work through the sections in order until the last one, then finish to write the 
 - A composite map for each section
 - Raw annotation data, which [adjust](adjust.md) and [count](count.md) read
 
-## How long it takes
+## While it runs
 
-The warping takes 5 to 15 minutes per section, depending on the speed of the computer. The average PC takes 30 minutes per section.
-
-Do not modify the data while the alignment runs. See [Troubleshooting](troubleshooting.md#alignment) for what goes wrong when you do.
+Do not modify the data while the alignment runs. If the model weights could not be fetched, the sections are registered without them: see [Troubleshooting](troubleshooting.md#alignment).

@@ -29,7 +29,7 @@ If you are new to Bell Jar, run through [the sample dataset](sample-dataset.md) 
 - At least 20 GB of disk space
 - 32 GB of memory at the minimum, 64 GB recommended
 - Intel i5, Apple Silicon, or AMD Ryzen 4th generation
-- A GPU with at least 6 GB of VRAM and CUDA 11 support, which is required
+- A CUDA GPU is recommended. Bell Jar runs without one, and its runs are then slow.
 
 ## Installation
 
@@ -40,8 +40,6 @@ Releases are published at https://github.com/asoronow/belljar/releases. Download
 
 The folder that holds the executable or app must have no special characters and no spaces in its path.
 
-The guide written for version 10.1.0 gives the installation as taking approximately 30 minutes at download speeds of at least 10 MB/s, and about 5 GB of storage.
-
 On some macOS systems you need to authorise Bell Jar to run, because the app is not code signed. See Apple's guide on running unsigned code, https://support.apple.com/en-us/HT202491.
 
 ## Building from source
@@ -49,9 +47,9 @@ On some macOS systems you need to authorise Bell Jar to run, because the app is 
 A complete install from source needs an internet connection and takes about 20 GB on disk.
 
 1. Clone the main branch of the repository: `git clone https://github.com/asoronow/belljar.git`
-2. If you do not have yarn, install Node.js and npm (https://nodejs.org/en/download) and run `npm install -g yarn`.
-3. In the cloned directory, run `yarn install` to install all dependencies.
-4. Run `yarn start` to start Bell Jar.
+2. If you do not have Node.js and npm, install them (https://nodejs.org/en/download).
+3. In the cloned directory, run `npm install` to install all dependencies.
+4. Run `npm start` to start Bell Jar.
 
 ## Naming and ordering your images
 

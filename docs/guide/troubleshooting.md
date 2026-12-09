@@ -1,23 +1,21 @@
 # Troubleshooting
 
+## Setup
+
+**A file is reported as wrong size, or is refused.** A model or atlas file whose size or hash is not the registered one is not used and is not deleted. Move the file away or delete it, and fetch the files again. See [Setup](setup.md#the-state-of-a-file).
+
+**A file cannot be downloaded.** On a machine without network access, the files can be copied into place by hand. See [Setup](setup.md#placing-the-files-by-hand).
+
 ## Alignment
 
-**Error: "Index out of range …"** This indicates a mismatch between the number of images present when the alignment began and the actual output. Once you start the process, do not modify the data until it has completed.
+**The step warns that it ran without the model weights.** When a weight file is missing and cannot be fetched, every section is registered with the classical registration, which needs no weights. Fetch the weights and run the step again to register with them. See [Setup](setup.md#without-the-weights).
 
-**Long wait times.** If an alignment takes unusually long to complete, for example more than 5 minutes for a single image, check the size of your images. For alignment, no image should be more than 2 MB in size.
-
-**Frozen window.** The alignment window appears to freeze once alignment begins, to prevent modification once the process has started. If you are concerned that the process may have crashed, check the number of Python processes running in your operating system's equivalent of Task Manager.
+**Runs are slow.** Without a CUDA GPU the steps still run, and take much longer.
 
 ## Detection
 
-**Error: "Index out of range …"** This indicates a mismatch between the number of alignment files provided and the number of signal files. Make sure that you align every image you want to run detection on, and that the number of aligned images matches the number of images passed in for detection.
+**Long wait times.** Expect large images, over 1 GB, to take a long time to process even with single-pass object detection.
 
-**Long wait times.** If detection takes unusually long to complete, for example more than 1 hour for a single image, check the size of your images. Expect large images, over 1 GB, to take a long time to process even with single-pass object detection.
+## Count
 
-## Adjustment
-
-**Error: "Index out of range …"** This indicates a mismatch between the number of images and the number of alignments provided to the adjustment tool. Make sure the right files are passed to it, with no duplicates and no extraneous images.
-
-## A window that does not appear
-
-If a window you expect does not appear, it may be hidden or minimized. Check the taskbar or the dock.
+**Sections could not be paired.** Count matches the predictions of a section with its annotation by name, and stops when a file on either side has no partner or when two files name the same section; the message names the sections. Make sure that every image you ran detection on was aligned, that the stain image and the image with the cells carry the same name, and that the folders hold no duplicates and no extraneous files. See [Getting started](getting-started.md#naming-and-ordering-your-images).
