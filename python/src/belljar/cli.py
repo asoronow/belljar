@@ -425,16 +425,20 @@ def _structure_map(config: BelljarConfig) -> dict[int, dict[str, Any]]:
     """The structures of the configured atlas.
 
     The atlas kept as files has them in the package. A BrainGlobe atlas is
-    loaded for them, and BrainGlobe fetches one that is not on this machine.
+    loaded for them, and fetched first when it is not ready on this machine.
 
     Raises:
         InputError: If the atlas cannot be loaded, whatever went wrong in the
             library that loads it; the message names the atlas.
     """
     from belljar.atlas.factory import create_atlas_provider
+    from belljar.atlas.provider import AtlasProvider
 
     try:
-        return create_atlas_provider(config).structure_map
+        atlas = create_atlas_provider(config)
+        if isinstance(atlas, AtlasProvider):
+            atlas.prepare()
+        return atlas.structure_map
     except Exception as e:
         raise InputError(
             f"The structures of the atlas {config.atlas.selected_atlas_name} could not be loaded: "

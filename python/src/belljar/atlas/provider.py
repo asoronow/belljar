@@ -62,10 +62,11 @@ class AtlasProvider(AtlasSource):
     """Wrapper around BrainGlobe Atlas API for belljar.
 
     Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline. An atlas that is not
-    ready on this machine is downloaded by BrainGlobe, into BrainGlobe's own
-    directory, when it is first loaded; :meth:`prepare` loads it ahead of
-    that, or refuses to download.
+    compatible with the existing belljar pipeline. Only :meth:`prepare`
+    downloads: an atlas that is not ready on this machine is downloaded by
+    BrainGlobe, into BrainGlobe's own directory, when ``prepare`` is called
+    with fetching on. Every other access loads what is on this machine or
+    raises :class:`AtlasUnavailableError`.
 
     Args:
         atlas_name: BrainGlobe atlas identifier (e.g., "allen_mouse_10um").
@@ -86,9 +87,13 @@ class AtlasProvider(AtlasSource):
 
     @property
     def atlas(self) -> Any:
-        """Lazily load the BrainGlobe atlas."""
+        """The BrainGlobe atlas, loaded from this machine when it is first asked for.
+
+        Raises:
+            AtlasUnavailableError: If the atlas is not ready on this machine.
+        """
         if self._atlas is None:
-            self.prepare()
+            self.prepare(fetch=False)
         return self._atlas
 
     def prepare(self, *, fetch: bool = True) -> None:

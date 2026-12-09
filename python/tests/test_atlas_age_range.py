@@ -316,6 +316,27 @@ class TestBrainGlobeOnDisk:
         assert older.is_dir() and newer.is_dir()
         assert brainglobe.loaded == [] and brainglobe.downloaded == []
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            b"brainglobe_dir = /somewhere\n",
+            b"[default_dirs]\nbrainglobe_dir = %(nowhere)s/atlases\n",
+            b"[default_dirs]\nbrainglobe_dir = \xff\xfe/atlases\n",
+            b"[default_dirs]\nbrainglobe_dir =\n",
+            b"[other]\nbrainglobe_dir = /somewhere\n",
+        ],
+        ids=["no section", "interpolation", "not utf-8", "empty", "another section"],
+    )
+    def test_settings_that_cannot_be_read_state_no_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes
+    ) -> None:
+        (tmp_path / "bg_config.conf").write_bytes(content)
+        monkeypatch.setenv("BRAINGLOBE_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+        assert brainglobe_directory() == tmp_path / "home" / ".brainglobe"
+        assert local_atlas(P4) == ((), ())
+
     def test_directory_is_brainglobes_default_without_settings(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -335,16 +356,37 @@ class TestBrainGlobeOnDisk:
         assert brainglobe.loaded == [P4]
         assert brainglobe.downloaded == []
 
-    def test_missing_atlas_is_downloaded_when_it_is_first_needed(
+    def test_missing_atlas_is_downloaded_by_a_prepare_with_fetching_on(
         self, brainglobe: BrainGlobe
     ) -> None:
         provider = AtlasProvider(P4, reference_name="painted")
 
-        assert provider.resolution == (20.0, 20.0, 20.0)
         provider.prepare()
 
+        assert provider.resolution == (20.0, 20.0, 20.0)
         assert brainglobe.downloaded == [P4]
         assert brainglobe.loaded == [P4]
+
+    @pytest.mark.parametrize(
+        "read", ["atlas", "annotation", "shape", "resolution", "structure_map", "labelled_planes"]
+    )
+    def test_reading_a_missing_atlas_downloads_nothing(
+        self, brainglobe: BrainGlobe, read: str
+    ) -> None:
+        provider = AtlasProvider(P4, reference_name="painted")
+
+        with pytest.raises(AtlasUnavailableError, match="belljar atlas fetch --age-range p4_6"):
+            getattr(provider, read)
+
+        assert brainglobe.loaded == [] and brainglobe.downloaded == []
+        assert not brainglobe.directory.exists()
+
+    def test_atlas_on_disk_is_loaded_when_it_is_first_read(self, brainglobe: BrainGlobe) -> None:
+        brainglobe.place(P4)
+        brainglobe.online = False
+
+        assert AtlasProvider(P4, reference_name="painted").shape == (7, 5, 6)
+        assert brainglobe.loaded == [P4] and brainglobe.downloaded == []
 
     def test_missing_atlas_is_refused_with_fetching_off(self, brainglobe: BrainGlobe) -> None:
         provider = AtlasProvider(P4, reference_name="painted")
@@ -368,7 +410,7 @@ class TestBrainGlobeOnDisk:
         brainglobe.online = False
 
         with pytest.raises(AtlasUnavailableError) as raised:
-            _ = AtlasProvider(P4, reference_name="painted").annotation
+            AtlasProvider(P4, reference_name="painted").prepare()
 
         message = str(raised.value)
         assert f"The atlas {P4} is not on this machine and could not be downloaded" in message
