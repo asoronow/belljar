@@ -707,6 +707,73 @@ def _bare_project(folder: Path, count: int) -> Project:
     return Project.open(folder)
 
 
+class TestFailedSave:
+    @pytest.fixture
+    def failing_save(self, project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+        def fail(source: object, target: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(os, "replace", fail)
+
+    @pytest.mark.usefixtures("failing_save")
+    def test_mark_that_cannot_be_saved_leaves_the_object_as_it_was(self, project: Project) -> None:
+        before = project.state.model_copy(deep=True)
+
+        with pytest.raises(OSError, match="the disk is full"):
+            project.mark("align", "s2", "done", {"overlap": 0.5})
+
+        assert project.state == before
+        assert project.state.sections[1].steps == {}
+
+    def test_mark_over_an_earlier_state_that_cannot_be_saved_keeps_the_earlier_state(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project.mark("sharpen", "s2", "done")
+        project.mark("align", "s2", "failed", {"error": "no tissue found"})
+        before = project.state.model_copy(deep=True)
+
+        def fail(source: object, target: object) -> None:
+            raise OSError("the disk is full")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "replace", fail)
+            with pytest.raises(OSError):
+                project.mark("align", "s2", "done")
+            with pytest.raises(OSError):
+                project.mark("sharpen", "s2", "pending")
+
+        assert project.state == before
+        assert list(project.state.sections[1].steps) == ["sharpen", "align"]
+        project.mark("detect", "s1", "done")
+        assert Project.open(project.folder).state == project.state
+        assert Project.open(project.folder).state.sections[1] == before.sections[1]
+
+    @pytest.mark.usefixtures("failing_save")
+    def test_order_that_cannot_be_saved_leaves_the_object_as_it_was(self, project: Project) -> None:
+        with pytest.raises(OSError, match="the disk is full"):
+            project.set_order(["s10", "s2", "s1"])
+
+        assert _stems(project) == ["s1", "s2", "s10"]
+
+    @pytest.mark.usefixtures("failing_save")
+    def test_settings_that_cannot_be_saved_leave_the_object_as_it_was(
+        self, project: Project
+    ) -> None:
+        with pytest.raises(OSError, match="the disk is full"):
+            project.set_settings(ProjectSettings(pixel_size_um=0.65))
+
+        assert project.state.settings == ProjectSettings()
+
+    @pytest.mark.usefixtures("failing_save")
+    def test_change_that_cannot_be_saved_adds_nothing_to_the_history(
+        self, project: Project
+    ) -> None:
+        with pytest.raises(OSError):
+            project.mark("align", "s2", "done")
+
+        assert len(_history(project.folder)) == 1
+
+
 class TestSeveralWriters:
     def test_held_object_marks_after_another_changed_the_order_and_both_are_kept(
         self, project: Project

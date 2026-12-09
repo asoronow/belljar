@@ -291,7 +291,8 @@ class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
     Every method that changes the state writes ``project.json`` and appends
-    to the history before it returns. Any number of objects, on any thread of
+    to the history before it returns; when the writing fails, the object holds
+    the state as it was before the change. Any number of objects, on any thread of
     the process, may hold one folder and change it. A change is made under
     :func:`project_lock`, and starts by looking whether ``project.json`` is
     still the file this object last read or wrote; when another object has
@@ -480,12 +481,19 @@ class Project:
         with self._lock:
             self._refresh()
             section = self._section(stem)
-            if state is None:
-                section.steps.pop(step, None)
-            else:
+            steps, line = section.steps, self._lines.pop(stem, None)
+            section.steps = {name: held for name, held in steps.items() if name != step}
+            if state is not None:
                 section.steps[step] = state
-            self._lines.pop(stem, None)
-            self._save()
+            try:
+                self._save()
+            except BaseException:
+                section.steps = steps
+                if line is None:
+                    self._lines.pop(stem, None)
+                else:
+                    self._lines[stem] = line
+                raise
             self._record("step", step=step, section=stem, status=status, summary=kept)
 
     def set_order(self, stems: Sequence[str]) -> None:
@@ -512,8 +520,13 @@ class Project:
                 raise ProjectError("order: " + "; ".join(problems))
             if order == [section.stem for section in self.state.sections]:
                 return
+            sections = self.state.sections
             self.state.sections = [self._by_stem[stem] for stem in order]
-            self._save()
+            try:
+                self._save()
+            except BaseException:
+                self.state.sections = sections
+                raise
             self._record("order", order=order)
 
     def set_settings(self, settings: ProjectSettings) -> None:
@@ -529,8 +542,13 @@ class Project:
             }
             if not changed:
                 return
+            kept = self.state.settings
             self.state.settings = settings
-            self._save()
+            try:
+                self._save()
+            except BaseException:
+                self.state.settings = kept
+                raise
             self._record("settings", changed=changed)
 
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
