@@ -1,0 +1,662 @@
+"""The project folder: its file, its history, and what it takes for a step to count as done."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from belljar.io import project as project_module
+from belljar.io.project import (
+    FOLDERS,
+    HISTORY_FILE,
+    PROJECT_FILE,
+    STEPS,
+    AgeRange,
+    Mismatch,
+    Project,
+    ProjectError,
+    ProjectSettings,
+    natural_key,
+)
+from tests.project_images import write_folder, write_png, write_tiff
+
+
+def _history(folder: Path) -> list[dict]:
+    return [json.loads(line) for line in (folder / HISTORY_FILE).read_text().splitlines()]
+
+
+def _stems(project: Project) -> list[str]:
+    return [section.stem for section in project.state.sections]
+
+
+@pytest.fixture
+def images(tmp_path: Path) -> Path:
+    return write_folder(tmp_path / "raw", ["s10.png", "s2.png", "s1.png"])
+
+
+@pytest.fixture
+def project(tmp_path: Path, images: Path) -> Project:
+    return Project.create(tmp_path / "project", images)
+
+
+class TestNaturalOrder:
+    def test_numbers_in_names_sort_as_numbers(self) -> None:
+        names = ["s10.tif", "s2.tif", "S1.tif", "s1_b.tif", "s01.tif"]
+
+        assert sorted(names, key=natural_key) == [
+            "S1.tif",
+            "s01.tif",
+            "s1_b.tif",
+            "s2.tif",
+            "s10.tif",
+        ]
+
+    def test_name_that_starts_with_a_number_sorts_with_one_that_does_not(self) -> None:
+        assert sorted(["b.png", "10.png", "9.png"], key=natural_key) == [
+            "9.png",
+            "10.png",
+            "b.png",
+        ]
+
+
+class TestCreate:
+    def test_folders_and_files_of_a_new_project(self, project: Project) -> None:
+        assert sorted(path.name for path in project.folder.iterdir()) == sorted(
+            [*FOLDERS, PROJECT_FILE, HISTORY_FILE]
+        )
+
+    def test_sections_are_in_the_natural_order_of_their_names(self, project: Project) -> None:
+        assert _stems(project) == ["s1", "s2", "s10"]
+
+    def test_images_given_one_by_one_are_put_in_natural_order_too(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        created = Project.create(tmp_path / "p", [images / "s10.png", images / "s2.png"])
+
+        assert _stems(created) == ["s2", "s10"]
+
+    def test_raw_images_stay_where_they_are_and_their_paths_are_recorded(
+        self, project: Project, images: Path
+    ) -> None:
+        assert [section.source for section in project.state.sections] == [
+            str(images / name) for name in ("s1.png", "s2.png", "s10.png")
+        ]
+        assert sorted(path.name for path in images.iterdir()) == ["s1.png", "s10.png", "s2.png"]
+
+    def test_relative_path_of_an_image_is_recorded_absolute(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(images)
+
+        created = Project.create(tmp_path / "p", [Path("s1.png")])
+
+        assert created.state.sections[0].source == str(Path.cwd() / "s1.png")
+
+    def test_what_a_png_is_is_read_from_its_header(self, tmp_path: Path) -> None:
+        image = write_png(tmp_path / "a.png", width=31, height=17)
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert (section.width, section.height) == (31, 17)
+        assert (section.channels, section.bit_depth, section.planes) == (1, 8, 1)
+        assert section.size_bytes == image.stat().st_size
+
+    def test_what_a_stack_is_is_read_from_its_header(self, tmp_path: Path) -> None:
+        image = write_tiff(tmp_path / "a.ome.tif", width=31, height=17, planes=4, channels=3)
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert section.stem == "a"
+        assert (section.width, section.height) == (31, 17)
+        assert (section.channels, section.bit_depth, section.planes) == (3, 16, 4)
+
+    def test_name_is_that_of_the_folder_unless_one_is_given(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        assert Project.create(tmp_path / "cohort 3", images).state.name == "cohort 3"
+        assert Project.create(tmp_path / "p", images, name="Pilot").state.name == "Pilot"
+
+    def test_settings_default_to_an_adult_brain_of_both_hemispheres(self, project: Project) -> None:
+        assert project.state.settings == ProjectSettings(
+            pixel_size_um=None, age="adult", image_type="auto", hemispheres="both"
+        )
+
+    def test_settings_given_are_kept(self, tmp_path: Path, images: Path) -> None:
+        settings = ProjectSettings(
+            pixel_size_um=0.65,
+            age=AgeRange(min_days=4, max_days=14),
+            image_type="brightfield",
+            hemispheres="one",
+        )
+
+        Project.create(tmp_path / "p", images, settings=settings)
+
+        assert Project.open(tmp_path / "p").state.settings == settings
+
+    def test_creation_is_the_first_line_of_the_history(self, project: Project) -> None:
+        (line,) = _history(project.folder)
+
+        assert line["event"] == "created"
+        assert line["sections"] == 3
+        assert line["time"].endswith("+00:00")
+
+    def test_folder_that_holds_a_project_is_refused(self, project: Project, images: Path) -> None:
+        before = (project.folder / PROJECT_FILE).read_bytes()
+
+        with pytest.raises(ProjectError, match="already holds a project"):
+            Project.create(project.folder, images)
+
+        assert (project.folder / PROJECT_FILE).read_bytes() == before
+
+    def test_images_that_would_share_their_outputs_are_refused(self, tmp_path: Path) -> None:
+        images = write_folder(tmp_path / "raw", ["s1.png", "s1.ch2.png"])
+
+        with pytest.raises(ProjectError, match=r"s1 \(s1\.ch2\.png, s1\.png\)"):
+            Project.create(tmp_path / "p", images)
+
+        assert not (tmp_path / "p").exists()
+
+    def test_folder_without_images_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / "raw").mkdir()
+        (tmp_path / "raw" / "notes.txt").write_text("")
+
+        with pytest.raises(ProjectError, match="holds no image"):
+            Project.create(tmp_path / "p", tmp_path / "raw")
+
+    def test_folder_of_images_that_is_not_there_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectError, match="does not exist"):
+            Project.create(tmp_path / "p", tmp_path / "nowhere")
+
+    def test_empty_list_of_images_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectError, match="no image was given"):
+            Project.create(tmp_path / "p", [])
+
+    def test_file_that_is_no_image_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectError, match="notes.txt"):
+            Project.create(tmp_path / "p", [tmp_path / "notes.txt"])
+
+    def test_image_that_cannot_be_read_is_refused_by_name(self, tmp_path: Path) -> None:
+        (tmp_path / "broken.png").write_bytes(b"not a png")
+
+        with pytest.raises(ProjectError, match="broken.png cannot be read as an image"):
+            Project.create(tmp_path / "p", [tmp_path / "broken.png"])
+
+        assert not (tmp_path / "p").exists()
+
+    def test_image_that_is_not_there_is_refused_by_name(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectError, match="gone.tif cannot be read as an image"):
+            Project.create(tmp_path / "p", [tmp_path / "gone.tif"])
+
+
+class TestOpen:
+    def test_open_gives_the_state_that_was_written(self, project: Project) -> None:
+        project.mark("sharpen", "s2", "done", {"seconds": 1.5})
+
+        assert Project.open(project.folder).state == project.state
+
+    def test_open_reads_one_file_and_looks_at_no_other(
+        self, project: Project, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for image in images.iterdir():
+            image.unlink()
+        for folder in FOLDERS:
+            (project.folder / folder).rmdir()
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("a folder was listed")
+
+        monkeypatch.setattr(os, "listdir", refuse)
+        monkeypatch.setattr(os, "scandir", refuse)
+
+        assert _stems(Project.open(project.folder)) == ["s1", "s2", "s10"]
+
+    def test_folder_without_a_project_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ProjectError, match="holds no project"):
+            Project.open(tmp_path)
+
+    def test_newer_schema_version_is_refused_with_both_versions_named(
+        self, project: Project
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        written["schema_version"] = 2
+        written["layout"] = "something this code has never heard of"
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="newer Belljar") as refused:
+            Project.open(project.folder)
+
+        assert "schema version 2" in str(refused.value)
+        assert "up to schema version 1" in str(refused.value)
+
+    @pytest.mark.parametrize("where", ["project", "settings", "section", "step"])
+    def test_unknown_field_is_refused(self, project: Project, where: str) -> None:
+        project.mark("align", "s1", "done")
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        holder = {
+            "project": written,
+            "settings": written["settings"],
+            "section": written["sections"][0],
+            "step": written["sections"][0]["steps"]["align"],
+        }[where]
+        holder["colour"] = "red"
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="colour: Extra inputs are not permitted"):
+            Project.open(project.folder)
+
+    def test_file_that_is_not_json_is_refused(self, project: Project) -> None:
+        (project.folder / PROJECT_FILE).write_text("{")
+
+        with pytest.raises(ProjectError, match="is not JSON"):
+            Project.open(project.folder)
+
+    def test_step_that_does_not_exist_is_refused(self, project: Project) -> None:
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        written["sections"][0]["steps"] = {"polish": {"status": "done"}}
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="is not a project file"):
+            Project.open(project.folder)
+
+    @pytest.mark.parametrize("stem", ["../s1", "a/b", "a.b", ""])
+    def test_stem_that_would_name_a_file_elsewhere_is_refused(
+        self, project: Project, stem: str
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        written["sections"][0]["stem"] = stem
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match=r"sections\.0\.stem"):
+            Project.open(project.folder)
+
+    def test_two_sections_of_one_stem_are_refused(self, project: Project) -> None:
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        written["sections"][1]["stem"] = "s1"
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="two sections have the stem 's1'"):
+            Project.open(project.folder)
+
+
+class TestSaving:
+    def test_project_file_is_strict_json_with_one_section_per_line(self, project: Project) -> None:
+        project.mark("align", "s2", "done", {"overlap": 0.5})
+        text = (project.folder / PROJECT_FILE).read_text()
+
+        written = json.loads(text, parse_constant=pytest.fail)
+
+        assert written["schema_version"] == 1
+        assert [section["stem"] for section in written["sections"]] == ["s1", "s2", "s10"]
+        assert text.count("\n") == 2 + len(written["sections"])
+
+    def test_no_part_file_is_left_beside_the_project_file(self, project: Project) -> None:
+        project.mark("align", "s2", "done")
+
+        assert not list(project.folder.glob("*.part"))
+
+    def test_change_that_cannot_be_written_leaves_the_file_as_it_was(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = (project.folder / PROJECT_FILE).read_bytes()
+
+        def fail(source: object, target: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(os, "replace", fail)
+        with pytest.raises(OSError, match="the disk is full"):
+            project.mark("align", "s2", "done")
+
+        assert (project.folder / PROJECT_FILE).read_bytes() == before
+        assert not list(project.folder.glob("*.part"))
+
+    def test_history_is_appended_to_and_what_it_held_is_kept(self, project: Project) -> None:
+        held = (project.folder / HISTORY_FILE).read_text()
+
+        project.mark("align", "s2", "done")
+        project.set_order(["s10", "s2", "s1"])
+
+        text = (project.folder / HISTORY_FILE).read_text()
+        assert text.startswith(held)
+        assert [line["event"] for line in _history(project.folder)] == [
+            "created",
+            "step",
+            "order",
+        ]
+
+    def test_saving_looks_at_no_output(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        looked: list[str] = []
+        stat = os.stat
+
+        def recording(path: object, *args: object, **kwargs: object) -> os.stat_result:
+            looked.append(str(path))
+            return stat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(os, "stat", recording)
+        project.mark("align", "s2", "done")
+
+        assert not [path for path in looked if any(f"/{folder}/" in path for folder in FOLDERS)]
+
+
+class TestMark:
+    def test_step_that_has_not_been_run_has_no_state(self, project: Project) -> None:
+        assert all(section.steps == {} for section in project.state.sections)
+
+    def test_done_step_is_recorded_with_its_summary(self, project: Project) -> None:
+        project.mark("detect", "s2", "done", {"cells": 412, "channel": "green"})
+
+        state = Project.open(project.folder).state.sections[1].steps["detect"]
+        assert state.status == "done"
+        assert state.summary == {"cells": 412, "channel": "green"}
+
+    def test_summary_takes_numpy_numbers_and_keeps_one_that_is_not_finite_as_none(
+        self, project: Project
+    ) -> None:
+        project.mark(
+            "align",
+            "s1",
+            "done",
+            {"overlap": np.float32(0.5), "regions": np.int64(7), "error": float("nan")},
+        )
+
+        summary = Project.open(project.folder).state.sections[0].steps["align"].summary
+        assert summary == {"overlap": 0.5, "regions": 7, "error": None}
+        assert type(summary["regions"]) is int
+
+    def test_summary_that_holds_more_than_numbers_and_words_is_refused(
+        self, project: Project
+    ) -> None:
+        with pytest.raises(ProjectError, match="summary"):
+            project.mark("align", "s1", "done", {"points": [1, 2]})
+        with pytest.raises(ProjectError, match="summary"):
+            project.mark("align", "s1", "done", {"image": np.zeros(2)})
+
+        assert Project.open(project.folder).state.sections[0].steps == {}
+
+    def test_failed_step_is_recorded(self, project: Project) -> None:
+        project.mark("align", "s1", "failed", {"error": "no tissue found"})
+
+        assert project.state.sections[0].steps["align"].status == "failed"
+        assert project.step_counts()["align"] == {"pending": 2, "done": 0, "failed": 1}
+
+    def test_pending_forgets_the_state_of_the_step(self, project: Project) -> None:
+        project.mark("align", "s1", "done")
+        project.mark("align", "s1", "pending")
+
+        assert Project.open(project.folder).state.sections[0].steps == {}
+
+    def test_each_mark_is_one_line_of_the_history(self, project: Project) -> None:
+        project.mark("align", "s1", "done", {"overlap": 0.5})
+
+        assert _history(project.folder)[-1] == {
+            "time": _history(project.folder)[-1]["time"],
+            "event": "step",
+            "step": "align",
+            "section": "s1",
+            "status": "done",
+            "summary": {"overlap": 0.5},
+        }
+
+    def test_unknown_step_or_section_is_refused(self, project: Project) -> None:
+        with pytest.raises(ProjectError, match="no step 'polish'"):
+            project.mark("polish", "s1", "done")  # type: ignore[arg-type]
+        with pytest.raises(ProjectError, match="no section 's3'"):
+            project.mark("align", "s3", "done")
+
+    def test_later_saves_write_the_sections_marked_before(self, project: Project) -> None:
+        project.mark("align", "s1", "done")
+        project.mark("align", "s2", "failed")
+        project.mark("align", "s1", "pending")
+        project.set_order(["s2", "s1", "s10"])
+
+        reopened = Project.open(project.folder)
+        assert reopened.state == project.state
+        assert reopened.state.sections[0].steps["align"].status == "failed"
+        assert reopened.state.sections[1].steps == {}
+
+
+class TestDone:
+    def test_outputs_have_fixed_places_named_by_the_stem(self, project: Project) -> None:
+        folder = project.folder
+
+        assert [project.output_path(step, "s2") for step in STEPS] == [
+            folder / "max" / "s2.tif",
+            folder / "sharpened" / "s2.tif",
+            folder / "estimates" / "estimates.json",
+            folder / "annotations" / "Annotation_s2.npy",
+            folder / "detections" / "s2.pkl",
+            folder / "counts" / "count_results.csv",
+        ]
+
+    def test_step_is_done_only_with_both_its_status_and_its_output(self, project: Project) -> None:
+        output = project.output_path("sharpen", "s2")
+        assert not project.is_done("sharpen", "s2")
+
+        output.write_bytes(b"")
+        assert not project.is_done("sharpen", "s2")
+
+        project.mark("sharpen", "s2", "done")
+        assert project.is_done("sharpen", "s2")
+
+        output.unlink()
+        assert not project.is_done("sharpen", "s2")
+
+    def test_failed_step_is_not_done_though_its_output_is_there(self, project: Project) -> None:
+        project.output_path("sharpen", "s2").write_bytes(b"")
+        project.mark("sharpen", "s2", "failed")
+
+        assert not project.is_done("sharpen", "s2")
+
+    def test_remaining_sections_keep_the_order_they_were_asked_in(self, project: Project) -> None:
+        project.output_path("sharpen", "s2").write_bytes(b"")
+        project.mark("sharpen", "s2", "done")
+        project.mark("sharpen", "s10", "done")
+
+        assert project.remaining("sharpen") == ["s1", "s10"]
+        assert project.remaining("sharpen", ["s10", "s2"]) == ["s10"]
+
+    def test_only_the_outputs_of_the_sections_asked_about_are_looked_up(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for stem in ("s1", "s2", "s10"):
+            project.mark("sharpen", stem, "done")
+        looked: list[Path] = []
+        is_file = Path.is_file
+
+        def recording(path: Path) -> bool:
+            looked.append(path)
+            return is_file(path)
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("a folder was listed")
+
+        monkeypatch.setattr(Path, "is_file", recording)
+        monkeypatch.setattr(os, "listdir", refuse)
+        monkeypatch.setattr(os, "scandir", refuse)
+        project.remaining("sharpen", ["s2"])
+
+        assert looked == [project.folder / "sharpened" / "s2.tif"]
+
+
+class TestOrder:
+    def test_order_is_set_and_kept(self, project: Project) -> None:
+        project.set_order(["s10", "s1", "s2"])
+
+        assert _stems(Project.open(project.folder)) == ["s10", "s1", "s2"]
+        assert _history(project.folder)[-1]["order"] == ["s10", "s1", "s2"]
+
+    def test_sections_keep_what_is_known_of_them_when_they_are_moved(
+        self, project: Project
+    ) -> None:
+        project.mark("align", "s10", "done", {"overlap": 0.5})
+
+        project.set_order(["s10", "s1", "s2"])
+
+        first = Project.open(project.folder).state.sections[0]
+        assert first.stem == "s10"
+        assert first.steps["align"].summary == {"overlap": 0.5}
+
+    def test_order_as_it_stands_writes_nothing(self, project: Project) -> None:
+        project.set_order(["s1", "s2", "s10"])
+
+        assert len(_history(project.folder)) == 1
+
+    @pytest.mark.parametrize(
+        ("order", "problem"),
+        [
+            (["s1", "s2"], "left out: s10"),
+            (["s1", "s2", "s10", "s11"], "not in the project: s11"),
+            (["s1", "s2", "s2"], "named more than once"),
+        ],
+    )
+    def test_order_that_is_not_every_section_once_is_refused(
+        self, project: Project, order: list[str], problem: str
+    ) -> None:
+        with pytest.raises(ProjectError, match=problem):
+            project.set_order(order)
+
+        assert _stems(Project.open(project.folder)) == ["s1", "s2", "s10"]
+
+
+class TestSettings:
+    def test_settings_are_replaced_and_the_history_takes_what_changed(
+        self, project: Project
+    ) -> None:
+        project.set_settings(ProjectSettings(pixel_size_um=0.65, hemispheres="one"))
+
+        assert Project.open(project.folder).state.settings == ProjectSettings(
+            pixel_size_um=0.65, hemispheres="one"
+        )
+        assert _history(project.folder)[-1]["changed"] == {
+            "pixel_size_um": {"from": None, "to": 0.65},
+            "hemispheres": {"from": "both", "to": "one"},
+        }
+
+    def test_settings_as_they_stand_write_nothing(self, project: Project) -> None:
+        project.set_settings(ProjectSettings())
+
+        assert len(_history(project.folder)) == 1
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"pixel_size_um": 0},
+            {"pixel_size_um": float("inf")},
+            {"image_type": "darkfield"},
+            {"hemispheres": "left"},
+            {"age": "young"},
+            {"age": {"min_days": 14, "max_days": 4}},
+            {"age": {"min_days": -1, "max_days": 4}},
+            {"atlas": "allen"},
+        ],
+    )
+    def test_settings_that_do_not_fit_are_refused(self, settings: dict) -> None:
+        with pytest.raises(ValueError):
+            ProjectSettings.model_validate(settings)
+
+
+class TestCheck:
+    def test_new_project_whose_images_are_there_has_no_mismatch(self, project: Project) -> None:
+        assert project.check() == []
+
+    def test_done_step_without_its_output_is_reported(self, project: Project) -> None:
+        project.mark("sharpen", "s2", "done")
+
+        assert project.check() == [
+            Mismatch("output_missing", "s2", "sharpen", project.folder / "sharpened" / "s2.tif")
+        ]
+
+    def test_output_of_a_step_that_is_not_done_is_reported(self, project: Project) -> None:
+        (project.folder / "annotations" / "Annotation_s10.npy").write_bytes(b"")
+        (project.folder / "detections" / "s1.pkl").write_bytes(b"")
+        project.mark("detect", "s1", "failed")
+
+        assert project.check() == [
+            Mismatch("output_unrecorded", "s1", "detect", project.folder / "detections" / "s1.pkl"),
+            Mismatch(
+                "output_unrecorded",
+                "s10",
+                "align",
+                project.folder / "annotations" / "Annotation_s10.npy",
+            ),
+        ]
+
+    def test_raw_image_that_is_gone_is_reported(self, project: Project, images: Path) -> None:
+        (images / "s2.png").unlink()
+
+        assert project.check() == [Mismatch("source_missing", "s2", None, images / "s2.png")]
+
+    def test_output_all_sections_share_is_reported_missing_and_never_unrecorded(
+        self, project: Project
+    ) -> None:
+        project.mark("count", "s1", "done")
+        assert [found.kind for found in project.check()] == ["output_missing"]
+
+        (project.folder / "counts" / "count_results.csv").write_text("")
+        assert project.check() == []
+
+    def test_folder_of_outputs_that_is_gone_counts_as_empty(self, project: Project) -> None:
+        (project.folder / "sharpened").rmdir()
+        project.mark("sharpen", "s1", "done")
+
+        assert [found.kind for found in project.check()] == ["output_missing"]
+
+    def test_other_files_in_the_folders_are_passed_over(self, project: Project) -> None:
+        (project.folder / "annotations" / "Atlas_s1.png").write_bytes(b"")
+        (project.folder / "sharpened" / "s1.tif.part").write_bytes(b"")
+        (project.folder / "logs" / "run.log").write_text("")
+
+        assert project.check() == []
+
+    def test_each_folder_is_listed_once_and_no_file_is_looked_up(
+        self, project: Project, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for stem in ("s1", "s2", "s10"):
+            for step in STEPS:
+                project.mark(step, stem, "done")
+        listed: list[str] = []
+        listdir = os.listdir
+
+        def recording(folder: str) -> list[str]:
+            listed.append(folder)
+            return listdir(folder)
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("a file was looked up")
+
+        monkeypatch.setattr(project_module.os, "listdir", recording)
+        monkeypatch.setattr(Path, "is_file", refuse)
+        monkeypatch.setattr(Path, "exists", refuse)
+        monkeypatch.setattr(Path, "stat", refuse)
+        project.check()
+
+        assert sorted(listed) == sorted(
+            [
+                str(images),
+                *(
+                    str(project.folder / folder)
+                    for folder in ("max", "sharpened", "estimates", "annotations", "detections")
+                ),
+                str(project.folder / "counts"),
+            ]
+        )
+
+    def test_check_changes_nothing(self, project: Project) -> None:
+        project.mark("sharpen", "s2", "done")
+        state = (project.folder / PROJECT_FILE).read_bytes()
+        history = (project.folder / HISTORY_FILE).read_bytes()
+
+        project.check()
+
+        assert (project.folder / PROJECT_FILE).read_bytes() == state
+        assert (project.folder / HISTORY_FILE).read_bytes() == history
