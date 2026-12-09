@@ -5,6 +5,9 @@ How the server reads, queues, cancels and shuts down is in
 """
 
 import dataclasses
+import shutil
+import sys
+import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -307,6 +310,96 @@ class TestAlign:
             "offset": None,
             "count": 3,
         }
+
+
+def _torch(*, cuda: bool, name: str = "") -> types.ModuleType:
+    """A stand-in for torch that has only what telling of a GPU takes."""
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(
+        is_available=lambda: cuda, get_device_name=lambda index: name
+    )
+    return torch
+
+
+class TestSystemStatus:
+    @pytest.fixture
+    def server(self, tmp_path: Path) -> BelljarServer:
+        return BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))
+
+    def test_cuda_device_is_reported_with_its_name(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=True, name="Tesla T4"))
+
+        assert client.call("system.status")["result"]["gpu"] == {
+            "available": True,
+            "name": "Tesla T4",
+        }
+
+    def test_machine_without_cuda_has_no_gpu(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False))
+
+        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+
+    def test_another_accelerator_is_not_a_gpu(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        torch = _torch(cuda=False)
+        torch.backends = types.SimpleNamespace(
+            mps=types.SimpleNamespace(is_available=lambda: True)
+        )
+        monkeypatch.setitem(sys.modules, "torch", torch)
+
+        assert client.call("system.status")["result"]["gpu"]["available"] is False
+
+    def test_torch_that_cannot_be_imported_is_no_gpu_and_no_error(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", None)
+
+        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+
+    def test_free_space_is_that_of_the_nearest_directory_that_exists(
+        self, client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False))
+        asked: list[Path] = []
+        usage = shutil.disk_usage(tmp_path)
+
+        def disk_usage(path: Path) -> object:
+            asked.append(Path(path))
+            if not Path(path).exists():
+                raise FileNotFoundError(path)
+            return usage._replace(free=123_456)
+
+        monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+
+        assert client.call("system.status")["result"]["disk"] == {
+            "path": str(tmp_path / "home"),
+            "free_bytes": 123_456,
+        }
+        assert asked == [tmp_path / "home", tmp_path]
+
+    def test_free_space_that_cannot_be_told_is_null(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False))
+
+        def disk_usage(path: Path) -> object:
+            raise PermissionError(path)
+
+        monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+
+        assert client.call("system.status")["result"]["disk"]["free_bytes"] is None
+
+    def test_params_are_not_needed_and_none_are_looked_at(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False))
+
+        assert "result" in client.call("system.status", {})
 
 
 class TestInvalidRequest:

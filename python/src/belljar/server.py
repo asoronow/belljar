@@ -42,6 +42,13 @@ mount that stalls holds up the requests behind them, ``cancel`` and
     "errors": [str]}``.
 ``models.status``, ``atlas.status``
     The weight files and the atlas files as they stand, without hashing any.
+``system.status``
+    What the machine offers a run: ``{"gpu": {"available": bool, "name": str |
+    null}, "disk": {"path": str, "free_bytes": int | null}}``. Only a CUDA
+    device counts as a GPU. The first request imports torch, which takes a
+    few seconds during which no other request is read; no model is loaded.
+    ``free_bytes`` is the space left on the volume that holds the data
+    directory, and null when that cannot be told.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A
@@ -145,6 +152,7 @@ from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
+    from pathlib import Path
     from typing import TextIO
 
     from belljar.io.verified_files import FileStatus
@@ -347,6 +355,7 @@ class BelljarServer:
         self.register_control("pipeline.validate", self._validate_step)
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
+        self.register_control("system.status", self._system_status)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         for step_name in STEP_NAMES:
@@ -516,6 +525,10 @@ class BelljarServer:
         own files.
         """
         return _atlas_status(self.config)
+
+    def _system_status(self, params: Any = None) -> dict[str, Any]:
+        """Report whether a CUDA GPU is there, and the space left for the data directory."""
+        return {"gpu": _cuda_gpu(), "disk": _free_disk(self.config.home_dir)}
 
     def _atlas_fetch(self, params: Any) -> JobRun:
         """Make the configured atlas ready: fetch and verify its files, then decode them.
@@ -771,6 +784,37 @@ def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
             for volume in atlas_status(config)
         ],
     }
+
+
+def _cuda_gpu() -> dict[str, Any]:
+    """Describe the first CUDA device, or say that there is none.
+
+    An installation whose torch cannot be imported has no GPU to run on
+    either, so that is reported the same way and not as an error.
+    """
+    try:
+        import torch
+    except ImportError:
+        return {"available": False, "name": None}
+    if not torch.cuda.is_available():
+        return {"available": False, "name": None}
+    return {"available": True, "name": torch.cuda.get_device_name(0)}
+
+
+def _free_disk(directory: Path) -> dict[str, Any]:
+    """The space left on the volume of a directory, which need not exist yet."""
+    import shutil
+
+    described: dict[str, Any] = {"path": str(directory), "free_bytes": None}
+    for candidate in (directory, *directory.parents):
+        try:
+            described["free_bytes"] = shutil.disk_usage(candidate).free
+        except FileNotFoundError:
+            continue
+        except OSError:
+            break
+        break
+    return described
 
 
 def _validation_messages(error: ValidationError) -> list[str]:

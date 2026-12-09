@@ -1137,6 +1137,33 @@ class TestProcess:
         assert answers["atlas.status", 8]["result"]["files"] == []
         assert answers["test.loaded", 10]["result"] == ["json"]
 
+    def test_system_status_imports_torch_and_none_of_the_other_heavy_libraries(
+        self, launcher: list[str]
+    ) -> None:
+        requests = [
+            ("test.loaded", {"names": HEAVY_MODULES}),
+            ("system.status", None),
+            ("test.loaded", {"names": HEAVY_MODULES}),
+            ("shutdown", None),
+        ]
+        done = subprocess.run(
+            launcher,
+            input="".join(
+                _request_line(index, method, params)
+                for index, (method, params) in enumerate(requests)
+            ),
+            capture_output=True,
+            text=True,
+            env=_environment(),
+            timeout=120,
+        )
+
+        assert done.returncode == 0, done.stderr
+        before, status, after, _ = (json.loads(line) for line in done.stdout.splitlines())
+        assert before["result"] == []
+        assert isinstance(status["result"]["gpu"]["available"], bool)
+        assert after["result"] == ["torch"]
+
     def test_importing_the_server_imports_none_of_the_heavy_libraries(self) -> None:
         listing = (
             "import json, sys; import belljar.server; "
