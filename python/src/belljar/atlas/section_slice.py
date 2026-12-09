@@ -149,8 +149,9 @@ def slice_for_alignment(
             f"{alignment.tilt_model} tilt model, gives a slice that misses the brain: it holds "
             "no labelled pixel"
         )
+    pixel_um = float(atlas.resolution[1])
     if atlas.paints_reference:
-        reference_slice = paint_reference(labels, atlas.structure_map)
+        reference_slice = paint_reference(labels, atlas.structure_map, pixel_um)
     else:
         reference_slice = _cut(atlas.get_hemisphere(alignment.hemisphere)[0], alignment, order=1)
     reference_slice = rescale_slice(reference_slice)
@@ -167,7 +168,7 @@ def slice_for_alignment(
                 f"{position} gives a slice with no structure of the region "
                 f"{alignment.region!r}: it holds no labelled pixel"
             )
-    return AtlasSlice(reference=reference_slice, labels=labels, pixel_um=float(atlas.resolution[1]))
+    return AtlasSlice(reference=reference_slice, labels=labels, pixel_um=pixel_um)
 
 
 def _cut(volume: NDArray, alignment: SliceAlignment, *, order: int) -> NDArray:

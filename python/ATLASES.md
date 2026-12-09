@@ -92,7 +92,7 @@ The table is derived from the Blue Brain averaged Nissl reference, which is lice
 
 The reference named `painted` is made from the labels of an atlas and needs no reference image. It goes with any atlas, and it is what gives an atlas without a Nissl image something Nissl-like to register a section against.
 
-A slice is painted when it is cut, from the labels of that slice. Every pixel takes the mean Nissl intensity of its structure. A structure that has none takes that of its nearest ancestor that has one, and the median of all the intensities when no ancestor has one. The slice is blurred with a Gaussian of 1.5 pixels, pixels outside the labels are set back to zero, and the slice is stretched like any other reference slice. No painted volume exists, in memory or on disk.
+A slice is painted when it is cut, from the labels of that slice. Every pixel takes the mean Nissl intensity of its structure. A structure that has none takes that of its nearest ancestor that has one, and the median of all the intensities when no ancestor has one. The slice is blurred with a Gaussian 15 micrometres wide (`BLUR_SIGMA_UM`), which is 1.5 pixels of a 10 micrometre atlas and 0.75 pixels of a 20 micrometre one, pixels outside the labels are set back to zero, and the slice is stretched like any other reference slice. No painted volume exists, in memory or on disk.
 
 With `allen_ccfv3_2022_10um` and `painted`, only `annotation_10.nrrd` is read.
 

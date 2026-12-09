@@ -27,10 +27,10 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-__all__ = ["BLUR_SIGMA", "paint_reference", "structure_intensities"]
+__all__ = ["BLUR_SIGMA_UM", "paint_reference", "structure_intensities"]
 
-BLUR_SIGMA = 1.5
-"""Width in pixels of the Gaussian that blurs the painted slice."""
+BLUR_SIGMA_UM = 15.0
+"""Width in micrometres of the Gaussian that blurs the painted slice."""
 
 _INTENSITIES = "data/allen_ccfv3_2022_nissl_by_structure.json"
 
@@ -50,7 +50,7 @@ def _median_intensity() -> float:
 
 
 def paint_reference(
-    labels: NDArray[np.integer], structure_map: Mapping[int, Mapping[str, Any]]
+    labels: NDArray[np.integer], structure_map: Mapping[int, Mapping[str, Any]], pixel_um: float
 ) -> NDArray[np.float32]:
     """Paint the reference slice that goes with a label slice.
 
@@ -58,14 +58,16 @@ def paint_reference(
     one takes that of its nearest ancestor that has one, along the
     ``id_path`` of its entry in ``structure_map``, and the median of all the
     intensities when no ancestor has one or the atlas does not name the
-    structure. The slice is then blurred with a Gaussian of ``BLUR_SIGMA``
-    pixels. Pixels labelled 0 are 0 before and after the blur.
+    structure. The slice is then blurred with a Gaussian of
+    ``BLUR_SIGMA_UM`` micrometres, as wide in the brain whatever the size of
+    a pixel. Pixels labelled 0 are 0 before and after the blur.
 
     Args:
         labels: Label slice: the structure id of every pixel, 0 outside the
             brain.
         structure_map: Structure id -> entry with ``id_path``, of the atlas
             the labels are from.
+        pixel_um: Size of a pixel of ``labels``, in micrometres.
 
     Returns:
         The painted slice, of the shape of ``labels``, on the scale of the
@@ -77,7 +79,8 @@ def paint_reference(
         [_intensity(structure_id, structure_map) for structure_id in present.tolist()],
         dtype=np.float32,
     )
-    blurred = cv2.GaussianBlur(values[position.reshape(labels.shape)], (0, 0), BLUR_SIGMA)
+    flat = values[position.reshape(labels.shape)]
+    blurred = cv2.GaussianBlur(flat, (0, 0), BLUR_SIGMA_UM / pixel_um)
     painted = np.asarray(blurred, dtype=np.float32)
     painted[labels == 0] = 0
     return painted

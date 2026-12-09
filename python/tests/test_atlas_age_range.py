@@ -454,9 +454,8 @@ class TestPaintedSlice:
         cut = slice_for_alignment(atlas, _alignment(tilt_model=tilt_model))
 
         np.testing.assert_array_equal(cut.labels, atlas.annotation[5])
-        np.testing.assert_array_equal(
-            cut.reference, rescale_slice(paint_reference(cut.labels, atlas.structure_map))
-        )
+        painted = paint_reference(cut.labels, atlas.structure_map, cut.pixel_um)
+        np.testing.assert_array_equal(cut.reference, rescale_slice(painted))
         assert cut.reference.dtype == np.uint8
         assert (cut.reference[cut.labels == 0] == 0).all()
         assert len(np.unique(cut.reference[cut.labels > 0])) > 2
