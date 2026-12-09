@@ -18,6 +18,7 @@ from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.params import AlignParams, CollateParams, CountParams, DetectParams
 from belljar.registration.weights import MANIFEST_NAME, WeightFile
 from belljar.types import DetectionResult, SliceAlignment, StepResult
+from tests.atlas_source import BrainGlobe
 from tests.weights_source import LocalSource
 
 CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
@@ -334,6 +335,69 @@ class TestParamConstruction:
         (config,) = ran_with
         assert config.align.fetch_weights is fetches
         assert config.align.classical_fallback is falls_back
+
+    @pytest.mark.parametrize(
+        ("flags", "age_range", "atlas_name"),
+        [
+            ([], "adult", "allen_ccfv3_2022_10um"),
+            (["--age-range", "p18_27"], "p18_27", "demba_allen_seg_dev_mouse_p21_20um"),
+        ],
+    )
+    def test_align_runs_on_the_atlas_of_the_age_range(
+        self, tmp_path: Path, estimates: Path, flags: list[str], age_range: str, atlas_name: str
+    ) -> None:
+        ran_with: list[BelljarConfig] = []
+
+        def run(step, progress, params) -> StepResult:
+            ran_with.append(step.config)
+            return StepResult(success=True)
+
+        (tmp_path / "sections").mkdir()
+        with patch("belljar.pipeline.align.AlignStep.run", run):
+            code = main(
+                [
+                    "align",
+                    "--input-dir", str(tmp_path / "sections"),
+                    "--output-dir", str(tmp_path / "out"),
+                    "--estimates", str(estimates),
+                    *flags,
+                ]
+            )
+
+        assert code == 0
+        (config,) = ran_with
+        assert config.atlas.age_range == age_range
+        assert config.atlas.selected_atlas_name == atlas_name
+
+    def test_run_takes_the_age_range_and_warns_that_the_estimates_are_of_the_adult_atlas(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        ran_with: list[BelljarConfig] = []
+
+        def run(step, progress, params) -> StepResult:
+            ran_with.append(step.config)
+            return StepResult(success=False, errors=["stopped by the test"])
+
+        (tmp_path / "sections").mkdir()
+        with (
+            patch("belljar.pipeline.estimate.EstimateStep.run", run),
+            caplog.at_level("WARNING", logger="belljar.cli"),
+        ):
+            code = main(
+                [
+                    "run",
+                    "--input-dir", str(tmp_path / "sections"),
+                    "--output-dir", str(tmp_path / "out"),
+                    "--detections-dir", str(tmp_path),
+                    "--age-range", "p4_6",
+                ]
+            )
+
+        assert code == 1
+        (config,) = ran_with
+        assert config.atlas.age_range == "p4_6"
+        assert "places sections along the adult atlas" in caplog.text
+        assert "demba_allen_seg_dev_mouse_p4_20um" in caplog.text
 
     def test_count_missing_dir_fails_validation(self, tmp_path: Path) -> None:
         code = main(
@@ -663,7 +727,7 @@ class TestAtlas:
         ]
         assert lines[2].split()[:2] == ["averaged_small.nrrd", "missing"]
         assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
-        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+        assert [line.split(maxsplit=1) for line in lines[4:6]] == [
             ["annotation_small.nrrd", "not decoded"],
             ["averaged_small.nrrd", "not decoded"],
         ]
@@ -716,7 +780,7 @@ class TestAtlas:
             "annotation_small.nrrd",
             "single_small.nrrd",
         ]
-        assert [line.split()[0] for line in lines[4:]] == [
+        assert [line.split()[0] for line in lines[4:6]] == [
             "annotation_small.nrrd",
             "single_small.nrrd",
         ]
@@ -754,7 +818,7 @@ class TestAtlas:
         captured = capsys.readouterr()
         lines = captured.out.splitlines()
         assert lines[3] == f"Atlas cache directory: {home / 'atlas_cache'}"
-        assert [line.split(maxsplit=1) for line in lines[4:]] == [
+        assert [line.split(maxsplit=1) for line in lines[4:6]] == [
             ["annotation_small.nrrd", "decoded"],
             ["averaged_small.nrrd", "decoded"],
         ]
@@ -811,7 +875,7 @@ class TestAtlas:
         assert "signed.nrrd cannot be decoded: its type is 'int16'" in caplog.text
         lines = capsys.readouterr().out.splitlines()
         assert [line.split()[1] for line in lines[1:3]] == ["verified", "verified"]
-        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["decoded", "not decoded"]
+        assert [line.split(maxsplit=1)[1] for line in lines[4:6]] == ["decoded", "not decoded"]
 
     def test_fetch_checks_files_that_are_there_and_downloads_nothing(
         self,
@@ -856,26 +920,104 @@ class TestAtlas:
         assert "belljar atlas fetch" in caplog.text
         lines = capsys.readouterr().out.splitlines()
         assert [line.split()[1] for line in lines[1:3]] == ["missing", "verified"]
-        assert [line.split(maxsplit=1)[1] for line in lines[4:]] == ["not decoded"] * 2
+        assert [line.split(maxsplit=1)[1] for line in lines[4:6]] == ["not decoded"] * 2
         assert not (home / "atlas_cache").exists()
 
-    def test_brainglobe_atlas_has_no_files_to_list_or_fetch(
+    def test_brainglobe_atlas_has_no_files_to_list_and_is_fetched_through_brainglobe(
         self,
         weights_source: LocalSource,
+        brainglobe: BrainGlobe,
         tmp_path: Path,
         home: Path,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         config = self._config(tmp_path, home, AtlasConfig(atlas_name="allen_mouse_10um"))
 
+        assert main(["--config", config, "atlas", "status"]) == 0
+        assert brainglobe.loaded == []
         assert main(["--config", config, "atlas", "fetch"]) == 0
 
         lines = capsys.readouterr().out.splitlines()
         assert lines[0] == f"Atlas files directory: {home / 'nrrd'}"
         assert "allen_mouse_10um is served by BrainGlobe" in lines[1]
-        assert len(lines) == 2
+        assert brainglobe.downloaded == ["allen_mouse_10um"]
         assert weights_source.requests == []
         assert not home.exists()
+
+    def test_status_tells_for_every_age_range_whether_its_atlas_is_on_disk(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        brainglobe: BrainGlobe,
+        config: str,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        brainglobe.place("demba_allen_seg_dev_mouse_p14_20um")
+
+        assert main(["--config", config, "atlas", "status"]) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        table = lines[lines.index("Atlases by age range:") + 1 :]
+        assert [(line.split()[0], "not on disk" not in line) for line in table] == [
+            ("adult", False),
+            ("p28_55", False),
+            ("p18_27", False),
+            ("p11_17", True),
+            ("p7_10", False),
+            ("p4_6", False),
+        ]
+        assert table[3].split()[-1] == "demba_allen_seg_dev_mouse_p14_20um"
+        assert "P11 to P17" in table[3]
+        assert brainglobe.loaded == []
+
+    def test_fetch_with_an_age_range_downloads_its_atlas_through_brainglobe(
+        self,
+        weights_source: LocalSource,
+        brainglobe: BrainGlobe,
+        config: str,
+        home: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        assert main(["--config", config, "atlas", "fetch", "--age-range", "p4_6"]) == 0
+
+        assert brainglobe.downloaded == ["demba_allen_seg_dev_mouse_p4_20um"]
+        lines = capsys.readouterr().out.splitlines()
+        assert "demba_allen_seg_dev_mouse_p4_20um is served by BrainGlobe" in lines[1]
+        assert [line for line in lines if line.startswith("p4_6")][0].split()[4:6] == ["on", "disk"]
+        assert weights_source.requests == []
+        assert not home.exists()
+
+    def test_fetch_that_cannot_reach_brainglobe_names_the_atlas_and_the_command(
+        self,
+        brainglobe: BrainGlobe,
+        config: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        brainglobe.online = False
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch", "--age-range", "p7_10"])
+
+        assert code == 1
+        assert "demba_allen_seg_dev_mouse_p8_20um is not on this machine" in caplog.text
+        assert "belljar atlas fetch --age-range p7_10" in caplog.text
+
+    def test_age_range_beside_a_named_atlas_is_refused(
+        self, tmp_path: Path, home: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        config = self._config(tmp_path, home, AtlasConfig(atlas_name="allen_mouse_10um"))
+
+        with caplog.at_level("ERROR", logger="belljar.cli"):
+            code = main(["--config", config, "atlas", "fetch", "--age-range", "p4_6"])
+
+        assert code == 1
+        assert "age_range is 'p4_6'" in caplog.text
+        assert "atlas_name is 'allen_mouse_10um'" in caplog.text
+
+    def test_age_range_that_does_not_exist_is_refused_by_the_parser(self) -> None:
+        with pytest.raises(SystemExit) as exit_info:
+            main(["atlas", "fetch", "--age-range", "p1_3"])
+
+        assert exit_info.value.code == 2
 
     def test_atlas_needs_a_subcommand(self) -> None:
         with pytest.raises(SystemExit) as exit_info:

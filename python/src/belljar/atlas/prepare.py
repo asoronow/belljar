@@ -1,9 +1,12 @@
-"""Making the atlas kept as files ready to use, and telling how far along it is.
+"""Making the configured atlas ready to use, and telling how far along it is.
 
-The atlas is ready when its files are in the atlas files directory and
-verified, and each is decoded into the atlas cache. A provider decodes a
-volume by itself the first time it is read, which holds up the step that
-reads it; :func:`prepare_atlas` does both ahead of that.
+The atlas kept as files is ready when its files are in the atlas files
+directory and verified, and each is decoded into the atlas cache. A provider
+decodes a volume by itself the first time it is read, which holds up the step
+that reads it; :func:`prepare_atlas` does both ahead of that.
+
+A BrainGlobe atlas is ready when it is in BrainGlobe's directory.
+:func:`prepare_atlas` has BrainGlobe download one that is not.
 """
 
 from __future__ import annotations
@@ -11,9 +14,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from belljar.atlas.brainglobe_files import atlas_directory
 from belljar.atlas.file_provider import FileAtlasProvider
-from belljar.atlas.files import required_atlas_files
+from belljar.atlas.files import is_file_atlas, required_atlas_files
 from belljar.atlas.nrrd_cache import cache_path, is_cached
+from belljar.config import AGE_RANGE_ATLASES
 from belljar.io.verified_files import RegisteredFileError, ensure_files, file_status
 
 if TYPE_CHECKING:
@@ -21,10 +26,16 @@ if TYPE_CHECKING:
 
     from belljar.atlas.files import AtlasFile, AtlasFileProgress
     from belljar.atlas.nrrd_cache import DecodeProgress
-    from belljar.config import BelljarConfig
+    from belljar.config import AgeRange, AtlasConfig, BelljarConfig
     from belljar.io.verified_files import FileStatus
 
-__all__ = ["AtlasVolumeStatus", "atlas_status", "prepare_atlas"]
+__all__ = [
+    "AgeRangeStatus",
+    "AtlasVolumeStatus",
+    "age_range_status",
+    "atlas_status",
+    "prepare_atlas",
+]
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,54 @@ class AtlasVolumeStatus:
     file: FileStatus[AtlasFile]
     cache_path: Path
     cache_built: bool
+
+
+@dataclass(frozen=True)
+class AgeRangeStatus:
+    """Whether the atlas of one age range is on this machine.
+
+    Attributes:
+        age_range: The age range.
+        ages: The postnatal days it covers, in words.
+        atlas_name: Name of its atlas.
+        on_disk: Whether the atlas is there: for the atlas kept as files,
+            every file it is read from, of the registered size; for a
+            BrainGlobe atlas, its folder in BrainGlobe's directory.
+    """
+
+    age_range: AgeRange
+    ages: str
+    atlas_name: str
+    on_disk: bool
+
+
+def age_range_status(config: BelljarConfig) -> list[AgeRangeStatus]:
+    """Tell for every age range whether its atlas is on this machine, changing nothing.
+
+    The atlas of a range is the one the configuration would select with
+    ``atlas.age_range`` set to it.
+    """
+    statuses: list[AgeRangeStatus] = []
+    for age_range, (ages, atlas_name) in AGE_RANGE_ATLASES.items():
+        atlas = config.atlas.model_copy(update={"age_range": age_range})
+        statuses.append(
+            AgeRangeStatus(
+                age_range=age_range,
+                ages=ages,
+                atlas_name=atlas_name,
+                on_disk=_on_disk(atlas, config),
+            )
+        )
+    return statuses
+
+
+def _on_disk(atlas: AtlasConfig, config: BelljarConfig) -> bool:
+    if not is_file_atlas(atlas):
+        return atlas_directory(atlas.selected_atlas_name) is not None
+    return all(
+        file_status(file, config.atlas_files_dir).state in ("verified", "unverified")
+        for file in required_atlas_files(atlas)
+    )
 
 
 def atlas_status(config: BelljarConfig) -> list[AtlasVolumeStatus]:
@@ -72,8 +131,11 @@ def prepare_atlas(
 
     A file that cannot be made ready does not stop the others from being
     fetched. The volumes are decoded only once every file is ready, and a
-    volume that is already in the cache is not decoded again. Nothing is done
-    for a BrainGlobe atlas.
+    volume that is already in the cache is not decoded again.
+
+    A BrainGlobe atlas that is not on this machine is downloaded by
+    BrainGlobe, into its own directory and with its own progress display;
+    ``download`` and ``decode`` are not called for it.
 
     Args:
         config: Application settings.
@@ -85,13 +147,27 @@ def prepare_atlas(
     Returns:
         What went wrong, in order; nothing when the atlas is ready.
     """
+    if not is_file_atlas(config.atlas):
+        return _prepare_brainglobe_atlas(config)
     files = required_atlas_files(config.atlas)
     errors: list[Exception] = list(
         ensure_files(files, config.atlas_files_dir, progress=download)
     )
-    if files and not errors:
+    if not errors:
         try:
             FileAtlasProvider(config).prepare(decode)
         except (RegisteredFileError, ValueError, OSError) as error:
             errors.append(error)
     return errors
+
+
+def _prepare_brainglobe_atlas(config: BelljarConfig) -> list[Exception]:
+    # BrainGlobe, which the server keeps out of the thread that answers status requests, is
+    # loaded only here.
+    from belljar.atlas.provider import AtlasProvider
+
+    try:
+        AtlasProvider(config.atlas.selected_atlas_name).prepare()
+    except (OSError, ValueError) as error:
+        return [error]
+    return []

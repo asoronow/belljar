@@ -20,6 +20,7 @@ from belljar.pipeline.params import AlignParams
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
 from belljar.types import StepResult
+from tests.atlas_source import BrainGlobe
 from tests.server_client import Client
 from tests.weights_source import LocalSource
 
@@ -604,7 +605,8 @@ class TestAtlas:
 
         result = response["result"]
         assert result["atlas_name"] == "allen_ccfv3_2022_10um"
-        assert result["reference_name"] == "default"
+        assert result["reference_name"] == "averaged_nissl"
+        assert result["age_range"] == "adult"
         assert result["atlas_files_dir"] == str(atlas_files_dir)
         assert result["atlas_cache_dir"] == str(atlas_cache_dir)
         assert result["files"][0] == {
@@ -807,8 +809,8 @@ class TestAtlas:
         assert [file["state"] for file in result["files"]] == ["missing", "verified"]
         assert [file["cache_built"] for file in result["files"]] == [False, False]
 
-    def test_brainglobe_atlas_has_no_files(
-        self, weights_source: LocalSource, tmp_path: Path
+    def test_brainglobe_atlas_has_no_files_and_is_fetched_through_brainglobe(
+        self, weights_source: LocalSource, brainglobe: BrainGlobe, tmp_path: Path
     ) -> None:
         server = BelljarServer(
             BelljarConfig(
@@ -821,4 +823,100 @@ class TestAtlas:
 
         assert response["result"]["success"] is True
         assert response["result"]["files"] == []
+        assert brainglobe.downloaded == ["allen_mouse_10um"]
         assert weights_source.requests == []
+
+    def test_status_tells_for_every_age_range_whether_its_atlas_is_on_disk(
+        self,
+        small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
+        brainglobe: BrainGlobe,
+        client: Client,
+    ) -> None:
+        brainglobe.place("demba_allen_seg_dev_mouse_p8_20um")
+
+        result = client.call("atlas.status")["result"]
+
+        assert result["age_ranges"][0] == {
+            "age_range": "adult",
+            "ages": "P56 and older",
+            "atlas_name": "allen_ccfv3_2022_10um",
+            "on_disk": False,
+        }
+        assert [(row["age_range"], row["on_disk"]) for row in result["age_ranges"][1:]] == [
+            ("p28_55", False),
+            ("p18_27", False),
+            ("p11_17", False),
+            ("p7_10", True),
+            ("p4_6", False),
+        ]
+        assert brainglobe.loaded == []
+
+    def test_fetch_with_an_age_range_downloads_its_atlas_and_leaves_the_settings(
+        self, brainglobe: BrainGlobe, server: BelljarServer, client: Client
+    ) -> None:
+        response = client.call("atlas.fetch", {"age_range": "p11_17"})
+
+        result = response["result"]
+        assert result["success"] is True
+        assert result["atlas_name"] == "demba_allen_seg_dev_mouse_p14_20um"
+        assert result["reference_name"] == "painted"
+        assert result["age_range"] == "p11_17"
+        assert result["files"] == []
+        assert brainglobe.downloaded == ["demba_allen_seg_dev_mouse_p14_20um"]
+        assert server.config.atlas.age_range == "adult"
+
+    def test_fetch_that_cannot_reach_brainglobe_reports_the_atlas_and_the_command(
+        self, brainglobe: BrainGlobe, client: Client
+    ) -> None:
+        brainglobe.online = False
+
+        result = client.call("atlas.fetch", {"age_range": "p28_55"})["result"]
+
+        assert result["success"] is False
+        (error,) = result["errors"]
+        assert "demba_allen_seg_dev_mouse_p28_20um is not on this machine" in error
+        assert "belljar atlas fetch --age-range p28_55" in error
+
+    @pytest.mark.parametrize(
+        ("params", "problem"),
+        [
+            ({"age_range": "p1_3"}, "atlas.age_range"),
+            ({"age_range": 4}, "atlas.age_range"),
+            ({"age": "p4_6"}, "age: extra inputs are not permitted"),
+            ([], "params must be a JSON object"),
+        ],
+    )
+    def test_fetch_refuses_params_it_cannot_take(
+        self, params: object, problem: str, brainglobe: BrainGlobe, client: Client
+    ) -> None:
+        response = client.call("atlas.fetch", params)
+
+        assert response["error"]["code"] == -32602
+        assert problem in response["error"]["message"]
+        assert brainglobe.loaded == []
+
+    def test_fetch_with_an_age_range_is_refused_beside_a_named_atlas(
+        self, brainglobe: BrainGlobe, tmp_path: Path
+    ) -> None:
+        server = BelljarServer(
+            BelljarConfig(
+                home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_mouse_10um")
+            )
+        )
+
+        with Client(server) as client:
+            response = client.call("atlas.fetch", {"age_range": "p4_6"})
+
+        assert response["error"]["code"] == -32602
+        assert "atlas_name is 'allen_mouse_10um'" in response["error"]["message"]
+
+    def test_age_range_is_set_like_any_other_setting(self, client: Client) -> None:
+        there = client.call("config.set", {"atlas": {"age_range": "p4_6"}})
+        refused = client.call("config.set", {"atlas": {"atlas_name": "allen_mouse_10um"}})
+        back = client.call("config.set", {"atlas": {"age_range": "adult"}})
+
+        assert there["result"]["atlas"]["age_range"] == "p4_6"
+        assert there["result"]["atlas"]["atlas_name"] == "allen_ccfv3_2022_10um"
+        assert refused["error"]["code"] == -32602
+        assert "age_range is 'p4_6'" in refused["error"]["message"]
+        assert back["result"]["atlas"]["age_range"] == "adult"

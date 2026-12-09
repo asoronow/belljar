@@ -42,6 +42,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     "errors": [str]}``.
 ``models.status``, ``atlas.status``
     The weight files and the atlas files as they stand, without hashing any.
+    ``atlas.status`` also tells for every age range whether its atlas is on
+    this machine.
 ``system.status``
     What the machine offers a run: ``{"gpu": {"available": bool, "name": str |
     null}, "disk": {"path": str, "free_bytes": int | null}}``. Only a CUDA
@@ -194,7 +196,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, TypeVar
 
@@ -589,7 +591,11 @@ class BelljarServer:
         file, with ``cache_path`` and ``cache_built`` telling whether the
         volume has been decoded into the atlas cache, and ``credit`` for a
         file that has one. It is empty for a BrainGlobe atlas, which keeps its
-        own files.
+        own files. ``atlas_name`` and ``reference_name`` are those in use,
+        with the age range and the default reference resolved, and
+        ``age_range`` is that of the settings. ``age_ranges`` lists every age
+        range with its ``ages``, its ``atlas_name`` and whether the atlas is
+        ``on_disk``; nothing is downloaded and BrainGlobe is not loaded.
         """
         return _atlas_status(self.config)
 
@@ -629,8 +635,22 @@ class BelljarServer:
         notifications say which file is being decoded and count the passes
         over it, and a cancelled job stops before the next pass. The status
         of every file follows as ``atlas.status`` gives it.
+
+        Params: ``{"age_range": <name>}`` makes the atlas of that age range
+        ready in place of the configured one; the settings stay as they are.
+        A BrainGlobe atlas that is not on this machine is downloaded by
+        BrainGlobe, which reports no progress here.
         """
+        request = {} if params is None else _require_object(params)
+        unknown = sorted(set(request) - {"age_range"})
+        if unknown:
+            raise InvalidParams(f"{unknown[0]}: extra inputs are not permitted")
         config = self.config
+        if "age_range" in request:
+            try:
+                config = config.with_age_range(request["age_range"])
+            except ValidationError as e:
+                raise _invalid_params("atlas.fetch", e) from e
 
         def run(progress: Progress) -> dict[str, Any]:
             from belljar.atlas.prepare import prepare_atlas
@@ -857,11 +877,13 @@ def _models_status(config: BelljarConfig) -> dict[str, Any]:
 
 
 def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
-    from belljar.atlas.prepare import atlas_status
+    from belljar.atlas.prepare import age_range_status, atlas_status
 
     return {
-        "atlas_name": config.atlas.atlas_name,
-        "reference_name": config.atlas.reference_name,
+        "atlas_name": config.atlas.selected_atlas_name,
+        "reference_name": config.atlas.selected_reference_name,
+        "age_range": config.atlas.age_range,
+        "age_ranges": [asdict(status) for status in age_range_status(config)],
         "atlas_files_dir": str(config.atlas_files_dir),
         "atlas_cache_dir": str(config.atlas_cache_dir),
         "files": [

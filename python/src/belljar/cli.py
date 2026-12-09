@@ -7,7 +7,7 @@ the JSON-RPC server builds, so the two entry points validate identically.
 Usage:
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
-        [--polarity brightfield] [--no-fetch] [--no-fallback]
+        [--polarity brightfield] [--age-range p11_17] [--no-fetch] [--no-fallback]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
         --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
@@ -18,7 +18,7 @@ Usage:
     belljar models status
     belljar models fetch
     belljar atlas status
-    belljar atlas fetch
+    belljar atlas fetch [--age-range p11_17]
     belljar evaluate align --align-dir ALIGNED [--input-dir SECTIONS] [--ground-truth LABELS] \\
         [--tissue-masks MASKS] [--pixel-size-um UM] [--compare OTHER_ALIGNED] [--output OUT]
     belljar evaluate count --counts OUT/count_results.csv --hand-counts HAND.csv [--output OUT]
@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import ValidationError
 
-from belljar.config import BelljarConfig
+from belljar.config import ADULT, AGE_RANGE_ATLASES, BelljarConfig
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
@@ -269,6 +269,15 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    if config.atlas.age_range != ADULT:
+        logger.warning(
+            "The estimate step places sections along the adult atlas, and the align step reads "
+            "its positions as planes of %s, the atlas of the age range %s. Align sections of "
+            "this age with 'belljar align' and estimates stated in planes of that atlas.",
+            config.atlas.selected_atlas_name,
+            config.atlas.age_range,
+        )
+
     logger.info("=== Step 1/5: Estimate ===")
     estimate = EstimateParams(
         input_dir=input_dir,
@@ -382,7 +391,7 @@ def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
     Fetching downloads and checks the files, then decodes them into the atlas
     cache, so that the first step to read the atlas does not have to.
     """
-    from belljar.atlas.prepare import atlas_status, prepare_atlas
+    from belljar.atlas.prepare import age_range_status, atlas_status, prepare_atlas
 
     failed = False
     if args.atlas_command == "fetch":
@@ -397,16 +406,20 @@ def _run_atlas(args: argparse.Namespace, config: BelljarConfig) -> int:
         config.atlas_files_dir,
         [volume.file.file for volume in volumes],
     )
-    if not volumes:
-        sys.stdout.write(
-            f"The atlas {config.atlas.atlas_name} is served by BrainGlobe, which fetches and "
-            "keeps its own files.\n"
-        )
-        return 0
-    lines = [f"Atlas cache directory: {config.atlas_cache_dir}"]
-    for volume in volumes:
-        state = "decoded" if volume.cache_built else "not decoded"
-        lines.append(f"{volume.file.file.file_name:<28} {state}")
+    if volumes:
+        lines = [f"Atlas cache directory: {config.atlas_cache_dir}"]
+        for volume in volumes:
+            state = "decoded" if volume.cache_built else "not decoded"
+            lines.append(f"{volume.file.file.file_name:<28} {state}")
+    else:
+        lines = [
+            f"The atlas {config.atlas.selected_atlas_name} is served by BrainGlobe, which "
+            "fetches and keeps its own files."
+        ]
+    lines.append("Atlases by age range:")
+    for status in age_range_status(config):
+        state = "on disk" if status.on_disk else "not on disk"
+        lines.append(f"{status.age_range:<8} {status.ages:<14} {state:<12} {status.atlas_name}")
     sys.stdout.write("\n".join(lines) + "\n")
     return 1 if failed else 0
 
@@ -427,7 +440,7 @@ def _structure_map(config: BelljarConfig) -> dict[int, dict[str, Any]]:
         return create_atlas_provider(config).structure_map
     except Exception as e:
         raise InputError(
-            f"The structures of the atlas {config.atlas.atlas_name} could not be loaded: "
+            f"The structures of the atlas {config.atlas.selected_atlas_name} could not be loaded: "
             f"{type(e).__name__}: {e}"
         ) from e
 
@@ -458,7 +471,7 @@ def _run_evaluate_align(args: argparse.Namespace, config: BelljarConfig) -> int:
     if missing_groups:
         logger.warning(
             "The atlas %s has no structures for %s; the measures that read them are empty",
-            config.atlas.atlas_name,
+            config.atlas.selected_atlas_name,
             ", ".join(missing_groups),
         )
     sys.stdout.write(format_evaluation(evaluation) + "\n")
@@ -692,14 +705,31 @@ def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: 
     parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
 
 
+def _add_age_range_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--age-range",
+        choices=list(AGE_RANGE_ATLASES),
+        default=None,
+        help=(
+            "Age of the animal, which selects the atlas: "
+            + ", ".join(f"{name} ({atlas.ages})" for name, atlas in AGE_RANGE_ATLASES.items())
+            + ". The atlas of a range other than adult is a DeMBA atlas, downloaded through "
+            "BrainGlobe when it is not on this machine (default: the age range of the "
+            "configuration)."
+        ),
+    )
+
+
 def _add_align_options(parser: argparse.ArgumentParser) -> None:
     _add_polarity_option(parser)
+    _add_age_range_option(parser)
     parser.add_argument(
         "--no-fetch",
         action="store_true",
         help=(
             "Do not download the registration's weights when they are missing; the sections "
-            "are then registered by the classical registration."
+            "are then registered by the classical registration. A BrainGlobe atlas that is "
+            "missing is not downloaded either, and the step fails."
         ),
     )
     parser.add_argument(
@@ -849,14 +879,19 @@ def _build_parser() -> argparse.ArgumentParser:
     atlas_commands = atlas.add_subparsers(dest="atlas_command", required=True)
     atlas_commands.add_parser(
         "status",
-        help="List the atlas files and whether each is present, verified and decoded.",
-    )
-    atlas_commands.add_parser(
-        "fetch",
         help=(
-            "Download the missing atlas files, verify the ones that are there, and decode "
-            "them into the atlas cache."
+            "List the atlas files and whether each is present, verified and decoded, and "
+            "whether the atlas of each age range is on this machine."
         ),
+    )
+    _add_age_range_option(
+        atlas_commands.add_parser(
+            "fetch",
+            help=(
+                "Download the missing atlas files, verify the ones that are there, and decode "
+                "them into the atlas cache."
+            ),
+        )
     )
 
     _add_evaluate_commands(
@@ -898,6 +933,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValidationError) as e:
         logger.error("Could not load config %s: %s", args.config, e)
         return 1
+
+    age_range = getattr(args, "age_range", None)
+    if age_range is not None:
+        try:
+            config = config.with_age_range(age_range)
+        except ValidationError as e:
+            logger.error("The age range %s cannot be used: %s", age_range, e)
+            return 1
 
     if getattr(args, "no_fetch", False):
         config.align.fetch_weights = False
