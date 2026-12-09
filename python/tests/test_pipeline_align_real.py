@@ -421,6 +421,7 @@ class TestStep:
         assert report["atlas"] == {
             "name": "allen_ccfv3_2022_10um",
             "reference": "averaged_nissl",
+            "age_range": "adult",
             "files": [
                 {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
                 for file in (ANNOTATION_2022, AVERAGED_NISSL)
