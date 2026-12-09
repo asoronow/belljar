@@ -21,8 +21,12 @@ function stripStep(step: StripStep): HTMLElement {
 
 /** One project: its name, what was said of its images, and how far each step is. */
 export function createProjectScreen(shell: ShellApi): ProjectScreen {
-  // A project asked for earlier can be answered after a newer one; only the newest is shown.
+  // A project asked for earlier can be answered after a newer one, or after the screen was
+  // left; only the newest is shown, and nothing once the screen is out of the window.
   let asked = 0;
+  /** The folder on screen, while the screen is in the window. */
+  let current: string | null = null;
+  let loaded = false;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Project");
   const meta = el("p", { class: "screen__meta" });
@@ -43,6 +47,8 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
 
   async function load(folder: string): Promise<void> {
     const asking = ++asked;
+    current = folder;
+    loaded = false;
     heading.textContent = "Project";
     meta.textContent = "";
     strip.replaceChildren();
@@ -62,17 +68,28 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       bannerSlot.replaceChildren(noteBanner("fail", "The project could not be read"));
       return;
     }
+    loaded = true;
     heading.textContent = status.name;
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
     strip.replaceChildren(...stripOf(status).map(stripStep));
   }
 
+  shell.onServerState((server) => {
+    if (server === "ready" && current !== null && !loaded) {
+      void load(current);
+    }
+  });
+
   return {
     element,
     heading,
     open: (folder) => {
       void load(folder);
+    },
+    hidden: () => {
+      asked += 1;
+      current = null;
     },
   };
 }
