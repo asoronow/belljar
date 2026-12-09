@@ -10,7 +10,7 @@ import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { parseTileUrl, readTileMeta, tileFile } from "../main/tiles.mjs";
 import { buildFailure, isSuperseded, parseSections } from "../renderer/section-model.mjs";
-import { fitView, parsePyramid, tileKey, tilesBase, tileUrl, visibleTiles } from "../renderer/viewer-model.mjs";
+import { parsePyramid, sourceShape, tileKey, tileOfLibrary, tileSizeOf, tilesBase, tileUrl } from "../renderer/viewer-model.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -86,23 +86,22 @@ test("a section has no tiles until they are built, and then every tile of its py
   ]);
   const base = tilesBase(folder, "s1");
   let served = 0;
+  const { maxLevel, width, height, tileSize } = sourceShape(pyramid);
   for (let channel = 0; channel < pyramid.channels; channel++) {
-    for (const [level, levelSize] of pyramid.levels.entries()) {
-      // A view of the whole section at this level names every tile of it.
-      const tiles = visibleTiles(pyramid, level, fitView(pyramid, { width: 4000, height: 4000 }), { width: 4000, height: 4000 });
-      assert.equal(tiles.length, Math.ceil(levelSize.width / 512) * Math.ceil(levelSize.height / 512));
-      for (const tile of tiles) {
-        const named = parseTileUrl(`belljar://app/${tileUrl(base, tileKey(channel, tile), 1)}`);
-        assert.ok(named !== null);
-        const file = await tileFile(named, (known) => bridge.knowsFolder(known));
-        assert.ok(file !== null, tileKey(channel, tile));
-        assert.deepEqual(size(await readFile(file)), {
-          width: Math.min(512, levelSize.width - tile.col * 512),
-          height: Math.min(512, levelSize.height - tile.row * 512),
-          depth: 8,
-          colour: 0,
-        });
-        served += 1;
+    for (let libraryLevel = 0; libraryLevel <= maxLevel; libraryLevel++) {
+      // Every tile the library asks for at a level, by the count of tiles it works out for it.
+      const scale = 1 / 2 ** (maxLevel - libraryLevel);
+      for (let row = 0; row < Math.ceil((height * scale) / tileSize); row++) {
+        for (let col = 0; col < Math.ceil((width * scale) / tileSize); col++) {
+          const tile = tileOfLibrary(pyramid, libraryLevel, col, row);
+          assert.ok(tile !== null);
+          const named = parseTileUrl(`belljar://app/${tileUrl(base, tileKey(channel, tile), 1)}`);
+          assert.ok(named !== null);
+          const file = await tileFile(named, (known) => bridge.knowsFolder(known));
+          assert.ok(file !== null, tileKey(channel, tile));
+          assert.deepEqual(size(await readFile(file)), { ...tileSizeOf(pyramid, tile), depth: 8, colour: 0 });
+          served += 1;
+        }
       }
     }
   }

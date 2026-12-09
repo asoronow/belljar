@@ -1,43 +1,42 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { parseTileUrl } from "../main/tiles.mjs";
 import {
   IDENTITY,
   MAX_SCALE,
   TINTS,
-  actualSizeView,
   affineOnto,
-  clampView,
+  cssMatrix,
   defaultChannels,
-  deviceAffine,
-  deviceRect,
   fitView,
-  levelFor,
-  minScale,
-  panned,
+  isGray,
+  layersOf,
+  libraryView,
   parsePyramid,
+  pictureKey,
   pixelAt,
+  screenAffine,
+  sourceShape,
   tileKey,
-  tileRect,
+  tileOfLibrary,
+  tileSizeOf,
   tilesBase,
   tileUrl,
   tintCss,
   tintName,
   toScreen,
   toSection,
-  visibleRect,
-  visibleTiles,
+  viewOfLibrary,
   zoomText,
-  zoomedAbout,
   type Pyramid,
 } from "../renderer/viewer-model.mjs";
 import { syntheticMeta } from "./synthetic-pyramid.mjs";
 
-const META = syntheticMeta({ width: 3000, height: 2200, channels: 3 }, "/raw/s1.tif");
-const VIEWPORT = { width: 1000, height: 600 };
+const VIEWER = { width: 1000, height: 600 };
 
-function pyramid(meta: unknown = META): Pyramid {
-  const read = parsePyramid(meta);
+function pyramid(width = 3000, height = 2200, channels = 3): Pyramid {
+  const read = parsePyramid(syntheticMeta({ width, height, channels }, "/raw/s1.tif"));
   assert.ok(read !== null);
   return read;
 }
@@ -46,244 +45,182 @@ function close(actual: number, expected: number): void {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${String(actual)} is not ${String(expected)}`);
 }
 
-test("the meta of a section is read as its pyramid", () => {
-  assert.deepEqual(pyramid(), {
-    width: 3000,
-    height: 2200,
-    channels: 3,
-    tileSize: 512,
-    levels: [
-      { width: 3000, height: 2200 },
-      { width: 1500, height: 1100 },
-      { width: 750, height: 550 },
-      { width: 375, height: 275 },
-    ],
-    displayRange: [
-      [120, 4000],
-      [160, 4900],
-      [200, 5800],
-    ],
+test("the library is told the size of the section, its tiles, and levels counted from the coarsest", () => {
+  assert.deepEqual(sourceShape(pyramid()), { width: 3000, height: 2200, tileSize: 512, tileOverlap: 0, minLevel: 0, maxLevel: 3 });
+  assert.deepEqual(sourceShape(pyramid(400, 300)), { width: 400, height: 300, tileSize: 512, tileOverlap: 0, minLevel: 0, maxLevel: 0 });
+  assert.equal(sourceShape(pyramid(30_000, 20_000, 6)).maxLevel, 6);
+});
+
+test("the highest level of the library is our level 0, and its level 0 our coarsest", () => {
+  const section = pyramid();
+
+  assert.deepEqual(tileOfLibrary(section, 3, 5, 4), { level: 0, col: 5, row: 4 });
+  assert.deepEqual(tileOfLibrary(section, 2, 2, 2), { level: 1, col: 2, row: 2 });
+  assert.deepEqual(tileOfLibrary(section, 0, 0, 0), { level: 3, col: 0, row: 0 });
+});
+
+test("the library halves a level as we do, so each of its levels has the tiles ours has", () => {
+  for (const section of [pyramid(), pyramid(30_000, 20_000, 6), pyramid(1025, 513, 1), pyramid(7, 4097, 1)]) {
+    const { maxLevel, width, height, tileSize } = sourceShape(section);
+    for (let libraryLevel = 0; libraryLevel <= maxLevel; libraryLevel++) {
+      // What the library works out for a level: the size of the section times two to the level below the highest.
+      const scale = 1 / 2 ** (maxLevel - libraryLevel);
+      const cols = Math.ceil((width * scale) / tileSize);
+      const rows = Math.ceil((height * scale) / tileSize);
+      const ours = section.levels[maxLevel - libraryLevel];
+      assert.ok(ours !== undefined);
+      assert.equal(cols, Math.ceil(ours.width / tileSize), `columns of level ${String(libraryLevel)}`);
+      assert.equal(rows, Math.ceil(ours.height / tileSize), `rows of level ${String(libraryLevel)}`);
+      assert.notEqual(tileOfLibrary(section, libraryLevel, cols - 1, rows - 1), null);
+      assert.equal(tileOfLibrary(section, libraryLevel, cols, 0), null);
+      assert.equal(tileOfLibrary(section, libraryLevel, 0, rows), null);
+    }
+  }
+});
+
+test("a tile the pyramid does not have is no tile", () => {
+  const section = pyramid();
+
+  assert.equal(tileOfLibrary(section, 4, 0, 0), null, "above the full size");
+  assert.equal(tileOfLibrary(section, -1, 0, 0), null);
+  assert.equal(tileOfLibrary(section, 3, -1, 0), null);
+  assert.equal(tileOfLibrary(section, 3, 0.5, 0), null);
+  assert.equal(tileOfLibrary(section, 3, 6, 0), null, "past the last column");
+  assert.equal(tileOfLibrary(section, 3, 0, 5), null, "past the last row");
+});
+
+test("the tiles of the last column and row are cut short", () => {
+  const section = pyramid();
+
+  assert.deepEqual(tileSizeOf(section, { level: 0, col: 0, row: 0 }), { width: 512, height: 512 });
+  assert.deepEqual(tileSizeOf(section, { level: 0, col: 5, row: 4 }), { width: 440, height: 152 });
+  assert.deepEqual(tileSizeOf(section, { level: 3, col: 0, row: 0 }), { width: 375, height: 275 });
+  assert.deepEqual(tileSizeOf(section, { level: 9, col: 0, row: 0 }), { width: 0, height: 0 });
+});
+
+test("a tile is addressed under the folder and the section, each as one segment, as the app serves it", () => {
+  const base = tilesBase("/data/cohort b/brain#6", "s 01");
+  const tile = tileOfLibrary(pyramid(), 2, 1, 2);
+  assert.ok(tile !== null);
+
+  assert.equal(base, "tiles/%2Fdata%2Fcohort%20b%2Fbrain%236/s%2001");
+  assert.equal(tileKey(2, tile), "2/1/1_2");
+  assert.equal(tileUrl(base, tileKey(2, tile), 4), `${base}/2/1/1_2.png?v=4`);
+  assert.equal(tileUrl(base, tileKey(2, tile), 4, 2), `${base}/2/1/1_2.png?v=4.2`);
+  assert.deepEqual(parseTileUrl(`belljar://app/${tileUrl(base, tileKey(2, tile), 4, 2)}`), {
+    folder: "/data/cohort b/brain#6",
+    stem: "s 01",
+    file: ["2", "1", "1_2.png"],
   });
 });
 
-test("the level drawn is the coarsest that has a pixel for every pixel of the device", () => {
+test("a view of ours and a view of the library answer to each other", () => {
   const section = pyramid();
+  const view = { centerX: 1200, centerY: 900, scale: 0.5 };
 
-  assert.equal(levelFor(section, 1, 1), 0);
-  assert.equal(levelFor(section, 4, 1), 0);
-  assert.equal(levelFor(section, 0.51, 1), 0);
-  assert.equal(levelFor(section, 0.5, 1), 1);
-  assert.equal(levelFor(section, 0.26, 1), 1);
-  assert.equal(levelFor(section, 0.25, 1), 2);
-  assert.equal(levelFor(section, 0.125, 1), 3);
-  assert.equal(levelFor(section, 0.01, 1), 3);
-  assert.equal(levelFor(section, 0, 1), 3);
+  const held = libraryView(view, section, VIEWER);
+
+  close(held.x, 0.4);
+  close(held.y, 0.3);
+  close(held.zoom, 1.5);
+  const back = viewOfLibrary(held, section, VIEWER);
+  close(back.centerX, 1200);
+  close(back.centerY, 900);
+  close(back.scale, 0.5);
 });
 
-test("a dense screen draws a finer level at the same scale", () => {
-  const section = pyramid();
+test("the zoom of the library that fits the width of the section is one, whatever the height", () => {
+  const section = pyramid(30_000, 20_000, 6);
 
-  assert.equal(levelFor(section, 0.25, 2), 1);
-  assert.equal(levelFor(section, 0.5, 2), 0);
-  assert.equal(levelFor(section, 0.125, 1.5), 2);
+  close(libraryView({ centerX: 15_000, centerY: 10_000, scale: 1000 / 30_000 }, section, VIEWER).zoom, 1);
+  close(libraryView({ centerX: 15_000, centerY: 10_000, scale: 1 }, section, VIEWER).zoom, 30);
+  close(viewOfLibrary({ x: 0.5, y: 1 / 3, zoom: 30 }, section, VIEWER).centerY, 10_000);
 });
 
 test("the fitted view shows the whole section, centred, with a margin", () => {
-  const section = pyramid();
-  const view = fitView(section, VIEWPORT);
+  const view = fitView(pyramid(), VIEWER);
 
-  assert.equal(view.centerX, 1500);
-  assert.equal(view.centerY, 1100);
+  close(view.centerX, 1500);
+  close(view.centerY, 1100);
   close(view.scale, (600 * 0.92) / 2200);
-  assert.deepEqual(visibleRect(view, section, VIEWPORT), { x: 0, y: 0, width: 3000, height: 2200 });
-  assert.equal(fitView(section, { width: 0, height: 0 }).scale, 1);
-  assert.equal(fitView({ width: 4, height: 4 }, VIEWPORT).scale, MAX_SCALE);
+  assert.equal(fitView({ width: 10, height: 10 }, VIEWER).scale, MAX_SCALE);
+  assert.equal(fitView(pyramid(), { width: 0, height: 0 }).scale, 1);
 });
 
 test("a point of the screen and a pixel of the section answer to each other", () => {
-  const view = { centerX: 1200, centerY: 800, scale: 0.5 };
-
-  assert.deepEqual(toSection(view, VIEWPORT, { x: 500, y: 300 }), { x: 1200, y: 800 });
-  assert.deepEqual(toSection(view, VIEWPORT, { x: 0, y: 0 }), { x: 200, y: 200 });
-  assert.deepEqual(toScreen(view, VIEWPORT, { x: 200, y: 200 }), { x: 0, y: 0 });
-  for (const point of [
-    { x: 13, y: 577 },
-    { x: 999.5, y: 0.25 },
-  ]) {
-    const back = toScreen(view, VIEWPORT, toSection(view, VIEWPORT, point));
-    close(back.x, point.x);
-    close(back.y, point.y);
-  }
-});
-
-test("zooming keeps the pixel under the pointer under it", () => {
-  const section = pyramid();
-  const view = { centerX: 1500, centerY: 1100, scale: 0.5 };
-  const anchor = { x: 820, y: 140 };
-  const held = toSection(view, VIEWPORT, anchor);
-
-  for (const factor of [1.25, 2, 0.8, 0.5]) {
-    const zoomed = zoomedAbout(view, section, VIEWPORT, factor, anchor);
-    close(zoomed.scale, 0.5 * factor);
-    const now = toSection(zoomed, VIEWPORT, anchor);
-    close(now.x, held.x);
-    close(now.y, held.y);
-  }
-});
-
-test("the scale stops at its limits, where zooming leaves the view as it is", () => {
-  const section = pyramid();
-  const least = minScale(section, VIEWPORT);
-  const far = { centerX: 1500, centerY: 1100, scale: least };
-  const near = { centerX: 10, centerY: 10, scale: MAX_SCALE };
-
-  close(least, fitView(section, VIEWPORT).scale / 4);
-  assert.equal(zoomedAbout(far, section, VIEWPORT, 0.5, { x: 0, y: 0 }), far);
-  assert.equal(zoomedAbout(near, section, VIEWPORT, 2, { x: 0, y: 0 }), near);
-  assert.equal(zoomedAbout(near, section, VIEWPORT, 0.5, { x: 500, y: 300 }).scale, MAX_SCALE / 2);
-  assert.equal(minScale({ width: 10, height: 10 }, VIEWPORT), 1);
-});
-
-test("a drag moves the section with the pointer, and its centre cannot leave the section", () => {
-  const section = pyramid();
   const view = { centerX: 1500, centerY: 1100, scale: 0.5 };
 
-  assert.deepEqual(panned(view, section, VIEWPORT, 100, -50), { centerX: 1300, centerY: 1200, scale: 0.5 });
-  assert.deepEqual(panned(view, section, VIEWPORT, 100_000, 100_000), { centerX: 0, centerY: 0, scale: 0.5 });
-  assert.deepEqual(panned(view, section, VIEWPORT, -100_000, -100_000), { centerX: 3000, centerY: 2200, scale: 0.5 });
-  assert.deepEqual(clampView({ centerX: -5, centerY: 9000, scale: 99 }, section, VIEWPORT), {
-    centerX: 0,
-    centerY: 2200,
-    scale: MAX_SCALE,
-  });
-  assert.deepEqual(actualSizeView({ centerX: 700, centerY: 600, scale: 0.2 }, section, VIEWPORT), {
-    centerX: 700,
-    centerY: 600,
-    scale: 1,
-  });
-});
-
-test("the part of the section in view is cut to the section", () => {
-  const section = pyramid();
-
-  assert.deepEqual(visibleRect({ centerX: 0, centerY: 0, scale: 1 }, section, VIEWPORT), { x: 0, y: 0, width: 500, height: 300 });
-  assert.deepEqual(visibleRect({ centerX: 3000, centerY: 2200, scale: 2 }, section, VIEWPORT), {
-    x: 2750,
-    y: 2050,
-    width: 250,
-    height: 150,
-  });
-  assert.equal(visibleRect({ centerX: 9000, centerY: 9000, scale: 1 }, section, VIEWPORT), null);
-});
-
-test("a tile covers its pixels of the section, cut short at the last column and row", () => {
-  const section = pyramid();
-
-  assert.deepEqual(tileRect(section, { level: 0, col: 0, row: 0 }), { x: 0, y: 0, width: 512, height: 512 });
-  assert.deepEqual(tileRect(section, { level: 0, col: 5, row: 4 }), { x: 2560, y: 2048, width: 440, height: 152 });
-  assert.deepEqual(tileRect(section, { level: 1, col: 1, row: 1 }), { x: 1024, y: 1024, width: 1024, height: 1024 });
-  assert.deepEqual(tileRect(section, { level: 1, col: 2, row: 2 }), { x: 2048, y: 2048, width: 952, height: 152 });
-  assert.deepEqual(tileRect(section, { level: 3, col: 0, row: 0 }), { x: 0, y: 0, width: 3000, height: 2200 });
-});
-
-test("only the tiles in view are named, the nearest to the centre first", () => {
-  const section = pyramid();
-  const names = (level: number, view: { centerX: number; centerY: number; scale: number }): string[] =>
-    visibleTiles(section, level, view, VIEWPORT).map((tile) => `${String(tile.col)}_${String(tile.row)}`);
-
-  assert.deepEqual(names(3, fitView(section, VIEWPORT)), ["0_0"]);
-  // At one to one about (700, 600) the view runs from 200 to 1200 across and 300 to 900 down.
-  assert.deepEqual(names(0, { centerX: 700, centerY: 600, scale: 1 }), ["1_1", "1_0", "0_1", "0_0", "2_1", "2_0"]);
-  assert.deepEqual(names(0, { centerX: 2990, centerY: 2190, scale: 4 }), ["5_4"]);
-  assert.equal(names(0, fitView(section, VIEWPORT)).length, 30);
-  assert.deepEqual(names(1, { centerX: 1500, centerY: 1100, scale: 0.5 }).sort(), ["0_0", "0_1", "1_0", "1_1", "2_0", "2_1"]);
-  assert.deepEqual(names(0, { centerX: 9000, centerY: 9000, scale: 1 }), []);
-  assert.deepEqual(names(9, fitView(section, VIEWPORT)), []);
-});
-
-test("a view that ends on the edge of a tile does not name the tile beyond it", () => {
-  const section = pyramid();
-  const tiles = visibleTiles(section, 0, { centerX: 256, centerY: 256, scale: 1 }, { width: 512, height: 512 });
-
-  assert.deepEqual(tiles, [{ level: 0, col: 0, row: 0 }]);
-});
-
-test("the tiles of a coarser level in view cover the tiles of a finer one, to stand in for them", () => {
-  const section = pyramid();
-  const view = { centerX: 700, centerY: 600, scale: 1 };
-  const covered = (level: number): boolean =>
-    visibleTiles(section, 0, view, VIEWPORT).every((fine) => {
-      const inner = tileRect(section, fine);
-      return visibleTiles(section, level, view, VIEWPORT).some((coarse) => {
-        const outer = tileRect(section, coarse);
-        return outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.width >= inner.x + inner.width && outer.y + outer.height >= inner.y + inner.height;
-      });
-    });
-
-  for (const level of [1, 2, 3]) {
-    assert.equal(covered(level), true, `level ${String(level)}`);
-  }
-});
-
-test("a tile is addressed under the folder and the section, each as one segment", () => {
-  const base = tilesBase("/data/cohort b/brain#6", "s 01");
-  const key = tileKey(2, { level: 1, col: 3, row: 0 });
-
-  assert.equal(base, "tiles/%2Fdata%2Fcohort%20b%2Fbrain%236/s%2001");
-  assert.equal(key, "2/1/3_0");
-  assert.equal(tileUrl(base, key, 4), `${base}/2/1/3_0.png?v=4`);
-  assert.equal(tileUrl(base, key, 4, 2), `${base}/2/1/3_0.png?v=4.2`);
-});
-
-test("neighbouring tiles meet on whole device pixels", () => {
-  const section = pyramid();
-  const view = { centerX: 1234.56, centerY: 987.65, scale: 0.37 };
-
-  for (const pixelRatio of [1, 1.5, 2]) {
-    const left = deviceRect(view, VIEWPORT, pixelRatio, tileRect(section, { level: 0, col: 1, row: 1 }));
-    const right = deviceRect(view, VIEWPORT, pixelRatio, tileRect(section, { level: 0, col: 2, row: 1 }));
-    const below = deviceRect(view, VIEWPORT, pixelRatio, tileRect(section, { level: 0, col: 1, row: 2 }));
-
-    for (const value of [left.x, left.y, left.width, left.height]) {
-      assert.ok(Number.isInteger(value));
-    }
-    assert.equal(left.x + left.width, right.x);
-    assert.equal(left.y + left.height, below.y);
-  }
+  assert.deepEqual(toSection(view, VIEWER, { x: 500, y: 300 }), { x: 1500, y: 1100 });
+  assert.deepEqual(toSection(view, VIEWER, { x: 0, y: 0 }), { x: 500, y: 500 });
+  assert.deepEqual(toScreen(view, VIEWER, { x: 500, y: 500 }), { x: 0, y: 0 });
+  const there = toScreen(view, VIEWER, toSection(view, VIEWER, { x: 123, y: 45 }));
+  close(there.x, 123);
+  close(there.y, 45);
 });
 
 test("one channel is gray, and several take colours that differ", () => {
   assert.deepEqual(defaultChannels(1), [{ visible: true, tint: [1, 1, 1] }]);
   const three = defaultChannels(3);
-  assert.deepEqual(three.map((channel) => tintName(channel.tint)), ["Blue", "Green", "Red"]);
-  assert.ok(three.every((channel) => channel.visible));
-  assert.equal(defaultChannels(8).length, 8);
-  assert.equal(tintName(defaultChannels(8)[6]?.tint ?? [0, 0, 0]), "Blue");
-  assert.equal(new Set(TINTS.map((named) => named.name)).size, TINTS.length);
+  assert.deepEqual(three.map((setting) => tintName(setting.tint)), ["Blue", "Green", "Red"]);
+  assert.equal(new Set(defaultChannels(6).map((setting) => tintCss(setting.tint))).size, 6);
   assert.equal(tintCss([1, 0.5, 0]), "rgb(255, 128, 0)");
-  assert.equal(tintCss([2, -1, 1]), "rgb(255, 0, 255)");
+  assert.equal(tintCss([2, -1, 0.2]), "rgb(255, 0, 51)");
   assert.equal(tintName([0.1, 0.2, 0.3]), "Custom");
+  assert.equal(TINTS[0]?.name, "Gray");
 });
 
-test("an overlay is placed in the section and drawn through the view", () => {
+test("the layers of a picture are the channels shown, in order, that the pyramid has", () => {
+  const section = pyramid(3000, 2200, 2);
+  const settings = [
+    { visible: true, tint: [1, 0, 0] },
+    { visible: false, tint: [0, 1, 0] },
+    { visible: true, tint: [0, 0, 1] },
+  ] as const;
+
+  assert.deepEqual(layersOf(settings, section), [{ channel: 0, tint: [1, 0, 0] }]);
+  assert.deepEqual(layersOf(defaultChannels(2), section).map((layer) => layer.channel), [0, 1]);
+  assert.deepEqual(layersOf([], section), []);
+  assert.equal(isGray([1, 1, 1]), true);
+  assert.equal(isGray([1, 1, 0.99]), false);
+});
+
+test("the picture of a tile is kept under a name that changes with the building, the channels shown and their tints", () => {
+  const tile = { level: 1, col: 2, row: 3 };
+  const layers = layersOf(defaultChannels(3), pyramid());
+  const name = pictureKey("tiles/a/s1", 4, layers, tile);
+
+  assert.equal(name, pictureKey("tiles/a/s1", 4, layersOf(defaultChannels(3), pyramid()), tile));
+  const others = [
+    pictureKey("tiles/a/s1", 5, layers, tile),
+    pictureKey("tiles/a/s2", 4, layers, tile),
+    pictureKey("tiles/a/s1", 4, layers.slice(1), tile),
+    pictureKey("tiles/a/s1", 4, [{ channel: 0, tint: [1, 1, 1] }, ...layers.slice(1)], tile),
+    pictureKey("tiles/a/s1", 4, [], tile),
+    pictureKey("tiles/a/s1", 4, layers, { ...tile, level: 2 }),
+    pictureKey("tiles/a/s1", 4, layers, { ...tile, col: 3 }),
+    pictureKey("tiles/a/s1", 4, layers, { ...tile, row: 2 }),
+  ];
+  assert.equal(new Set([name, ...others]).size, others.length + 1);
+  assert.equal(name.includes(" "), false);
+});
+
+test("an overlay is placed in the section and follows the view on the screen", () => {
   const view = { centerX: 1500, centerY: 1100, scale: 0.5 };
   const onto = affineOnto({ width: 300, height: 220 }, { x: 0, y: 0, width: 3000, height: 2200 });
 
   assert.deepEqual(onto, [10, 0, 0, 10, 0, 0]);
-  assert.deepEqual(deviceAffine(view, VIEWPORT, 2, onto), [10, 0, 0, 10, -500, -500]);
-  assert.deepEqual(deviceAffine(view, VIEWPORT, 1, IDENTITY), [0.5, 0, 0, 0.5, -250, -250]);
-  // A quarter turn about the origin, then moved: the corner of the image lands where the view puts that pixel.
-  const turned = deviceAffine(view, VIEWPORT, 1, [0, 1, -1, 0, 1500, 1100]);
-  assert.deepEqual(turned, [0, 0.5, -0.5, 0, 500, 300]);
+  assert.deepEqual(screenAffine(view, VIEWER, onto), [5, 0, 0, 5, -250, -250]);
+  assert.deepEqual(screenAffine(view, VIEWER, IDENTITY), [0.5, 0, 0, 0.5, -250, -250]);
+  assert.deepEqual(screenAffine(view, VIEWER, [0, 2, -2, 0, 1500, 1100]), [0, 1, -1, 0, 500, 300], "a quarter turn about the centre");
+  assert.equal(cssMatrix([5, 0, 0, 5, -250, -250.5]), "matrix(5, 0, 0, 5, -250, -250.5)");
+  assert.equal(cssMatrix([1 / 3, 0, 0, 1e-9, 0, 0]), "matrix(0.333333, 0, 0, 0, 0, 0)", "no exponent, which CSS would not read");
 });
 
 test("the zoom and the pixel under the pointer are told in a few characters", () => {
   assert.equal(zoomText(1), "100%");
-  assert.equal(zoomText(0.2509), "25%");
-  assert.equal(zoomText(0.0625), "6.3%");
-  assert.equal(zoomText(16), "1600%");
-  assert.deepEqual(pixelAt({ width: 3000, height: 2200 }, { x: 12.9, y: 0.2 }), { x: 12, y: 0 });
+  assert.equal(zoomText(0.254), "25%");
+  assert.equal(zoomText(0.0312), "3.1%");
+  assert.deepEqual(pixelAt({ width: 3000, height: 2200 }, { x: 12.7, y: 0.2 }), { x: 12, y: 0 });
   assert.equal(pixelAt({ width: 3000, height: 2200 }, { x: -0.1, y: 5 }), null);
   assert.equal(pixelAt({ width: 3000, height: 2200 }, { x: 3000, y: 5 }), null);
-  assert.deepEqual(pixelAt({ width: 3000, height: 2200 }, { x: 2999.9, y: 2199.9 }), { x: 2999, y: 2199 });
 });

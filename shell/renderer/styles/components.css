@@ -745,22 +745,34 @@ a.cell-map__cell:focus-visible {
   box-shadow: var(--recessed);
 }
 
-.viewer__canvas {
+.viewer__stage,
+.viewer__overlays {
   position: absolute;
   inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  cursor: grab;
-  touch-action: none;
 }
 
-.viewer__canvas[data-dragging] {
+.viewer__stage .openseadragon-canvas {
+  cursor: grab;
+}
+
+.viewer__stage .openseadragon-canvas:active {
   cursor: grabbing;
 }
 
-.viewer__canvas:focus-visible {
+.viewer__stage .openseadragon-canvas:focus-visible {
   box-shadow: inset 0 0 0 2px var(--cream);
+}
+
+.viewer__overlays {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.viewer__overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
 }
 
 .viewer__tools {

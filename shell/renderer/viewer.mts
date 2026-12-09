@@ -1,29 +1,45 @@
 import { el } from "./dom.mjs";
 import {
-  actualSizeView,
-  clampView,
-  deviceAffine,
-  deviceRect,
+  MAX_SCALE,
+  MIN_SHARE,
+  cssMatrix,
   fitView,
-  levelFor,
-  panned,
+  isGray,
+  layersOf,
+  libraryView,
+  pictureKey,
   pixelAt,
+  screenAffine,
+  sourceShape,
   tileKey,
-  tileRect,
+  tileOfLibrary,
+  tileSizeOf,
   tileUrl,
   tintCss,
   toSection,
-  visibleTiles,
-  zoomedAbout,
+  viewOfLibrary,
   type Affine,
   type ChannelSetting,
+  type Layer,
   type Point,
   type Pyramid,
   type Size,
-  type TileAddress,
   type View,
 } from "./viewer-model.mjs";
-import { TileStore } from "./viewer-tiles.mjs";
+import { loadTile, type Loading } from "./viewer-tiles.mjs";
+
+type Library = typeof import("openseadragon");
+type LibraryViewer = import("openseadragon").Viewer;
+type TiledImage = import("openseadragon").TiledImage;
+type TileSource = import("openseadragon").TileSource;
+type ImageJob = import("openseadragon").ImageJob;
+
+declare global {
+  interface Window {
+    /** OpenSeadragon, loaded by the page as a script of its own before the modules of the window. */
+    OpenSeadragon?: Library;
+  }
+}
 
 /** The tiles of one section: their pyramid, where they are served, and which building of them this is. */
 export interface ViewerSource {
@@ -56,7 +72,7 @@ export interface PointerReport {
 
 export interface TilesReport {
   readonly loading: number;
-  /** How many of the tiles in view could not be had. */
+  /** How many tiles could not be had. */
   readonly missing: number;
 }
 
@@ -98,11 +114,15 @@ let made = 0;
 
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;
-const WHEEL_ZOOM = 0.0015;
-const PINCH_ZOOM = 0.01;
-const LINE_HEIGHT = 16;
-const MISSING_FILL = "rgba(240, 122, 98, 0.16)";
-const MISSING_LINE = "rgba(240, 122, 98, 0.7)";
+/** How many pictures of tiles the library keeps; each is one image whatever the count of channels. */
+const KEPT_TILES = 400;
+const TILES_AT_ONCE = 4;
+const LIBRARY_STYLE = "style[data-openseadragon-mobile-css]";
+/**
+ * The library reads a pixel of each picture before it hands it to the graphics card, and a
+ * canvas kept in memory answers that without a round trip to the card.
+ */
+const PICTURE_CONTEXT: CanvasRenderingContext2DSettings = { willReadFrequently: true };
 
 function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; tell(told: Told): void } {
   const all = new Set<(told: Told) => void>();
@@ -121,7 +141,7 @@ function listeners<Told>(): { add(listener: (told: Told) => void): Unsubscribe; 
   };
 }
 
-function loadImage(url: string): { done: Promise<HTMLImageElement>; cancel(): void } {
+function loadImage(url: string): Loading<HTMLImageElement> {
   const image = new Image();
   image.src = url;
   let giveUp: () => void = () => undefined;
@@ -129,7 +149,7 @@ function loadImage(url: string): { done: Promise<HTMLImageElement>; cancel(): vo
     giveUp = () => {
       reject(new Error("The tile is not wanted any more"));
     };
-    // A tile counts as loaded once it is decoded, so that drawing it never waits on the decoder.
+    // An image counts as loaded once it is decoded, so that drawing it never waits on the decoder.
     image.decode().then(
       () => {
         resolve(image);
@@ -149,423 +169,520 @@ function loadImage(url: string): { done: Promise<HTMLImageElement>; cancel(): vo
   };
 }
 
+function sizeOf(image: CanvasImageSource): Size {
+  if (image instanceof HTMLImageElement) {
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  }
+  if (image instanceof HTMLVideoElement) {
+    return { width: image.videoWidth, height: image.videoHeight };
+  }
+  if (image instanceof SVGImageElement) {
+    return { width: image.width.baseVal.value, height: image.height.baseVal.value };
+  }
+  if (image instanceof VideoFrame) {
+    return { width: image.displayWidth, height: image.displayHeight };
+  }
+  return { width: image.width, height: image.height };
+}
+
+interface LaidOver {
+  readonly canvas: HTMLCanvasElement;
+  readonly transform: Affine;
+}
+
 /**
- * An image viewer for one section: a canvas that is panned and zoomed, drawn
- * from the tiles of the level that fits the scale, with the channels tinted
- * and added together and images of the caller laid over them.
+ * An image viewer for one section, drawn by OpenSeadragon: it loads the tiles
+ * of the level that fits the scale, keeps and drops them, and draws them on
+ * the graphics card. This module is all that knows of the library. It names
+ * our pyramid to it, makes the picture of each tile out of the channels shown,
+ * tinted and added together, once when the tile loads, and lays the images of
+ * the caller over the section as elements of the page that follow the view.
  */
 export function createViewer(options: ViewerOptions): Viewer {
   const hint = el("span", { class: "visually-hidden", id: `viewer-hint-${String(++made)}` }, "Arrow keys move the image; plus and minus zoom.");
-  const canvas = el("canvas", {
-    class: "viewer__canvas",
-    tabindex: "0",
-    role: "application",
-    "aria-roledescription": "image viewer",
-    "aria-label": options.label,
-    "aria-describedby": hint.id,
-  });
+  const stage = el("div", { class: "viewer__stage" });
+  const overlayLayer = el("div", { class: "viewer__overlays", "aria-hidden": "true" });
   const tool = (label: string, name: string, press: () => void): HTMLButtonElement => {
     const button = el("button", { type: "button", class: "viewer__tool", "aria-label": name }, label);
     button.addEventListener("click", press);
     return button;
   };
-  const element = el("div", { class: "viewer" }, canvas, hint);
-  const context = canvas.getContext("2d");
-  const layer = document.createElement("canvas");
-  const layerContext = layer.getContext("2d");
+  const element = el("div", { class: "viewer" }, stage, overlayLayer, hint);
+  const scratch = document.createElement("canvas");
+  const scratchContext = scratch.getContext("2d", PICTURE_CONTEXT);
 
+  let label = options.label;
+  let library: Library | null = null;
+  let drawn: LibraryViewer | null = null;
   let source: ViewerSource | null = null;
   let channels: readonly ChannelSetting[] = [];
+  /** The images of the section in the library; the last one is the newest, and the ones under it go once it has loaded. */
+  let images: TiledImage[] = [];
+  /** Counts the showings of a source, so that an image the library opens for an earlier one is dropped. */
+  let showing = 0;
   let view: View | null = null;
   /** Whether the view is the fitted one, which follows the size of the viewer. */
   let fitted = true;
-  let viewport: Size = { width: 0, height: 0 };
-  let frame: number | null = null;
+  let smooth = true;
   let destroyed = false;
-  const overlays = new Map<string, Overlay>();
+  let inFlight = 0;
+  const missing = new Set<string>();
+  const overlays = new Map<string, LaidOver>();
   const viewListeners = listeners<View>();
   const pointerListeners = listeners<PointerReport>();
   const tilesListeners = listeners<TilesReport>();
   let told: TilesReport = { loading: 0, missing: 0 };
+  let telling = false;
 
-  const store = new TileStore<HTMLImageElement>({
-    load: (key, attempt) => loadImage(source === null ? "" : tileUrl(source.base, key, source.revision, attempt)),
-    settled: schedule,
-  });
-
-  function schedule(): void {
-    if (frame === null && !destroyed) {
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        draw();
-      });
-    }
-  }
-
-  function show(next: View, isFit: boolean): void {
-    if (source === null) {
+  function tellTiles(): void {
+    if (telling) {
       return;
     }
-    const clamped = clampView(next, source.pyramid, viewport);
-    fitted = isFit;
-    if (view === null || clamped.centerX !== view.centerX || clamped.centerY !== view.centerY || clamped.scale !== view.scale) {
-      view = clamped;
-      viewListeners.tell(clamped);
-    }
-    schedule();
-  }
-
-  function change(make: (view: View, pyramid: Pyramid) => View): void {
-    if (source !== null && view !== null) {
-      show(make(view, source.pyramid), false);
-    }
-  }
-
-  function fit(): void {
-    if (source !== null && viewport.width > 0 && viewport.height > 0) {
-      show(fitView(source.pyramid, viewport), true);
-    }
-  }
-
-  function centre(): Point {
-    return { x: viewport.width / 2, y: viewport.height / 2 };
-  }
-
-  function drawTiles(
-    target: CanvasRenderingContext2D,
-    pyramid: Pyramid,
-    shown: View,
-    pixelRatio: number,
-    channel: number,
-    tiles: readonly (readonly TileAddress[])[],
-  ): void {
-    for (const level of tiles) {
-      for (const tile of level) {
-        const image = store.get(tileKey(channel, tile));
-        if (image !== undefined) {
-          const at = deviceRect(shown, viewport, pixelRatio, tileRect(pyramid, tile));
-          target.drawImage(image, at.x, at.y, at.width, at.height);
-        }
+    telling = true;
+    queueMicrotask(() => {
+      telling = false;
+      const report = { loading: inFlight, missing: missing.size };
+      if (!destroyed && (report.loading !== told.loading || report.missing !== told.missing)) {
+        told = report;
+        tilesListeners.tell(report);
       }
-    }
+    });
   }
 
-  function draw(): void {
-    if (context === null || layerContext === null || destroyed) {
-      return;
+  function viewerSize(): Size | null {
+    if (drawn === null) {
+      return null;
     }
-    const pixelRatio = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
-    const width = Math.round(viewport.width * pixelRatio);
-    const height = Math.round(viewport.height * pixelRatio);
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-    }
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.globalAlpha = 1;
-    context.globalCompositeOperation = "source-over";
-    context.clearRect(0, 0, width, height);
-    if (source === null || view === null || width === 0 || height === 0) {
-      store.want([]);
-      return;
-    }
-    const { pyramid } = source;
-    const shown = view;
-    const level = levelFor(pyramid, shown.scale, pixelRatio);
-    const last = pyramid.levels.length - 1;
-    // From the coarsest level to the one that fits the scale: a finer tile covers the coarser
-    // ones under it once it has loaded.
-    const tiles: TileAddress[][] = [];
-    for (let drawn = last; drawn >= level; drawn--) {
-      tiles.push(visibleTiles(pyramid, drawn, shown, viewport));
-    }
-    const coarsest = tiles[0] ?? [];
-    const finest = tiles.at(-1) ?? [];
-    const visible = channels.flatMap((setting, channel) => (setting.visible && channel < pyramid.channels ? [channel] : []));
-    store.want([
-      ...visible.flatMap((channel) => coarsest.map((tile) => tileKey(channel, tile))),
-      ...finest.flatMap((tile) => visible.map((channel) => tileKey(channel, tile))),
-    ]);
+    const size = drawn.viewport.getContainerSize();
+    return size.x > 0 && size.y > 0 ? { width: size.x, height: size.y } : null;
+  }
 
-    const whole = deviceRect(shown, viewport, pixelRatio, { x: 0, y: 0, width: pyramid.width, height: pyramid.height });
-    const magnified = level === 0 && shown.scale * pixelRatio >= 2;
-    context.save();
-    context.beginPath();
-    context.rect(whole.x, whole.y, whole.width, whole.height);
-    context.clip();
+  /** The picture of a tile: black, with each channel shown added in its tint. */
+  function picture(pictures: readonly HTMLImageElement[], layers: readonly Layer[], size: Size): CanvasRenderingContext2D | null {
+    const canvas = document.createElement("canvas");
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const context = canvas.getContext("2d", PICTURE_CONTEXT);
+    if (context === null || scratchContext === null) {
+      return null;
+    }
     context.fillStyle = "#000";
-    context.fillRect(whole.x, whole.y, whole.width, whole.height);
-    const [only] = visible;
-    const onlySetting = only === undefined ? undefined : channels[only];
-    if (visible.length === 1 && only !== undefined && onlySetting?.tint.every((share) => share === 1) === true) {
-      context.imageSmoothingEnabled = !magnified;
-      drawTiles(context, pyramid, shown, pixelRatio, only, tiles);
-    } else {
-      if (layer.width !== width || layer.height !== height) {
-        layer.width = width;
-        layer.height = height;
+    context.fillRect(0, 0, size.width, size.height);
+    context.globalCompositeOperation = "lighter";
+    for (const [index, layer] of layers.entries()) {
+      const image = pictures[index];
+      if (image === undefined) {
+        continue;
       }
-      for (const channel of visible) {
-        layerContext.globalCompositeOperation = "source-over";
-        layerContext.fillStyle = "#000";
-        layerContext.fillRect(0, 0, width, height);
-        layerContext.imageSmoothingEnabled = !magnified;
-        drawTiles(layerContext, pyramid, shown, pixelRatio, channel, tiles);
-        layerContext.globalCompositeOperation = "multiply";
-        layerContext.fillStyle = tintCss(channels[channel]?.tint ?? [1, 1, 1]);
-        layerContext.fillRect(0, 0, width, height);
-        context.globalCompositeOperation = "lighter";
-        context.drawImage(layer, 0, 0);
+      if (isGray(layer.tint)) {
+        context.drawImage(image, 0, 0);
+        continue;
       }
-      context.globalCompositeOperation = "source-over";
-    }
-
-    let missing = 0;
-    for (const tile of finest) {
-      if (visible.some((channel) => store.state(tileKey(channel, tile)) === "missing")) {
-        missing += 1;
-        const at = deviceRect(shown, viewport, pixelRatio, tileRect(pyramid, tile));
-        context.fillStyle = MISSING_FILL;
-        context.fillRect(at.x, at.y, at.width, at.height);
-        context.strokeStyle = MISSING_LINE;
-        context.lineWidth = pixelRatio;
-        context.beginPath();
-        context.moveTo(at.x, at.y);
-        context.lineTo(at.x + at.width, at.y + at.height);
-        context.moveTo(at.x + at.width, at.y);
-        context.lineTo(at.x, at.y + at.height);
-        context.stroke();
+      if (scratch.width !== size.width || scratch.height !== size.height) {
+        scratch.width = size.width;
+        scratch.height = size.height;
       }
+      scratchContext.globalCompositeOperation = "copy";
+      scratchContext.drawImage(image, 0, 0);
+      scratchContext.globalCompositeOperation = "multiply";
+      scratchContext.fillStyle = tintCss(layer.tint);
+      scratchContext.fillRect(0, 0, size.width, size.height);
+      context.drawImage(scratch, 0, 0);
     }
-    context.restore();
+    return context;
+  }
 
-    for (const overlay of overlays.values()) {
-      context.save();
-      context.setTransform(...deviceAffine(shown, viewport, pixelRatio, overlay.transform));
-      context.globalAlpha = Math.min(1, Math.max(0, overlay.opacity ?? 1));
-      context.imageSmoothingEnabled = overlay.smooth ?? true;
-      context.drawImage(overlay.image, 0, 0);
-      context.restore();
-    }
+  function tileSource(lib: Library, shown: ViewerSource, layers: readonly Layer[]): TileSource {
+    const { pyramid, base, revision } = shown;
+    const made = new lib.TileSource(sourceShape(pyramid));
+    // The address is the name the library keeps the picture by; the images it is made of are loaded below.
+    made.getTileUrl = (level, x, y) => {
+      const tile = tileOfLibrary(pyramid, level, x, y);
+      return tile === null ? "" : pictureKey(base, revision, layers, tile);
+    };
+    made.hasTransparency = () => false;
+    made.downloadTileStart = (job: ImageJob) => {
+      const tile = tileOfLibrary(pyramid, job.tile.level, job.tile.x, job.tile.y);
+      if (tile === null) {
+        job.fail("The pyramid has no such tile", null);
+        return;
+      }
+      const key = job.src;
+      let given = false;
+      const loading = loadTile({
+        urls: (attempt) => layers.map((layer) => tileUrl(base, tileKey(layer.channel, tile), revision, attempt)),
+        load: loadImage,
+      });
+      const hold: { cancel?: () => void } = job.userData;
+      hold.cancel = () => {
+        given = true;
+        loading.cancel();
+      };
+      inFlight += 1;
+      tellTiles();
+      loading.done
+        .then(
+          (pictures) => {
+            if (given) {
+              return;
+            }
+            const [only] = pictures;
+            const [layer] = layers;
+            if (layers.length === 1 && only !== undefined && layer !== undefined && isGray(layer.tint)) {
+              job.finish(only, null, "image");
+              return;
+            }
+            const context = picture(pictures, layers, tileSizeOf(pyramid, tile));
+            if (context === null) {
+              job.fail("The tile could not be drawn", null);
+            } else {
+              job.finish(context, null, "context2d");
+            }
+          },
+          () => {
+            if (!given) {
+              missing.add(key);
+              job.fail("The tile did not load", null);
+            }
+          },
+        )
+        .finally(() => {
+          inFlight -= 1;
+          tellTiles();
+        });
+    };
+    made.downloadTileAbort = (job: ImageJob) => {
+      const hold: { cancel?: () => void } = job.userData;
+      hold.cancel?.();
+    };
+    return made;
+  }
 
-    const report = { loading: store.loading, missing };
-    if (report.loading !== told.loading || report.missing !== told.missing) {
-      told = report;
-      tilesListeners.tell(report);
+  function placeOverlays(): void {
+    const size = viewerSize();
+    for (const laid of overlays.values()) {
+      laid.canvas.hidden = view === null || size === null;
+      if (view !== null && size !== null) {
+        laid.canvas.style.transform = cssMatrix(screenAffine(view, size, laid.transform));
+      }
     }
   }
 
-  function place(event: MouseEvent): Point {
-    const box = canvas.getBoundingClientRect();
-    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  /** Read the view the library is at, tell it where it changed, and move what follows it. */
+  function follow(): void {
+    const size = viewerSize();
+    if (drawn === null || source === null || size === null || images.length === 0) {
+      return;
+    }
+    const centre = drawn.viewport.getCenter(true);
+    const next = viewOfLibrary({ x: centre.x, y: centre.y, zoom: drawn.viewport.getZoom(true) }, source.pyramid, size);
+    if (view === null || next.centerX !== view.centerX || next.centerY !== view.centerY || next.scale !== view.scale) {
+      view = next;
+      // Past two device pixels for each pixel of the section, the pixels are shown as they are.
+      const wanted = next.scale * window.devicePixelRatio < 2;
+      if (wanted !== smooth) {
+        smooth = wanted;
+        drawn.drawer.setImageSmoothingEnabled(wanted);
+      }
+      placeOverlays();
+      viewListeners.tell(next);
+    }
+  }
+
+  function go(next: View, immediately: boolean): void {
+    const size = viewerSize();
+    if (drawn === null || library === null || source === null || size === null) {
+      return;
+    }
+    const held = libraryView(next, source.pyramid, size);
+    drawn.viewport.zoomTo(held.zoom, undefined, immediately);
+    drawn.viewport.panTo(new library.Point(held.x, held.y), immediately);
+    drawn.viewport.applyConstraints(immediately);
+    follow();
+  }
+
+  function fit(immediately = false): void {
+    const size = viewerSize();
+    if (source !== null && size !== null) {
+      fitted = true;
+      go(fitView(source.pyramid, size), immediately);
+    }
   }
 
   function report(type: PointerReport["type"], event: PointerEvent): void {
-    if (source === null || view === null) {
+    const size = viewerSize();
+    if (source === null || view === null || size === null) {
       return;
     }
-    const at = toSection(view, viewport, place(event));
+    const box = stage.getBoundingClientRect();
+    const at = toSection(view, size, { x: event.clientX - box.left, y: event.clientY - box.top });
     pointerListeners.tell({ type, x: at.x, y: at.y, pixel: type === "leave" ? null : pixelAt(source.pyramid, at) });
   }
 
-  const held = new Map<number, Point>();
-
-  function spread(): { readonly middle: Point; readonly distance: number } | null {
-    const [first, second] = [...held.values()];
-    if (first === undefined || second === undefined) {
-      return null;
-    }
-    return {
-      middle: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
-      distance: Math.hypot(first.x - second.x, first.y - second.y),
-    };
-  }
-
-  canvas.addEventListener("pointerdown", (event) => {
-    if (event.pointerType === "mouse" && event.button !== 0) {
-      return;
-    }
-    canvas.setPointerCapture(event.pointerId);
-    held.set(event.pointerId, place(event));
-    canvas.dataset["dragging"] = "true";
-    report("down", event);
-  });
-  canvas.addEventListener("pointermove", (event) => {
-    const before = held.get(event.pointerId);
-    const now = place(event);
-    if (before === undefined) {
+  const held = new Set<number>();
+  stage.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType !== "mouse" || event.button === 0) {
+        held.add(event.pointerId);
+        report("down", event);
+      }
+    },
+    true,
+  );
+  stage.addEventListener(
+    "pointermove",
+    (event) => {
       report("move", event);
-      return;
-    }
-    const pinchBefore = spread();
-    held.set(event.pointerId, now);
-    const pinchNow = spread();
-    if (pinchBefore !== null && pinchNow !== null) {
-      const factor = pinchBefore.distance > 0 ? pinchNow.distance / pinchBefore.distance : 1;
-      change((current, pyramid) =>
-        panned(
-          zoomedAbout(current, pyramid, viewport, factor, pinchBefore.middle),
-          pyramid,
-          viewport,
-          pinchNow.middle.x - pinchBefore.middle.x,
-          pinchNow.middle.y - pinchBefore.middle.y,
-        ),
-      );
-    } else {
-      change((current, pyramid) => panned(current, pyramid, viewport, now.x - before.x, now.y - before.y));
-    }
-    report("move", event);
-  });
+    },
+    true,
+  );
   const release = (event: PointerEvent): void => {
     if (held.delete(event.pointerId)) {
       report("up", event);
     }
-    if (held.size === 0) {
-      delete canvas.dataset["dragging"];
-    }
   };
-  canvas.addEventListener("pointerup", release);
-  canvas.addEventListener("pointercancel", release);
-  canvas.addEventListener("pointerleave", (event) => {
+  stage.addEventListener("pointerup", release, true);
+  stage.addEventListener("pointercancel", release, true);
+  stage.addEventListener("pointerleave", (event) => {
     if (!held.has(event.pointerId)) {
       report("leave", event);
     }
   });
-  canvas.addEventListener(
-    "wheel",
-    (event) => {
-      event.preventDefault();
-      const delta = event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_HEIGHT : 1);
-      // A pinch on a trackpad arrives as a wheel with the control key held.
-      const factor = Math.exp(-delta * (event.ctrlKey ? PINCH_ZOOM : WHEEL_ZOOM));
-      const anchor = place(event);
-      change((current, pyramid) => zoomedAbout(current, pyramid, viewport, factor, anchor));
+
+  const keys: Readonly<Record<string, (step: number) => void>> = {
+    ArrowLeft: (step) => {
+      api.panBy(step, 0);
     },
-    { passive: false },
-  );
-  canvas.addEventListener("keydown", (event) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) {
+    ArrowRight: (step) => {
+      api.panBy(-step, 0);
+    },
+    ArrowUp: (step) => {
+      api.panBy(0, step);
+    },
+    ArrowDown: (step) => {
+      api.panBy(0, -step);
+    },
+    "+": () => {
+      api.zoomBy(KEY_ZOOM);
+    },
+    "=": () => {
+      api.zoomBy(KEY_ZOOM);
+    },
+    "-": () => {
+      api.zoomBy(1 / KEY_ZOOM);
+    },
+    "0": () => {
+      fit();
+    },
+    "1": () => {
+      api.actualSize();
+    },
+  };
+
+  function name(): void {
+    if (drawn !== null) {
+      drawn.canvas.setAttribute("role", "application");
+      drawn.canvas.setAttribute("aria-roledescription", "image viewer");
+      drawn.canvas.setAttribute("aria-label", label);
+      drawn.canvas.setAttribute("aria-describedby", hint.id);
+    }
+  }
+
+  /** Make the viewer of the library. It is made when the first section is shown, in the page and with a size. */
+  function start(): LibraryViewer | null {
+    if (drawn !== null || destroyed) {
+      return drawn;
+    }
+    library = window.OpenSeadragon ?? null;
+    if (library === null) {
+      return null;
+    }
+    // The library adds a style element of its own unless it finds one it marked, and the policy
+    // of the window refuses a style written into the page. Its rule takes the focus outline away
+    // on touch screens, which this window keeps. The marker is no HTML element, so it styles
+    // nothing and the policy has nothing to refuse.
+    if (document.querySelector(LIBRARY_STYLE) === null) {
+      const marker = document.createElementNS("urn:belljar:marker", "style");
+      marker.setAttribute("data-openseadragon-mobile-css", "true");
+      document.head.append(marker);
+    }
+    const gestures = { clickToZoom: false, dblClickToZoom: false, flickEnabled: false };
+    drawn = library({
+      element: stage,
+      drawer: ["webgl", "canvas"],
+      showNavigationControl: false,
+      showNavigator: false,
+      maxImageCacheCount: KEPT_TILES,
+      imageLoaderLimit: TILES_AT_ONCE,
+      visibilityRatio: 0.5,
+      minZoomImageRatio: MIN_SHARE,
+      maxZoomPixelRatio: MAX_SCALE,
+      animationTime: 0.25,
+      springStiffness: 10,
+      preserveImageSizeOnResize: true,
+      gestureSettingsMouse: gestures,
+      gestureSettingsTouch: gestures,
+      gestureSettingsPen: gestures,
+      gestureSettingsUnknown: gestures,
+    });
+    name();
+    // The keys are ours: the library would also turn and mirror the image on some.
+    drawn.addHandler("canvas-key", (event) => {
+      event.preventDefaultAction = true;
+      const pressed = event.originalEvent;
+      if (!(pressed instanceof KeyboardEvent) || pressed.ctrlKey || pressed.metaKey || pressed.altKey) {
+        return;
+      }
+      if (Object.hasOwn(keys, pressed.key)) {
+        pressed.preventDefault();
+        keys[pressed.key]?.(pressed.shiftKey ? KEY_PAN * 4 : KEY_PAN);
+      }
+    });
+    const moved = (): void => {
+      fitted = false;
+    };
+    drawn.addHandler("canvas-drag", moved);
+    drawn.addHandler("canvas-scroll", moved);
+    drawn.addHandler("canvas-pinch", moved);
+    drawn.addHandler("update-viewport", follow);
+    drawn.addHandler("resize", () => {
+      if (fitted) {
+        fit(true);
+      } else {
+        follow();
+        placeOverlays();
+      }
+    });
+    return drawn;
+  }
+
+  function drop(stale: readonly TiledImage[]): void {
+    for (const image of stale) {
+      drawn?.world.removeItem(image);
+    }
+    images = images.filter((image) => !stale.includes(image));
+  }
+
+  /** Show the source with the channels as they are set, over what is shown until it has loaded. */
+  function show(keepView: boolean): void {
+    const asked = ++showing;
+    const viewer = start();
+    if (viewer === null || library === null || source === null) {
       return;
     }
-    const step = event.shiftKey ? KEY_PAN * 4 : KEY_PAN;
-    const moves: Readonly<Record<string, () => void>> = {
-      ArrowLeft: () => {
-        api.panBy(step, 0);
-      },
-      ArrowRight: () => {
-        api.panBy(-step, 0);
-      },
-      ArrowUp: () => {
-        api.panBy(0, step);
-      },
-      ArrowDown: () => {
-        api.panBy(0, -step);
-      },
-      "+": () => {
-        api.zoomBy(KEY_ZOOM);
-      },
-      "=": () => {
-        api.zoomBy(KEY_ZOOM);
-      },
-      "-": () => {
-        api.zoomBy(1 / KEY_ZOOM);
-      },
-      "0": fit,
-      "1": () => {
-        api.actualSize();
-      },
-    };
-    if (Object.hasOwn(moves, event.key)) {
-      event.preventDefault();
-      moves[event.key]?.();
+    missing.clear();
+    tellTiles();
+    if (!keepView) {
+      drop(images);
+      view = null;
     }
-  });
-
-  let unwatchPixelRatio: () => void = () => undefined;
-
-  /** A window moved to a screen of another density is drawn again, with the tiles that fit it. */
-  function watchPixelRatio(): void {
-    const query = window.matchMedia(`(resolution: ${String(window.devicePixelRatio)}dppx)`);
-    const changed = (): void => {
-      watchPixelRatio();
-      schedule();
-    };
-    query.addEventListener("change", changed, { once: true });
-    unwatchPixelRatio = () => {
-      query.removeEventListener("change", changed);
-    };
+    viewer.addTiledImage({
+      tileSource: tileSource(library, source, layersOf(channels, source.pyramid)),
+      success: () => {
+        // The library calls this as it adds the image, which is then the one on top.
+        const image = viewer.world.getItemAt(viewer.world.getItemCount() - 1);
+        if (asked !== showing || destroyed) {
+          viewer.world.removeItem(image);
+          return;
+        }
+        const under = [...images];
+        images = [...images, image];
+        if (under.length === 0 || view === null) {
+          fit(true);
+          return;
+        }
+        const settle = (): void => {
+          if (image.getFullyLoaded()) {
+            image.removeHandler("fully-loaded-change", settle);
+            drop(under);
+          }
+        };
+        image.addHandler("fully-loaded-change", settle);
+        settle();
+      },
+    });
   }
-  watchPixelRatio();
-
-  const observer = new ResizeObserver(() => {
-    const box = element.getBoundingClientRect();
-    viewport = { width: box.width, height: box.height };
-    if (source !== null && (view === null || fitted)) {
-      fit();
-    } else if (view !== null) {
-      show(view, false);
-    }
-    schedule();
-  });
-  observer.observe(element);
 
   const api: Viewer = {
     element,
-    setLabel(label) {
-      canvas.setAttribute("aria-label", label);
+    setLabel(next) {
+      label = next;
+      name();
     },
     setSource(next) {
       const before = source?.pyramid;
       const same = before !== undefined && next !== null && before.width === next.pyramid.width && before.height === next.pyramid.height;
       source = next;
-      store.clear();
-      told = { loading: 0, missing: 0 };
       if (next === null) {
+        showing += 1;
+        drop(images);
+        missing.clear();
+        tellTiles();
         view = null;
         fitted = true;
-      } else if (!same || view === null) {
-        view = null;
-        fit();
+        placeOverlays();
+        return;
       }
-      schedule();
+      show(same && view !== null);
     },
     setChannels(next) {
       channels = next.map((setting) => ({ ...setting }));
-      schedule();
-    },
-    setOverlay(name, overlay) {
-      if (overlay === null) {
-        overlays.delete(name);
-      } else {
-        overlays.set(name, overlay);
+      if (source !== null) {
+        show(view !== null);
       }
-      schedule();
     },
-    fit,
+    setOverlay(overlayName, overlay) {
+      overlays.get(overlayName)?.canvas.remove();
+      overlays.delete(overlayName);
+      if (overlay !== null) {
+        const size = sizeOf(overlay.image);
+        const canvas = el("canvas", { class: "viewer__overlay", width: String(size.width), height: String(size.height) });
+        canvas.getContext("2d")?.drawImage(overlay.image, 0, 0);
+        canvas.style.opacity = String(Math.min(1, Math.max(0, overlay.opacity ?? 1)));
+        canvas.style.imageRendering = overlay.smooth === false ? "pixelated" : "auto";
+        overlays.set(overlayName, { canvas, transform: overlay.transform });
+        overlayLayer.append(canvas);
+        placeOverlays();
+      }
+    },
+    fit() {
+      fit();
+    },
     actualSize() {
-      change((current, pyramid) => actualSizeView(current, pyramid, viewport));
+      if (view !== null) {
+        fitted = false;
+        go({ ...view, scale: 1 }, false);
+      }
     },
     zoomBy(factor) {
-      change((current, pyramid) => zoomedAbout(current, pyramid, viewport, factor, centre()));
+      if (drawn !== null && view !== null) {
+        fitted = false;
+        drawn.viewport.zoomBy(factor);
+        drawn.viewport.applyConstraints();
+      }
     },
     panBy(dx, dy) {
-      change((current, pyramid) => panned(current, pyramid, viewport, dx, dy));
+      if (drawn !== null && library !== null && view !== null) {
+        fitted = false;
+        drawn.viewport.panBy(drawn.viewport.deltaPointsFromPixels(new library.Point(-dx, -dy)));
+        drawn.viewport.applyConstraints();
+      }
     },
     view: () => view,
     setView(next) {
-      show(next, false);
+      fitted = false;
+      go(next, true);
     },
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
     destroy() {
       destroyed = true;
-      unwatchPixelRatio();
-      observer.disconnect();
-      store.clear();
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
+      showing += 1;
+      drawn?.destroy();
+      drawn = null;
+      images = [];
     },
   };
 
@@ -579,7 +696,9 @@ export function createViewer(options: ViewerOptions): Viewer {
       tool("+", "Zoom in", () => {
         api.zoomBy(KEY_ZOOM);
       }),
-      tool("FIT", "Fit to the window", fit),
+      tool("FIT", "Fit to the window", () => {
+        fit();
+      }),
       tool("1:1", "Actual size (1:1)", () => {
         api.actualSize();
       }),

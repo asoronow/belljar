@@ -3,9 +3,10 @@ import type { Pyramid, Size } from "./pyramid.mjs";
 export { parsePyramid, type Pyramid, type Size } from "./pyramid.mjs";
 
 /**
- * The geometry of the image viewer: which level of a pyramid to draw at a
- * scale, which tiles of it are in view, and how a point of the screen and a
- * pixel of the section answer to each other. Nothing here touches the page.
+ * What the image viewer works out without the page: how the pyramid of a
+ * section is named to the library that draws it, how a view of ours and a
+ * view of the library answer to each other, and how channels and overlays
+ * are described.
  *
  * A section is kept as a pyramid of tiles. Level 0 is the full size and each
  * next level is half the one before, rounded up. Lengths named "section" are
@@ -33,152 +34,106 @@ export interface TileAddress {
   readonly row: number;
 }
 
+/** The most screen pixels one pixel of the section is shown over. */
 export const MAX_SCALE = 16;
+/** The least share of the viewer a section is zoomed out to, along the side that fits it. */
+export const MIN_SHARE = 0.23;
 /** The share of the viewer a fitted section leaves free around itself. */
 const FIT_MARGIN = 0.04;
-/** How many pixels of the section one pixel of a level covers along a side. */
-export function levelFactor(level: number): number {
-  return 2 ** level;
-}
-
-/**
- * The level to draw at a scale: the coarsest one that still has a pixel of
- * its own for every pixel of the device, so nothing is drawn blurred that the
- * pyramid holds sharper.
- */
-export function levelFor(pyramid: Pyramid, scale: number, pixelRatio: number): number {
-  const density = scale * pixelRatio;
-  if (!(density > 0)) {
-    return pyramid.levels.length - 1;
-  }
-  const level = Math.floor(Math.log2(1 / density) + 1e-9);
-  return Math.min(pyramid.levels.length - 1, Math.max(0, level));
-}
-
-/** The smallest scale: the whole section takes a quarter of the fitted size. */
-export function minScale(pyramid: Size, viewport: Size): number {
-  return Math.min(fitView(pyramid, viewport).scale / 4, 1);
-}
-
-function clampScale(scale: number, pyramid: Size, viewport: Size): number {
-  return Math.min(MAX_SCALE, Math.max(minScale(pyramid, viewport), scale));
-}
 
 /** The view that shows the whole section, centred. */
-export function fitView(pyramid: Size, viewport: Size): View {
+export function fitView(pyramid: Size, viewer: Size): View {
   const room = 1 - 2 * FIT_MARGIN;
-  const scale = Math.min((viewport.width * room) / pyramid.width, (viewport.height * room) / pyramid.height);
+  const scale = Math.min((viewer.width * room) / pyramid.width, (viewer.height * room) / pyramid.height);
   return { centerX: pyramid.width / 2, centerY: pyramid.height / 2, scale: scale > 0 ? Math.min(scale, MAX_SCALE) : 1 };
 }
 
-/** The view at one screen pixel per section pixel, about the centre of another. */
-export function actualSizeView(view: View, pyramid: Size, viewport: Size): View {
-  return clampView({ ...view, scale: 1 }, pyramid, viewport);
-}
-
-/** Keep the centre of a view on the section, so the section cannot be lost off the screen. */
-export function clampView(view: View, pyramid: Size, viewport: Size): View {
+export function toSection(view: View, viewer: Size, screen: Point): Point {
   return {
-    centerX: Math.min(pyramid.width, Math.max(0, view.centerX)),
-    centerY: Math.min(pyramid.height, Math.max(0, view.centerY)),
-    scale: clampScale(view.scale, pyramid, viewport),
+    x: view.centerX + (screen.x - viewer.width / 2) / view.scale,
+    y: view.centerY + (screen.y - viewer.height / 2) / view.scale,
   };
 }
 
-export function toSection(view: View, viewport: Size, screen: Point): Point {
+export function toScreen(view: View, viewer: Size, section: Point): Point {
   return {
-    x: view.centerX + (screen.x - viewport.width / 2) / view.scale,
-    y: view.centerY + (screen.y - viewport.height / 2) / view.scale,
+    x: (section.x - view.centerX) * view.scale + viewer.width / 2,
+    y: (section.y - view.centerY) * view.scale + viewer.height / 2,
   };
-}
-
-export function toScreen(view: View, viewport: Size, section: Point): Point {
-  return {
-    x: (section.x - view.centerX) * view.scale + viewport.width / 2,
-    y: (section.y - view.centerY) * view.scale + viewport.height / 2,
-  };
-}
-
-/** Move a view by a distance on the screen, as a drag of the section by that much. */
-export function panned(view: View, pyramid: Size, viewport: Size, dx: number, dy: number): View {
-  return clampView({ ...view, centerX: view.centerX - dx / view.scale, centerY: view.centerY - dy / view.scale }, pyramid, viewport);
 }
 
 /**
- * Zoom by a factor so that the pixel of the section under a point of the
- * screen stays under it. Where the scale is at its limit the view stays as
- * it is.
+ * A view as the library holds one. It measures along the width of the
+ * section: the section runs from 0 to 1 across, its height by the same unit,
+ * and a zoom of 1 fits the width of the section to the width of the viewer.
  */
-export function zoomedAbout(view: View, pyramid: Size, viewport: Size, factor: number, anchor: Point): View {
-  const scale = clampScale(view.scale * factor, pyramid, viewport);
-  if (scale === view.scale) {
-    return view;
-  }
-  const held = toSection(view, viewport, anchor);
-  return clampView(
-    {
-      centerX: held.x - (anchor.x - viewport.width / 2) / scale,
-      centerY: held.y - (anchor.y - viewport.height / 2) / scale,
-      scale,
-    },
-    pyramid,
-    viewport,
-  );
+export interface LibraryView {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
 }
 
-/** The part of the section in view, cut to the section; null when none of it is. */
-export function visibleRect(view: View, pyramid: Size, viewport: Size): Rect | null {
-  const from = toSection(view, viewport, { x: 0, y: 0 });
-  const to = toSection(view, viewport, { x: viewport.width, y: viewport.height });
-  const x = Math.max(0, from.x);
-  const y = Math.max(0, from.y);
-  const right = Math.min(pyramid.width, to.x);
-  const bottom = Math.min(pyramid.height, to.y);
-  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+export function libraryView(view: View, pyramid: Size, viewer: Size): LibraryView {
+  return { x: view.centerX / pyramid.width, y: view.centerY / pyramid.width, zoom: (view.scale * pyramid.width) / viewer.width };
 }
 
-/** The pixels of the section a tile covers. The tiles of the last column and row are cut short. */
-export function tileRect(pyramid: Pyramid, tile: TileAddress): Rect {
-  const factor = levelFactor(tile.level);
-  const span = pyramid.tileSize * factor;
-  const x = tile.col * span;
-  const y = tile.row * span;
-  return { x, y, width: Math.min(span, pyramid.width - x), height: Math.min(span, pyramid.height - y) };
+export function viewOfLibrary(held: LibraryView, pyramid: Size, viewer: Size): View {
+  return { centerX: held.x * pyramid.width, centerY: held.y * pyramid.width, scale: (held.zoom * viewer.width) / pyramid.width };
 }
 
 /**
- * The tiles of a level that a view shows, nearest the centre of the view
- * first, so that what is looked at is loaded before what is at the edge.
+ * What the library is told of a pyramid. It numbers the levels the other way
+ * round: its highest level is the full size, and each one below is half the
+ * one above.
  */
-export function visibleTiles(pyramid: Pyramid, level: number, view: View, viewport: Size): TileAddress[] {
+export interface SourceShape {
+  readonly width: number;
+  readonly height: number;
+  readonly tileSize: number;
+  readonly tileOverlap: 0;
+  readonly minLevel: 0;
+  readonly maxLevel: number;
+}
+
+export function sourceShape(pyramid: Pyramid): SourceShape {
+  return {
+    width: pyramid.width,
+    height: pyramid.height,
+    tileSize: pyramid.tileSize,
+    tileOverlap: 0,
+    minLevel: 0,
+    maxLevel: pyramid.levels.length - 1,
+  };
+}
+
+/**
+ * The tile of ours that the library asks for by its level, column and row,
+ * or null when the pyramid has no such tile.
+ */
+export function tileOfLibrary(pyramid: Pyramid, libraryLevel: number, col: number, row: number): TileAddress | null {
+  const level = pyramid.levels.length - 1 - libraryLevel;
   const size = pyramid.levels[level];
-  const seen = visibleRect(view, pyramid, viewport);
-  if (size === undefined || seen === null) {
-    return [];
+  if (size === undefined || !Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0) {
+    return null;
   }
-  const span = pyramid.tileSize * levelFactor(level);
-  const lastCol = Math.ceil(size.width / pyramid.tileSize) - 1;
-  const lastRow = Math.ceil(size.height / pyramid.tileSize) - 1;
-  const fromCol = Math.min(lastCol, Math.floor(seen.x / span));
-  const fromRow = Math.min(lastRow, Math.floor(seen.y / span));
-  const toCol = Math.min(lastCol, Math.ceil((seen.x + seen.width) / span) - 1);
-  const toRow = Math.min(lastRow, Math.ceil((seen.y + seen.height) / span) - 1);
-  const tiles: TileAddress[] = [];
-  for (let row = fromRow; row <= toRow; row++) {
-    for (let col = fromCol; col <= toCol; col++) {
-      tiles.push({ level, col, row });
-    }
-  }
-  const distance = (tile: TileAddress): number =>
-    Math.hypot((tile.col + 0.5) * span - view.centerX, (tile.row + 0.5) * span - view.centerY);
-  return tiles.sort((a, b) => distance(a) - distance(b));
+  const inLevel = col < Math.ceil(size.width / pyramid.tileSize) && row < Math.ceil(size.height / pyramid.tileSize);
+  return inLevel ? { level, col, row } : null;
+}
+
+/** The size in pixels of the image of a tile; the tiles of the last column and row are cut short. */
+export function tileSizeOf(pyramid: Pyramid, tile: TileAddress): Size {
+  const size = pyramid.levels[tile.level] ?? { width: 0, height: 0 };
+  return {
+    width: Math.max(0, Math.min(pyramid.tileSize, size.width - tile.col * pyramid.tileSize)),
+    height: Math.max(0, Math.min(pyramid.tileSize, size.height - tile.row * pyramid.tileSize)),
+  };
 }
 
 export function tileKey(channel: number, tile: TileAddress): string {
   return `${String(channel)}/${String(tile.level)}/${String(tile.col)}_${String(tile.row)}`;
 }
 
-/** The path the app serves the tiles of a section under, which `meta.json` and the tiles are named from. */
+/** The path the app serves the tiles of a section under. */
 export function tilesBase(folder: string, stem: string): string {
   return `tiles/${encodeURIComponent(folder)}/${encodeURIComponent(stem)}`;
 }
@@ -190,15 +145,6 @@ export function tilesBase(folder: string, stem: string): string {
  */
 export function tileUrl(base: string, key: string, revision: number, attempt = 0): string {
   return `${base}/${key}.png?v=${String(revision)}${attempt > 0 ? `.${String(attempt)}` : ""}`;
-}
-
-/** A device rectangle with whole edges, so that neighbouring tiles meet without a seam. */
-export function deviceRect(view: View, viewport: Size, pixelRatio: number, rect: Rect): Rect {
-  const from = toScreen(view, viewport, rect);
-  const to = toScreen(view, viewport, { x: rect.x + rect.width, y: rect.y + rect.height });
-  const x = Math.round(from.x * pixelRatio);
-  const y = Math.round(from.y * pixelRatio);
-  return { x, y, width: Math.round(to.x * pixelRatio) - x, height: Math.round(to.y * pixelRatio) - y };
 }
 
 /** A colour as its share of red, green and blue, each from 0 to 1. */
@@ -246,6 +192,32 @@ export function tintName(tint: Tint): string {
   return TINTS.find((named) => named.tint.every((share, index) => share === tint[index]))?.name ?? "Custom";
 }
 
+/** One channel as it goes into the picture of a tile. */
+export interface Layer {
+  readonly channel: number;
+  readonly tint: Tint;
+}
+
+/** The channels of a pyramid that are shown, in order, each with its tint. */
+export function layersOf(settings: readonly ChannelSetting[], pyramid: Pyramid): Layer[] {
+  return settings.flatMap((setting, channel) => (setting.visible && channel < pyramid.channels ? [{ channel, tint: setting.tint }] : []));
+}
+
+/** Whether a tint leaves a channel as it is, so that the image of its tile needs no colouring. */
+export function isGray(tint: Tint): boolean {
+  return tint.every((share) => share === 1);
+}
+
+/**
+ * A name for the picture the layers make of a tile, by which the library
+ * keeps it: the same layers of the same building of the tiles give the same
+ * name, and any change of them another.
+ */
+export function pictureKey(base: string, revision: number, layers: readonly Layer[], tile: TileAddress): string {
+  const look = layers.map((layer) => `${String(layer.channel)}:${tintCss(layer.tint)}`).join(";");
+  return `${base}/${String(tile.level)}/${String(tile.col)}_${String(tile.row)}?v=${String(revision)}&look=${encodeURIComponent(look)}`;
+}
+
 /** A place of an overlay image in the section: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`. */
 export type Affine = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
 
@@ -256,12 +228,16 @@ export function affineOnto(image: Size, rect: Rect): Affine {
   return [rect.width / image.width, 0, 0, rect.height / image.height, rect.x, rect.y];
 }
 
-/** A transform of the section followed by the view: from pixels of an overlay image to device pixels. */
-export function deviceAffine(view: View, viewport: Size, pixelRatio: number, affine: Affine): Affine {
+/** A transform of the section followed by the view: from pixels of an overlay image to pixels of the screen. */
+export function screenAffine(view: View, viewer: Size, affine: Affine): Affine {
   const [a, b, c, d, e, f] = affine;
-  const scale = view.scale * pixelRatio;
-  const origin = toScreen(view, viewport, { x: e, y: f });
-  return [a * scale, b * scale, c * scale, d * scale, origin.x * pixelRatio, origin.y * pixelRatio];
+  const origin = toScreen(view, viewer, { x: e, y: f });
+  return [a * view.scale, b * view.scale, c * view.scale, d * view.scale, origin.x, origin.y];
+}
+
+/** A transform as CSS takes one, for an element whose origin is its top left corner. */
+export function cssMatrix(affine: Affine): string {
+  return `matrix(${affine.map((value) => String(Number(value.toFixed(6)))).join(", ")})`;
 }
 
 export function zoomText(scale: number): string {
