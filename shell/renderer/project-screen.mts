@@ -48,7 +48,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     strip.replaceChildren();
     bannerSlot.replaceChildren();
     // Opening comes first: it is what puts the project at the head of the recent ones.
-    const opened = await shell.invoke("project.open", { folder });
+    const opened = await shell.invoke("project.open", { folder, sections: false });
     const counted = opened.ok ? await shell.invoke("project.status", { folder }) : opened;
     if (asking !== asked) {
       return;

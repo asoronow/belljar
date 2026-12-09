@@ -296,6 +296,22 @@ class TestOpen:
             "align": {"status": "done", "summary": {"overlap": 0.5}}
         }
 
+    def test_open_leaves_the_sections_out_when_they_are_not_wanted(
+        self, client: Client, folder: Path
+    ) -> None:
+        whole = _result(client, "project.open", {"folder": str(folder)})
+
+        short = _result(client, "project.open", {"folder": str(folder), "sections": False})
+
+        assert "sections" not in short
+        assert short == {key: value for key, value in whole.items() if key != "sections"}
+        assert _result(client, "project.open", {"folder": str(folder), "sections": True}) == whole
+
+    def test_sections_that_are_no_yes_or_no_are_invalid_params(
+        self, client: Client, folder: Path
+    ) -> None:
+        _refused(client, "project.open", {"folder": str(folder), "sections": "none"})
+
     def test_folder_without_a_project_is_invalid_params(
         self, client: Client, tmp_path: Path
     ) -> None:

@@ -94,7 +94,7 @@ const folderOnly: ParamsCheck = (params) => {
   return problem === null ? { ok: true, params: { folder: params["folder"] } } : refuse(problem);
 };
 
-const projectStatus: ParamsCheck = (params) => {
+const folderAndSections: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "sections"]);
   if (problem !== null) {
     return refuse(problem);
@@ -187,8 +187,8 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "atlas.fetch": noParams,
   "projects.recent": noParams,
   "projects.forget": folderOnly,
-  "project.open": folderOnly,
-  "project.status": projectStatus,
+  "project.open": folderAndSections,
+  "project.status": folderAndSections,
   "project.create": projectCreate,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,

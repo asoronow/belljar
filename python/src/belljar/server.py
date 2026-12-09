@@ -50,10 +50,11 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
 ``project.open``
-    Params ``{"folder": str}``; the folder and the content of its
-    ``project.json``, which is the only file read: the name, the settings and
-    the sections in order, each with what was read of its image and the state
-    of the steps run for it. A project that opens is put at the head of the
+    Params ``{"folder": str, "sections": bool}``; the folder and the content
+    of its ``project.json``, which is the only file read: the name, the
+    settings and the sections in order, each with what was read of its image
+    and the state of the steps run for it. With ``sections`` false, the
+    sections are left out of the answer. A project that opens is put at the head of the
     recent projects.
 ``projects.recent``
     ``{"projects": [{"folder": str, "name": str, "last_opened": str,
@@ -934,6 +935,10 @@ class _ProjectStatusParams(_ProjectParams):
     sections: bool = False
 
 
+class _ProjectOpenParams(_ProjectParams):
+    sections: bool = True
+
+
 class _ProjectSetOrderParams(_ProjectParams):
     order: list[str]
 
@@ -1008,9 +1013,12 @@ def _project_create(params: Any) -> JobRun:
 
 
 def _project_open(params: Any) -> dict[str, Any]:
-    request = _project_request(_ProjectParams, "project.open", params)
+    request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
-        return _project_to_dict(Project.open(request.folder))
+        opened = _project_to_dict(Project.open(request.folder))
+    if not request.sections:
+        del opened["sections"]
+    return opened
 
 
 def _project_status(params: Any) -> dict[str, Any]:

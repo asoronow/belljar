@@ -147,14 +147,11 @@ function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeP
   return [folder, project];
 }
 
-function opened(folder: string, project: FakeProject): Record<string, unknown> {
-  return {
-    folder,
-    schema_version: 1,
-    name: project.name,
-    settings: project.settings,
-    sections: Array.from({ length: project.sections }, (_section, index) => ({ stem: `s${String(index + 1)}` })),
-  };
+function opened(folder: string, project: FakeProject, sections = true): Record<string, unknown> {
+  const answer = { folder, schema_version: 1, name: project.name, settings: project.settings };
+  return sections
+    ? { ...answer, sections: Array.from({ length: project.sections }, (_section, index) => ({ stem: `s${String(index + 1)}` })) }
+    : answer;
 }
 
 function toHead(folder: string, project: FakeProject): void {
@@ -231,7 +228,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       const found = projectAt(id, params);
       if (found !== null) {
         toHead(...found);
-        result(opened(...found));
+        result(opened(...found, params["sections"] !== false));
       }
       break;
     }

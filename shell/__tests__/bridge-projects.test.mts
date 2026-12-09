@@ -28,15 +28,17 @@ for (const method of ["projects.forget", "project.open", "project.status"]) {
   }
 }
 
-test("project.status passes on whether the sections are wanted, when that is said", async () => {
-  const server = targets();
+for (const method of ["project.status", "project.open"]) {
+  test(`${method} passes on whether the sections are wanted, when that is said`, async () => {
+    const server = targets();
 
-  await invoke(server, "project.status", { folder: "/data/brain", sections: true });
-  const refused = await invoke(server, "project.status", { folder: "/data/brain", sections: "yes" });
+    await invoke(server, method, { folder: "/data/brain", sections: false });
+    const refused = await invoke(server, method, { folder: "/data/brain", sections: "yes" });
 
-  assert.deepEqual(server.calls, [["project.status", { folder: "/data/brain", sections: true }]]);
-  assert.equal(refused.ok, false);
-});
+    assert.deepEqual(server.calls, [[method, { folder: "/data/brain", sections: false }]]);
+    assert.equal(refused.ok, false);
+  });
+}
 
 test("project.create passes on the folders, the name and the settings", async () => {
   const server = targets();
