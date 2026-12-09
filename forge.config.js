@@ -13,14 +13,18 @@ module.exports = {
 		osxSign: {},
 		asar: false,
 		icon: "assets/icons/icon",
+		// Each pattern is tried against the path from the app's root, which starts with a
+		// slash. They are anchored there: a bare name would also drop every folder of that
+		// name further down, python/src among them.
 		ignore: [
-			"src",
-			"__tests__",
-			"tsconfig.json",
-			"yarn.lock",
-			".env",
-			"README.md",
-			"LICENSE",
+			/^\/src($|\/)/,
+			/^\/__tests__($|\/)/,
+			/^\/shell\/__tests__($|\/)/,
+			/^\/tsconfig\.json$/,
+			/^\/yarn\.lock$/,
+			/^\/\.env($|\.)/,
+			/^\/README\.md$/,
+			/^\/LICENSE$/,
 		],
 	},
 	makers: [
