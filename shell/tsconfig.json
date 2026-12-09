@@ -4,5 +4,5 @@
     "lib": ["es2023"],
     "types": ["node"]
   },
-  "include": ["api.mts", "main/**/*", "preload/**/*", "__tests__/**/*"]
+  "include": ["api.mts", "main/**/*", "preload/**/*", "tools/**/*", "__tests__/**/*"]
 }

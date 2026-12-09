@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import { packagedPackages, parseCredits as parseWritten } from "../tools/credits.mjs";
+import { buildCredits } from "../tools/generate.mjs";
+import {
+  LICENCE_NOT_RECORDED,
+  SOURCE_NOT_RECORDED,
+  kindLabel,
+  licenceText,
+  parseCredits,
+  sourceText,
+} from "../renderer/credits-model.mjs";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const FONTS = join(ROOT, "shell", "renderer", "fonts");
+const EMAIL = /[^\s@"]+@[^\s@"]+\.[a-z]{2,}/i;
+
+const scratch: string[] = [];
+after(async () => {
+  for (const directory of scratch) {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+async function installed(root: string, path: string, manifest: Record<string, unknown>): Promise<void> {
+  await mkdir(join(root, path), { recursive: true });
+  await writeFile(join(root, path, "package.json"), JSON.stringify(manifest));
+}
+
+async function tree(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "belljar-credits-"));
+  scratch.push(root);
+  await installed(root, "node_modules/first", { name: "first", version: "1.0.0", license: "MIT", dependencies: { shared: "^2", quiet: "*" } });
+  await installed(root, "node_modules/first/node_modules/shared", { name: "shared", version: "2.0.0", license: { type: "ISC" } });
+  await installed(root, "node_modules/shared", { name: "shared", version: "1.0.0", licenses: [{ type: "MIT" }, { type: "Apache-2.0" }] });
+  await installed(root, "node_modules/quiet", { name: "quiet", version: "0.1.0" });
+  await installed(root, "node_modules/second", { name: "second", version: "3.0.0", license: "BSD-3-Clause", dependencies: { shared: "^1" } });
+  await installed(root, "node_modules/runtime", { name: "runtime", version: "9.0.0", license: "MIT", dependencies: { fetcher: "*" } });
+  await installed(root, "node_modules/fetcher", { name: "fetcher", version: "1.0.0", license: "MIT" });
+  await installed(root, "node_modules/unused", { name: "unused", version: "1.0.0", license: "MIT" });
+  return root;
+}
+
+test("the packages of the app are those it depends on, all the way down, with the licence each states", async () => {
+  const packages = await packagedPackages(await tree(), ["first", "second"], ["runtime"]);
+
+  assert.deepEqual(packages, [
+    { name: "first", version: "1.0.0", licence: "MIT" },
+    { name: "quiet", version: "0.1.0", licence: null },
+    { name: "runtime", version: "9.0.0", licence: "MIT" },
+    { name: "second", version: "3.0.0", licence: "BSD-3-Clause" },
+    { name: "shared", version: "1.0.0", licence: "MIT or Apache-2.0" },
+    { name: "shared", version: "2.0.0", licence: "ISC" },
+  ]);
+});
+
+test("a package that is depended on and not installed stops the build", async () => {
+  await assert.rejects(packagedPackages(await tree(), ["absent"]), /absent is depended on and not installed/);
+  await assert.rejects(packagedPackages(await tree(), [], ["absent"]), /absent is not installed/);
+});
+
+test("credits with an email address, a missing name or an id given twice are refused", () => {
+  const entry = { id: "a", kind: "atlas", title: "A", source: null, licence: null, credit: null };
+
+  assert.deepEqual(parseWritten({ people: [], data: [entry], fonts: [] }).data, [entry]);
+  assert.throws(() => parseWritten({ people: [{ name: "A Person <person@example.org>", role: "Author" }], data: [], fonts: [] }), /email address/);
+  assert.throws(() => parseWritten({ people: [{ role: "Author" }], data: [], fonts: [] }), /name of person 1/);
+  assert.throws(() => parseWritten({ people: [], data: [entry, entry], fonts: [] }), /credited twice/);
+  assert.throws(() => parseWritten({ people: [], data: [{ ...entry, kind: "font" }], fonts: [] }), /atlas or model/);
+  assert.throws(() => parseWritten({ people: [], data: [{ ...entry, licence: "" }], fonts: [] }), /licence of a/);
+  assert.throws(() => parseWritten({ people: [], data: [] }), /fonts must be a list/);
+});
+
+test("the credits of the app name its people without an address, and its fonts with their licences", async () => {
+  const credits = await buildCredits(ROOT);
+
+  assert.ok(credits.people.length > 0);
+  assert.equal(EMAIL.test(JSON.stringify(credits)), false);
+  assert.deepEqual(credits.fonts.map((font) => font.name).sort(), ["IBM Plex Mono", "Space Grotesk"]);
+  for (const font of credits.fonts) {
+    const licence = await readFile(join(FONTS, font.licenceFile), "utf8");
+    assert.ok(licence.startsWith(font.copyright), `${font.name}: ${font.copyright}`);
+    assert.match(licence, /SIL OPEN FONT LICENSE Version 1\.1/);
+    assert.equal(font.licence, "SIL Open Font License, Version 1.1");
+  }
+});
+
+test("the credits list every package the app depends on, and Electron", async () => {
+  const credits = await buildCredits(ROOT);
+  const manifest: unknown = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
+  assert.ok(typeof manifest === "object" && manifest !== null && "dependencies" in manifest);
+  assert.ok(typeof manifest.dependencies === "object" && manifest.dependencies !== null);
+  const names = credits.packages.map((listed) => listed.name);
+
+  for (const name of [...Object.keys(manifest.dependencies), "electron"]) {
+    assert.ok(names.includes(name), `${name} is not credited`);
+  }
+  assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
+  for (const name of ["markdown-it", "typescript"]) {
+    assert.equal(names.includes(name), false, `${name} is no part of the app`);
+  }
+});
+
+test("the window reads the credits the app was built with", async () => {
+  const module: unknown = await import(pathToFileURL(join(ROOT, "shell", "renderer", "generated", "credits.mjs")).href);
+  assert.ok(typeof module === "object" && module !== null && "credits" in module);
+  const built = await buildCredits(ROOT);
+  const read = parseCredits(module.credits);
+
+  assert.deepEqual(read?.people, built.people);
+  assert.deepEqual(read?.data, built.data);
+  assert.deepEqual(read?.packages, built.packages);
+  assert.deepEqual(
+    read?.fonts,
+    built.fonts.map(({ name, copyright, licence }) => ({ name, copyright, licence })),
+  );
+  assert.equal(EMAIL.test(JSON.stringify(module.credits)), false);
+});
+
+test("what the repository does not record is said so, and never filled in", () => {
+  assert.equal(sourceText(null), SOURCE_NOT_RECORDED);
+  assert.equal(licenceText(null), LICENCE_NOT_RECORDED);
+  assert.equal(sourceText("Meta AI"), "Meta AI");
+  assert.equal(licenceText("Apache-2.0"), "Apache-2.0");
+  assert.equal(kindLabel("atlas"), "ATLAS");
+  assert.equal(kindLabel("model"), "MODEL");
+
+  const read = parseCredits({
+    people: [{ name: "A Person", role: "Author" }, { role: "nameless" }, "text"],
+    data: [{ id: "a", kind: "atlas", title: "A", source: "", licence: null }, { title: "no id" }],
+    fonts: "none",
+    packages: [{ name: "p", version: "1.0.0" }],
+  });
+  assert.deepEqual(read, {
+    people: [{ name: "A Person", role: "Author" }],
+    data: [{ id: "a", kind: "atlas", title: "A", source: null, licence: null, credit: null }],
+    fonts: [],
+    packages: [{ name: "p", version: "1.0.0", licence: null }],
+  });
+  assert.equal(parseCredits("credits"), null);
+});

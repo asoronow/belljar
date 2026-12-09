@@ -12,7 +12,7 @@
   },
   "scripts": {
     "compile": "tsc && npm run compile:shell",
-    "compile:shell": "tsc -p shell && tsc -p shell/renderer",
+    "compile:shell": "tsc -p shell && tsc -p shell/renderer && node shell/tools/generate.mjs",
     "test": "npm run compile && node --test --test-timeout=60000 \"__tests__/**/*.test.js\" \"shell/__tests__/**/*.test.mjs\"",
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
     "start": "electron-forge start",
@@ -38,12 +38,14 @@
     "@electron-forge/maker-zip": "^8.0.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/space-grotesk": "^5.3.1",
+    "@types/markdown-it": "14.1.2",
     "@types/node": "^24.19.2",
     "@typescript-eslint/eslint-plugin": "^4.29.0",
     "@typescript-eslint/parser": "^4.29.0",
     "dotenv": "^16.3.1",
     "electron": "45.3.0",
     "eslint": "^7.32.0",
+    "markdown-it": "14.1.0",
     "prettier": "^2.7.1",
     "typescript": "^7.0.2"
   },

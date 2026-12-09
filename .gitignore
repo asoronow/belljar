@@ -144,3 +144,4 @@ python/ESTIMATOR_IMPROVEMENTS.md
 # Compiled from the .mts and .cts sources beside them
 shell/**/*.mjs
 shell/**/*.cjs
+shell/renderer/generated/

@@ -1,0 +1,98 @@
+import { isRecord } from "./json.mjs";
+
+export interface Person {
+  readonly name: string;
+  readonly role: string;
+}
+
+export interface DataCredit {
+  readonly id: string;
+  readonly kind: string;
+  readonly title: string;
+  readonly source: string | null;
+  readonly licence: string | null;
+  readonly credit: string | null;
+}
+
+export interface FontCredit {
+  readonly name: string;
+  readonly copyright: string;
+  readonly licence: string;
+}
+
+export interface PackageCredit {
+  readonly name: string;
+  readonly version: string;
+  readonly licence: string | null;
+}
+
+export interface Credits {
+  readonly people: readonly Person[];
+  readonly data: readonly DataCredit[];
+  readonly fonts: readonly FontCredit[];
+  readonly packages: readonly PackageCredit[];
+}
+
+export const SOURCE_NOT_RECORDED = "Source not recorded";
+export const LICENCE_NOT_RECORDED = "Licence not recorded";
+
+const KIND_LABELS: Readonly<Record<string, string>> = { atlas: "ATLAS", model: "MODEL" };
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function each<Item>(value: unknown, read: (entry: Record<string, unknown>) => Item | null): Item[] {
+  return Array.isArray(value) ? value.flatMap((entry) => (isRecord(entry) ? (read(entry) ?? []) : [])) : [];
+}
+
+/** Read the credits the app was built with; an entry that lacks its name is left out. */
+export function parseCredits(value: unknown): Credits | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  return {
+    people: each(value["people"], (entry) => {
+      const name = text(entry["name"]);
+      const role = text(entry["role"]);
+      return name === null || role === null ? null : { name, role };
+    }),
+    data: each(value["data"], (entry) => {
+      const id = text(entry["id"]);
+      const title = text(entry["title"]);
+      return id === null || title === null
+        ? null
+        : {
+            id,
+            title,
+            kind: text(entry["kind"]) ?? "",
+            source: text(entry["source"]),
+            licence: text(entry["licence"]),
+            credit: text(entry["credit"]),
+          };
+    }),
+    fonts: each(value["fonts"], (entry) => {
+      const name = text(entry["name"]);
+      const copyright = text(entry["copyright"]);
+      const licence = text(entry["licence"]);
+      return name === null || copyright === null || licence === null ? null : { name, copyright, licence };
+    }),
+    packages: each(value["packages"], (entry) => {
+      const name = text(entry["name"]);
+      const version = text(entry["version"]);
+      return name === null || version === null ? null : { name, version, licence: text(entry["licence"]) };
+    }),
+  };
+}
+
+export function kindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? kind.toUpperCase();
+}
+
+export function sourceText(source: string | null): string {
+  return source ?? SOURCE_NOT_RECORDED;
+}
+
+export function licenceText(licence: string | null): string {
+  return licence ?? LICENCE_NOT_RECORDED;
+}

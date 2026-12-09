@@ -20,6 +20,8 @@ module.exports = {
 			/^\/src($|\/)/,
 			/^\/__tests__($|\/)/,
 			/^\/shell\/__tests__($|\/)/,
+			/^\/shell\/tools($|\/)/,
+			/^\/docs\/guide($|\/)/,
 			/^\/tsconfig\.json$/,
 			/^\/yarn\.lock$/,
 			/^\/\.env($|\.)/,
