@@ -437,8 +437,9 @@ class Project:
 
         Raises:
             ProjectError: If the folder holds no project, or one this code
-                cannot read: written under a newer schema, holding a field
-                it does not know, or not fitting the schema otherwise.
+                cannot read: a file the system refuses to read, one written
+                under a newer schema, holding a field it does not know, or
+                not fitting the schema otherwise.
         """
         state, token = _load(folder)
         return cls(folder, state, token)
@@ -598,7 +599,9 @@ class Project:
         """Compare the project file with the files on disk, changing neither.
 
         Each folder of outputs, and each folder that holds raw images, is
-        listed once. An output that every section of a step shares is
+        listed once. A folder that is not there, or cannot be listed, counts
+        as empty: what the project expects in it is reported missing. An
+        output that every section of a step shares is
         reported when it is missing, never as unrecorded: its being there
         says nothing of any one section.
 
@@ -677,6 +680,8 @@ def _append(history: BinaryIO, line: bytes) -> None:
 
 def _refuse_project(folder: Path) -> None:
     """Refuse a folder in which a new project would meet the files of another."""
+    if os.path.lexists(folder) and not folder.is_dir():
+        raise ProjectError(f"{folder} is not a folder")
     if os.path.lexists(folder / PROJECT_FILE):
         raise ProjectError(f"{folder} already holds a project")
     if os.path.lexists(folder / HISTORY_FILE):
@@ -694,6 +699,8 @@ def _make_folder(folder: Path) -> bool:
         if folder.is_dir():
             return False
         raise ProjectError(f"{folder} is not a folder") from None
+    except NotADirectoryError:
+        raise ProjectError(f"{folder.parent} is not a folder") from None
     return True
 
 
@@ -710,6 +717,8 @@ def _load(folder: Path) -> tuple[ProjectFile, _Token]:
             token = _token(os.fstat(file.fileno()))
     except (FileNotFoundError, NotADirectoryError):
         raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
+    except OSError as error:
+        raise ProjectError(f"{path} cannot be read: {error}") from error
     try:
         state = ProjectFile.model_validate_json(content)
     except ValidationError as error:
@@ -836,7 +845,7 @@ def _messages(error: ValidationError) -> list[str]:
 def _names(folder: str) -> frozenset[str]:
     try:
         return frozenset(os.listdir(folder))
-    except (FileNotFoundError, NotADirectoryError):
+    except OSError:
         return frozenset()
 
 
@@ -862,7 +871,10 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
     if isinstance(images, Path):
         if not images.is_dir():
             raise ProjectError(f"the folder of images does not exist: {images}")
-        sources = list_images(images)
+        try:
+            sources = list_images(images)
+        except OSError as error:
+            raise ProjectError(f"the folder of images cannot be listed: {error}") from error
         if not sources:
             raise ProjectError(f"the folder holds no image: {images}")
     else:

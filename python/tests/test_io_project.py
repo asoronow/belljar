@@ -208,6 +208,29 @@ class TestCreate:
         with pytest.raises(ProjectError, match="does not exist"):
             Project.create(tmp_path / "p", tmp_path / "nowhere")
 
+    def test_folder_of_images_that_cannot_be_listed_is_refused(
+        self, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(self: Path) -> None:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+
+        monkeypatch.setattr(Path, "iterdir", refuse)
+
+        with pytest.raises(ProjectError, match="cannot be listed.*Permission denied"):
+            Project.create(tmp_path / "p", images)
+
+    def test_folder_of_the_project_that_is_a_file_is_refused_and_kept(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        (tmp_path / "p").write_text("mine")
+
+        with pytest.raises(ProjectError, match="p is not a folder"):
+            Project.create(tmp_path / "p", images)
+        with pytest.raises(ProjectError, match="p is not a folder"):
+            Project.create(tmp_path / "p" / "deeper", images)
+
+        assert (tmp_path / "p").read_text() == "mine"
+
     def test_empty_list_of_images_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(ProjectError, match="no image was given"):
             Project.create(tmp_path / "p", [])
@@ -587,6 +610,29 @@ class TestOpen:
     def test_folder_without_a_project_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(ProjectError, match="holds no project"):
             Project.open(tmp_path)
+
+    def test_folder_that_is_a_file_holds_no_project(self, tmp_path: Path) -> None:
+        (tmp_path / "p").write_text("")
+
+        with pytest.raises(ProjectError, match="holds no project"):
+            Project.open(tmp_path / "p")
+
+    def test_project_file_that_is_a_folder_is_refused(self, tmp_path: Path) -> None:
+        (tmp_path / PROJECT_FILE).mkdir()
+
+        with pytest.raises(ProjectError, match="project.json cannot be read"):
+            Project.open(tmp_path)
+
+    def test_project_file_the_system_refuses_to_read_is_refused(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(file: object, *args: object, **kwargs: object) -> None:
+            raise PermissionError(errno.EACCES, "Permission denied", str(file))
+
+        monkeypatch.setattr(project_module, "open", refuse, raising=False)
+
+        with pytest.raises(ProjectError, match="project.json cannot be read.*Permission denied"):
+            Project.open(project.folder)
 
     def test_newer_schema_version_is_refused_with_both_versions_named(
         self, project: Project
@@ -1310,6 +1356,27 @@ class TestCheck:
         project.mark("sharpen", "s1", "done")
 
         assert [found.kind for found in project.check()] == ["output_missing"]
+
+    def test_folder_that_cannot_be_listed_counts_as_empty(
+        self, project: Project, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project.mark("sharpen", "s1", "done")
+        project.output_path("sharpen", "s1").write_bytes(b"")
+        listdir = os.listdir
+
+        def refusing(folder: str) -> list[str]:
+            if folder in (str(images), str(project.folder / "sharpened")):
+                raise PermissionError(errno.EACCES, "Permission denied", folder)
+            return listdir(folder)
+
+        monkeypatch.setattr(project_module.os, "listdir", refusing)
+
+        assert [(found.kind, found.section) for found in project.check()] == [
+            ("source_missing", "s1"),
+            ("output_missing", "s1"),
+            ("source_missing", "s2"),
+            ("source_missing", "s10"),
+        ]
 
     def test_other_files_in_the_folders_are_passed_over(self, project: Project) -> None:
         (project.folder / "annotations" / "Atlas_s1.png").write_bytes(b"")

@@ -301,6 +301,22 @@ class TestOpen:
 
         assert "holds no project" in error["message"]
 
+    def test_folder_that_is_a_file_is_invalid_params(self, client: Client, tmp_path: Path) -> None:
+        (tmp_path / "p").write_text("")
+
+        error = _refused(client, "project.open", {"folder": str(tmp_path / "p")})
+
+        assert "holds no project" in error["message"]
+
+    def test_project_file_that_cannot_be_read_is_invalid_params(
+        self, client: Client, tmp_path: Path
+    ) -> None:
+        (tmp_path / PROJECT_FILE).mkdir()
+
+        error = _refused(client, "project.open", {"folder": str(tmp_path)})
+
+        assert "project.json cannot be read" in error["message"]
+
     def test_newer_schema_version_is_refused_with_a_clear_message(
         self, client: Client, folder: Path
     ) -> None:
