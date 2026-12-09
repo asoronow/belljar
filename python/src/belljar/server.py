@@ -61,11 +61,13 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     newest first and 50 at most, from a list kept in the data directory.
     ``missing`` is true for a folder that holds no ``project.json`` any more;
     such a project stays on the list until it is forgotten. No project is
-    read and no folder looked into.
+    read and no folder looked into. A list that is there and cannot be read is
+    answered with -32603 and a message fit to show, and is left as it is.
 ``projects.forget``
     Params ``{"folder": str}``; takes the folder off the recent projects and
     touches nothing in it: ``{"forgotten": bool}``, false when it was not on
-    the list.
+    the list. A list that cannot be read or written is answered with -32603
+    and a message fit to show.
 ``project.status``
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
     step, the sections it is pending, done and failed for. With ``sections``
