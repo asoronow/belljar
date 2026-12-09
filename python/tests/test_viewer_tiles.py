@@ -126,6 +126,22 @@ class TestDisplayRange:
             tuple(np.percentile(thinned[thinned != 0], [0.5, 99.8]))
         )
 
+    def test_pixels_that_are_not_finite_count_for_nothing(self) -> None:
+        channel = np.zeros((100, 100), dtype=np.float32)
+        channel[:50] = np.arange(1, 5001, dtype=np.float32).reshape(50, 100)
+        finite = channel[channel != 0]
+        channel[60, :10] = np.nan
+        channel[61, :10] = np.inf
+        channel[62, :10] = -np.inf
+
+        assert display_range(channel) == pytest.approx(tuple(np.percentile(finite, [0.5, 99.8])))
+
+    def test_channel_with_no_finite_pixel_is_black(self) -> None:
+        channel = np.full((4, 4), np.nan, dtype=np.float64)
+        channel[0, 0] = np.inf
+
+        assert not to_display(channel, *display_range(channel)).any()
+
     def test_channel_of_zeros_is_black(self) -> None:
         channel = np.zeros((4, 4), dtype=np.uint8)
 
@@ -146,6 +162,30 @@ class TestToDisplay:
 
         assert shown.dtype == np.uint8
         assert shown.tolist() == [[0, 0, 102, 255, 255]]
+
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_pixels_that_are_not_finite_are_shown_as_0(self, dtype: type) -> None:
+        channel = np.array([[np.nan, np.inf, -np.inf, 110, 50]], dtype=dtype)
+
+        assert to_display(channel, 10.0, 110.0).tolist() == [[0, 0, 0, 255, 102]]
+
+    def test_float_image_with_holes_is_built(self, tmp_path: Path) -> None:
+        image = _textured(40, 60, np.uint16).astype(np.float32)
+        image[:5] = np.nan
+        image[5, 0] = np.inf
+        tifffile.imwrite(tmp_path / "image.tif", image)
+        folder = tmp_path / "tiles" / "image"
+
+        meta = build_section(folder, TileSource("source", tmp_path / "image.tif"), NoProgress())
+
+        (bounds,) = meta["display_range"]
+        finite = image[np.isfinite(image)]
+        assert bounds == pytest.approx(list(np.percentile(finite, [0.5, 99.8])))
+        assert json.loads((folder / META_FILE).read_text())["display_range"] == [bounds]
+        shown = _tile(folder, 0, 0, 0, 0)
+        assert not shown[:5].any()
+        assert shown[5, 0] == 0
+        assert shown[6:].any()
 
     def test_rows_beyond_one_strip_are_converted_too(self) -> None:
         channel = _textured(700, 30, np.uint16)

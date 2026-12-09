@@ -15,7 +15,9 @@ top left corner.
 
 The grey levels of a channel are its values between two bounds, the display
 range, spread over 0 to 255: the 0.5 and the 99.8 percentile of the pixels
-that are not zero, taken on a thinned copy of the channel.
+that are not zero, taken on a thinned copy of the channel. In an image of
+floating point values, the pixels that are not numbers or are infinite count
+for nothing in the range and are shown as 0.
 
 ``meta.json`` says what the tiles were made of::
 
@@ -214,11 +216,13 @@ def display_range(channel: NDArray[Any]) -> tuple[float, float]:
         The 0.5 and the 99.8 percentile of the pixels that are not zero, of
         every ``n``-th pixel along both axes where the channel is large. A
         channel of one value has it shown as white, and one of zeros alone
-        is black.
+        is black. Pixels that are not numbers, or are infinite, are left out.
     """
     step = max(1, math.ceil(max(channel.shape) / _RANGE_SAMPLE_SIDE))
     sample = channel[::step, ::step]
     lit = sample[sample != 0]
+    if np.issubdtype(channel.dtype, np.floating):
+        lit = lit[np.isfinite(lit)]
     if lit.size == 0:
         return (0.0, 1.0)
     low, high = (float(bound) for bound in np.percentile(lit, _RANGE_PERCENTILES))
@@ -230,7 +234,10 @@ def display_range(channel: NDArray[Any]) -> tuple[float, float]:
 
 
 def to_display(channel: NDArray[Any], low: float, high: float) -> NDArray[np.uint8]:
-    """Spread the values of a channel between two bounds over the grey levels 0 to 255."""
+    """Spread the values of a channel between two bounds over the grey levels 0 to 255.
+
+    A pixel that is not a number, or is infinite, is shown as 0.
+    """
     scale = 255.0 / (high - low)
     table: NDArray[np.uint8] | None = None
     if channel.dtype in (np.uint8, np.uint16):
@@ -244,6 +251,7 @@ def to_display(channel: NDArray[Any], low: float, high: float) -> NDArray[np.uin
             shown[top : top + _STRIP_ROWS] = table[strip]
         else:
             levels = (strip.astype(np.float64) - low) * scale
+            levels[~np.isfinite(levels)] = 0.0
             shown[top : top + _STRIP_ROWS] = np.clip(np.rint(levels), 0, 255)
     return shown
 
