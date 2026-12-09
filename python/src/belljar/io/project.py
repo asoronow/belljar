@@ -33,6 +33,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -223,11 +224,16 @@ class ProjectFile(_Model):
 
     @model_validator(mode="after")
     def _stems_are_unique(self) -> ProjectFile:
-        seen: set[str] = set()
+        seen: dict[str, str] = {}
         for section in self.sections:
-            if section.stem in seen:
-                raise ValueError(f"two sections have the stem {section.stem!r}")
-            seen.add(section.stem)
+            key = _stem_key(section.stem)
+            if key in seen:
+                raise ValueError(
+                    f"the sections {seen[key]!r} and {section.stem!r} would share their outputs"
+                    if seen[key] != section.stem
+                    else f"two sections have the stem {section.stem!r}"
+                )
+            seen[key] = section.stem
         return self
 
 
@@ -249,6 +255,15 @@ class Mismatch:
     section: str
     step: StepName | None
     path: Path
+
+
+def _stem_key(stem: str) -> str:
+    """What two stems share when their outputs would be one file on some filesystem.
+
+    macOS and Windows keep one file for two names that differ in case, and
+    macOS for two that spell an accented letter differently.
+    """
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", stem).casefold())
 
 
 def natural_key(name: str) -> tuple[tuple[str | int, ...], str]:
@@ -806,8 +821,8 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _listed(names: Sequence[str], limit: int = 5) -> str:
-    shown = ", ".join(names[:limit])
+def _listed(names: Sequence[str], limit: int = 5, separator: str = ", ") -> str:
+    shown = separator.join(names[:limit])
     return shown if len(names) <= limit else f"{shown} and {len(names) - limit} more"
 
 
@@ -860,12 +875,12 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
 
     by_stem: dict[str, list[str]] = {}
     for path in sources:
-        by_stem.setdefault(section_stem(path), []).append(path.name)
-    shared = [f"{stem} ({', '.join(names)})" for stem, names in by_stem.items() if len(names) > 1]
+        by_stem.setdefault(_stem_key(section_stem(path)), []).append(path.name)
+    shared = [f"{', '.join(names)}" for names in by_stem.values() if len(names) > 1]
     if shared:
         raise ProjectError(
-            "images whose names are the same up to the first dot would share their outputs: "
-            + _listed(shared)
+            "images whose names are the same up to the first dot, but for case and the "
+            "spelling of accents, would share their outputs: " + _listed(shared, separator="; ")
         )
     return sorted((path.absolute() for path in sources), key=lambda path: natural_key(path.name))
 

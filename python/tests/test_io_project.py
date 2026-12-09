@@ -171,7 +171,28 @@ class TestCreate:
     def test_images_that_would_share_their_outputs_are_refused(self, tmp_path: Path) -> None:
         images = write_folder(tmp_path / "raw", ["s1.png", "s1.ch2.png"])
 
-        with pytest.raises(ProjectError, match=r"s1 \(s1\.ch2\.png, s1\.png\)"):
+        with pytest.raises(ProjectError, match=r"share their outputs: s1\.ch2\.png, s1\.png$"):
+            Project.create(tmp_path / "p", images)
+
+        assert not (tmp_path / "p").exists()
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            ("S1.png", "s1.png"),
+            ("caf\u00e9.png", "cafe\u0301.png"),
+            ("Stra\u00dfe.png", "STRASSE.png"),
+        ],
+    )
+    def test_images_whose_stems_differ_in_case_or_in_the_spelling_of_an_accent_are_refused(
+        self, tmp_path: Path, first: str, second: str
+    ) -> None:
+        images = [
+            write_png(write_folder(tmp_path / "a", []) / first),
+            write_png(write_folder(tmp_path / "b", []) / second),
+        ]
+
+        with pytest.raises(ProjectError, match="share their outputs"):
             Project.create(tmp_path / "p", images)
 
         assert not (tmp_path / "p").exists()
@@ -633,6 +654,17 @@ class TestOpen:
         path.write_text(json.dumps(written))
 
         with pytest.raises(ProjectError, match="two sections have the stem 's1'"):
+            Project.open(project.folder)
+
+    def test_two_sections_whose_stems_differ_in_case_only_are_refused(
+        self, project: Project
+    ) -> None:
+        path = project.folder / PROJECT_FILE
+        written = json.loads(path.read_text())
+        written["sections"][1]["stem"] = "S1"
+        path.write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="'s1' and 'S1' would share their outputs"):
             Project.open(project.folder)
 
 
