@@ -1,4 +1,4 @@
-import type { ServerStatus } from "../api.mjs";
+import type { InvokeOutcome, ServerStatus } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
@@ -18,6 +18,9 @@ export interface SystemInfo {
   readonly freeBytes: number | null;
 }
 
+/** What is known of the machine: null until it has been asked, "unknown" when asking failed. */
+export type SystemKnowledge = SystemInfo | "unknown" | null;
+
 export interface Activity {
   readonly group: FileGroup;
   /** The share of the work done, from 0 to 1; null while it cannot be told. */
@@ -28,7 +31,7 @@ export interface SetupState {
   readonly server: ServerStatus;
   readonly models: readonly FileRow[] | null;
   readonly atlas: readonly FileRow[] | null;
-  readonly system: SystemInfo | null;
+  readonly system: SystemKnowledge;
   readonly activity: Activity | null;
   /** Whether the last attempt to fetch the files left some of them missing. */
   readonly fetchFailed: boolean;
@@ -128,6 +131,18 @@ export function parseSystem(result: unknown): SystemInfo | null {
   };
 }
 
+/**
+ * What an answer to `system.status` leaves known. A failed or unreadable
+ * answer leaves what was known before, and "unknown" when that was nothing.
+ */
+export function systemAfter(outcome: InvokeOutcome, before: SystemKnowledge): SystemInfo | "unknown" {
+  const told = outcome.ok ? parseSystem(outcome.result) : null;
+  if (told !== null) {
+    return told;
+  }
+  return before === null ? "unknown" : before;
+}
+
 /** Whether a fetch result says that every file came through. */
 export function fetchSucceeded(result: unknown): boolean {
   return isRecord(result) && result["success"] === true;
@@ -174,17 +189,20 @@ function environmentTile(server: ServerStatus): Tile {
   }
 }
 
-function gpuTile(system: SystemInfo | null): Tile {
+function gpuTile(system: SystemKnowledge): Tile {
   if (system === null) {
     return { label: "GPU", value: "CHECKING", note: "", tone: "plain" };
+  }
+  if (system === "unknown") {
+    return { label: "GPU", value: "UNKNOWN", note: "", tone: "plain" };
   }
   return system.gpu
     ? { label: "GPU", value: "READY", note: "", tone: "good" }
     : { label: "GPU", value: "NOT FOUND", note: "RUNS WILL BE SLOW", tone: "warn" };
 }
 
-function diskTile(system: SystemInfo | null): Tile {
-  const free = system?.freeBytes ?? null;
+function diskTile(system: SystemKnowledge): Tile {
+  const free = system === null || system === "unknown" ? null : system.freeBytes;
   return { label: "FREE DISK", value: free === null ? "—" : formatBytes(free), note: "", tone: "plain" };
 }
 

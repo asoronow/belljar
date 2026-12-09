@@ -9,6 +9,7 @@ import {
   parseAtlasFiles,
   parseModelFiles,
   parseSystem,
+  systemAfter,
   viewOf,
   type FileRow,
   type SetupState,
@@ -104,6 +105,28 @@ test("the system status tells whether there is a gpu and how much disk is free, 
   });
   assert.equal(parseSystem({ gpu: true }), null);
   assert.equal(parseSystem(null), null);
+});
+
+test("a system status that fails or cannot be read leaves the machine unknown, not being checked", () => {
+  const failed = { ok: false, error: { kind: "failed", code: -32603, message: "boom" } } as const;
+
+  assert.equal(systemAfter(failed, null), "unknown");
+  assert.equal(systemAfter({ ok: true, result: "pong" }, null), "unknown");
+  assert.deepEqual(
+    systemAfter({ ok: true, result: { gpu: { available: true, name: "x" }, disk: { free_bytes: 5 } } }, "unknown"),
+    { gpu: true, freeBytes: 5 },
+  );
+
+  const view = viewOf(ready({ system: "unknown" }));
+  assert.deepEqual(view.tiles[1], { label: "GPU", value: "UNKNOWN", note: "", tone: "plain" });
+  assert.equal(view.tiles[2]?.value, "—");
+  assert.equal(view.banner, null);
+});
+
+test("a system status that fails after one that answered leaves what was known", () => {
+  const known = { gpu: false, freeBytes: 9 };
+
+  assert.equal(systemAfter({ ok: false, error: { kind: "unavailable", code: null, message: "gone" } }, known), known);
 });
 
 test("only a result that says so counts as a fetch that succeeded", () => {

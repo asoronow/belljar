@@ -9,7 +9,7 @@ import {
   missingIn,
   parseAtlasFiles,
   parseModelFiles,
-  parseSystem,
+  systemAfter,
   viewOf,
   type BannerAction,
   type FileGroup,
@@ -118,9 +118,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
 
   async function loadSystem(): Promise<void> {
     const outcome = await shell.invoke("system.status");
-    if (outcome.ok) {
-      set({ system: parseSystem(outcome.result) });
-    }
+    set({ system: systemAfter(outcome, state.system) });
   }
 
   async function load(): Promise<void> {
