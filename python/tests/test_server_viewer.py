@@ -1,0 +1,543 @@
+"""The viewer methods of the JSON-RPC server, and the thread that computes them."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+import tifffile
+from PIL import Image
+
+from belljar.atlas import factory
+from belljar.atlas.section_slice import slice_for_alignment
+from belljar.config import BelljarConfig
+from belljar.io.project import Project, ProjectSettings
+from belljar.pipeline.align import AlignStep
+from belljar.server import BelljarServer
+from belljar.types import SliceAlignment, StepResult
+from belljar.viewer import tiles
+from tests.atlas_source import ArrayAtlas
+from tests.server_client import TIME_LIMIT, Client, HeldJob
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+INVALID_REQUEST = -32600
+INVALID_PARAMS = -32602
+INTERNAL_ERROR = -32603
+CANCELLED = {"code": -32800, "message": "Request cancelled"}
+
+STRUCTURES = {
+    1: {"name": "Front", "acronym": "FRT", "id_path": "997/1"},
+    2: {"name": "Back", "acronym": "BCK", "id_path": "997/2"},
+    3: {"name": "Ball", "acronym": "BLL", "id_path": "997/3"},
+}
+
+
+class CountingAtlas(ArrayAtlas):
+    """An atlas that counts how often its annotation was loaded, which takes a moment."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.loads = 0
+        self.loading = threading.Event()
+        self._loaded: NDArray[Any] | None = None
+
+    @property
+    def annotation(self) -> NDArray[Any]:
+        if self._loaded is None:
+            self.loads += 1
+            self.loading.set()
+            time.sleep(0.2)
+            self._loaded = self._annotation
+        return self._loaded
+
+
+class HeldView:
+    """A viewer method whose first request is held until the test releases it.
+
+    Attributes:
+        held: Set once the first request is being computed.
+        release: Set by the test to let it go on.
+        computed: The params of the requests that were computed, in order.
+    """
+
+    def __init__(self) -> None:
+        self.held = threading.Event()
+        self.release = threading.Event()
+        self.computed: list[Any] = []
+
+    def accept(self, params: Any) -> Any:
+        def run() -> Any:
+            if not self.computed:
+                self.held.set()
+                assert self.release.wait(TIME_LIMIT), "the test never released the request"
+            self.computed.append(params)
+            return params
+
+        return run
+
+    def wait_until_held(self) -> None:
+        assert self.held.wait(TIME_LIMIT), "the request was not taken up"
+
+
+@pytest.fixture
+def atlas(
+    monkeypatch: pytest.MonkeyPatch, synthetic_atlas: np.ndarray, synthetic_annotation: np.ndarray
+) -> CountingAtlas:
+    """The atlas the server makes, and how many of them it made in ``made``."""
+    atlas = CountingAtlas(synthetic_atlas, synthetic_annotation, STRUCTURES)
+    made: list[BelljarConfig] = []
+    atlas.made = made  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        factory, "create_atlas_provider", lambda config: made.append(config) or atlas
+    )
+    return atlas
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> BelljarServer:
+    return BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))
+
+
+@pytest.fixture
+def client(server: BelljarServer) -> Iterator[Client]:
+    with Client(server) as client:
+        yield client
+
+
+@pytest.fixture
+def images(tmp_path: Path) -> Path:
+    folder = tmp_path / "raw"
+    folder.mkdir()
+    rng = np.random.default_rng(0)
+    for name in ("s1", "s2", "s3"):
+        tifffile.imwrite(folder / f"{name}.tif", rng.integers(1, 4000, (40, 60), dtype=np.uint16))
+    return folder
+
+
+@pytest.fixture
+def folder(tmp_path: Path, images: Path) -> Path:
+    Project.create(tmp_path / "project", images)
+    return tmp_path / "project"
+
+
+def _pixels(encoded: str) -> NDArray[Any]:
+    return np.array(Image.open(io.BytesIO(base64.b64decode(encoded))))
+
+
+class TestViewerThread:
+    def test_request_is_answered_while_a_job_runs(self, server: BelljarServer) -> None:
+        job = HeldJob()
+        server.register_job("test.job", job.accept)
+        server.register_view("test.view", lambda params: lambda: {"seen": params})
+        with Client(server) as client:
+            job_id = client.request("test.job")
+            job.wait_until_held()
+
+            answer = client.call("test.view", {"n": 1})
+
+            assert answer["result"] == {"seen": {"n": 1}}
+            assert not job.finished
+            job.release.set()
+            assert client.response()["id"] == job_id
+
+    def test_control_methods_are_answered_while_a_request_is_computed(
+        self, server: BelljarServer
+    ) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        with Client(server) as client:
+            view_id = client.request("test.view", {"n": 1})
+            view.wait_until_held()
+
+            assert client.call("ping")["result"] == "pong"
+
+            view.release.set()
+            assert client.response() == {"jsonrpc": "2.0", "result": {"n": 1}, "id": view_id}
+
+    def test_newer_request_takes_the_place_of_the_one_that_waits(
+        self, server: BelljarServer
+    ) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        with Client(server) as client:
+            first = client.request("test.view", {"n": 1})
+            view.wait_until_held()
+            second = client.request("test.view", {"n": 2})
+            third = client.request("test.view", {"n": 3})
+
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": second}
+            fourth = client.request("test.view", {"n": 4})
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": third}
+
+            view.release.set()
+            assert client.response() == {"jsonrpc": "2.0", "result": {"n": 1}, "id": first}
+            assert client.response() == {"jsonrpc": "2.0", "result": {"n": 4}, "id": fourth}
+        assert view.computed == [{"n": 1}, {"n": 4}]
+
+    def test_request_of_another_method_keeps_its_place(self, server: BelljarServer) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        server.register_view("test.other", lambda params: lambda: "other")
+        with Client(server) as client:
+            first = client.request("test.view", {"n": 1})
+            view.wait_until_held()
+            second = client.request("test.view", {"n": 2})
+            other = client.request("test.other")
+            third = client.request("test.view", {"n": 3})
+
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": second}
+            view.release.set()
+            assert [client.response()["id"] for _ in range(3)] == [first, other, third]
+
+    def test_request_that_waits_at_shutdown_is_cancelled_and_the_running_one_answered(
+        self, server: BelljarServer
+    ) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        client = Client(server)
+        with client:
+            first = client.request("test.view", {"n": 1})
+            view.wait_until_held()
+            second = client.request("test.view", {"n": 2})
+            shutdown = client.request("shutdown")
+
+            assert client.response() == {"jsonrpc": "2.0", "result": None, "id": shutdown}
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": second}
+            view.release.set()
+            assert client.response() == {"jsonrpc": "2.0", "result": {"n": 1}, "id": first}
+        client.assert_nothing_more_was_written()
+
+    def test_request_without_an_id_is_not_computed(self, server: BelljarServer) -> None:
+        computed: list[Any] = []
+        server.register_view("test.view", lambda params: lambda: computed.append(params))
+        with Client(server) as client:
+            client.notify("test.view", {"n": 1})
+
+            answer = client.response()
+
+            assert answer["id"] is None
+            assert answer["error"]["code"] == INVALID_REQUEST
+            assert "test.view" in answer["error"]["message"]
+            assert client.call("ping")["result"] == "pong"
+        assert computed == []
+
+    def test_request_that_fails_is_answered_and_the_next_one_computed(
+        self, server: BelljarServer
+    ) -> None:
+        def accept(params: Any) -> Any:
+            def run() -> Any:
+                if params["fail"]:
+                    raise RuntimeError("no such plane")
+                return "fine"
+
+            return run
+
+        server.register_view("test.view", accept)
+        with Client(server) as client:
+            failed = client.call("test.view", {"fail": True})
+            answered = client.call("test.view", {"fail": False})
+
+        assert failed["error"]["code"] == INTERNAL_ERROR
+        assert failed["error"]["message"] == "no such plane"
+        assert answered["result"] == "fine"
+
+    def test_params_are_checked_when_the_request_is_read(self, server: BelljarServer) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        with Client(server) as client:
+            client.request("test.view", {"n": 1})
+            view.wait_until_held()
+
+            refused = client.call("view.atlas_slice", {"ap": "front"})
+
+            assert refused["error"]["code"] == INVALID_PARAMS
+            view.release.set()
+            client.response()
+
+    def test_name_of_a_viewer_method_is_taken(self, server: BelljarServer) -> None:
+        with pytest.raises(ValueError, match="view.atlas_slice"):
+            server.register_control("view.atlas_slice", lambda params: None)
+        with pytest.raises(ValueError, match="ping"):
+            server.register_view("ping", lambda params: lambda: None)
+
+
+class TestAtlasSlice:
+    def test_slice_is_the_one_the_align_step_cuts(
+        self, client: Client, atlas: CountingAtlas
+    ) -> None:
+        answer = client.call("view.atlas_slice", {"ap": 41, "angle_x": 6.5, "angle_y": -4})
+
+        aligned = slice_for_alignment(
+            atlas,
+            SliceAlignment(section_name="s", ap_position=41, x_angle=6.5, y_angle=-4),
+            BelljarConfig().atlas.cerebrum_parent_ids,
+        )
+        shown = answer["result"]
+        assert sorted(shown) == ["height", "outlines_png", "pixel_um", "reference_png", "width"]
+        assert (shown["width"], shown["height"], shown["pixel_um"]) == (50, 60, 10.0)
+        assert np.array_equal(_pixels(shown["reference_png"]), aligned.reference)
+
+    def test_every_param_but_the_plane_is_optional(
+        self, client: Client, atlas: CountingAtlas
+    ) -> None:
+        answer = client.call(
+            "view.atlas_slice",
+            {
+                "ap": 33.4,
+                "angle_x": 3,
+                "angle_y": 2,
+                "hemisphere": "L",
+                "tilt_model": "linear",
+                "max_size": 30,
+            },
+        )
+
+        shown = answer["result"]
+        assert (shown["width"], shown["height"]) == (12, 30)
+        assert shown["pixel_um"] == pytest.approx(10.0 * 25 / 12)
+
+    def test_project_of_one_hemisphere_is_shown_the_left_half(
+        self, client: Client, atlas: CountingAtlas, tmp_path: Path, images: Path
+    ) -> None:
+        Project.create(tmp_path / "half", images, settings=ProjectSettings(hemispheres="one"))
+        plane = {"ap": 50, "angle_x": 0, "angle_y": 0}
+
+        half = client.call("view.atlas_slice", {**plane, "folder": str(tmp_path / "half")})
+        whole = client.call(
+            "view.atlas_slice", {**plane, "folder": str(tmp_path / "half"), "hemisphere": "W"}
+        )
+
+        assert half["result"]["width"] == 25
+        assert whole["result"]["width"] == 50
+
+    def test_project_of_both_hemispheres_is_shown_the_whole_brain(
+        self, client: Client, atlas: CountingAtlas, folder: Path
+    ) -> None:
+        answer = client.call(
+            "view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": str(folder)}
+        )
+
+        assert answer["result"]["width"] == 50
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"angle_x": 0, "angle_y": 0},
+            {"ap": 50, "angle_x": 0},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": "R"},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "max_size": 0},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": "relative"},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "zoom": 2},
+        ],
+    )
+    def test_params_that_do_not_fit_are_refused(
+        self, client: Client, atlas: CountingAtlas, params: dict[str, Any]
+    ) -> None:
+        answer = client.call("view.atlas_slice", params)
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert atlas.loads == 0
+
+    def test_plane_outside_the_atlas_is_refused(self, client: Client, atlas: CountingAtlas) -> None:
+        answer = client.call("view.atlas_slice", {"ap": 400, "angle_x": 0, "angle_y": 0})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert "outside the atlas" in answer["error"]["message"]
+
+    def test_folder_that_holds_no_project_is_refused(
+        self, client: Client, atlas: CountingAtlas, tmp_path: Path
+    ) -> None:
+        answer = client.call(
+            "view.atlas_slice",
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": str(tmp_path / "nowhere")},
+        )
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+
+    def test_atlas_that_cannot_be_loaded_is_an_error_of_the_server(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class Broken(ArrayAtlas):
+            @property
+            def annotation(self) -> Any:
+                raise ValueError("the annotation file is damaged")
+
+        broken = Broken(np.zeros((2, 2, 2), np.uint8), np.zeros((2, 2, 2), np.uint32), {})
+        monkeypatch.setattr(factory, "create_atlas_provider", lambda config: broken)
+
+        answer = client.call("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
+
+        assert answer["error"]["code"] == INTERNAL_ERROR
+        assert answer["error"]["message"] == "the annotation file is damaged"
+
+
+class TestRegionAt:
+    def test_names_the_structure_under_a_pixel(self, client: Client, atlas: CountingAtlas) -> None:
+        plane = {"ap": 40, "angle_x": 0, "angle_y": 0}
+
+        ball = client.call("view.region_at", {**plane, "x": 25, "y": 30})
+        front = client.call("view.region_at", {**plane, "x": 2, "y": 2})
+
+        assert ball["result"] == {"id": 3, "acronym": "BLL", "name": "Ball"}
+        assert front["result"] == {"id": 1, "acronym": "FRT", "name": "Front"}
+
+    def test_pixel_is_one_of_the_slice_as_shown(self, client: Client, atlas: CountingAtlas) -> None:
+        plane = {"ap": 40, "angle_x": 0, "angle_y": 0, "max_size": 30}
+
+        ball = client.call("view.region_at", {**plane, "x": 12, "y": 15})
+        outside = client.call("view.region_at", {**plane, "x": 25, "y": 15})
+
+        assert ball["result"]["id"] == 3
+        assert outside["error"]["code"] == INVALID_PARAMS
+        assert "outside the slice" in outside["error"]["message"]
+
+    def test_point_is_required(self, client: Client, atlas: CountingAtlas) -> None:
+        answer = client.call("view.region_at", {"ap": 40, "angle_x": 0, "angle_y": 0, "x": 1})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+
+
+class TestOneAtlas:
+    def test_viewer_and_pipeline_job_that_ask_at_once_load_the_atlas_once(
+        self, client: Client, atlas: CountingAtlas, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        read: list[Any] = []
+
+        def run(step: AlignStep, progress: object, params: object) -> StepResult:
+            read.append(step.atlas_provider)
+            read.append(step.atlas_provider.annotation)
+            return StepResult(success=True)
+
+        monkeypatch.setattr(AlignStep, "run", run)
+        (tmp_path / "in").mkdir()
+
+        job = client.request(
+            "pipeline.align",
+            {
+                "input_dir": str(tmp_path / "in"),
+                "output_dir": str(tmp_path / "out"),
+                "alignments": [],
+            },
+        )
+        assert atlas.loading.wait(TIME_LIMIT)
+        view = client.request("view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0})
+        answers = {answer["id"]: answer for answer in (client.response(), client.response())}
+
+        assert answers[job]["result"]["success"] is True
+        assert answers[view]["result"]["width"] == 50
+        assert atlas.loads == 1
+        assert len(atlas.made) == 1  # type: ignore[attr-defined]
+        assert read[0] is atlas
+
+    def test_atlas_is_kept_when_other_settings_change(
+        self, client: Client, atlas: CountingAtlas
+    ) -> None:
+        plane = {"ap": 50, "angle_x": 0, "angle_y": 0}
+        client.call("view.atlas_slice", plane)
+
+        client.call("config.set", {"align": {"torch_threads": 2}})
+        client.call("view.atlas_slice", plane)
+
+        assert atlas.loads == 1
+        assert len(atlas.made) == 1  # type: ignore[attr-defined]
+
+
+class TestBuildTiles:
+    def test_tiles_of_every_section_are_built_with_a_notification_before_each(
+        self, client: Client, folder: Path
+    ) -> None:
+        request_id = client.request("view.build_tiles", {"folder": str(folder)})
+
+        answer = client.response()
+
+        assert answer["result"] == {"built": ["s1", "s2", "s3"], "current": [], "failed": []}
+        sent = client.progress(request_id)
+        assert [(note["current"], note["total"], note["section"]) for note in sent] == [
+            (0, 3, "s1"),
+            (1, 3, "s2"),
+            (2, 3, "s3"),
+            (3, 3, None),
+        ]
+        for stem in ("s1", "s2", "s3"):
+            meta = json.loads((folder / "tiles" / stem / "meta.json").read_text())
+            assert (meta["width"], meta["height"], meta["channels"]) == (60, 40, 1)
+            assert (folder / "tiles" / stem / "0" / "0" / "0_0.png").is_file()
+
+    def test_sections_named_are_built_and_current_ones_passed_over(
+        self, client: Client, folder: Path
+    ) -> None:
+        first = client.call("view.build_tiles", {"folder": str(folder), "sections": ["s2"]})
+        second = client.call("view.build_tiles", {"folder": str(folder)})
+
+        assert first["result"] == {"built": ["s2"], "current": [], "failed": []}
+        assert second["result"] == {"built": ["s1", "s3"], "current": ["s2"], "failed": []}
+
+    def test_project_made_without_a_tiles_folder_gets_one(
+        self, client: Client, folder: Path
+    ) -> None:
+        (folder / "tiles").rmdir()
+
+        opened = client.call("project.open", {"folder": str(folder)})
+        answer = client.call("view.build_tiles", {"folder": str(folder), "sections": ["s1"]})
+
+        assert opened["result"]["name"] == "project"
+        assert answer["result"]["built"] == ["s1"]
+
+    def test_cancelled_build_keeps_the_sections_it_finished(
+        self, server: BelljarServer, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        held = threading.Event()
+        release = threading.Event()
+        build_section = tiles.build_section
+
+        def hold_second(target: Path, *args: Any) -> Any:
+            built = build_section(target, *args)
+            if target.name == "s2":
+                held.set()
+                assert release.wait(TIME_LIMIT)
+            return built
+
+        monkeypatch.setattr(tiles, "build_section", hold_second)
+        with Client(server) as client:
+            request_id = client.request("view.build_tiles", {"folder": str(folder)})
+            assert held.wait(TIME_LIMIT)
+            assert client.call("cancel", {"id": request_id})["result"] == {"cancelled": True}
+            release.set()
+
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": request_id}
+        assert sorted(path.name for path in (folder / "tiles").iterdir()) == ["s1", "s2"]
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {},
+            {"folder": "relative"},
+            {"folder": "/x", "sections": "s1"},
+            {"folder": "/x", "all": 1},
+        ],
+    )
+    def test_params_that_do_not_fit_are_refused_unqueued(
+        self, client: Client, params: dict[str, Any]
+    ) -> None:
+        assert client.call("view.build_tiles", params)["error"]["code"] == INVALID_PARAMS
+
+    def test_folder_without_a_project_and_unknown_section_are_refused(
+        self, client: Client, folder: Path, tmp_path: Path
+    ) -> None:
+        nowhere = client.call("view.build_tiles", {"folder": str(tmp_path / "nowhere")})
+        unknown = client.call("view.build_tiles", {"folder": str(folder), "sections": ["s9"]})
+
+        assert nowhere["error"]["code"] == INVALID_PARAMS
+        assert unknown["error"]["code"] == INVALID_PARAMS
+        assert "s9" in unknown["error"]["message"]
