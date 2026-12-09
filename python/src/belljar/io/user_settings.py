@@ -277,7 +277,7 @@ class UserSettings:
             return
         version = content.get("schema_version") if isinstance(content, dict) else None
         values = content.get("values") if isinstance(content, dict) else None
-        if type(version) is not int or not isinstance(values, dict):
+        if type(version) is not int or version < 1 or not isinstance(values, dict):
             self._found("malformed", "The settings file does not hold settings")
             return
         if version > SCHEMA_VERSION:
