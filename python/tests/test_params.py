@@ -199,11 +199,11 @@ class TestCountUsesProviderStructureMap:
 class TestPositionsAtlas:
     BASE = {"input_dir": "/i", "output_dir": "/o", "alignments": []}
 
-    def test_alignments_that_name_no_atlas_are_in_the_adult_one(self) -> None:
-        params = AlignParams.model_validate(self.BASE)
+    def test_alignments_need_not_name_an_atlas(self) -> None:
+        assert AlignParams.model_validate(self.BASE).positions_atlas is None
 
-        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319)
-        assert params.positions_atlas == ADULT_POSITION_ATLAS
+    def test_adult_atlas_of_the_estimator_is_the_2022_annotation(self) -> None:
+        assert PositionAtlas("allen_ccfv3_2022_10um", 1320, 1, 1319) == ADULT_POSITION_ATLAS
 
     def test_alignments_name_the_atlas_of_their_positions_and_where_its_brain_lies(self) -> None:
         stated = {

@@ -34,6 +34,7 @@ import torch
 
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.provider import AtlasProvider
+from belljar.config import ADULT
 from belljar.evaluation.structures import StructureGroups
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
@@ -51,7 +52,7 @@ from belljar.pipeline.section_alignment import (
 from belljar.registration import weights as registration_weights
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
-from belljar.types import StepResult
+from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,8 +88,8 @@ class AlignStep(PipelineStep[AlignParams]):
         as :func:`belljar.pipeline.section_alignment.section_summary` gives
         it. Its ``warnings`` name the sections that failed and those that
         want looking at. A position stated in planes of an atlas whose brain
-        lies between other planes than that of the run,
-        ``params.positions_atlas``, is converted to the atlas of the run,
+        lies between other planes than that of the run is converted to the
+        atlas of the run, as ``AlignParams.positions_atlas`` describes,
         and its section is among those that want looking at. When no section
         was aligned the step fails, and its
         ``errors`` say why the first few sections failed and how many more
@@ -136,6 +137,11 @@ class AlignStep(PipelineStep[AlignParams]):
         for image in images:
             image_of.setdefault(image.stem, image)
         polarity = None if params.polarity == "auto" else params.polarity
+        positions_atlas = params.positions_atlas
+        if positions_atlas is None and self.config.atlas.age_range != ADULT:
+            # Only the estimator places sections without naming an atlas, and it places them
+            # in the adult one.
+            positions_atlas = ADULT_POSITION_ATLAS
         total = len(params.alignments)
         summaries: list[dict[str, Any]] = []
         # A failure is a warning of its section, and an error of the run when every section has
@@ -154,7 +160,7 @@ class AlignStep(PipelineStep[AlignParams]):
                     warnings.append(failures[-1])
                     continue
                 report = aligner.align_file(
-                    image, alignment, params.output_dir, polarity, params.positions_atlas
+                    image, alignment, params.output_dir, polarity, positions_atlas
                 )
             except Exception as error:
                 failures.append(f"Failed to register {name}: {error}")

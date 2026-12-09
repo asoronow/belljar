@@ -94,8 +94,7 @@ def _load_estimates(estimates_path: Path) -> dict[str, Any]:
 
     Returns:
         Its ``alignments`` and, when the file names it, the
-        ``positions_atlas`` their positions are stated in. A file that names
-        none states them in the adult atlas.
+        ``positions_atlas`` their positions are stated in.
     """
     try:
         with open(estimates_path) as f:

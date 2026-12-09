@@ -209,13 +209,13 @@ class TestAlign:
         assert params.alignments[0].tilt_model == "rotation"
         assert config.align.fetch_weights is True
 
-    def test_align_with_its_former_params_reads_the_positions_in_the_adult_atlas(
+    def test_align_with_its_former_params_names_no_atlas_for_its_positions(
         self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]
     ) -> None:
         self._align(client)
 
         ((_, params),) = runs
-        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+        assert params.positions_atlas is None
 
     def test_align_takes_the_atlas_its_positions_are_stated_in(
         self, client: Client, runs: list[tuple[BelljarConfig, AlignParams]]

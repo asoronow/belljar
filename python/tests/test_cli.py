@@ -275,7 +275,7 @@ class TestParamConstruction:
         assert [row.section_name for row in params.alignments] == ["s0"]
         assert args.no_fetch is False
 
-    def test_estimates_that_name_no_atlas_are_read_in_the_adult_one(self, estimates: Path) -> None:
+    def test_estimates_that_name_no_atlas_are_handed_on_without_one(self, estimates: Path) -> None:
         args = parse_args(
             ["align", "--input-dir", "/i", "--output-dir", "/o", "--estimates", str(estimates)]
         )
@@ -283,7 +283,7 @@ class TestParamConstruction:
         params = build_step_params(args)
 
         assert isinstance(params, AlignParams)
-        assert params.positions_atlas == PositionAtlas("allen_ccfv3_2022_10um", 1320)
+        assert params.positions_atlas is None
 
     def test_align_reads_the_atlas_the_estimates_are_stated_in(self, tmp_path: Path) -> None:
         estimates = tmp_path / "estimates.json"

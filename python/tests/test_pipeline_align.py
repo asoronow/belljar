@@ -25,7 +25,7 @@ from belljar.pipeline.section_alignment import section_summary
 from belljar.registration import weights as registration_weights
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.weights import MANIFEST_NAME
-from belljar.types import DetectionResult, StepResult
+from belljar.types import ADULT_POSITION_ATLAS, DetectionResult, StepResult
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 from tests.alignment_synthetic import (
@@ -393,7 +393,31 @@ class TestSettings:
             "ap_position": 200.0,
         }
 
-    def test_alignments_that_name_no_atlas_are_read_as_planes_of_the_adult_atlas(
+    def test_alignments_that_name_no_atlas_are_in_the_planes_of_whatever_adult_atlas_runs(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        atlas = world.atlas()
+        assert atlas.atlas_name != ADULT_POSITION_ATLAS.name
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": world.rows(["intact"]),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=atlas).run(NoProgress(), params)
+
+        assert result.success and result.warnings == []
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == world.SLICE["ap_position"]
+        assert cut_by["converted_from"] is None
+        (row,) = result.metrics["per_section"]
+        assert row["check_position"] is False
+
+    def test_alignments_that_name_no_atlas_are_adult_planes_in_a_run_for_a_young_age_range(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
     ) -> None:
         home = tmp_path / "home"
@@ -405,10 +429,9 @@ class TestSettings:
                 "alignments": world.rows(["intact"], ap_position=660.0),
             }
         )
+        young = world.config(home, atlas=AtlasConfig(age_range="p4_6"))
 
-        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            NoProgress(), params
-        )
+        result = AlignStep(young, atlas_provider=world.atlas()).run(NoProgress(), params)
 
         assert result.success, result.warnings
         cut_by = _report(tmp_path / "aligned", "intact")["slice"]
