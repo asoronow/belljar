@@ -150,6 +150,7 @@ def _case(
             section.tissue,
             section.atlas,
             section.labels,
+            atlas_pixel_um=10.0,
             predictor=predictor,
             extractor=extractor,
             ventricle_ids=ventricle_ids,

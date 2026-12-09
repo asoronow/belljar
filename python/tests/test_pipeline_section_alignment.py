@@ -29,6 +29,7 @@ from belljar.pipeline.section_alignment import (
     REPORT_SCHEMA,
     AlignedSection,
     ClassicalRegistrar,
+    ConvertedPosition,
     DenseRegistrar,
     Method,
     PreparedTissue,
@@ -46,7 +47,7 @@ from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
 from belljar.registration.section_mask import SectionNotFoundError
-from belljar.types import RegistrationMetrics, SliceAlignment
+from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 
@@ -289,6 +290,7 @@ class TestDenseRegistrar:
             slide.tissue,
             atlas_slice.reference,
             atlas_slice.labels,
+            atlas_pixel_um=atlas_slice.pixel_um,
             predictor=synthetic.ScriptedPredictor([slide.section]),
             extractor=synthetic.derivative_features,
             ventricle_ids=groups.ventricles,
@@ -305,6 +307,26 @@ class TestDenseRegistrar:
         assert registered.dense.report.refined is True
         assert registered.labels.dtype == np.uint32
         assert (registered.labels == synthetic.STRIATUM).sum() > 1000
+
+    def test_alignment_is_told_the_size_of_a_pixel_of_the_atlas_slice(
+        self,
+        atlas: ArrayAtlas,
+        registrar: DenseRegistrar,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        told: list[float] = []
+
+        def recording(*arguments: Any, atlas_pixel_um: float, **keywords: Any) -> Any:
+            told.append(atlas_pixel_um)
+            return align_section(*arguments, atlas_pixel_um=atlas_pixel_um, **keywords)
+
+        monkeypatch.setattr(section_alignment, "align_section", recording)
+        slide = synthetic.synthetic_slide(torn=False)
+        atlas_slice = replace(slice_for_alignment(atlas, _alignment()), pixel_um=20.0)
+
+        registrar.register(slide.tissue, atlas_slice)
+
+        assert told == [20.0]
 
     def test_atlas_is_laid_on_the_section_through_the_final_map(
         self, atlas: ArrayAtlas, intact: AlignedSection
@@ -460,6 +482,25 @@ class TestAlign:
         tissue = PreparedTissue(slide.tissue, slide.tissue, decide("slide.png", slide.tissue))
         return SectionAligner(atlas, groups, registrar, cerebrum), registrar, tissue
 
+    @staticmethod
+    def _stated_in(
+        positions_atlas: PositionAtlas,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+    ) -> tuple[SectionAligner, RecordingRegistrar]:
+        slide = synthetic.synthetic_slide(torn=False)
+        labels = np.where(slide.section, synthetic.CORTEX, 0).astype(np.uint32)
+        registrar = RecordingRegistrar(labels)
+        cerebrum = config.model_copy(
+            update={
+                "atlas": config.atlas.model_copy(
+                    update={"cerebrum_parent_ids": [str(synthetic.CORTEX)]}
+                )
+            }
+        )
+        return SectionAligner(atlas, groups, registrar, cerebrum, positions_atlas), registrar
+
     @pytest.mark.parametrize(
         ("stated", "shape", "ids"),
         [
@@ -502,6 +543,84 @@ class TestAlign:
         if ids is not None:
             assert set(np.unique(handed.labels)) == ids
         assert aligned.alignment is alignment
+
+    def test_position_of_another_atlas_is_converted_to_the_atlas_of_the_run(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+    ) -> None:
+        tissue = scripted[2]
+        assert atlas.positions == PositionAtlas("array_atlas", 8, 0, 7)
+        aligner, registrar = self._stated_in(
+            PositionAtlas("another_atlas", 600, 100, 500), atlas, groups, config
+        )
+        stated = _alignment(ap_position=300.0, x_angle=1.0, y_angle=-0.5)
+
+        aligned = aligner.align(tissue, stated)
+
+        assert aligned.alignment == replace(stated, ap_position=3.5)
+        assert aligned.converted_from == ConvertedPosition("another_atlas", 600, 100, 500, 300.0)
+        (handed,) = registrar.slices
+        expected = slice_for_alignment(atlas, aligned.alignment, [str(synthetic.CORTEX)])
+        np.testing.assert_array_equal(handed.labels, expected.labels)
+
+    def test_converted_position_asks_to_be_checked_whatever_the_measures_say(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+    ) -> None:
+        tissue = scripted[2]
+        aligner, _ = self._stated_in(PositionAtlas("another_atlas", 9, 0, 7), atlas, groups, config)
+
+        aligned = aligner.align(tissue, _alignment())
+
+        assert not position_wants_checking(aligned.measures)
+        assert aligned.converted_from is not None
+        assert aligned.check_position is True
+
+    @pytest.mark.parametrize(
+        "stated",
+        [
+            PositionAtlas("array_atlas", world.PLANES, 0, world.PLANES - 1),
+            PositionAtlas("another_atlas", world.PLANES, 0, world.PLANES - 1),
+        ],
+        ids=["the atlas of the run", "another name, same planes"],
+    )
+    def test_position_that_lies_alike_in_the_atlas_of_the_run_is_used_as_it_is(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        config: BelljarConfig,
+        scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue],
+        stated: PositionAtlas,
+    ) -> None:
+        tissue = scripted[2]
+        aligner, _ = self._stated_in(stated, atlas, groups, config)
+        alignment = _alignment()
+
+        aligned = aligner.align(tissue, alignment)
+
+        assert aligned.alignment is alignment
+        assert aligned.converted_from is None and aligned.check_position is False
+
+    def test_positions_of_the_run_atlas_by_name_with_other_planes_are_refused(
+        self, atlas: ArrayAtlas, groups: StructureGroups, config: BelljarConfig
+    ) -> None:
+        with pytest.raises(ValueError, match="both called array_atlas"):
+            self._stated_in(PositionAtlas("array_atlas", 1320, 1, 1319), atlas, groups, config)
+
+    def test_position_that_names_no_atlas_counts_the_planes_of_the_run(
+        self, scripted: tuple[SectionAligner, RecordingRegistrar, PreparedTissue]
+    ) -> None:
+        aligner, _, tissue = scripted
+
+        aligned = aligner.align(tissue, _alignment())
+
+        assert aligned.converted_from is None
 
     def test_measures_are_those_of_the_labels_on_the_prepared_tissue(
         self,
@@ -773,6 +892,13 @@ class TestReport:
             "tilt_model": "linear",
             "hemisphere": "W",
             "region": "NC",
+            "positions_atlas": {
+                "name": "array_atlas",
+                "planes": world.PLANES,
+                "first_plane": 0,
+                "last_plane": world.PLANES - 1,
+            },
+            "converted_from": None,
         }
 
     def test_report_states_the_polarity_and_what_decided_it(
@@ -817,11 +943,31 @@ class TestReport:
     ) -> None:
         assert report["atlas"] == {
             "name": "array_atlas",
+            "version": None,
             "reference": "array_reference",
+            "age_range": "adult",
             "files": [],
             "missing_structure_groups": groups.missing(),
         }
         assert "layer_4" in report["atlas"]["missing_structure_groups"]
+
+    def test_report_records_the_age_range_of_the_settings(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        registrar: DenseRegistrar,
+        config: BelljarConfig,
+        intact: AlignedSection,
+    ) -> None:
+        young = config.with_age_range("p4_6")
+
+        report = SectionAligner(atlas, groups, registrar, young).report(intact, 1.0)
+
+        assert report["atlas"]["age_range"] == "p4_6"
+        assert (report["atlas"]["name"], report["atlas"]["reference"]) == (
+            atlas.atlas_name,
+            atlas.reference_name,
+        )
 
     def test_report_names_the_files_of_an_atlas_kept_as_files(
         self,
@@ -1390,6 +1536,45 @@ class TestSummaryAndWarning:
             f"Check intact: its layer 4 label lies {abs(offset):.0f}% of the cortical thickness "
             "or more off the bright band, the end of the range searched"
         )
+
+    def test_report_says_where_a_converted_position_was_stated(
+        self, aligner: SectionAligner, intact: AlignedSection
+    ) -> None:
+        converted = replace(
+            intact,
+            alignment=replace(intact.alignment, ap_position=2.5),
+            converted_from=ConvertedPosition("allen_ccfv3_2022_10um", 1320, 1, 1319, 412.5),
+            check_position=True,
+        )
+
+        report = aligner.report(converted, 1.0)
+
+        assert report["slice"]["ap_position"] == 2.5
+        assert report["slice"]["converted_from"] == {
+            "atlas": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "first_plane": 1,
+            "last_plane": 1319,
+            "ap_position": 412.5,
+        }
+        assert section_summary(report)["check_position"] is True
+        assert check_warning(report) == (
+            "Check intact: its position, plane 2, was converted from plane 412 of the 1320 of "
+            "allen_ccfv3_2022_10um"
+        )
+
+    def test_report_of_a_position_that_was_not_converted_says_so(
+        self, report: dict[str, Any]
+    ) -> None:
+        assert report["slice"]["converted_from"] is None
+
+    def test_report_written_before_positions_were_converted_gets_no_warning(
+        self, report: dict[str, Any]
+    ) -> None:
+        earlier = json.loads(json.dumps(report))
+        del earlier["slice"]["converted_from"]
+
+        assert check_warning(earlier) is None
 
     def test_poor_overlap_with_the_tissue_is_named_beside_the_folding(
         self, report: dict[str, Any]

@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from belljar.config import AgeRange
 from belljar.io.atomic import file_token, write_durably
 from belljar.pipeline.params import PolaritySetting
 from belljar.pipeline.progress import NoProgress
@@ -101,14 +102,6 @@ FOLDERS = (
 StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
 StepStatus = Literal["pending", "done", "failed"]
 SummaryValue = int | float | str | bool | None
-
-AgeRange = Literal["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"]
-"""How old the animals of a project are.
-
-``"adult"``, or a range of days after birth with both ends included:
-``"p4_6"`` is postnatal day 4 to 6.
-"""
-
 
 @dataclass(frozen=True)
 class _Output:

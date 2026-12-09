@@ -23,11 +23,17 @@ along the tear lets the atlas slice come apart where the section did.
 
 Masks are boolean images, section masks on the section grid and the cut on
 the atlas grid. Positions are (x, y) in pixels and shapes (height, width).
-The module constants are the limits the docstrings refer to by name.
+The module constants are the limits the docstrings refer to by name. Those
+that measure the atlas slice are in micrometres, and :class:`CutLengths` holds
+them in pixels of one atlas slice, so that the cut of a coarser atlas is as
+wide in the brain as that of a finer one. A section image states no pixel
+size, so the one limit applied on the section grid is in its pixels.
 """
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, TypeVar
 
@@ -49,12 +55,15 @@ if TYPE_CHECKING:
     GreyImage = NDArray[np.uint8]
 
 __all__ = [
-    "CUT_CLOSING_PX",
-    "CUT_WIDTH_PX",
-    "MIN_BAND_PX",
-    "MIN_SKELETON_PX",
+    "CUT_CLOSING_UM",
+    "CUT_WIDTH_UM",
+    "MIN_BAND_UM2",
+    "MIN_SKELETON_UM",
+    "RIDGE_SIGMA_UM",
     "VENTRICLE_MARGIN_PX",
+    "VENTRICLE_MARGIN_UM",
     "Candidate",
+    "CutLengths",
     "apply_cut",
     "clear_gaps",
     "cut_band",
@@ -69,16 +78,76 @@ __all__ = [
 ]
 
 VENTRICLE_MARGIN_PX = 19
-CUT_CLOSING_PX = 7
-CUT_WIDTH_PX = 5
-MIN_BAND_PX = 60
-MIN_SKELETON_PX = 8
+"""Width of the margin around a ventricle label on the section grid, in section pixels."""
 
-_RIDGE_SIGMA = 1.5
+VENTRICLE_MARGIN_UM = 190.0
+CUT_CLOSING_UM = 70.0
+CUT_WIDTH_UM = 50.0
+MIN_BAND_UM2 = 6000.0
+MIN_SKELETON_UM = 80.0
+RIDGE_SIGMA_UM = 15.0
+
 _GREY_LEVELS_PER_STEP = 16.0
 _OUTSIDE_BAND_COST = 1e6
 
 _LabelT = TypeVar("_LabelT", bound=np.integer)
+
+
+@dataclass(frozen=True)
+class CutLengths:
+    """The limits of the atlas cut in pixels of one atlas slice.
+
+    Attributes:
+        ventricle_margin: ``VENTRICLE_MARGIN_UM``, the width of the margin
+            around a ventricle label.
+        closing: ``CUT_CLOSING_UM``, the side of the square the hits are
+            closed with.
+        width: ``CUT_WIDTH_UM``, the width of the cut line.
+        min_band: ``MIN_BAND_UM2``, the area under which a band is dropped.
+        min_skeleton: ``MIN_SKELETON_UM``, the length of skeleton under which
+            a band is kept whole.
+        ridge_sigma: ``RIDGE_SIGMA_UM``, the smoothing of the atlas the cut
+            line is routed over.
+    """
+
+    ventricle_margin: int
+    closing: int
+    width: int
+    min_band: float
+    min_skeleton: float
+    ridge_sigma: float
+
+    @classmethod
+    def for_pixel(cls, pixel_um: float) -> CutLengths:
+        """Convert the limits to the pixels of an atlas slice.
+
+        A width a kernel is built from is the odd number of pixels nearest to
+        it, so that the kernel has a centre, and at least one pixel.
+
+        Args:
+            pixel_um: Size of a pixel of the atlas slice, in micrometres.
+
+        Raises:
+            ValueError: If ``pixel_um`` is not a positive, finite number.
+        """
+        if not (math.isfinite(pixel_um) and pixel_um > 0):
+            raise ValueError(
+                f"the pixel of an atlas slice measures {pixel_um} micrometres, which is not a "
+                "positive number"
+            )
+        return cls(
+            ventricle_margin=_odd_pixels(VENTRICLE_MARGIN_UM, pixel_um),
+            closing=_odd_pixels(CUT_CLOSING_UM, pixel_um),
+            width=_odd_pixels(CUT_WIDTH_UM, pixel_um),
+            min_band=MIN_BAND_UM2 / pixel_um**2,
+            min_skeleton=MIN_SKELETON_UM / pixel_um,
+            ridge_sigma=RIDGE_SIGMA_UM / pixel_um,
+        )
+
+
+def _odd_pixels(length_um: float, pixel_um: float) -> int:
+    """The odd number of pixels nearest to a length, the larger of two that are as near."""
+    return max(2 * math.floor((length_um / pixel_um - 1) / 2 + 0.5) + 1, 1)
 
 
 class Candidate(str, Enum):
@@ -95,19 +164,24 @@ class Candidate(str, Enum):
     CUT_REFIT = "cut_refit"
 
 
-def near_ventricles(labels: NDArray[np.integer], ventricle_ids: NDArray[np.integer]) -> BoolImage:
+def near_ventricles(
+    labels: NDArray[np.integer], ventricle_ids: NDArray[np.integer], margin: int
+) -> BoolImage:
     """Mark the ventricle labels of a label image with a margin around them.
 
     Args:
         labels: Label image, on either grid.
         ventricle_ids: Structure ids of the ventricular system.
+        margin: Width of the margin in pixels of ``labels``:
+            ``VENTRICLE_MARGIN_PX`` on the section grid, the
+            ``ventricle_margin`` of :class:`CutLengths` on the atlas grid.
 
     Returns:
-        The pixels inside a disc ``VENTRICLE_MARGIN_PX`` pixels across centred
-        on any ventricle label.
+        The pixels inside a disc ``margin`` pixels across centred on any
+        ventricle label.
     """
     ventricles = np.isin(labels, ventricle_ids).astype(np.uint8)
-    return cv2.dilate(ventricles, _disc(VENTRICLE_MARGIN_PX)).astype(bool)
+    return cv2.dilate(ventricles, _disc(margin)).astype(bool)
 
 
 def torn_tissue(
@@ -117,7 +191,8 @@ def torn_tissue(
 
     A pixel is torn when it is a gap of the section, lies inside the section
     outline with its holes filled, carries a label, and is not near a
-    ventricle label as :func:`near_ventricles` marks them. A channel between
+    ventricle label as :func:`near_ventricles` marks them with a margin of
+    ``VENTRICLE_MARGIN_PX``. A channel between
     pieces that the outline does not enclose is not counted.
 
     Args:
@@ -130,7 +205,8 @@ def torn_tissue(
         The torn pixels, on the section grid.
     """
     enclosed = np.asarray(ndi.binary_fill_holes(masks.outline), dtype=bool)
-    return masks.gaps & enclosed & (labels > 0) & ~near_ventricles(labels, ventricle_ids)
+    near = near_ventricles(labels, ventricle_ids, VENTRICLE_MARGIN_PX)
+    return masks.gaps & enclosed & (labels > 0) & ~near
 
 
 def damage_share(torn: BoolImage, tissue: BoolImage) -> float:
@@ -175,29 +251,35 @@ def map_to_atlas(
 
 
 def cut_band(
-    hits: BoolImage, atlas_labels: NDArray[np.integer], ventricle_ids: NDArray[np.integer]
+    hits: BoolImage,
+    atlas_labels: NDArray[np.integer],
+    ventricle_ids: NDArray[np.integer],
+    lengths: CutLengths,
 ) -> BoolImage:
     """Close scattered hits into bands of atlas tissue that may be cut.
 
-    The hits are closed with a square ``CUT_CLOSING_PX`` pixels across. Only
+    The hits are closed with a square ``lengths.closing`` pixels across. Only
     labelled atlas pixels are kept, and none near an atlas ventricle as
-    :func:`near_ventricles` marks them: a gap that lands on a ventricle is
-    anatomy, and the atlas already holds no tissue there.
+    :func:`near_ventricles` marks them with a margin of
+    ``lengths.ventricle_margin``: a gap that lands on a ventricle is anatomy,
+    and the atlas already holds no tissue there.
 
     Args:
         hits: What :func:`map_to_atlas` returned.
         atlas_labels: Atlas label slice.
         ventricle_ids: Structure ids of the ventricular system.
+        lengths: The limits of the cut in pixels of the atlas slice.
 
     Returns:
         The bands, on the atlas grid.
     """
-    kernel = np.ones((CUT_CLOSING_PX, CUT_CLOSING_PX), np.uint8)
+    kernel = np.ones((lengths.closing, lengths.closing), np.uint8)
     closed = cv2.morphologyEx(hits.astype(np.uint8), cv2.MORPH_CLOSE, kernel).astype(bool)
-    return closed & (atlas_labels > 0) & ~near_ventricles(atlas_labels, ventricle_ids)
+    near = near_ventricles(atlas_labels, ventricle_ids, lengths.ventricle_margin)
+    return closed & (atlas_labels > 0) & ~near
 
 
-def thin_cut(band: BoolImage, atlas: GreyImage, width: int = CUT_WIDTH_PX) -> BoolImage:
+def thin_cut(band: BoolImage, atlas: GreyImage, lengths: CutLengths) -> BoolImage:
     """Thin each band to a line along the darkest atlas it covers.
 
     A tear follows the weak places of the tissue, the fissures and the edges
@@ -205,31 +287,31 @@ def thin_cut(band: BoolImage, atlas: GreyImage, width: int = CUT_WIDTH_PX) -> Bo
     reduced to its skeleton, the two skeleton pixels farthest apart are taken
     as its ends, and the ends are joined by the path through the band that
     costs least, where a step costs more the brighter the smoothed atlas is
-    under it. The path is widened to ``width`` pixels and kept inside the
-    band.
+    under it. The path is widened to ``lengths.width`` pixels and kept inside
+    the band.
 
-    Bands of fewer than ``MIN_BAND_PX`` pixels are dropped. A band whose
-    skeleton holds fewer than ``MIN_SKELETON_PX`` pixels has no line to
+    Bands of fewer than ``lengths.min_band`` pixels are dropped. A band whose
+    skeleton holds fewer than ``lengths.min_skeleton`` pixels has no line to
     follow and is kept whole.
 
     Args:
         band: Atlas pixels that may be cut, in one or more connected bands.
         atlas: 8-bit atlas reference slice.
-        width: Width of the line in pixels.
+        lengths: The limits of the cut in pixels of the atlas slice.
 
     Returns:
         The cut, on the atlas grid and inside ``band``.
     """
     count, bands, stats, _ = cv2.connectedComponentsWithStats(band.astype(np.uint8))
-    smoothed = cv2.GaussianBlur(atlas, (0, 0), _RIDGE_SIGMA).astype(np.float32)
+    smoothed = cv2.GaussianBlur(atlas, (0, 0), lengths.ridge_sigma).astype(np.float32)
     step_cost = 1.0 + smoothed / _GREY_LEVELS_PER_STEP
     cut = np.zeros(band.shape, bool)
     for index in range(1, count):
-        if stats[index, cv2.CC_STAT_AREA] < MIN_BAND_PX:
+        if stats[index, cv2.CC_STAT_AREA] < lengths.min_band:
             continue
         piece = bands == index
         skeleton = np.argwhere(skeletonize(piece))
-        if len(skeleton) < MIN_SKELETON_PX:
+        if len(skeleton) < lengths.min_skeleton:
             cut |= piece
             continue
         from_centre = ((skeleton - skeleton.mean(axis=0)) ** 2).sum(axis=1)
@@ -239,7 +321,7 @@ def thin_cut(band: BoolImage, atlas: GreyImage, width: int = CUT_WIDTH_PX) -> Bo
         path, _ = route_through_array(cost, tuple(start), tuple(end), fully_connected=True)
         line = np.zeros(band.shape, np.uint8)
         line[tuple(np.transpose(path))] = 1
-        cut |= cv2.dilate(line, _disc(width)).astype(bool) & piece
+        cut |= cv2.dilate(line, _disc(lengths.width)).astype(bool) & piece
     return cut
 
 
@@ -249,6 +331,7 @@ def locate_cut(
     atlas: GreyImage,
     atlas_labels: NDArray[np.integer],
     ventricle_ids: NDArray[np.integer],
+    lengths: CutLengths,
 ) -> BoolImage:
     """Find the cut of the atlas slice that the torn pixels of a section call for.
 
@@ -260,12 +343,13 @@ def locate_cut(
         atlas: 8-bit atlas reference slice.
         atlas_labels: Atlas label slice matching ``atlas``.
         ventricle_ids: Structure ids of the ventricular system.
+        lengths: The limits of the cut in pixels of the atlas slice.
 
     Returns:
         The cut, on the atlas grid; empty when the torn pixels call for none.
     """
     hits = map_to_atlas(torn, transform, (atlas.shape[0], atlas.shape[1]))
-    return thin_cut(cut_band(hits, atlas_labels, ventricle_ids), atlas)
+    return thin_cut(cut_band(hits, atlas_labels, ventricle_ids, lengths), atlas, lengths)
 
 
 def apply_cut(

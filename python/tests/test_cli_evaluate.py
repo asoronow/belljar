@@ -19,6 +19,8 @@ from tests import evaluation_synthetic as syn
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from tests.atlas_source import BrainGlobe
+
 
 def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
@@ -152,6 +154,43 @@ class TestArguments:
         assert "'Region Acronym' or 'Region ID' for the region" in said
         assert "'Count' or 'Total Count' for the cells counted" in said
         assert "Totals table" in said
+
+
+class TestStructuresOfABrainGlobeAtlas:
+    @staticmethod
+    def _config(tmp_path: Path) -> BelljarConfig:
+        return BelljarConfig(
+            home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_mouse_25um")
+        )
+
+    def test_atlas_that_is_not_on_this_machine_is_fetched_for_its_structures(
+        self, brainglobe: BrainGlobe, tmp_path: Path
+    ) -> None:
+        structures = cli._structure_map(self._config(tmp_path))
+
+        assert list(structures) == [0]
+        assert brainglobe.downloaded == ["allen_mouse_25um"]
+
+    def test_atlas_on_this_machine_is_read_without_a_download(
+        self, brainglobe: BrainGlobe, tmp_path: Path
+    ) -> None:
+        brainglobe.place("allen_mouse_25um")
+        brainglobe.online = False
+
+        assert list(cli._structure_map(self._config(tmp_path))) == [0]
+        assert brainglobe.loaded == ["allen_mouse_25um"] and brainglobe.downloaded == []
+
+    def test_atlas_that_cannot_be_fetched_is_named_with_the_command_that_fetches_it(
+        self, brainglobe: BrainGlobe, tmp_path: Path
+    ) -> None:
+        brainglobe.online = False
+
+        with pytest.raises(cli.InputError) as raised:
+            cli._structure_map(self._config(tmp_path))
+
+        message = str(raised.value)
+        assert "The structures of the atlas allen_mouse_25um could not be loaded" in message
+        assert "whose atlas_name is allen_mouse_25um" in message
 
 
 class TestEvaluateAlign:

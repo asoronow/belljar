@@ -5,12 +5,19 @@ from __future__ import annotations
 import hashlib
 import warnings
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import nrrd
 import numpy as np
 
+from belljar.atlas import brainglobe_files
 from belljar.atlas.files import AtlasFile
-from belljar.atlas.source import LOST_IN_WARP_ID, AtlasSource, lost_in_warp_entry
+from belljar.atlas.source import (
+    LOST_IN_WARP_ID,
+    AtlasSource,
+    lost_in_warp_entry,
+    painted_reference_has_no_volume,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,17 +39,20 @@ class ArrayAtlas(AtlasSource):
         structures: Structure id -> entry with ``name`` and ``id_path``, and
             ``acronym`` and ``color`` where a test reads them; an entry
             without them gets its id as the acronym and a grey colour.
+        reference_name: Name of the reference served; ``reference`` is never
+            read when it is the painted one.
     """
 
     atlas_name = "array_atlas"
-    reference_name = "array_reference"
 
     def __init__(
         self,
         reference: NDArray[np.uint8],
         annotation: NDArray,
         structures: dict[int, dict[str, Any]],
+        reference_name: str = "array_reference",
     ) -> None:
+        self.reference_name = reference_name
         self._reference = reference
         self._annotation = annotation
         self._structure_map = {
@@ -53,6 +63,8 @@ class ArrayAtlas(AtlasSource):
 
     @property
     def reference(self) -> NDArray[np.uint8]:
+        if self.paints_reference:
+            raise painted_reference_has_no_volume(self.atlas_name)
         return self._reference
 
     @property
@@ -70,6 +82,71 @@ class ArrayAtlas(AtlasSource):
     @property
     def resolution(self) -> tuple[float, ...]:
         return (10.0, 10.0, 10.0)
+
+
+class BrainGlobe:
+    """Stands in for BrainGlobe: a directory of its own and a loader that downloads nothing.
+
+    Loading an atlas that is not in the directory makes its folder there, as
+    a download would, or fails as a machine without a network does.
+
+    Attributes:
+        directory: The directory BrainGlobe keeps its atlases in.
+        online: Whether a missing atlas can be had.
+        loaded: The names of the atlases loaded, in order.
+        downloaded: The names of the atlases a load had to download.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+        self.online = True
+        self.loaded: list[str] = []
+        self.downloaded: list[str] = []
+
+    def place(
+        self,
+        atlas_name: str,
+        version: str = "1.0",
+        *,
+        files: tuple[str, ...] = brainglobe_files.REQUIRED_FILES,
+    ) -> Path:
+        """Put the folder of an atlas in the directory, as if it had been downloaded.
+
+        Args:
+            atlas_name: The atlas.
+            version: The version its folder is named after.
+            files: The files the folder holds; all it needs unless given.
+        """
+        folder = self.directory / f"{atlas_name}_v{version}"
+        folder.mkdir(parents=True)
+        for name in files:
+            content = "[]" if name.endswith(".json") else "stand-in for a volume"
+            (folder / name).write_text(content, encoding="utf-8")
+        return folder
+
+    def load(self, atlas_name: str, *, check_latest: bool = True) -> MagicMock:
+        """What ``BrainGlobeAtlas`` is replaced by."""
+        if check_latest:
+            raise AssertionError("the latest version of an atlas is asked for over the network")
+        folders = list(self.directory.glob(f"{atlas_name}_v*"))
+        if len(folders) > 1:
+            raise FileExistsError(f"Multiple versions of atlas {atlas_name} in {self.directory}")
+        if folders and not brainglobe_files.local_atlas(atlas_name).ready:
+            raise AssertionError(f"BrainGlobe was handed the incomplete folder {folders[0]}")
+        if not folders:
+            if not self.online:
+                raise ConnectionError("No internet connection")
+            self.place(atlas_name)
+            self.downloaded.append(atlas_name)
+        self.loaded.append(atlas_name)
+        (folder,) = self.directory.glob(f"{atlas_name}_v*")
+        return MagicMock(
+            metadata={"version": folder.name.rpartition("_v")[2]},
+            shape=SIZES,
+            resolution=(20.0, 20.0, 20.0),
+            structures={},
+            annotation=annotation_volume(),
+        )
 
 
 def annotation_volume(sizes: tuple[int, int, int] = SIZES) -> NDArray[np.uint32]:

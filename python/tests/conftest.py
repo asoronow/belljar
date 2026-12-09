@@ -113,6 +113,23 @@ def structured_provider():
 
 
 @pytest.fixture
+def brainglobe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> atlas_source.BrainGlobe:
+    """BrainGlobe replaced by a stand-in with an empty directory; nothing is downloaded."""
+    import brainglobe_atlasapi
+
+    root = tmp_path_factory.mktemp("brainglobe")
+    stand_in = atlas_source.BrainGlobe(root / "atlases")
+    (root / "bg_config.conf").write_text(
+        f"[default_dirs]\nbrainglobe_dir = {stand_in.directory}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("BRAINGLOBE_CONFIG_DIR", str(root))
+    monkeypatch.setattr(brainglobe_atlasapi, "BrainGlobeAtlas", stand_in.load)
+    return stand_in
+
+
+@pytest.fixture
 def weights_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalSource]:
     """A web server on a loopback port that serves registered files, reached without a proxy."""
     for name in ("no_proxy", "NO_PROXY"):

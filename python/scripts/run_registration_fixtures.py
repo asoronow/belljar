@@ -1412,7 +1412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         groups = StructureGroups.from_structure_map(atlas.structure_map)
     except Exception as error:
         _say(
-            f"The atlas {config.atlas.atlas_name} could not be opened: "
+            f"The atlas {config.atlas.selected_atlas_name} could not be opened: "
             f"{type(error).__name__}: {error}"
         )
         return 2

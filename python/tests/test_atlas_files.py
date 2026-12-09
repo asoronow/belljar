@@ -160,9 +160,9 @@ class TestFilesOfAConfiguration:
 
         message = str(raised.value)
         assert "reference_name is 'nissl'" in message
-        assert "Its references are default, averaged_nissl, single_brain_nissl." in message
+        assert "Its references are default, averaged_nissl, single_brain_nissl, painted." in message
         assert "needs atlas_name set to that atlas as well, for example allen_mouse_10um" in (
-            message
+            " ".join(message.split())
         )
 
     def test_settings_that_name_a_brainglobe_reference_without_its_atlas_are_refused(
@@ -183,9 +183,9 @@ class TestFilesOfAConfiguration:
 
         message = str(raised.value)
         assert f"reference_name is {reference_name!r}" in message
-        assert "atlas_name is 'allen_mouse_10um', a BrainGlobe atlas" in message
-        assert "Set atlas_name to allen_ccfv3_2022_10um as well" in message
-        assert "or set reference_name to default" in message
+        assert "the atlas in use is 'allen_mouse_10um', a BrainGlobe atlas" in message
+        assert "Use allen_ccfv3_2022_10um as well" in message
+        assert "or set reference_name to default, to painted" in message
 
     def test_brainglobe_atlas_needs_none_of_the_files(self) -> None:
         atlas = AtlasConfig(atlas_name="allen_mouse_10um", reference_name="nissl")

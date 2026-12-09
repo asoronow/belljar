@@ -54,6 +54,7 @@ from belljar.evaluation.measures import variance_explained
 from belljar.io.strict_json import strict
 from belljar.registration.atlas_cut import (
     Candidate,
+    CutLengths,
     apply_cut,
     clear_gaps,
     damage_share,
@@ -272,6 +273,7 @@ def align_section(
     atlas: GreyImage,
     atlas_labels: NDArray[np.integer],
     *,
+    atlas_pixel_um: float,
     predictor: PointPromptPredictor,
     extractor: FeatureExtractor | None,
     ventricle_ids: NDArray[np.integer],
@@ -287,6 +289,9 @@ def align_section(
         atlas: 8-bit atlas reference slice chosen for the section.
         atlas_labels: Atlas label slice matching ``atlas``; zero outside the
             brain.
+        atlas_pixel_um: Size of a pixel of ``atlas``, in micrometres. The
+            atlas cut takes its limits in pixels from it, as
+            :class:`belljar.registration.atlas_cut.CutLengths` holds them.
         predictor: Segmentation model that section isolation prompts.
         extractor: Feature extractor of the dense registration. May be None
             when ``settings.feature_field`` is off.
@@ -314,7 +319,8 @@ def align_section(
 
     Raises:
         SectionNotFoundError: If section isolation finds no section.
-        ValueError: If ``cut`` is not a boolean image of the shape of
+        ValueError: If ``atlas_pixel_um`` is not a positive number, ``cut`` is
+            not a boolean image of the shape of
             ``atlas`` or leaves no labelled atlas pixel, ``refine`` returns
             something other than a :class:`Refinement` whose labels are an
             integer image of the shape of ``tissue`` that 32 unsigned bits
@@ -326,6 +332,7 @@ def align_section(
     if cut_settings is None:
         cut_settings = AtlasCutConfig()
     ventricle_ids = np.asarray(ventricle_ids)
+    cut_lengths = CutLengths.for_pixel(atlas_pixel_um)
     if cut is not None:
         cut = _checked_cut(cut, atlas_labels)
 
@@ -344,7 +351,7 @@ def align_section(
         # The torn pixels were found on the labels of the first pass. When those came through
         # the affine alone, so must the pixels.
         unpolished = first.transform if first.used_affine_fallback else first.before_polish
-        cut = locate_cut(torn, unpolished, atlas, atlas_labels, ventricle_ids)
+        cut = locate_cut(torn, unpolished, atlas, atlas_labels, ventricle_ids, cut_lengths)
         if not _leaves_labelled_atlas(cut, atlas_labels):
             cut = None
     else:

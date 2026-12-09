@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
-from belljar.types import SliceAlignment
+from belljar.types import PositionAtlas, SliceAlignment
 
 PolaritySetting = Literal["auto", "fluorescence", "brightfield"]
 """How the images of a project show their tissue.
@@ -106,9 +106,27 @@ class EstimateParams(StepParams):
 
 
 class AlignParams(StepParams):
+    """What the align step is asked for.
+
+    Attributes:
+        input_dir: Directory of the section images.
+        output_dir: Where the files of the sections are written.
+        alignments: Where each section lies.
+        positions_atlas: The atlas whose planes the positions of
+            ``alignments`` count. Alignments that name none are in the planes
+            of the atlas of the run when the run is for an adult, whatever
+            that atlas is, and in those of
+            ``belljar.types.ADULT_POSITION_ATLAS`` when the run is for a
+            young age range. When the step aligns to an atlas whose brain
+            lies between other planes it converts each position, as
+            :meth:`belljar.types.PositionAtlas.plane_in` does.
+        polarity: How the images show their tissue.
+    """
+
     input_dir: Path
     output_dir: Path
     alignments: list[SliceAlignment]
+    positions_atlas: PositionAtlas | None = None
     polarity: PolaritySetting = "auto"
 
     def input_errors(self) -> list[str]:

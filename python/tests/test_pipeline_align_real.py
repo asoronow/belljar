@@ -16,6 +16,7 @@ temporary directories of the test run.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -40,7 +41,7 @@ from belljar.registration.atlas_cut import Candidate, clear_gaps
 from belljar.registration.labels import sample_labels, smooth_labels
 from belljar.registration.refine import sample_image
 from belljar.registration.weights import REGISTRATION_WEIGHTS
-from belljar.types import SliceAlignment, StepResult
+from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
 from tests import registration_fixtures as fixtures
 from tests import registration_recorded as recorded_runs
 
@@ -417,10 +418,14 @@ class TestStep:
             "tilt_model": "linear",
             "hemisphere": "L",
             "region": "A",
+            "positions_atlas": dataclasses.asdict(ADULT_POSITION_ATLAS),
+            "converted_from": None,
         }
         assert report["atlas"] == {
             "name": "allen_ccfv3_2022_10um",
+            "version": None,
             "reference": "averaged_nissl",
+            "age_range": "adult",
             "files": [
                 {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
                 for file in (ANNOTATION_2022, AVERAGED_NISSL)
