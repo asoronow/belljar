@@ -27,6 +27,11 @@ reference is the painted one.
 """
 
 AgeRange = Literal["adult", "p28_55", "p18_27", "p11_17", "p7_10", "p4_6"]
+"""How old the animals of a project are.
+
+``"adult"``, or a range of days after birth with both ends included:
+``"p4_6"`` is postnatal day 4 to 6.
+"""
 ADULT: AgeRange = "adult"
 
 
