@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 import tifffile
+from PIL import Image
 
 from belljar.io.project import Project, ProjectError
 from belljar.pipeline.progress import NoProgress, StepCancelled
@@ -247,6 +248,33 @@ class TestReadChannels:
         channels = read_channels(tmp_path / "colour.png")
 
         assert [int(channel[0, 0]) for channel in channels] == [30, 20, 10]
+
+    def test_tiff_with_a_time_axis_is_refused(self, tmp_path: Path) -> None:
+        frames = np.zeros((3, 9, 7), dtype=np.uint16)
+        tifffile.imwrite(
+            tmp_path / "frames.tif", frames, photometric="minisblack", metadata={"axes": "TYX"}
+        )
+
+        with pytest.raises(ValueError, match=r"frames\.tif has the axes 'TYX'"):
+            read_channels(tmp_path / "frames.tif")
+
+    def test_tiff_with_an_alpha_sample_is_refused(self, tmp_path: Path) -> None:
+        colour = np.full((9, 7, 4), 200, dtype=np.uint8)
+        tifffile.imwrite(
+            tmp_path / "alpha.tif", colour, photometric="rgb", extrasamples=["unassalpha"]
+        )
+
+        with pytest.raises(ValueError, match=r"alpha\.tif has an alpha"):
+            read_channels(tmp_path / "alpha.tif")
+
+    def test_alpha_of_a_grey_png_is_no_channel(self, tmp_path: Path) -> None:
+        grey = np.full((5, 4, 2), 77, dtype=np.uint8)
+        grey[..., 1] = 10
+        Image.fromarray(grey, "LA").save(tmp_path / "grey.png")
+
+        channels = read_channels(tmp_path / "grey.png")
+
+        assert all((channel == 77).all() for channel in channels)
 
     def test_file_that_is_no_image_is_refused(self, tmp_path: Path) -> None:
         (tmp_path / "broken.png").write_bytes(b"not an image")
@@ -517,6 +545,19 @@ class TestBuildTiles:
         assert not is_current(project.tiles_folder("s1"), source)
         assert build_tiles(project, ["s1"], NoProgress())["built"] == ["s1"]
         assert first_of_second.is_file()
+
+    def test_section_with_an_alpha_sample_is_reported_by_name(
+        self, project: Project, images: Path
+    ) -> None:
+        colour = np.full((40, 60, 4), 200, dtype=np.uint8)
+        tifffile.imwrite(images / "s2.tif", colour, photometric="rgb", extrasamples=["unassalpha"])
+
+        report = build_tiles(project, None, NoProgress())
+
+        assert report["built"] == ["s1", "s3"]
+        (failure,) = report["failed"]
+        assert failure["section"] == "s2"
+        assert "alpha" in failure["error"]
 
     def test_section_that_cannot_be_read_is_reported_and_the_rest_built(
         self, project: Project, images: Path

@@ -152,8 +152,9 @@ def read_channels(path: Path) -> list[NDArray[Any]]:
     Any other image has the channels of its colour, red first, and no alpha.
 
     Raises:
-        ValueError: If the file cannot be decoded, or its layout cannot be
-            told from its axes or its shape.
+        ValueError: If the file cannot be decoded, its layout cannot be told
+            from its axes or its shape, or it is a TIFF with a time axis or
+            with an alpha sample: neither is read as planes or as a channel.
     """
     image = _read_tiff(path) if is_tiff(path) else _read_colour(path)
     if image.dtype == np.bool_:
@@ -166,8 +167,18 @@ def _read_tiff(path: Path) -> NDArray[Any]:
     with tifffile.TiffFile(path) as file:
         series = file.series[0]
         axes = series.axes
-        image = series.asarray()
         page = file.pages.first
+        if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
+            raise ValueError(
+                f"{path.name} has the axes {axes!r}; beside Y and X, only planes (Z), channels "
+                "(C) and the samples of a pixel (S) are read"
+            )
+        if getattr(page, "extrasamples", ()):
+            raise ValueError(
+                f"{path.name} has an alpha or another extra sample in its pixels, which is not "
+                "a channel of the image"
+            )
+        image = series.asarray()
         min_is_white = getattr(getattr(page, "photometric", None), "name", "") == "MINISWHITE"
 
     if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
@@ -182,8 +193,6 @@ def _read_tiff(path: Path) -> NDArray[Any]:
         image = image.transpose(order)
         if channel_axis is None:
             image = image[None]
-    elif not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
-        raise ValueError(f"{path.name} has the axes {axes!r}, which are not those of an image")
     elif image.ndim == 2:
         image = image[None]
     elif image.ndim == 3 and image.shape[0] == min(image.shape):
