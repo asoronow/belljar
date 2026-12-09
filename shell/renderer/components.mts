@@ -1,0 +1,120 @@
+import { el, icon, type Child } from "./dom.mjs";
+import type { IconName, Mark, Tile, Tone } from "./setup-model.mjs";
+
+/** A fixed status: an icon and one word, coloured by its tone. */
+export function statusMark(mark: Mark, variant: "chip" | "bare" = "chip"): HTMLElement {
+  return el(
+    "span",
+    { class: `mark mark--${variant}`, "data-tone": mark.tone },
+    icon(mark.icon),
+    el("span", {}, mark.word),
+  );
+}
+
+export function tile(content: Tile): HTMLElement {
+  return el(
+    "div",
+    { class: "tile", "data-tone": content.tone },
+    el("dt", { class: "tile__label" }, content.label),
+    el(
+      "dd",
+      { class: "tile__body" },
+      el("span", { class: "tile__value" }, content.value),
+      el("span", { class: "tile__note" }, content.note),
+    ),
+  );
+}
+
+export interface PanelOptions {
+  readonly heading: string;
+  readonly headingId: string;
+}
+
+/** A raised panel under a header band. */
+export function panel(options: PanelOptions, ...children: Child[]): HTMLElement {
+  return el(
+    "section",
+    { class: "panel", "aria-labelledby": options.headingId },
+    el("h2", { class: "panel__heading", id: options.headingId }, options.heading),
+    ...children,
+  );
+}
+
+export interface ButtonOptions {
+  readonly label: string;
+  readonly variant: "primary" | "quiet";
+  readonly icon?: IconName;
+  readonly onPress: () => void;
+}
+
+export function button(options: ButtonOptions): HTMLButtonElement {
+  const made = el(
+    "button",
+    { type: "button", class: `button button--${options.variant}` },
+    options.icon === undefined ? null : icon(options.icon),
+    el("span", {}, options.label),
+  );
+  made.addEventListener("click", options.onPress);
+  return made;
+}
+
+/**
+ * An action that cannot be taken: dashed, with a lock. It stays in the tab
+ * order, so that a keyboard finds it and hears that it is locked, and a press
+ * does nothing.
+ */
+export function lockedButton(label: string): HTMLButtonElement {
+  return el(
+    "button",
+    { type: "button", class: "button button--locked", "aria-disabled": "true" },
+    icon("lock"),
+    el("span", {}, label),
+    el("span", { class: "visually-hidden" }, " (locked)"),
+  );
+}
+
+export interface ActionBannerOptions {
+  readonly tone: Extract<Tone, "fail" | "warn">;
+  readonly text: string;
+  readonly action: ButtonOptions;
+}
+
+/** The one thing the screen needs of the user, with the one action that answers it. */
+export function actionBanner(options: ActionBannerOptions): HTMLElement {
+  return el(
+    "div",
+    { class: "banner", "data-tone": options.tone },
+    icon(options.tone === "fail" ? "cross" : "alert", 18),
+    el("span", { class: "banner__text" }, options.text),
+    button(options.action),
+  );
+}
+
+export interface ProgressBanner {
+  readonly element: HTMLElement;
+  /** Show a share of the work from 0 to 1, or null for work whose share cannot be told. */
+  update(text: string, fraction: number | null): void;
+}
+
+export function progressBanner(): ProgressBanner {
+  // The figure is left to the bar, so that a reader is not told each percent.
+  const text = el("span", { class: "banner__text" });
+  const percent = el("span", { class: "banner__percent", "aria-hidden": "true" });
+  const bar = el("progress", { class: "banner__bar", max: "1", "aria-label": "Progress" });
+  const element = el("div", { class: "banner", "data-tone": "run" }, icon("busy", 18), text, percent, bar);
+  return {
+    element,
+    update(label, fraction) {
+      if (text.textContent !== label) {
+        text.textContent = label;
+      }
+      if (fraction === null) {
+        bar.removeAttribute("value");
+        percent.textContent = "";
+      } else {
+        bar.value = fraction;
+        percent.textContent = `${String(Math.floor(fraction * 100))}%`;
+      }
+    },
+  };
+}

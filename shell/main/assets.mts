@@ -1,0 +1,74 @@
+import { extname, resolve, sep } from "node:path";
+
+export const APP_SCHEME = "belljar";
+export const APP_HOST = "app";
+export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "font-src 'self'",
+  "img-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".woff2": "font/woff2",
+};
+
+export interface Asset {
+  readonly path: string;
+  readonly contentType: string;
+}
+
+/**
+ * The file a URL of the window names, or null when it names none the window
+ * may have: another host, a path that leaves the root, or a kind of file that
+ * is not served.
+ */
+export function resolveAsset(root: string, url: string): Asset | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== `${APP_SCHEME}:` || parsed.host !== APP_HOST) {
+    return null;
+  }
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  if (pathname.includes("\0") || pathname.includes("\\")) {
+    return null;
+  }
+  const base = resolve(root);
+  const path = resolve(base, `.${pathname === "/" ? "/index.html" : pathname}`);
+  const contentType = CONTENT_TYPES[extname(path).toLowerCase()];
+  if (!path.startsWith(base + sep) || contentType === undefined) {
+    return null;
+  }
+  return { path, contentType };
+}
+
+/** Whether a frame at this URL is the window's own page, whose requests are carried out. */
+export function isAppUrl(url: string | undefined): boolean {
+  if (url === undefined) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === `${APP_SCHEME}:` && parsed.host === APP_HOST;
+  } catch {
+    return false;
+  }
+}

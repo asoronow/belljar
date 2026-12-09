@@ -1,0 +1,52 @@
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, from the ground up. */
+  --ground: #0e141a;
+  --ground-line: rgba(236, 226, 204, 0.045);
+  --ground-glow: #1d2c3b;
+  --grid: 32px;
+  --well: #0a0f14;
+  --panel: #1a2531;
+  --panel-line: #2e3d4c;
+  --band: #223142;
+  --row-line: #222e3a;
+  --chrome-top: #141e29;
+  --chrome-bottom: #0b1016;
+  --chrome-line: #2a3744;
+  --quiet: #202d3a;
+  --quiet-line: #3b4b5c;
+
+  /* Text. */
+  --cream: #ece2cc;
+  --band-text: #c4ccd4;
+  --muted: #9ba7b4;
+  --dim: #7d8997;
+
+  /* Meaning: one colour each, always beside an icon and a word. */
+  --amber: #f0a83a;
+  --amber-hover: #ffc566;
+  --on-amber: #17120a;
+  --teal: #5bc8bc;
+  --coral: #f07a62;
+  --blue: #6fb1e8;
+
+  --teal-tint: rgba(91, 200, 188, 0.14);
+  --coral-tint: rgba(240, 122, 98, 0.16);
+  --blue-tint: rgba(111, 177, 232, 0.14);
+  --amber-tint: rgba(240, 168, 58, 0.14);
+  --teal-surface: #18282c;
+  --teal-line: #2f6f6a;
+  --amber-surface: #2a2416;
+  --coral-surface: #2c1b18;
+  --blue-surface: #17232f;
+
+  --font-text: "Space Grotesk", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --corner: 2px;
+  --control: 44px;
+  --raised: inset 0 1px 0 rgba(236, 226, 204, 0.06), 0 10px 24px rgba(0, 0, 0, 0.32);
+  --recessed: inset 0 2px 4px rgba(0, 0, 0, 0.45);
+  --focus: 0 0 0 2px var(--ground), 0 0 0 4px var(--cream);
+}

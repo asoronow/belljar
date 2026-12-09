@@ -27,6 +27,12 @@ export function hasInstalledRequirements(state: unknown): boolean {
   return isJsonObject(state) && typeof state.requirementsHash === "string";
 }
 
+// The one-window shell is a switch of a development run; a packaged app
+// always opens the pages, whatever its environment says.
+export function usesShell(env: Record<string, string | undefined>, isPackaged: boolean): boolean {
+  return !isPackaged && env.BELLJAR_SHELL === "1";
+}
+
 export type EnvironmentAction = "fresh-install" | "rebuild-env" | "ok";
 
 // A venv links back to the interpreter it was created from, so its directory
