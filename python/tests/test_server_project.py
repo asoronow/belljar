@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from belljar import server as server_module
+from belljar.config import BelljarConfig
 from belljar.io import project as project_module
 from belljar.io.project import HISTORY_FILE, PROJECT_FILE, STEPS, Project
 from belljar.server import BelljarServer
@@ -30,8 +31,9 @@ DEFAULT_SETTINGS = {
 
 
 @pytest.fixture
-def server() -> BelljarServer:
-    return BelljarServer()
+def server(tmp_path: Path) -> BelljarServer:
+    # Opening or making a project writes the recent projects into the home of the server.
+    return BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))
 
 
 @pytest.fixture

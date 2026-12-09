@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belljar.config import BelljarConfig
 from belljar.io.project import (
     PROJECT_FILE,
     STEPS,
@@ -109,9 +110,10 @@ def test_first_mark_after_an_opening_takes_under_20_ms(large: Path) -> None:
 
 
 def test_server_answers_the_opening_of_2000_sections_in_under_a_fifth_of_a_second(
-    large: Path,
+    large: Path, tmp_path: Path
 ) -> None:
-    with Client(BelljarServer()) as client:
+    # Opening a project writes the recent projects into the home of the server.
+    with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
 
         def opened() -> None:
             assert len(client.call("project.open", {"folder": str(large)})["result"]["sections"])
