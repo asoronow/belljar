@@ -30,12 +30,16 @@ from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
     from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
+
+ESTIMATOR_MODEL = "estimator"
+"""The name the slice position estimator is held under."""
 
 
 def _json_default(obj: Any) -> Any:
@@ -88,7 +92,17 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         # Load model
         estimation_config = self.config.estimation
-        model = load_model(model_path, estimation_config)
+        # The checkpoint is read into a model built with or without the layer that
+        # makes the direction vectors orthogonal.
+        model = self.models.model(
+            ESTIMATOR_MODEL,
+            (
+                weights_identity(model_path),
+                AUTOMATIC_DEVICE,
+                estimation_config.orthogonalize_directions,
+            ),
+            lambda: load_model(model_path, estimation_config),
+        )
         logger.info("Model loaded from %s", model_path)
 
         # List input images

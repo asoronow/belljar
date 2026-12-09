@@ -1,7 +1,9 @@
 """Alignment pipeline step: the labels of every section of a run.
 
 A run sets up once what its sections share: the atlas, the weights and the
-models of the dense registration, and its refinement. Each section then goes
+models of the dense registration, and its refinement. The models are taken
+from the holder of the step, which loads each once for the weight file as it
+is on the disk and hands it to every run after. Each section then goes
 through :class:`belljar.pipeline.section_alignment.SectionAligner`, which
 writes its files and its report; that module describes both.
 
@@ -49,6 +51,7 @@ from belljar.pipeline.section_alignment import (
     check_warning,
     section_summary,
 )
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.registration import weights as registration_weights
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
@@ -67,6 +70,10 @@ logger = logging.getLogger(__name__)
 _Model = TypeVar("_Model")
 
 _MOST_FAILURES_AS_ERRORS = 5
+
+SEGMENTATION_MODEL = "segmentation"
+FEATURE_MODEL = "features"
+"""The names the models of the dense registration are held under."""
 
 
 class _CannotRun(Exception):
@@ -260,12 +267,30 @@ class AlignStep(PipelineStep[AlignParams]):
         except registration_weights.WeightsMismatchError as error:
             raise _CannotRun(str(error)) from error
         settings = self.config.dense_registration
+        models = self.models
         return DenseRegistrar(
-            _loaded("segmentation model", weights.sam, lambda: load_sam_predictor(weights.sam)),
+            _loaded(
+                "segmentation model",
+                weights.sam,
+                lambda: models.model(
+                    SEGMENTATION_MODEL,
+                    (weights_identity(weights.sam), AUTOMATIC_DEVICE),
+                    lambda: load_sam_predictor(weights.sam),
+                ),
+            ),
             _loaded(
                 "feature model",
                 weights.dinov2,
-                lambda: load_feature_extractor(weights.dinov2, settings),
+                # The extractor carries the long side it scales an image to.
+                lambda: models.model(
+                    FEATURE_MODEL,
+                    (
+                        weights_identity(weights.dinov2),
+                        AUTOMATIC_DEVICE,
+                        settings.feature_long_side,
+                    ),
+                    lambda: load_feature_extractor(weights.dinov2, settings),
+                ),
             ),
             groups,
             self.config,
