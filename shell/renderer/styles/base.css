@@ -22,12 +22,16 @@ h1,
 h2,
 dl,
 dd,
-ul {
+ul,
+ol,
+p,
+fieldset {
   margin: 0;
   padding: 0;
 }
 
-ul {
+ul,
+ol {
   list-style: none;
 }
 

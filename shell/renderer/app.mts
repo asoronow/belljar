@@ -1,6 +1,9 @@
 import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
+import { createNewProjectScreen } from "./new-project-screen.mjs";
+import { createProjectScreen } from "./project-screen.mjs";
+import { folderOfHash, projectHash } from "./projects-model.mjs";
 import { createProjectsScreen } from "./projects-screen.mjs";
 import { createSetupScreen, type Screen } from "./setup-screen.mjs";
 
@@ -10,24 +13,51 @@ declare global {
   }
 }
 
-const ROUTES = ["projects", "setup"] as const;
+const SECTIONS = ["projects", "setup"] as const;
+type Section = (typeof SECTIONS)[number];
+
+const ROUTES = ["projects", "new-project", "project", "setup"] as const;
 type Route = (typeof ROUTES)[number];
 
-const TITLES: Readonly<Record<Route, string>> = { projects: "Projects", setup: "Setup" };
+const TITLES: Readonly<Record<Route, string>> = {
+  projects: "Projects",
+  "new-project": "New project",
+  project: "Project",
+  setup: "Setup",
+};
+
+/** The entry of the navigation each screen belongs to. */
+const SECTION_OF: Readonly<Record<Route, Section>> = {
+  projects: "projects",
+  "new-project": "projects",
+  project: "projects",
+  setup: "setup",
+};
 
 function routeOf(hash: string): Route {
-  return ROUTES.find((route) => `#${route}` === hash) ?? "projects";
+  if (folderOfHash(hash) !== null) {
+    return "project";
+  }
+  return ROUTES.find((route) => route !== "project" && `#${route}` === hash) ?? "projects";
 }
 
 function start(root: HTMLElement, shell: ShellApi): void {
   const summary = el("div", { class: "nav__summary", role: "status" });
-  const links: Readonly<Record<Route, HTMLAnchorElement>> = {
+  const links: Readonly<Record<Section, HTMLAnchorElement>> = {
     projects: el("a", { class: "nav__link", href: "#projects" }, TITLES.projects),
     setup: el("a", { class: "nav__link", href: "#setup" }, TITLES.setup),
   };
   const main = el("main", { class: "main" });
+  const project = createProjectScreen(shell);
   const screens: Readonly<Record<Route, Screen>> = {
-    projects: createProjectsScreen(),
+    projects: createProjectsScreen(shell),
+    "new-project": createNewProjectScreen(shell, (folder) => {
+      // A creation the user walked away from does not pull them back.
+      if (routeOf(window.location.hash) === "new-project") {
+        window.location.hash = projectHash(folder);
+      }
+    }),
+    project,
     setup: createSetupScreen(shell, (mark) => {
       if (summary.textContent !== mark.word) {
         summary.replaceChildren(statusMark(mark, "bare"));
@@ -36,8 +66,8 @@ function start(root: HTMLElement, shell: ShellApi): void {
   };
 
   function show(route: Route, moveFocus: boolean): void {
-    for (const candidate of ROUTES) {
-      if (candidate === route) {
+    for (const candidate of SECTIONS) {
+      if (candidate === SECTION_OF[route]) {
         links[candidate].setAttribute("aria-current", "page");
       } else {
         links[candidate].removeAttribute("aria-current");
@@ -45,6 +75,11 @@ function start(root: HTMLElement, shell: ShellApi): void {
     }
     main.replaceChildren(screens[route].element);
     document.title = `${TITLES[route]} · Belljar`;
+    const folder = folderOfHash(window.location.hash);
+    if (route === "project" && folder !== null) {
+      project.open(folder);
+    }
+    screens[route].shown?.();
     if (moveFocus) {
       screens[route].heading.focus();
     }

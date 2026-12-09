@@ -90,18 +90,74 @@ export function actionBanner(options: ActionBannerOptions): HTMLElement {
   );
 }
 
+/** A banner that tells one thing and offers nothing: what it asks for is done elsewhere on the screen. */
+export function noteBanner(tone: Extract<Tone, "fail" | "warn">, text: string): HTMLElement {
+  return el(
+    "div",
+    { class: "banner", "data-tone": tone },
+    icon(tone === "fail" ? "cross" : "alert", 18),
+    el("span", { class: "banner__text" }, text),
+  );
+}
+
+export interface ChoiceOption<Value extends string> {
+  readonly value: Value;
+  readonly label: string;
+}
+
+export interface ChoiceGroup<Value extends string> {
+  readonly element: HTMLElement;
+  select(value: Value): void;
+}
+
+/** A row of buttons of which one is pressed; the pressed one is told by `aria-pressed`. */
+export function choiceGroup<Value extends string>(
+  labelledBy: string,
+  options: readonly ChoiceOption<Value>[],
+  onChoose: (value: Value) => void,
+): ChoiceGroup<Value> {
+  const buttons = options.map((option) => {
+    const made = el("button", { type: "button", class: "choice", "aria-pressed": "false" }, option.label);
+    made.addEventListener("click", () => {
+      onChoose(option.value);
+    });
+    return { value: option.value, button: made };
+  });
+  const element = el(
+    "div",
+    { class: "choices", role: "group", "aria-labelledby": labelledBy },
+    ...buttons.map((entry) => entry.button),
+  );
+  return {
+    element,
+    select(value) {
+      for (const entry of buttons) {
+        entry.button.setAttribute("aria-pressed", entry.value === value ? "true" : "false");
+      }
+    },
+  };
+}
+
 export interface ProgressBanner {
   readonly element: HTMLElement;
   /** Show a share of the work from 0 to 1, or null for work whose share cannot be told. */
   update(text: string, fraction: number | null): void;
 }
 
-export function progressBanner(): ProgressBanner {
+export function progressBanner(action?: ButtonOptions): ProgressBanner {
   // The figure is left to the bar, so that a reader is not told each percent.
   const text = el("span", { class: "banner__text" });
   const percent = el("span", { class: "banner__percent", "aria-hidden": "true" });
   const bar = el("progress", { class: "banner__bar", max: "1", "aria-label": "Progress" });
-  const element = el("div", { class: "banner", "data-tone": "run" }, icon("busy", 18), text, percent, bar);
+  const element = el(
+    "div",
+    { class: "banner", "data-tone": "run" },
+    icon("busy", 18),
+    text,
+    percent,
+    action === undefined ? null : button(action),
+    bar,
+  );
   return {
     element,
     update(label, fraction) {

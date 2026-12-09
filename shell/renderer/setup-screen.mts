@@ -36,6 +36,8 @@ function fileRow(row: FileRow): HTMLElement {
 export interface Screen {
   readonly element: HTMLElement;
   readonly heading: HTMLElement;
+  /** Called each time the screen is put in the window. */
+  readonly shown?: () => void;
 }
 
 /**

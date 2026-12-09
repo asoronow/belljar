@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  folderOfHash,
+  markOf,
+  parseRecent,
+  parseSettings,
+  parseStatus,
+  projectHash,
+  projectMeta,
+  rowOf,
+  stripOf,
+  type ProjectStatus,
+} from "../renderer/projects-model.mjs";
+
+const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
+
+/** A status of 10 sections with, for each step in order, the sections done and failed. */
+function status(counts: readonly (readonly [number, number])[], sectionCount = 10): ProjectStatus {
+  const parsed = parseStatus({
+    folder: "/data/brain",
+    name: "Brain 6",
+    section_count: sectionCount,
+    steps: Object.fromEntries(
+      STEPS.map((step, index) => {
+        const [done, failed] = counts[index] ?? [0, 0];
+        return [step, { pending: sectionCount - done - failed, done, failed }];
+      }),
+    ),
+  });
+  assert.ok(parsed !== null);
+  return parsed;
+}
+
+const ALL_DONE = STEPS.map(() => [10, 0] as const);
+const RECENT = { folder: "/data/brain", name: "Brain 6", missing: false };
+
+test("the recent projects are read in the order given, with those that are missing marked", () => {
+  const recent = parseRecent({
+    projects: [
+      { folder: "/data/b", name: "B", last_opened: "2026-12-02T10:00:00+00:00", missing: false },
+      { folder: "/data/a", name: "A", last_opened: "2026-12-01T10:00:00+00:00", missing: true },
+    ],
+  });
+
+  assert.deepEqual(recent, [
+    { folder: "/data/b", name: "B", missing: false },
+    { folder: "/data/a", name: "A", missing: true },
+  ]);
+});
+
+test("an entry that is no project is left out and an answer that is no list is none", () => {
+  assert.deepEqual(parseRecent({ projects: [{ folder: 3, name: "x" }, "text", null] }), []);
+  assert.equal(parseRecent({ projects: "none" }), null);
+  assert.equal(parseRecent(null), null);
+});
+
+test("a status keeps the steps in the order the server gives them, with a label each", () => {
+  const parsed = status([[10, 0]]);
+
+  assert.deepEqual(
+    parsed.steps.map((step) => step.label),
+    ["Max projection", "Sharpen", "Estimate", "Align", "Detect", "Count"],
+  );
+  assert.deepEqual(parsed.steps[0], { step: "max_projection", label: "Max projection", done: 10, failed: 0 });
+});
+
+test("a step the app has no label for is shown by its name", () => {
+  const parsed = parseStatus({ name: "x", section_count: 1, steps: { tilt_check: { pending: 1, done: 0, failed: 0 } } });
+
+  assert.equal(parsed?.steps[0]?.label, "tilt check");
+});
+
+for (const result of [
+  null,
+  { name: "x", section_count: 1 },
+  { name: "x", section_count: -1, steps: {} },
+  { name: "x", section_count: 1, steps: { align: { done: "all", failed: 0 } } },
+  { name: 3, section_count: 1, steps: {} },
+]) {
+  test(`${JSON.stringify(result)} is no status`, () => {
+    assert.equal(parseStatus(result), null);
+  });
+}
+
+test("a project is DONE when every step is done for every section", () => {
+  assert.deepEqual(markOf(status(ALL_DONE)), { tone: "good", icon: "check", word: "DONE" });
+});
+
+test("a project is FAILED when any section failed, whatever else is done", () => {
+  assert.equal(markOf(status([[10, 0], [9, 1]])).word, "FAILED");
+  assert.equal(markOf(status([...ALL_DONE.slice(0, 5), [9, 1]])).word, "FAILED");
+});
+
+test("a project is READY while nothing is done", () => {
+  assert.deepEqual(markOf(status([])), { tone: "plain", icon: "ring", word: "READY" });
+});
+
+test("a project some of which is done is IN PROGRESS, and plain", () => {
+  assert.deepEqual(markOf(status([[10, 0], [4, 0]])), { tone: "plain", icon: "half", word: "IN PROGRESS" });
+  assert.equal(markOf(status([[1, 0]])).word, "IN PROGRESS");
+});
+
+test("a project without sections is not DONE", () => {
+  assert.equal(markOf(status([], 0)).word, "READY");
+});
+
+test("a row shows the sections, a cell for each step and the step that comes next", () => {
+  const row = rowOf(RECENT, status([[10, 0], [10, 0], [4, 0]]));
+
+  assert.equal(row.name, "Brain 6");
+  assert.equal(row.meta, "10 sections · Estimate next");
+  assert.deepEqual(row.track, ["done", "done", "partial", "empty", "empty", "empty"]);
+  assert.equal(row.trackLabel, "2 of 6 steps done");
+  assert.equal(row.action, "open");
+});
+
+test("a row names no next step for a project that is done, failed or not started", () => {
+  assert.equal(rowOf(RECENT, status(ALL_DONE)).meta, "10 sections");
+  assert.equal(rowOf(RECENT, status([[9, 1]])).meta, "10 sections");
+  assert.equal(rowOf(RECENT, status([], 1)).meta, "1 section");
+});
+
+test("a step with a failed section shows as failed in the track", () => {
+  assert.deepEqual(rowOf(RECENT, status([[10, 0], [7, 3]])).track.slice(0, 3), ["done", "failed", "empty"]);
+});
+
+test("a project that is missing can be removed and not opened", () => {
+  for (const row of [rowOf({ ...RECENT, missing: true }, null), rowOf(RECENT, "missing")]) {
+    assert.equal(row.mark.word, "MISSING");
+    assert.equal(row.action, "remove");
+    assert.deepEqual(row.track, []);
+  }
+});
+
+test("a project that cannot be read says so and can be removed", () => {
+  const row = rowOf(RECENT, "unreadable");
+
+  assert.equal(row.mark.word, "UNREADABLE");
+  assert.equal(row.action, "remove");
+});
+
+test("a project not yet asked about offers nothing", () => {
+  const row = rowOf(RECENT, null);
+
+  assert.equal(row.mark.word, "CHECKING");
+  assert.equal(row.action, null);
+});
+
+test("a row takes the name the project has now over the one it was listed under", () => {
+  assert.equal(rowOf({ ...RECENT, name: "Old name" }, status([])).name, "Brain 6");
+});
+
+test("the strip gives each step its done count and a mark", () => {
+  const strip = stripOf(status([[10, 0], [4, 0], [7, 3]]));
+
+  assert.deepEqual(
+    strip.map((step) => [step.label, step.count, step.mark.word]),
+    [
+      ["Max projection", "10 / 10", "DONE"],
+      ["Sharpen", "4 / 10", "IN PROGRESS"],
+      ["Estimate", "7 / 10", "FAILED"],
+      ["Align", "0 / 10", "PENDING"],
+      ["Detect", "0 / 10", "PENDING"],
+      ["Count", "0 / 10", "PENDING"],
+    ],
+  );
+});
+
+test("the meta line tells the sections and the settings in words", () => {
+  const settings = parseSettings({
+    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+  });
+
+  assert.equal(projectMeta(status([]), settings), "10 sections · P7-10 · 0.65 µm / px · One hemisphere · Fluorescence");
+});
+
+test("the meta line says when the pixel size is not set", () => {
+  const settings = parseSettings({
+    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" },
+  });
+
+  assert.equal(
+    projectMeta(status([]), settings),
+    "10 sections · Adult · Pixel size not set · Both hemispheres · Automatic image type",
+  );
+  assert.equal(projectMeta(status([]), null), "10 sections");
+});
+
+test("settings that are not all there are none", () => {
+  assert.equal(parseSettings({ settings: { age: "adult" } }), null);
+  assert.equal(parseSettings({}), null);
+});
+
+test("a folder goes into a hash and comes out as it was", () => {
+  for (const folder of ["/data/brain 6", "C:\\data\\brain#6", "/data/ü/100%"]) {
+    assert.equal(folderOfHash(projectHash(folder)), folder);
+  }
+});
+
+test("a hash that names no project gives no folder", () => {
+  for (const hash of ["", "#projects", "#project", "#project/", "#project/%E0%A4%A"]) {
+    assert.equal(folderOfHash(hash), null, hash);
+  }
+});

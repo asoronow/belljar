@@ -13,6 +13,8 @@ const ICON_PATHS: Readonly<Record<IconName, readonly string[]>> = {
   busy: ["M8 2.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11z", "M8 5v3.2l2 1.3"],
   lock: ["M4.5 7.5h7v5.5h-7z", "M6 7.5V5.5a2 2 0 014 0v2"],
   plus: ["M8 3v10", "M3 8h10"],
+  ring: ["M8 2.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11z"],
+  half: ["M8 2.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11z", "M8 2.5v11", "M10.5 3.6v8.8", "M12.6 5.4v5.2"],
 };
 
 export function el<K extends keyof HTMLElementTagNameMap>(
