@@ -18,7 +18,7 @@ from belljar.atlas.brainglobe_files import local_atlas
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import is_file_atlas, required_atlas_files
 from belljar.atlas.nrrd_cache import cache_path, is_cached
-from belljar.config import AGE_RANGE_ATLASES
+from belljar.config import ADULT, AGE_RANGE_ATLASES, AtlasConfig
 from belljar.io.verified_files import RegisteredFileError, ensure_files, file_status
 
 if TYPE_CHECKING:
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from belljar.atlas.files import AtlasFile, AtlasFileProgress
     from belljar.atlas.nrrd_cache import DecodeProgress
-    from belljar.config import AgeRange, AtlasConfig, BelljarConfig
+    from belljar.config import AgeRange, BelljarConfig
     from belljar.io.verified_files import FileStatus
 
 __all__ = [
@@ -76,21 +76,31 @@ class AgeRangeStatus:
 def age_range_status(config: BelljarConfig) -> list[AgeRangeStatus]:
     """Tell for every age range whether its atlas is on this machine, changing nothing.
 
-    The atlas of a range is the one the configuration would select with
-    ``atlas.age_range`` set to it.
+    The atlas of the adult range is the one ``atlas.atlas_name`` names, with
+    the reference of the settings when they are for an adult. The atlas of
+    any other range is the one that range selects by itself.
     """
     statuses: list[AgeRangeStatus] = []
-    for age_range, (ages, atlas_name) in AGE_RANGE_ATLASES.items():
-        atlas = config.atlas.model_copy(update={"age_range": age_range})
+    for age_range, (ages, _) in AGE_RANGE_ATLASES.items():
+        atlas = _atlas_of(age_range, config.atlas)
         statuses.append(
             AgeRangeStatus(
                 age_range=age_range,
                 ages=ages,
-                atlas_name=atlas_name,
+                atlas_name=atlas.selected_atlas_name,
                 on_disk=_on_disk(atlas, config),
             )
         )
     return statuses
+
+
+def _atlas_of(age_range: AgeRange, settings: AtlasConfig) -> AtlasConfig:
+    """The atlas settings of one age range, valid as settings of their own."""
+    if age_range != ADULT:
+        return AtlasConfig(age_range=age_range)
+    if settings.age_range == ADULT:
+        return settings
+    return AtlasConfig(atlas_name=settings.atlas_name)
 
 
 def _on_disk(atlas: AtlasConfig, config: BelljarConfig) -> bool:

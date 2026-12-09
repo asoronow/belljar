@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pytest
 
 from belljar.atlas import files as atlas_files
 from belljar.atlas.file_provider import FileAtlasProvider
@@ -19,8 +20,6 @@ from tests import atlas_source
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from tests.weights_source import LocalSource
 
@@ -265,6 +264,56 @@ class TestAgeRangeStatus:
         assert statuses[1].ages == "P28 to P55"
         assert brainglobe.loaded == []
         assert not config.home_dir.exists()
+
+    @pytest.mark.parametrize("on_disk", [False, True])
+    def test_adult_row_is_of_the_brainglobe_atlas_the_settings_name(
+        self, brainglobe: atlas_source.BrainGlobe, tmp_path: Path, on_disk: bool
+    ) -> None:
+        if on_disk:
+            brainglobe.place("allen_mouse_25um")
+        brainglobe.place("demba_allen_seg_dev_mouse_p4_20um")
+        config = BelljarConfig(
+            home_dir=tmp_path / "home", atlas=AtlasConfig(atlas_name="allen_mouse_25um")
+        )
+
+        statuses = age_range_status(config)
+
+        adult, *young = statuses
+        assert (adult.age_range, adult.atlas_name, adult.on_disk) == (
+            "adult",
+            "allen_mouse_25um",
+            on_disk,
+        )
+        assert [(status.atlas_name, status.on_disk) for status in young] == [
+            ("demba_allen_seg_dev_mouse_p28_20um", False),
+            ("demba_allen_seg_dev_mouse_p21_20um", False),
+            ("demba_allen_seg_dev_mouse_p14_20um", False),
+            ("demba_allen_seg_dev_mouse_p8_20um", False),
+            ("demba_allen_seg_dev_mouse_p4_20um", True),
+        ]
+        assert brainglobe.loaded == []
+
+    def test_adult_row_of_young_settings_is_of_the_atlas_they_name(
+        self, small_atlas_files: SmallFiles, brainglobe: atlas_source.BrainGlobe, tmp_path: Path
+    ) -> None:
+        config = _config(tmp_path / "home").with_age_range("p4_6")
+
+        adult = age_range_status(config)[0]
+
+        assert (adult.atlas_name, adult.on_disk) == ("allen_ccfv3_2022_10um", False)
+
+    def test_folder_that_is_incomplete_or_one_of_two_versions_is_not_on_disk(
+        self, brainglobe: atlas_source.BrainGlobe, tmp_path: Path
+    ) -> None:
+        brainglobe.place("demba_allen_seg_dev_mouse_p28_20um", files=())
+        brainglobe.place("demba_allen_seg_dev_mouse_p14_20um", files=("metadata.json",))
+        brainglobe.place("demba_allen_seg_dev_mouse_p8_20um", version="1.0")
+        brainglobe.place("demba_allen_seg_dev_mouse_p8_20um", version="1.1")
+        brainglobe.place("demba_allen_seg_dev_mouse_p4_20um")
+
+        statuses = age_range_status(_config(tmp_path / "home"))
+
+        assert [status.on_disk for status in statuses] == [False, False, False, False, False, True]
 
     def test_adult_atlas_is_on_disk_once_its_files_are(
         self, small_atlas_files: SmallFiles, brainglobe: atlas_source.BrainGlobe, tmp_path: Path
