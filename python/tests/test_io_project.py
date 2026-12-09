@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import stat
 import threading
 import warnings
 from pathlib import Path
@@ -556,7 +557,8 @@ class TestCreateBesideOtherFiles:
         link, fsync = os.link, os.fsync
 
         def synced(descriptor: int) -> None:
-            done.append("synced")
+            is_folder = stat.S_ISDIR(os.fstat(descriptor).st_mode)
+            done.append("folder synced" if is_folder else "synced")
             fsync(descriptor)
 
         def linked(source: Path, target: Path) -> None:
@@ -567,7 +569,7 @@ class TestCreateBesideOtherFiles:
         monkeypatch.setattr(os, "link", linked)
         Project.create(tmp_path / "p", images)
 
-        assert done == ["synced", "named", "synced"]
+        assert done == ["synced", "named", "folder synced", "synced"]
 
     def test_report_that_fails_once_the_project_is_made_does_not_undo_it(
         self, tmp_path: Path, images: Path
@@ -777,8 +779,12 @@ class TestSaving:
 
         def synced(descriptor: int) -> None:
             fsync(descriptor)
-            size = os.fstat(descriptor).st_size
-            done.append("history" if size < 4 * sizes[HISTORY_FILE] else "state")
+            status = os.fstat(descriptor)
+            if stat.S_ISDIR(status.st_mode):
+                assert os.path.samestat(status, os.stat(project.folder))
+                done.append("folder")
+            else:
+                done.append("history" if status.st_size < 4 * sizes[HISTORY_FILE] else "state")
 
         def replaced(source: Path, target: Path) -> None:
             done.append("moved")
@@ -788,7 +794,48 @@ class TestSaving:
         monkeypatch.setattr(os, "replace", replaced)
         project.set_order(["s10", "s2", "s1"])
 
-        assert done == ["state", "moved", "history"]
+        assert done == ["state", "moved", "folder", "history"]
+
+    def test_folder_is_not_flushed_where_the_platform_has_no_way_to(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        opened: list[object] = []
+        os_open = os.open
+
+        def recording(path: object, *args: object, **kwargs: object) -> int:
+            opened.append(path)
+            return os_open(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(project_module.os, "name", "nt")
+        monkeypatch.setattr(os, "open", recording)
+        project_module._sync_folder(project.folder)
+
+        assert opened == []
+
+    @pytest.mark.parametrize("refused", ["open", "fsync"])
+    def test_change_is_made_though_the_folder_cannot_be_flushed(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch, refused: str
+    ) -> None:
+        fsync, os_open = os.fsync, os.open
+
+        def refusing_fsync(descriptor: int) -> None:
+            if stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                raise OSError(errno.EINVAL, "Invalid argument")
+            fsync(descriptor)
+
+        def refusing_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+            if Path(str(path)) == project.folder:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return os_open(path, flags, *args, **kwargs)  # type: ignore[arg-type]
+
+        if refused == "fsync":
+            monkeypatch.setattr(os, "fsync", refusing_fsync)
+        else:
+            monkeypatch.setattr(os, "open", refusing_open)
+        project.mark("align", "s2", "done")
+
+        assert Project.open(project.folder).state.sections[1].steps["align"].status == "done"
+        assert len(_history(project.folder)) == 2
 
     def test_move_that_is_refused_for_a_moment_is_tried_again(
         self, project: Project, monkeypatch: pytest.MonkeyPatch

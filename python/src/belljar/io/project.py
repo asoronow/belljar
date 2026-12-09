@@ -9,8 +9,9 @@ What the steps produce goes into fixed folders of the project::
 
 ``project.json`` is replaced whole on every change: the new content is
 written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
-flushed to the disk, and moved into place, so a reader finds the state before
-the change or after it. It holds one section per line. A process that is
+flushed to the disk, and moved into place, and the folder is flushed after
+it where the platform can, so a reader finds the state before the change or
+after it, and so does a restart after a power cut. It holds one section per line. A process that is
 killed while it writes can leave such a file behind, which nothing reads.
 
 The state is written first and its line of the history after it, flushed to
@@ -838,7 +839,29 @@ def _write_whole(path: Path, content: bytes, *, new: bool = False) -> _Token:
         with contextlib.suppress(OSError):
             temp.unlink()
         raise
+    _sync_folder(path.parent)
     return token
+
+
+def _sync_folder(folder: Path) -> None:
+    """Flush the names in a folder to the disk, so that a file moved into place stays there.
+
+    Without it a power cut can bring back the name as it was before the
+    move. Windows gives no handle of a folder to flush and is passed over, as
+    is a filesystem that refuses: the file is in its place either way.
+    """
+    if os.name == "nt":
+        return
+    try:
+        descriptor = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(descriptor)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
 
 
 def _place_new(temp: Path, path: Path, content: bytes) -> _Token | None:
