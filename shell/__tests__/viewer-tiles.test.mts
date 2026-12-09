@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { RETRY_DELAYS_MS, loadTile } from "../renderer/viewer-tiles.mjs";
+import { RETRY_DELAYS_MS, createLayerLoads, loadTile } from "../renderer/viewer-tiles.mjs";
 
 interface Held {
   readonly url: string;
@@ -44,7 +44,7 @@ function tile(channels: readonly number[], retryDelaysMs?: readonly number[]): {
     },
     wait(ms) {
       waits.push(ms);
-      return Promise.resolve();
+      return { done: Promise.resolve(), cancel: () => undefined };
     },
     ...(retryDelaysMs === undefined ? {} : { retryDelaysMs }),
   });
@@ -140,17 +140,72 @@ test("a tile given up while it waits for another try is not tried", async () => 
       loads.push(url);
       return { done: Promise.reject(new Error("not loaded")), cancel: () => undefined };
     },
-    wait: () =>
-      new Promise<void>((resolve) => {
+    wait: () => ({
+      done: new Promise<void>((resolve) => {
         release = resolve;
       }),
+      cancel() {
+        release();
+      },
+    }),
   });
   const outcome = loading.done.catch(() => "refused");
   await turn();
 
   loading.cancel();
-  release();
 
   assert.equal(await outcome, "refused");
   assert.deepEqual(loads, ["0/0/0_0.png?0"]);
+});
+
+test("a tile given up while it waits on the clock is refused without the wait running out", async () => {
+  const loading = loadTile<string>({
+    urls: () => ["0/0/0_0.png"],
+    load: () => ({ done: Promise.reject(new Error("not loaded")), cancel: () => undefined }),
+    retryDelaysMs: [60_000],
+  });
+  const outcome = loading.done.catch(() => "refused");
+  await turn();
+  const before = Date.now();
+
+  loading.cancel();
+
+  assert.equal(await outcome, "refused");
+  assert.ok(Date.now() - before < 1000, "the timer is cleared, or the test would still be waiting on it");
+});
+
+test("a layer counts the loads under way and the tiles that could not be had", () => {
+  let changes = 0;
+  const layer = createLayerLoads(() => {
+    changes += 1;
+  });
+
+  const first = layer.begin(() => undefined);
+  const second = layer.begin(() => undefined);
+  assert.equal(layer.loading, 2);
+  assert.equal(first(), true);
+  assert.equal(second("0/0_0"), true);
+  assert.equal(second("0/0_0"), false, "a load ends once");
+
+  assert.deepEqual([layer.loading, layer.missing, changes], [0, 1, 4]);
+});
+
+test("dropping a layer stops its loads, and what they come to afterwards counts for nothing", () => {
+  const stopped: string[] = [];
+  const layer = createLayerLoads(() => undefined);
+  const ended = layer.begin(() => undefined);
+  ended("1/0_0");
+  const running = layer.begin(() => {
+    stopped.push("running");
+  });
+
+  layer.drop();
+  layer.drop();
+
+  assert.deepEqual(stopped, ["running"]);
+  assert.equal(layer.dropped, true);
+  assert.equal(running("2/0_0"), false, "the failure of a stopped load is not a missing tile");
+  assert.equal(layer.begin(() => stopped.push("late"))("3/0_0"), false, "a load that starts late is not counted");
+  assert.deepEqual([layer.loading, layer.missing], [0, 0]);
+  assert.deepEqual(stopped, ["running"]);
 });
