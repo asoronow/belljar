@@ -12,7 +12,7 @@ interface Held {
 }
 
 /** A store whose loads are answered when the test says so, and whose waits are over at once. */
-function store(options: { limit?: number; concurrent?: number; retryDelaysMs?: readonly number[] } = {}): {
+function store(options: { limit?: number; slack?: number; concurrent?: number; retryDelaysMs?: readonly number[] } = {}): {
   readonly tiles: TileStore<string>;
   readonly loads: Held[];
   readonly waits: number[];
@@ -188,7 +188,7 @@ test("clearing forgets the tiles held, given up and on their way", async () => {
 });
 
 test("past its limit the store drops the tiles used longest ago", async () => {
-  const made = store({ limit: 2 });
+  const made = store({ limit: 2, slack: 0 });
 
   for (const key of ["a", "b", "c"]) {
     made.tiles.want([key]);
@@ -199,4 +199,59 @@ test("past its limit the store drops the tiles used longest ago", async () => {
   assert.equal(made.tiles.state("a"), "absent");
   assert.equal(made.tiles.get("b"), "image b");
   assert.equal(made.tiles.get("c"), "image c");
+});
+
+test("the cache never drops a key that is held, and keeps to a limit raised for once", () => {
+  const cache = new LruCache<number>(2);
+  cache.set("a", 1);
+  cache.set("b", 2);
+
+  assert.deepEqual(cache.set("c", 3, (key) => key === "a"), ["b"]);
+  assert.deepEqual(cache.set("d", 4, () => true), []);
+  assert.equal(cache.size, 3);
+  assert.deepEqual(cache.set("e", 5, () => false, 4), []);
+  assert.deepEqual(cache.set("f", 6, () => false, 1), ["a", "c", "d"], "a limit below its own is not kept to");
+  assert.deepEqual(cache.set("g", 7), ["e"]);
+});
+
+test("a wanted set larger than the limit settles, and nothing of it is loaded again", async () => {
+  const made = store({ limit: 4, slack: 0, concurrent: 3 });
+  const keys = Array.from({ length: 10 }, (_key, index) => `tile ${String(index)}`);
+
+  for (let round = 0; round < 6; round++) {
+    made.tiles.want(keys);
+    for (const load of made.loads) {
+      load.finish(`image ${load.key}`);
+    }
+    await turn();
+  }
+
+  assert.deepEqual(made.loads.map((load) => load.key), keys, "each tile was loaded once");
+  assert.equal(made.tiles.loading, 0);
+  for (const key of keys) {
+    assert.equal(made.tiles.state(key), "loaded", key);
+  }
+  made.tiles.want(keys);
+  assert.equal(made.loads.length, keys.length, "wanting them again loads nothing");
+});
+
+test("tiles that stopped being wanted are dropped down to the limit, and some slack past the wanted", async () => {
+  const made = store({ limit: 2, slack: 1 });
+  const first = ["a", "b", "c", "d"];
+  made.tiles.want(first);
+  for (const load of made.loads) {
+    load.finish(`image ${load.key}`);
+  }
+  await turn();
+
+  made.tiles.want(["e", "f"]);
+  for (const load of made.loads.slice(first.length)) {
+    load.finish(`image ${load.key}`);
+  }
+  await turn();
+
+  assert.deepEqual(
+    [...first, "e", "f"].map((key) => made.tiles.state(key)),
+    ["absent", "absent", "absent", "loaded", "loaded", "loaded"],
+  );
 });
