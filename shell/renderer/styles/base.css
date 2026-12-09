@@ -112,8 +112,12 @@ ol {
   font-weight: 600;
 }
 
-.nav__summary {
+/* The last link and the summary sit at the foot of the navigation. */
+.nav__link--last {
   margin-top: auto;
+}
+
+.nav__summary {
   padding: 12px;
 }
 
@@ -175,7 +179,7 @@ ol {
     padding: 4px 12px;
   }
 
-  .nav__summary {
+  .nav__link--last {
     margin: 0 0 0 auto;
   }
 }

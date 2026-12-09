@@ -1,6 +1,9 @@
 import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
+import { createCreditsScreen } from "./credits-screen.mjs";
 import { el } from "./dom.mjs";
+import { isGuideHash } from "./guide-model.mjs";
+import { createGuideScreen } from "./guide-screen.mjs";
 import { createNewProjectScreen } from "./new-project-screen.mjs";
 import { createProjectScreen } from "./project-screen.mjs";
 import { folderOfHash, projectHash } from "./projects-model.mjs";
@@ -13,10 +16,10 @@ declare global {
   }
 }
 
-const SECTIONS = ["projects", "setup"] as const;
+const SECTIONS = ["projects", "setup", "guide", "credits"] as const;
 type Section = (typeof SECTIONS)[number];
 
-const ROUTES = ["projects", "new-project", "project", "setup"] as const;
+const ROUTES = ["projects", "new-project", "project", "setup", "guide", "credits"] as const;
 type Route = (typeof ROUTES)[number];
 
 const TITLES: Readonly<Record<Route, string>> = {
@@ -24,6 +27,8 @@ const TITLES: Readonly<Record<Route, string>> = {
   "new-project": "New project",
   project: "Project",
   setup: "Setup",
+  guide: "Guide",
+  credits: "Credits",
 };
 
 /** The entry of the navigation each screen belongs to. */
@@ -32,11 +37,16 @@ const SECTION_OF: Readonly<Record<Route, Section>> = {
   "new-project": "projects",
   project: "projects",
   setup: "setup",
+  guide: "guide",
+  credits: "credits",
 };
 
 function routeOf(hash: string): Route {
   if (folderOfHash(hash) !== null) {
     return "project";
+  }
+  if (isGuideHash(hash)) {
+    return "guide";
   }
   return ROUTES.find((route) => route !== "project" && `#${route}` === hash) ?? "projects";
 }
@@ -46,6 +56,8 @@ function start(root: HTMLElement, shell: ShellApi): void {
   const links: Readonly<Record<Section, HTMLAnchorElement>> = {
     projects: el("a", { class: "nav__link", href: "#projects" }, TITLES.projects),
     setup: el("a", { class: "nav__link", href: "#setup" }, TITLES.setup),
+    guide: el("a", { class: "nav__link", href: "#guide" }, TITLES.guide),
+    credits: el("a", { class: "nav__link nav__link--last", href: "#credits" }, TITLES.credits),
   };
   const main = el("main", { class: "main" });
   const project = createProjectScreen(shell);
@@ -68,6 +80,8 @@ function start(root: HTMLElement, shell: ShellApi): void {
         summary.replaceChildren(statusMark(mark, "bare"));
       }
     }),
+    guide: createGuideScreen(),
+    credits: createCreditsScreen(),
   };
 
   function show(route: Route, moveFocus: boolean): void {
@@ -101,6 +115,8 @@ function start(root: HTMLElement, shell: ShellApi): void {
       el("div", { class: "nav__brand" }, "BELLJAR"),
       links.projects,
       links.setup,
+      links.guide,
+      links.credits,
       summary,
     ),
     main,
