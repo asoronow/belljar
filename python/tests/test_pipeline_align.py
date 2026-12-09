@@ -15,7 +15,7 @@ import torch
 from belljar.atlas import files as atlas_files
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import ensure_atlas_files
-from belljar.config import AlignConfig, BelljarConfig
+from belljar.config import AlignConfig, AtlasConfig, BelljarConfig
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import CountStep
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
     from belljar.atlas.files import AtlasFile
     from belljar.registration.weights import WeightFile
+    from tests.atlas_source import BrainGlobe
     from tests.weights_source import LocalSource
 
 FALLBACK = "The dense registration could not run and the classical registration ran in its place"
@@ -728,6 +729,47 @@ class TestAtlas:
         assert f"annotation_10.nrrd is not in {home / 'nrrd'}" in error
         assert "belljar atlas fetch" in error
         assert stand_ins.sam_paths == []
+
+    def test_brainglobe_atlas_that_is_missing_stops_the_step_with_fetching_off(
+        self,
+        brainglobe: BrainGlobe,
+        stand_ins: world.StandInModels,
+        sections: Path,
+        tmp_path: Path,
+    ) -> None:
+        config = world.config(tmp_path / "home", atlas=AtlasConfig(age_range="p4_6"))
+        assert config.align.fetch_weights is False
+
+        result = AlignStep(config).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert result.success is False
+        (error,) = result.errors
+        assert "The atlas demba_allen_seg_dev_mouse_p4_20um is not on this machine" in error
+        assert "belljar atlas fetch --age-range p4_6" in error
+        assert brainglobe.loaded == []
+        assert stand_ins.sam_paths == []
+
+    def test_brainglobe_atlas_that_is_missing_is_downloaded_before_the_first_section(
+        self,
+        brainglobe: BrainGlobe,
+        stand_ins: world.StandInModels,
+        sections: Path,
+        tmp_path: Path,
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        config = world.config(
+            home, atlas=AtlasConfig(age_range="p4_6"), align=AlignConfig(fetch_weights=True)
+        )
+
+        AlignStep(config).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert brainglobe.downloaded == ["demba_allen_seg_dev_mouse_p4_20um"]
+        assert stand_ins.sam_paths == [home / "models" / world.SAM_FILE]
 
     def test_atlas_file_that_cannot_be_decoded_stops_the_step(
         self,

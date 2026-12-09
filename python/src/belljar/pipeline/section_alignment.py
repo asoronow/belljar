@@ -108,7 +108,8 @@ one changes its meaning or goes away.
     labelled area and the tissue overlap with a Dice under
     ``MIN_OUTLINE_DICE``.
 ``atlas``
-    ``name`` and ``reference`` of the atlas, its ``files`` (``name``,
+    ``name`` and ``reference`` of the atlas, the ``age_range`` of the settings
+    that selected it (``"adult"`` when the atlas was named), its ``files`` (``name``,
     ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
     as registered files), and ``missing_structure_groups``, the structure
     groups the atlas has no structure for: the measures that read one of
@@ -560,13 +561,14 @@ class SectionAligner:
             atlas: The atlas the sections are aligned to.
             groups: Structure id groups of ``atlas``.
             registrar: The registration of the run.
-            config: Application settings; ``atlas.cerebrum_parent_ids`` is
-                read here.
+            config: Application settings; ``atlas.cerebrum_parent_ids`` and
+                ``atlas.age_range`` are read here.
         """
         self._atlas = atlas
         self._groups = groups
         self._registrar = registrar
         self._cerebrum_parent_ids = config.atlas.cerebrum_parent_ids
+        self._age_range = config.atlas.age_range
 
     def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
         """Cut the atlas slice of a section, register the section to it and measure the labels.
@@ -642,6 +644,7 @@ class SectionAligner:
                 "atlas": {
                     "name": self._atlas.atlas_name,
                     "reference": self._atlas.reference_name,
+                    "age_range": self._age_range,
                     "files": [_file_identity(file) for file in self._atlas.files],
                     "missing_structure_groups": self._groups.missing(),
                 },

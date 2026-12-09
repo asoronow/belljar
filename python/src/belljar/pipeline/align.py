@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import torch
 
 from belljar.atlas.file_provider import FileAtlasProvider
+from belljar.atlas.provider import AtlasProvider
 from belljar.evaluation.structures import StructureGroups
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
@@ -177,15 +178,21 @@ class AlignStep(PipelineStep[AlignParams]):
     def _ready_atlas(self, progress: Progress) -> AtlasSource:
         """The atlas of the run, with the volumes of the one kept as files checked and decoded.
 
+        A BrainGlobe atlas that is not on this machine is downloaded here,
+        unless ``align.fetch_weights`` is off.
+
         Raises:
             _CannotRun: If an atlas file is missing or is not the registered
-                one, or a volume cannot be decoded: each would fail every
-                section in turn.
+                one, a volume cannot be decoded, or a BrainGlobe atlas is
+                missing and was not downloaded: each would fail every section
+                in turn.
         """
         try:
             atlas = self.atlas_provider
             if isinstance(atlas, FileAtlasProvider):
                 atlas.prepare(decode_progress(progress))
+            elif isinstance(atlas, AtlasProvider):
+                atlas.prepare(fetch=self.config.align.fetch_weights)
         except (RegisteredFileError, ValueError, OSError) as error:
             raise _CannotRun(str(error)) from error
         return atlas

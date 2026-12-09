@@ -818,10 +818,29 @@ class TestReport:
         assert report["atlas"] == {
             "name": "array_atlas",
             "reference": "array_reference",
+            "age_range": "adult",
             "files": [],
             "missing_structure_groups": groups.missing(),
         }
         assert "layer_4" in report["atlas"]["missing_structure_groups"]
+
+    def test_report_records_the_age_range_of_the_settings(
+        self,
+        atlas: ArrayAtlas,
+        groups: StructureGroups,
+        registrar: DenseRegistrar,
+        config: BelljarConfig,
+        intact: AlignedSection,
+    ) -> None:
+        young = config.with_age_range("p4_6")
+
+        report = SectionAligner(atlas, groups, registrar, young).report(intact, 1.0)
+
+        assert report["atlas"]["age_range"] == "p4_6"
+        assert (report["atlas"]["name"], report["atlas"]["reference"]) == (
+            atlas.atlas_name,
+            atlas.reference_name,
+        )
 
     def test_report_names_the_files_of_an_atlas_kept_as_files(
         self,
