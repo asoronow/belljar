@@ -609,7 +609,7 @@ a.cell-map__cell:focus-visible {
   z-index: 1;
 }
 
-.cell-map__foot {
+.cell-map__head {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 24px;

@@ -39,7 +39,7 @@ export function createSectionMap(): SectionMap {
       el("li", {}, el("span", { class: "cell-map__cell", "data-state": state }), SECTION_STATE_WORDS[state].toUpperCase()),
     ),
   );
-  const element = el("div", { class: "cell-map" }, grid, el("div", { class: "cell-map__foot" }, readout, legend));
+  const element = el("div", { class: "cell-map" }, el("div", { class: "cell-map__head" }, readout, legend), grid);
 
   function indexOf(target: EventTarget | null): number | null {
     const cell = target instanceof Element ? target.closest<HTMLElement>(".cell-map__cell") : null;
