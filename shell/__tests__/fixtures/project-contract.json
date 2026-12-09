@@ -1,0 +1,67 @@
+{
+  "project.open": {
+    "folder": "/fixture/brain",
+    "schema_version": 1,
+    "name": "Brain 6",
+    "created": "2026-01-01T00:00:00+00:00",
+    "settings": {
+      "pixel_size_um": null,
+      "age": "adult",
+      "image_type": "auto",
+      "hemispheres": "both"
+    }
+  },
+  "project.status": {
+    "folder": "/fixture/brain",
+    "name": "Brain 6",
+    "section_count": 3,
+    "steps": {
+      "max_projection": {
+        "pending": 0,
+        "done": 3,
+        "failed": 0
+      },
+      "sharpen": {
+        "pending": 1,
+        "done": 1,
+        "failed": 1
+      },
+      "estimate": {
+        "pending": 3,
+        "done": 0,
+        "failed": 0
+      },
+      "align": {
+        "pending": 3,
+        "done": 0,
+        "failed": 0
+      },
+      "detect": {
+        "pending": 3,
+        "done": 0,
+        "failed": 0
+      },
+      "count": {
+        "pending": 3,
+        "done": 0,
+        "failed": 0
+      }
+    }
+  },
+  "projects.recent": {
+    "projects": [
+      {
+        "folder": "/fixture/brain",
+        "name": "Brain 6",
+        "last_opened": "2026-01-01T00:00:00+00:00",
+        "missing": false
+      },
+      {
+        "folder": "/fixture/gone",
+        "name": "gone",
+        "last_opened": "2026-01-01T00:00:00+00:00",
+        "missing": true
+      }
+    ]
+  }
+}

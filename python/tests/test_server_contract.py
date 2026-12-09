@@ -1,0 +1,88 @@
+"""The answers of the project methods as the desktop shell reads them.
+
+The answers the server gives for one small project are kept in a file that the
+tests of the shell read too. A change to what the server answers fails here
+until the file is written again, and the shell is then tested against the new
+answers. Write it again by running this test with ``BELLJAR_WRITE_FIXTURES=1``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from belljar.config import BelljarConfig
+from belljar.io.project import Project
+from belljar.server import BelljarServer
+from tests.project_images import write_folder
+from tests.server_client import Client
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+FIXTURE = Path(__file__).parents[2] / "shell" / "__tests__" / "fixtures" / "project-contract.json"
+MOMENT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:\d{2}|Z)$")
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[Client]:
+    with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
+        yield client
+
+
+def _steady(value: Any, roots: tuple[str, ...]) -> Any:
+    """Put a fixed folder and a fixed moment where an answer names those of this run."""
+    if isinstance(value, dict):
+        return {key: _steady(item, roots) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_steady(item, roots) for item in value]
+    if isinstance(value, str):
+        if MOMENT.match(value):
+            return "2026-01-01T00:00:00+00:00"
+        for root in roots:
+            if value.startswith(root):
+                return "/fixture" + value[len(root) :].replace(os.sep, "/")
+    return value
+
+
+def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
+    images = write_folder(tmp_path / "raw", ["s1.png", "s2.png", "s3.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, images, name="Brain 6")
+    for stem in ("s1", "s2", "s3"):
+        project.mark("max_projection", stem, "done", {})
+    project.mark("sharpen", "s1", "done", {})
+    project.mark("sharpen", "s2", "failed", {"error": "no tissue found"})
+    gone = tmp_path / "gone"
+    Project.create(gone, images)
+
+    def result(method: str, params: dict[str, Any] | None = None) -> Any:
+        response = client.call(method, params)
+        assert "error" not in response, response
+        return response["result"]
+
+    result("project.open", {"folder": str(gone)})
+    (gone / "project.json").unlink()
+    answers = {
+        "project.open": result("project.open", {"folder": str(folder), "sections": False}),
+        "project.status": result("project.status", {"folder": str(folder)}),
+        "projects.recent": result("projects.recent"),
+    }
+    # The recent projects name a folder by its real path, the project by the path given.
+    return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))
+
+
+def test_answers_the_shell_reads_are_those_of_the_fixture(client: Client, tmp_path: Path) -> None:
+    answers = _answers(client, tmp_path)
+
+    if os.environ.get("BELLJAR_WRITE_FIXTURES") == "1":
+        FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        FIXTURE.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
+
+    assert FIXTURE.is_file(), f"{FIXTURE} is missing; run with BELLJAR_WRITE_FIXTURES=1"
+    assert json.loads(FIXTURE.read_text(encoding="utf-8")) == answers
