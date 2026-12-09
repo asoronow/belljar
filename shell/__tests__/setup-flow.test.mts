@@ -126,13 +126,18 @@ test("a value the server refuses changes nothing and is told by the field it nam
   assert.equal(after.ok && parseDefaults(after.result)?.values["detection.tile_size"], 640);
 });
 
-test("a settings file with a problem is told in the sentence of the server", async () => {
+test("a settings file with a problem is told until a change writes a new one", async () => {
   const { bridge } = shell({ FAKE_SERVER_SETTINGS_STATUS: "malformed" });
 
   const outcome = await bridge("settings.get", undefined);
-
   assert.ok(outcome.ok);
-  assert.equal(parseDefaults(outcome.result)?.problem, "The settings file is not JSON (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)). The defaults are used in their place.");
+  assert.equal(parseDefaults(outcome.result)?.problem, "The saved settings were damaged. The defaults are in use.");
+
+  const set = await bridge("settings.set", setParams("detection.tile_size", 512));
+  assert.ok(set.ok);
+  assert.equal(parseDefaults(set.result)?.problem, null);
+  const after = await bridge("settings.get", undefined);
+  assert.equal(after.ok && parseDefaults(after.result)?.problem, null);
 });
 
 test("a server that keeps no settings answers that it has no such method", async () => {

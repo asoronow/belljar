@@ -42,10 +42,13 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
   let last: Promise<void> = Promise.resolve();
 
   const body = el("div", { class: "defaults__body" });
+  const problemText = el("span", {});
+  const problem = el("p", { class: "defaults__problem", hidden: "" }, icon("alert", 16), problemText);
   const element = el(
     "section",
     { class: "field-panel defaults", "aria-labelledby": "setup-defaults", hidden: "" },
     el("h2", { class: "defaults__heading", id: "setup-defaults" }, "DEFAULTS"),
+    problem,
     body,
   );
 
@@ -76,6 +79,9 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
     if (defaults === null) {
       return;
     }
+    // The problem is of the file that was read: the first change writes a new one and ends it.
+    problem.hidden = defaults.problem === null;
+    problemText.textContent = defaults.problem ?? "";
     for (const control of controls) {
       const value = defaults.values[control.field.key];
       const turnedDown = control !== saved && control.input.getAttribute("aria-invalid") === "true";
@@ -189,11 +195,6 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
         return;
       }
       element.hidden = false;
-      if (defaults.problem !== null) {
-        controls = [];
-        body.replaceChildren(el("p", { class: "defaults__problem" }, icon("alert", 16), el("span", {}, defaults.problem)));
-        return;
-      }
       const fields = shownFields(defaults);
       if (controls.length !== fields.length || controls.some((control, index) => control.field !== fields[index])) {
         controls = fields.map(controlOf);

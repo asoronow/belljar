@@ -11,6 +11,7 @@ import {
   resetParams,
   setParams,
   changeOf,
+  problemOf,
   shownFields,
   type NumberField,
 } from "../renderer/defaults-model.mjs";
@@ -99,15 +100,27 @@ test("what is no answer of the settings is not read", () => {
   }
 });
 
-for (const status of ["unreadable", "malformed", "newer_version", "invalid"]) {
-  test(`a settings file found ${status} is told in the sentence of the server`, () => {
-    assert.equal(parseDefaults(answer({ status, problem: " The file was set aside. " }))?.problem, "The file was set aside.");
-    assert.equal(parseDefaults(answer({ status, problem: null }))?.problem, "The settings could not be read");
-  });
-}
+test("a settings file with a problem is told in a sentence of the window's own, by its status", () => {
+  assert.equal(problemOf("unreadable"), "The saved settings could not be opened. The defaults are in use.");
+  assert.equal(problemOf("malformed"), "The saved settings were damaged. The defaults are in use.");
+  assert.equal(problemOf("newer_version"), "The settings were saved by a newer Belljar. The defaults are in use.");
+  assert.equal(problemOf("invalid"), "Some saved settings no longer apply. The defaults are in use for those.");
+  for (const status of ["another", "", null, 4, undefined]) {
+    assert.equal(problemOf(status), "The saved settings could not be used. The defaults are in use.");
+  }
+});
 
-test("a settings file that is not there yet is no problem", () => {
-  assert.equal(parseDefaults(answer({ status: "missing", problem: "No settings were saved yet" }))?.problem, null);
+test("a settings file that is sound, or not there yet, is no problem", () => {
+  assert.equal(problemOf("ok"), null);
+  assert.equal(problemOf("missing"), null);
+});
+
+test("what the server says of the file is not carried to the screen, and the fields are read all the same", () => {
+  const read = parseDefaults(answer({ status: "malformed", problem: "The settings file is not JSON (Expecting value: line 1 column 1 (char 0))" }));
+
+  assert.equal(read?.problem, "The saved settings were damaged. The defaults are in use.");
+  assert.equal(read?.values["detection.tile_size"], 640);
+  assert.equal(parseDefaults(answer({ status: "missing", problem: "anything" }))?.problem, null);
 });
 
 test("an entry is held to the bounds of the server: the confidence from 0 to 1", () => {

@@ -368,8 +368,13 @@
   border: 1px solid var(--amber);
   border-left-width: 4px;
   border-radius: var(--corner);
+  margin: 0 0 16px;
   background: var(--amber-surface);
   color: var(--cream);
+}
+
+.defaults__problem[hidden] {
+  display: none;
 }
 
 .defaults__problem .icon {

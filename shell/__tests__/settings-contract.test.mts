@@ -123,14 +123,23 @@ test("two values refused together are each told beside their own field", async (
   });
 });
 
-test("a file the server cannot make sense of is told in its sentence", async () => {
+test("a file the server cannot make sense of is told by its status, with the fields at their defaults", async () => {
   const result = await resultOf("problem_file");
   const read = parseDefaults(result);
 
   assert.ok(read !== null && isRecord(result));
   assert.equal(result["status"], "malformed");
-  assert.equal(read.problem, result["problem"]);
-  assert.match(read.problem ?? "", /^The settings file is not JSON .*\. The defaults are used in their place\.$/);
+  assert.equal(read.problem, "The saved settings were damaged. The defaults are in use.");
+  assert.deepEqual(shownFields(read).map((field) => field.key), KEYS);
+  assert.deepEqual(read.kept, []);
+});
+
+test("a set made on a file with a problem is answered without the problem", async () => {
+  const set = parseDefaults(await resultOf("set_over_problem"));
+
+  assert.ok(set !== null);
+  assert.equal(set.problem, null);
+  assert.equal(set.values["detection.tile_size"], 512);
 });
 
 test("the stand-in server answers the same requests as the real one did", async () => {
@@ -147,13 +156,17 @@ test("the stand-in server answers the same requests as the real one did", async 
     ["settings.get"],
     ["settings.reset", { keys: ["detection.tile_size"] }],
   ]);
-  const [problemFile] = await fake([["settings.get"]], { FAKE_SERVER_SETTINGS_STATUS: "malformed" });
+  const [problemFile, setOverProblem] = await fake(
+    [["settings.get"], ["settings.set", { values: { detection: { tile_size: 512 } } }]],
+    { FAKE_SERVER_SETTINGS_STATUS: "malformed" },
+  );
 
   assert.deepEqual(placeless(fresh), placeless(real["fresh"]));
   assert.deepEqual(placeless(set), placeless(real["set"]));
   assert.deepEqual(placeless(kept), placeless(real["kept"]));
   assert.deepEqual(placeless(reset), placeless(real["reset"]));
   assert.deepEqual(placeless(problemFile), placeless(real["problem_file"]));
+  assert.deepEqual(placeless(setOverProblem), placeless(real["set_over_problem"]));
   for (const [answer, name] of [
     [outOfRange, "out_of_range"],
     [twoRefused, "two_refused"],

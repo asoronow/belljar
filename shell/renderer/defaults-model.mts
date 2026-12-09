@@ -36,11 +36,28 @@ export const DEFAULTS_FIELDS: readonly DefaultsField[] = [
   { key: "align.fetch_weights", label: "Download missing files when a run needs them", kind: "toggle" },
 ];
 
-/** How the server found the file of the settings; anything but the first two is a problem with it. */
+/** How the server found the file of the settings; anything but these two is a problem with it. */
 const SOUND_STATUSES = new Set<unknown>(["ok", "missing"]);
 
+/** What is told of a file with a problem, by the status the server gives it. */
+const PROBLEM_SENTENCES: Readonly<Record<string, string>> = {
+  unreadable: "The saved settings could not be opened. The defaults are in use.",
+  malformed: "The saved settings were damaged. The defaults are in use.",
+  newer_version: "The settings were saved by a newer Belljar. The defaults are in use.",
+  invalid: "Some saved settings no longer apply. The defaults are in use for those.",
+};
+const UNKNOWN_PROBLEM = "The saved settings could not be used. The defaults are in use.";
+
+/** The sentence for the status of the settings file; null when nothing is wrong with it. */
+export function problemOf(status: unknown): string | null {
+  if (SOUND_STATUSES.has(status)) {
+    return null;
+  }
+  return (typeof status === "string" ? PROBLEM_SENTENCES[status] : undefined) ?? UNKNOWN_PROBLEM;
+}
+
 export interface Defaults {
-  /** What is wrong with the file of the settings, in the words of the server; null when nothing is. */
+  /** What is wrong with the file of the settings, as the window words it; null when nothing is. */
   readonly problem: string | null;
   /** The value in force and the default of each field shown, by its key. */
   readonly values: Readonly<Record<string, FieldValue>>;
@@ -91,13 +108,7 @@ export function parseDefaults(result: unknown): Defaults | null {
       }
     }
   }
-  const told = result["problem"];
-  const problem = SOUND_STATUSES.has(result["status"])
-    ? null
-    : typeof told === "string" && told.trim() !== ""
-      ? told.trim()
-      : "The settings could not be read";
-  return { problem, values, defaults, kept };
+  return { problem: problemOf(result["status"]), values, defaults, kept };
 }
 
 /** The fields to show: those the server told the default of. */

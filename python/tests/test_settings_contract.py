@@ -56,6 +56,9 @@ def _contract(tmp_path: Path) -> dict[str, Any]:
         ),
         "no_such_setting": _call(fresh, "settings.reset", {"keys": ["detection.tile"]}),
         "problem_file": _call(damaged, "settings.get"),
+        "set_over_problem": _call(
+            damaged, "settings.set", {"values": {"detection": {"tile_size": 512}}}
+        ),
     }
 
 
