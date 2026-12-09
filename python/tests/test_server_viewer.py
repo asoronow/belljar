@@ -430,6 +430,23 @@ class TestOneAtlas:
         assert len(atlas.made) == 1  # type: ignore[attr-defined]
         assert read[0] is atlas
 
+    def test_request_that_waits_through_a_change_of_settings_reads_the_new_atlas(
+        self, server: BelljarServer, atlas: CountingAtlas
+    ) -> None:
+        view = HeldView()
+        server.register_view("test.view", view.accept)
+        with Client(server) as client:
+            client.request("test.view")
+            view.wait_until_held()
+            waiting = client.request("view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0})
+            changed = client.call("config.set", {"atlas": {"cerebrum_parent_ids": ["1"]}})
+            view.release.set()
+            client.response()
+
+            assert client.response()["id"] == waiting
+        assert changed["result"]["atlas"]["cerebrum_parent_ids"] == ["1"]
+        assert [config.atlas.cerebrum_parent_ids for config in atlas.made] == [["1"]]  # type: ignore[attr-defined]
+
     def test_atlas_is_kept_when_other_settings_change(
         self, client: Client, atlas: CountingAtlas
     ) -> None:

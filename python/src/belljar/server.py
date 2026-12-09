@@ -151,7 +151,8 @@ needs an id, as a job request does, and ``cancel`` does not reach it.
     Params ``{"ap": number, "angle_x": number, "angle_y": number,
     "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
     "max_size": int}``, the last three optional. Cuts the plane through the
-    atlas of the settings as the align step cuts it for an alignment with
+    atlas of the settings in force when the request is computed, as the
+    align step cuts it for an alignment with
     that position, in planes, and those angles, in degrees: ``{"width": int,
     "height": int, "reference_png": str, "outlines_png": str, "pixel_um":
     number}``. Both images are base64 PNG of that width and height, the
@@ -678,25 +679,28 @@ class BelljarServer:
 
     def _view_atlas_slice(self, params: Any) -> ViewRun:
         request = _project_request(_AtlasSliceParams, "view.atlas_slice", params)
-        config = self.config
-        return lambda: self._on_slice(config, request, lambda view, plane: view.slice(plane))
+        return lambda: self._on_slice(request, lambda view, plane: view.slice(plane))
 
     def _view_region_at(self, params: Any) -> ViewRun:
         request = _project_request(_RegionAtParams, "view.region_at", params)
-        config = self.config
         return lambda: self._on_slice(
-            config, request, lambda view, plane: view.region_at(plane, request.x, request.y)
+            request, lambda view, plane: view.region_at(plane, request.x, request.y)
         )
 
     def _on_slice(
         self,
-        config: BelljarConfig,
         request: _AtlasSliceParams,
         answer: Callable[[AtlasView, SliceRequest], dict[str, Any]],
     ) -> dict[str, Any]:
-        """Answer a viewer request about a plane of the atlas, on the viewer thread."""
+        """Answer a viewer request about a plane of the atlas, on the viewer thread.
+
+        The atlas is that of the settings in force now, not of those the
+        request was read under: a request that waited through a change of
+        settings would otherwise bring back the atlas the change let go.
+        """
         from belljar.viewer.atlas_view import AtlasView, SliceRequest
 
+        config = self.config
         atlas = self._atlas.provider(config)
         view = self._atlas_view
         if view is None or view.atlas is not atlas:
