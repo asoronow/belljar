@@ -7,23 +7,30 @@ is asked for.
 
 from __future__ import annotations
 
+import contextlib
+import inspect
 import threading
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from belljar.atlas.source import AtlasSource
     from belljar.config import BelljarConfig
 
 __all__ = ["SharedAtlas"]
 
-_LOADED = ("reference", "annotation", "structure_map")
-"""What of an atlas is read from disk the first time it is asked for."""
+_LOADING = ("atlas", "reference", "annotation", "structure_map", "shape", "resolution")
+"""The members of a provider that read from disk the first time one of them is asked for."""
+
+_WAIT_SECONDS = 0.1
 
 
 class SharedAtlas:
     """Hands out one atlas provider, made for the settings it was last asked under.
 
-    The provider reads its volumes when they are first asked for, under a
+    The provider reads its files when they are first asked for, under a
     lock: of two threads that ask at once, one loads and the other waits for
     it and gets the same arrays.
     """
@@ -32,6 +39,7 @@ class SharedAtlas:
         self._lock = threading.Lock()
         self._key: str | None = None
         self._provider: AtlasSource | None = None
+        self._waiting = threading.local()
 
     def provider(self, config: BelljarConfig) -> AtlasSource:
         """The atlas ``config`` names, the same object for every caller.
@@ -51,36 +59,75 @@ class SharedAtlas:
         )
         with self._lock:
             if self._provider is None or key != self._key:
-                self._provider = _loading_once(factory.create_atlas_provider(config))
+                made = factory.create_atlas_provider(config)
+                self._provider = _loading_once(made, self._while_waiting)
                 self._key = key
             return self._provider
 
+    @contextlib.contextmanager
+    def cancellable(self, check: Callable[[], None]) -> Iterator[None]:
+        """Let the calling thread give up waiting for the atlas, within the block.
 
-def _loading_once(provider: AtlasSource) -> AtlasSource:
+        Args:
+            check: Called every tenth of a second while this thread waits
+                for another to finish loading; what it raises ends the wait
+                and is passed on to whoever asked for the atlas.
+        """
+        self._waiting.check = check
+        try:
+            yield
+        finally:
+            del self._waiting.check
+
+    def _while_waiting(self) -> None:
+        check = getattr(self._waiting, "check", None)
+        if check is not None:
+            check()
+
+
+def _loading_once(provider: AtlasSource, while_waiting: Callable[[], None]) -> AtlasSource:
     """Make the first reads of a provider wait for one another.
 
     The provider keeps its class, which the steps tell providers apart by,
-    under a subclass that takes a lock around what reads the volumes.
+    under a subclass that takes a lock around every member that can read
+    from disk.
+
+    Args:
+        provider: The provider; it is changed in place and returned.
+        while_waiting: Called again and again by a thread that waits for the
+            lock; it may raise to end the wait.
     """
     base = type(provider)
     lock = threading.RLock()
 
-    def locked(name: str) -> property:
-        def read(self: Any) -> Any:
-            with lock:
-                return getattr(super(guarded, self), name)
+    @contextlib.contextmanager
+    def held() -> Iterator[None]:
+        while not lock.acquire(timeout=_WAIT_SECONDS):
+            while_waiting()
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def locked(member: property | cached_property[object]) -> property:
+        def read(self: AtlasSource) -> object:
+            with held():
+                return member.__get__(self, type(self))
 
         return property(read)
 
-    members: dict[str, Any] = {name: locked(name) for name in _LOADED}
+    members: dict[str, Any] = {}
+    for name in _LOADING:
+        member = inspect.getattr_static(base, name, None)
+        if isinstance(member, (property, cached_property)):
+            members[name] = locked(member)
     prepare = getattr(base, "prepare", None)
     if prepare is not None:
 
         def prepare_locked(self: AtlasSource, *args: Any, **kwargs: Any) -> None:
-            with lock:
+            with held():
                 prepare(self, *args, **kwargs)
 
         members["prepare"] = prepare_locked
-    guarded = type(base.__name__, (base,), members)
-    provider.__class__ = guarded
+    provider.__class__ = type(base.__name__, (base,), members)
     return provider

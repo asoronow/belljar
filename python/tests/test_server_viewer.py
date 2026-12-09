@@ -14,6 +14,7 @@ import pytest
 import tifffile
 from PIL import Image
 
+from belljar import server as server_module
 from belljar.atlas import factory
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import BelljarConfig
@@ -26,7 +27,7 @@ from tests.atlas_source import ArrayAtlas
 from tests.server_client import TIME_LIMIT, Client, HeldJob
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -60,6 +61,38 @@ class CountingAtlas(ArrayAtlas):
             time.sleep(0.2)
             self._loaded = self._annotation
         return self._loaded
+
+
+class StuckAtlas(ArrayAtlas):
+    """An atlas whose annotation is not loaded until the test lets it be.
+
+    Attributes:
+        loading: Set once a thread is loading the annotation.
+        release: Set by the test to let the load finish.
+        loaded: Whether it finished.
+    """
+
+    def __init__(self) -> None:
+        reference = np.full((4, 6, 8), 90, dtype=np.uint8)
+        super().__init__(reference, np.ones((4, 6, 8), dtype=np.uint32), STRUCTURES)
+        self.loading = threading.Event()
+        self.release = threading.Event()
+        self.loaded = False
+
+    @property
+    def annotation(self) -> NDArray[Any]:
+        if not self.loaded:
+            self.loading.set()
+            assert self.release.wait(TIME_LIMIT), "the test never let the atlas load"
+            self.loaded = True
+        return self._annotation
+
+
+def _wait_until(reached: Callable[[], object]) -> None:
+    deadline = time.monotonic() + TIME_LIMIT
+    while not reached():
+        assert time.monotonic() < deadline, "what the test waits for never came"
+        time.sleep(0.01)
 
 
 class HeldView:
@@ -200,7 +233,7 @@ class TestViewerThread:
             view.release.set()
             assert [client.response()["id"] for _ in range(3)] == [first, other, third]
 
-    def test_request_that_waits_at_shutdown_is_cancelled_and_the_running_one_answered(
+    def test_shutdown_cancels_the_request_that_waits_and_the_one_being_computed(
         self, server: BelljarServer
     ) -> None:
         view = HeldView()
@@ -214,9 +247,45 @@ class TestViewerThread:
 
             assert client.response() == {"jsonrpc": "2.0", "result": None, "id": shutdown}
             assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": second}
-            view.release.set()
-            assert client.response() == {"jsonrpc": "2.0", "result": {"n": 1}, "id": first}
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": first}
+        view.release.set()
+        _wait_until(lambda: view.computed == [{"n": 1}])
         client.assert_nothing_more_was_written()
+
+    def test_end_of_input_does_not_wait_for_an_atlas_that_is_being_loaded(
+        self, server: BelljarServer, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        stuck = StuckAtlas()
+        monkeypatch.setattr(factory, "create_atlas_provider", lambda config: stuck)
+        client = Client(server)
+        with client:
+            request_id = client.request("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
+            assert stuck.loading.wait(TIME_LIMIT)
+            client.end_input()
+
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": request_id}
+        stuck.release.set()
+        _wait_until(lambda: stuck.loaded)
+        client.assert_nothing_more_was_written()
+
+    def test_request_that_finished_before_the_stop_is_answered_once(
+        self, server: BelljarServer
+    ) -> None:
+        server.register_view("test.view", lambda params: lambda: params)
+        client = Client(server)
+        with client:
+            assert client.call("test.view", {"n": 1})["result"] == {"n": 1}
+        client.assert_nothing_more_was_written()
+
+    def test_request_put_after_the_slots_closed_is_handed_back(self) -> None:
+        slots = server_module._ViewSlots()
+        waiting = server_module._View(1, "test.view", lambda: None)
+        late = server_module._View(2, "test.view", lambda: None)
+        slots.put(waiting)
+
+        assert slots.close() == [waiting]
+        assert slots.put(late) is late
+        assert slots.take() is None
 
     def test_request_without_an_id_is_not_computed(self, server: BelljarServer) -> None:
         computed: list[Any] = []
@@ -429,6 +498,40 @@ class TestOneAtlas:
         assert atlas.loads == 1
         assert len(atlas.made) == 1  # type: ignore[attr-defined]
         assert read[0] is atlas
+
+    def test_job_that_waits_for_the_atlas_the_viewer_loads_can_be_cancelled(
+        self, server: BelljarServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        stuck = StuckAtlas()
+        monkeypatch.setattr(factory, "create_atlas_provider", lambda config: stuck)
+        started = threading.Event()
+
+        def run(step: AlignStep, progress: object, params: object) -> StepResult:
+            started.set()
+            assert step.atlas_provider.annotation is not None
+            return StepResult(success=True)
+
+        monkeypatch.setattr(AlignStep, "run", run)
+        (tmp_path / "in").mkdir()
+        with Client(server) as client:
+            view = client.request("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
+            assert stuck.loading.wait(TIME_LIMIT)
+            job = client.request(
+                "pipeline.align",
+                {
+                    "input_dir": str(tmp_path / "in"),
+                    "output_dir": str(tmp_path / "out"),
+                    "alignments": [],
+                },
+            )
+            assert started.wait(TIME_LIMIT)
+
+            assert client.call("cancel", {"id": job})["result"] == {"cancelled": True}
+            assert client.response() == {"jsonrpc": "2.0", "error": CANCELLED, "id": job}
+
+            assert not stuck.loaded
+            stuck.release.set()
+            assert client.response()["id"] == view
 
     def test_request_that_waits_through_a_change_of_settings_reads_the_new_atlas(
         self, server: BelljarServer, atlas: CountingAtlas

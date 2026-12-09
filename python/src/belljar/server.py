@@ -144,8 +144,15 @@ They are computed on a thread of their own, one at a time, so that they wait
 neither for the running job nor hold up the control methods. Of each method
 one request can wait: a request that arrives while another of its method is
 waiting takes its place, and the one it replaces is answered with -32800.
-The request being computed is always finished and answered. A viewer request
-needs an id, as a job request does, and ``cancel`` does not reach it.
+The request being computed is finished and answered, unless the server stops
+first. A viewer request needs an id, as a job request does, and ``cancel``
+does not reach it. A ``shutdown``, or the end of standard input, answers the
+requests that wait and the one being computed with -32800 and waits for none
+of them: the atlas a request may be loading cannot be interrupted.
+
+A job that needs the atlas while a viewer request loads it waits for that
+load and is the one to use what it loaded; cancelled meanwhile, it stops
+within a moment.
 
 ``view.atlas_slice``
     Params ``{"ap": number, "angle_x": number, "angle_y": number,
@@ -228,7 +235,7 @@ Errors
 -32800
     The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
     standard input; or the viewer request was replaced by a newer one of its
-    method, or was waiting when the server shut down.
+    method, or was waiting or being computed when the server shut down.
 
 The server goes on after any of them.
 """
@@ -456,16 +463,27 @@ class _View:
 
 
 class _ViewSlots:
-    """The viewer requests that wait, at most one of each method, in the order they came."""
+    """The viewer requests that wait, at most one of each method, and the one being computed.
+
+    Every request put here is answered once: by whoever computed it, or by
+    whoever it was handed back to, by :meth:`put` or by :meth:`close`.
+    """
 
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._waiting: dict[str, _View] = {}
+        self._computed: _View | None = None
         self._closed = False
 
     def put(self, view: _View) -> _View | None:
-        """Let a request wait, and return the one of its method whose place it takes."""
+        """Let a request wait, and return the one that will not be computed for it.
+
+        That is the request of its method whose place it takes, or the
+        request itself once the slots are closed.
+        """
         with self._changed:
+            if self._closed:
+                return view
             replaced = self._waiting.pop(view.method, None)
             self._waiting[view.method] = view
             self._changed.notify()
@@ -478,16 +496,31 @@ class _ViewSlots:
                 self._changed.wait()
             if self._closed:
                 return None
-            return self._waiting.pop(next(iter(self._waiting)))
+            self._computed = self._waiting.pop(next(iter(self._waiting)))
+            return self._computed
+
+    def answer(self, view: _View, send: Callable[[], None]) -> None:
+        """Send the answer of the request that was computed, unless :meth:`close` gave it back.
+
+        The slots stay locked while it is sent, so that a close which finds
+        the request answered finds its answer written.
+        """
+        with self._changed:
+            if self._computed is view:
+                self._computed = None
+                send()
 
     def close(self) -> list[_View]:
-        """Stop handing requests out, and return those that were waiting."""
+        """Stop handing requests out; return those that waited and the one being computed."""
         with self._changed:
             self._closed = True
-            waiting = list(self._waiting.values())
+            dropped = list(self._waiting.values())
+            if self._computed is not None:
+                dropped.append(self._computed)
             self._waiting.clear()
+            self._computed = None
             self._changed.notify_all()
-        return waiting
+        return dropped
 
 
 class BelljarServer:
@@ -591,9 +624,10 @@ class BelljarServer:
     def run(self, requests: Iterable[str | bytes], frames: FrameSink) -> None:
         """Serve requests until ``shutdown`` or the end of the requests.
 
-        Returns once the worker thread and the viewer thread have ended: the
-        running job has been cancelled and has stopped, the viewer request
-        being computed has finished, and every request has been answered.
+        Returns once the worker thread has ended: the running job has been
+        cancelled and has stopped, and every request has been answered. The
+        viewer thread is not waited for; what it was computing has been
+        answered as cancelled and is thrown away.
 
         Args:
             requests: The lines of the requests; reading the next one may
@@ -654,7 +688,10 @@ class BelljarServer:
             config = self.config
 
             def run(progress: Progress) -> dict[str, Any]:
-                return _step_result_to_dict(self._step(step_name, config).run(progress, model))
+                # A viewer request may be loading the atlas the step is about to read.
+                with self._atlas.cancellable(progress.raise_if_cancelled):
+                    result = self._step(step_name, config).run(progress, model)
+                return _step_result_to_dict(result)
 
             return run
 
@@ -843,7 +880,8 @@ class _Session:
         self._queue: queue.SimpleQueue[_Job | None] = queue.SimpleQueue()
         self._worker = threading.Thread(target=self._work, name="belljar-worker")
         self._view_slots = _ViewSlots()
-        self._viewer = threading.Thread(target=self._view, name="belljar-viewer")
+        # A daemon: the atlas it may be loading when the server stops cannot be interrupted.
+        self._viewer = threading.Thread(target=self._view, name="belljar-viewer", daemon=True)
 
     def serve(self, requests: Iterable[str | bytes]) -> None:
         self._worker.start()
@@ -955,18 +993,21 @@ class _Session:
         except Exception as error:
             self._send(_failure(request_id, method, error), method)
             return
-        replaced = self._view_slots.put(_View(request_id, method, run))
-        if replaced is not None:
-            self._send(_cancelled(replaced.request_id))
+        dropped = self._view_slots.put(_View(request_id, method, run))
+        if dropped is not None:
+            self._send(_cancelled(dropped.request_id))
 
     def _view(self) -> None:
         while (view := self._view_slots.take()) is not None:
-            try:
-                response = _result(view.request_id, view.run())
-            # Whatever a viewer request fails by, it is answered and the next one computed.
-            except BaseException as error:
-                response = _failure(view.request_id, view.method, error)
-            self._send(response, view.method)
+            self._compute(view)
+
+    def _compute(self, view: _View) -> None:
+        try:
+            response = _result(view.request_id, view.run())
+        # Whatever a viewer request fails by, it is answered and the next one computed.
+        except BaseException as error:
+            response = _failure(view.request_id, view.method, error)
+        self._view_slots.answer(view, lambda: self._send(response, view.method))
 
     def _cancel(self, params: Any) -> dict[str, bool]:
         target = _require_object(params).get("id")
@@ -985,7 +1026,7 @@ class _Session:
         return {"cancelled": True}
 
     def _stop(self) -> None:
-        """Cancel the running job, drop what waits, and wait for the worker and the viewer."""
+        """Cancel the running job and the viewer requests, drop what waits, wait for the worker."""
         for view in self._view_slots.close():
             self._send(_cancelled(view.request_id))
         with self._lock:
@@ -998,7 +1039,6 @@ class _Session:
             self._send(_cancelled(job.request_id))
         self._queue.put(None)
         self._worker.join()
-        self._viewer.join()
 
     def _work(self) -> None:
         while (job := self._queue.get()) is not None:
