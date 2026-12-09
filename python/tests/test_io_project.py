@@ -6,11 +6,15 @@ import errno
 import json
 import os
 import threading
+import warnings
 from pathlib import Path
 from typing import get_args
 
 import numpy as np
 import pytest
+import tifffile
+from PIL import Image
+from PIL.PngImagePlugin import PngImageFile
 
 from belljar.io import project as project_module
 from belljar.io.project import (
@@ -30,7 +34,7 @@ from belljar.io.project import (
 )
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from tests.progress_recording import RecordingProgress, Report
-from tests.project_images import write_folder, write_png, write_tiff
+from tests.project_images import write_folder, write_png, write_png_header, write_tiff
 
 
 def _history(folder: Path) -> list[dict]:
@@ -202,6 +206,126 @@ class TestCreate:
     def test_image_that_is_not_there_is_refused_by_name(self, tmp_path: Path) -> None:
         with pytest.raises(ProjectError, match="gone.tif cannot be read as an image"):
             Project.create(tmp_path / "p", [tmp_path / "gone.tif"])
+
+
+class TestImageHeaders:
+    def test_image_of_more_pixels_than_pillow_decodes_is_taken_by_its_header(
+        self, tmp_path: Path
+    ) -> None:
+        image = write_png_header(tmp_path / "whole_slide.png", 100_000, 80_000)
+        limit = Image.MAX_IMAGE_PIXELS
+        with pytest.raises(Image.DecompressionBombError):
+            Image.open(image)
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert (section.width, section.height) == (100_000, 80_000)
+        assert limit == Image.MAX_IMAGE_PIXELS
+
+    def test_reading_a_large_image_warns_of_nothing(self, tmp_path: Path) -> None:
+        image = write_png_header(tmp_path / "large.png", 12_000, 10_000)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert (section.width, section.height) == (12_000, 10_000)
+
+    @pytest.mark.parametrize("kept", [3, 6, 40])
+    def test_tiff_cut_short_is_refused_by_name(self, tmp_path: Path, kept: int) -> None:
+        whole = write_tiff(tmp_path / "whole.tif").read_bytes()
+        (tmp_path / "cut.tif").write_bytes(whole[:kept])
+
+        with pytest.raises(ProjectError, match="cut.tif cannot be read as an image"):
+            Project.create(tmp_path / "p", [tmp_path / "cut.tif"])
+
+        assert not (tmp_path / "p").exists()
+
+    def test_png_cut_short_is_refused_by_name(self, tmp_path: Path) -> None:
+        whole = write_png(tmp_path / "whole.png").read_bytes()
+        (tmp_path / "cut.png").write_bytes(whole[:20])
+
+        with pytest.raises(ProjectError, match="cut.png cannot be read as an image"):
+            Project.create(tmp_path / "p", [tmp_path / "cut.png"])
+
+    def test_whatever_the_reader_of_an_image_raises_names_the_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(source: Path) -> None:
+            raise ZeroDivisionError
+
+        monkeypatch.setattr(project_module, "_tiff_header", fail)
+        image = write_tiff(tmp_path / "a.tif")
+
+        with pytest.raises(ProjectError, match="a.tif cannot be read as an image: ZeroDivision"):
+            Project.create(tmp_path / "p", [image])
+
+    @pytest.mark.parametrize("stopped", [StepCancelled, KeyboardInterrupt])
+    def test_stop_that_arrives_while_an_image_is_read_is_not_taken_for_a_bad_image(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: type[BaseException]
+    ) -> None:
+        def stop(source: Path) -> None:
+            raise stopped
+
+        monkeypatch.setattr(project_module, "_tiff_header", stop)
+        image = write_tiff(tmp_path / "a.tif")
+
+        with pytest.raises(stopped):
+            Project.create(tmp_path / "p", [image])
+
+    def test_image_whose_name_starts_with_a_dot_is_refused_by_name(self, tmp_path: Path) -> None:
+        image = write_tiff(tmp_path / ".a.tif")
+
+        with pytest.raises(ProjectError, match=r"\.a\.tif cannot be a section: stem"):
+            Project.create(tmp_path / "p", [image])
+
+    @pytest.mark.parametrize(
+        ("mode", "bits"),
+        [("1", 1), ("L", 8), ("RGB", 8), ("RGBA", 8), ("I;16", 16), ("I", 32), ("F", 32)],
+    )
+    def test_bit_depth_follows_the_mode_pillow_gives_the_image(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, bits: int
+    ) -> None:
+        image = write_png(tmp_path / "a.png")
+        monkeypatch.setattr(PngImageFile, "mode", mode, raising=False)
+
+        assert Project.create(tmp_path / "p", [image]).state.sections[0].bit_depth == bits
+
+    def test_bit_depth_of_a_mode_that_is_not_listed_is_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        image = write_png(tmp_path / "a.png")
+        monkeypatch.setattr(project_module, "_PILLOW_BITS", {"RGB": 8})
+
+        created = Project.create(tmp_path / "p", [image])
+
+        assert created.state.sections[0].bit_depth is None
+        assert Project.open(tmp_path / "p").state.sections[0].bit_depth is None
+
+    def test_bit_depth_of_real_images_of_one_and_sixteen_bits(self, tmp_path: Path) -> None:
+        Image.fromarray(np.zeros((4, 5), dtype=bool)).save(tmp_path / "mask.png")
+        Image.fromarray(np.zeros((4, 5), dtype=np.uint16)).save(tmp_path / "deep.png")
+        Image.fromarray(np.zeros((4, 5, 3), dtype=np.uint8)).save(tmp_path / "colour.jpg")
+
+        created = Project.create(tmp_path / "p", tmp_path)
+
+        assert {
+            section.stem: (section.channels, section.bit_depth)
+            for section in created.state.sections
+        } == {"mask": (1, 1), "deep": (1, 16), "colour": (3, 8)}
+
+    def test_tiff_of_floats_has_32_bits(self, tmp_path: Path) -> None:
+        tifffile.imwrite(tmp_path / "a.tif", np.zeros((4, 5), dtype=np.float32))
+
+        created = Project.create(tmp_path / "p", [tmp_path / "a.tif"])
+
+        assert created.state.sections[0].bit_depth == 32
+
+    def test_file_named_as_a_png_that_is_none_is_refused(self, tmp_path: Path) -> None:
+        write_tiff(tmp_path / "a.tif").rename(tmp_path / "a.png")
+
+        with pytest.raises(ProjectError, match="neither a PNG nor a JPEG"):
+            Project.create(tmp_path / "p", [tmp_path / "a.png"])
 
 
 class TestCreateProgress:

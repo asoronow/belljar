@@ -183,8 +183,11 @@ class Section(_Model):
         width: Width of the image in pixels.
         height: Height of the image in pixels.
         channels: Samples per pixel.
-        bit_depth: Bits per sample.
-        planes: Number of images in the file: the planes of a stack, or 1.
+        bit_depth: Bits per sample; None when the format does not tell.
+        planes: Number of images the file holds one after another: the pages
+            of a TIFF, which for a stack of several channels or times kept
+            as pages of their own counts every one of them, and 1 for a PNG
+            or a JPEG.
         size_bytes: Size of the file.
         steps: The state of each step that has been run.
     """
@@ -195,7 +198,7 @@ class Section(_Model):
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     channels: int = Field(gt=0)
-    bit_depth: int = Field(gt=0)
+    bit_depth: int | None = Field(gt=0)
     planes: int = Field(gt=0)
     size_bytes: int = Field(ge=0)
     steps: dict[StepName, StepState] = Field(default_factory=dict)
@@ -868,39 +871,106 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
 
 
 def _read_section(source: Path) -> Section:
-    """Describe an image from its header; no pixel is decoded."""
+    """Describe an image from its header; no pixel is decoded.
+
+    Raises:
+        ProjectError: If the file cannot be read as an image, whatever the
+            library that reads it raises, or cannot be a section.
+    """
     from belljar.io.formats import is_tiff, section_stem
 
     try:
         size_bytes = source.stat().st_size
-        if is_tiff(source):
-            import tifffile
+        header = _tiff_header(source) if is_tiff(source) else _pillow_header(source)
+        width, height, channels, bit_depth, planes = header
+        return Section(
+            stem=section_stem(source),
+            source=str(source),
+            width=width,
+            height=height,
+            channels=channels,
+            bit_depth=bit_depth,
+            planes=planes,
+            size_bytes=size_bytes,
+        )
+    except ValidationError as error:
+        problems = "; ".join(_messages(error))
+        raise ProjectError(f"{source} cannot be a section: {problems}") from error
+    except Exception as error:
+        problem = str(error) or type(error).__name__
+        raise ProjectError(f"{source} cannot be read as an image: {problem}") from error
 
-            with tifffile.TiffFile(source) as file:
-                page = file.pages.first
-                width, height = page.imagewidth, page.imagelength
-                channels, bit_depth = page.samplesperpixel, page.bitspersample
-                planes = len(file.pages)
-        else:
-            from PIL import Image
 
-            with Image.open(source) as image:
-                width, height = image.size
-                channels = len(image.getbands())
-                bit_depth = 16 if image.mode.startswith("I;16") else 8
-                planes = getattr(image, "n_frames", 1)
-    except (OSError, ValueError) as error:
-        raise ProjectError(f"{source} cannot be read as an image: {error}") from error
-    return Section(
-        stem=section_stem(source),
-        source=str(source),
-        width=width,
-        height=height,
-        channels=channels,
-        bit_depth=bit_depth,
-        planes=planes,
-        size_bytes=size_bytes,
-    )
+_Header = tuple[int, int, int, "int | None", int]
+"""Width, height, samples per pixel, bits per sample and number of images of a file."""
+
+
+def _tiff_header(source: Path) -> _Header:
+    import tifffile
+
+    with tifffile.TiffFile(source) as file:
+        page = file.pages[0]
+        if not isinstance(page, tifffile.TiffPage):
+            raise ValueError("the file holds no image")
+        return (
+            page.imagewidth,
+            page.imagelength,
+            page.samplesperpixel,
+            page.bitspersample,
+            len(file.pages),
+        )
+
+
+_PILLOW_FORMATS = ("PNG", "JPEG")
+
+_PILLOW_BITS = {
+    "1": 1,
+    "L": 8,
+    "LA": 8,
+    "La": 8,
+    "P": 8,
+    "PA": 8,
+    "RGB": 8,
+    "RGBA": 8,
+    "RGBa": 8,
+    "RGBX": 8,
+    "CMYK": 8,
+    "YCbCr": 8,
+    "LAB": 8,
+    "HSV": 8,
+    "I;16": 16,
+    "I;16L": 16,
+    "I;16B": 16,
+    "I;16N": 16,
+    "I": 32,
+    "F": 32,
+}
+"""Bits per sample of the modes Pillow gives an image."""
+
+
+def _pillow_header(source: Path) -> _Header:
+    from PIL import Image
+
+    # Image.open refuses an image of more pixels than Image.MAX_IMAGE_PIXELS allows. That limit
+    # guards the decoding of pixels and is one variable for the whole process; a section is
+    # often larger. The reader of a format is called directly instead, which reads the header
+    # and checks nothing against the limit.
+    Image.preinit()
+    with open(source, "rb") as file:
+        prefix = file.read(16)
+        for name in _PILLOW_FORMATS:
+            reader, accepts = Image.OPEN[name]
+            if accepts is not None and accepts(prefix) is True:
+                file.seek(0)
+                image = reader(file, str(source))
+                return (
+                    image.width,
+                    image.height,
+                    len(image.getbands()),
+                    _PILLOW_BITS.get(image.mode),
+                    getattr(image, "n_frames", 1),
+                )
+    raise ValueError("the file is neither a PNG nor a JPEG image")
 
 
 def migrate_pickle_alignment(pickle_path: Path) -> dict[str, SliceAlignment]:
