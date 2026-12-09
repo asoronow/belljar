@@ -92,8 +92,8 @@ test("responses are routed by id, in whatever order they arrive", async () => {
   const rpc = client();
   rpc.start();
 
-  const slow = rpc.call("test.later", { ms: 60, value: "slow" });
-  const fast = rpc.call("test.later", { ms: 1, value: "fast" });
+  const slow = rpc.call("test.delayed", { ms: 60, value: "slow" });
+  const fast = rpc.call("test.delayed", { ms: 1, value: "fast" });
   const order: unknown[] = [];
   await Promise.all([slow.then((value) => order.push(value)), fast.then((value) => order.push(value))]);
 

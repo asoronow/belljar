@@ -3,7 +3,6 @@
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
-const GB = 1024 ** 3;
 const env = process.env;
 const ignoresShutdown = env["FAKE_SERVER_IGNORE_SHUTDOWN"] === "1";
 const startMarker = env["FAKE_SERVER_NEEDS_FILE"];
@@ -85,7 +84,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "system.status":
       result({
         gpu: { available: hasGpu, name: hasGpu ? "Test GPU" : null },
-        disk: { path: "/data", free_bytes: 412 * GB },
+        disk: { path: "/data", free_bytes: 412e9 },
       });
       break;
     case "models.fetch":
@@ -97,7 +96,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "test.echo":
       result(params);
       break;
-    case "test.later":
+    case "test.delayed":
       setTimeout(() => {
         result(params["value"]);
       }, Number(params["ms"]));
