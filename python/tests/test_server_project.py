@@ -98,7 +98,7 @@ class TestCreate:
                 "name": "Pilot",
                 "settings": {
                     "pixel_size_um": 0.65,
-                    "age": {"min_days": 4, "max_days": 14},
+                    "age": "p7_10",
                     "image_type": "fluorescence",
                     "hemispheres": "one",
                 },
@@ -109,7 +109,7 @@ class TestCreate:
         assert [section["stem"] for section in created["sections"]] == ["s2", "s10"]
         assert created["settings"] == {
             "pixel_size_um": 0.65,
-            "age": {"min_days": 4, "max_days": 14},
+            "age": "p7_10",
             "image_type": "fluorescence",
             "hemispheres": "one",
         }
@@ -317,28 +317,16 @@ class TestSetSettings:
         second = _result(
             client,
             "project.set_settings",
-            {"folder": str(folder), "settings": {"age": {"min_days": 4, "max_days": 14}}},
+            {"folder": str(folder), "settings": {"age": "p28_55"}},
         )
 
         assert first == {**DEFAULT_SETTINGS, "pixel_size_um": 0.65}
         assert second == {
             **DEFAULT_SETTINGS,
             "pixel_size_um": 0.65,
-            "age": {"min_days": 4, "max_days": 14},
+            "age": "p28_55",
         }
         assert Project.open(folder).state.settings.model_dump(mode="json") == second
-
-    def test_one_end_of_an_age_range_can_be_set_alone(self, client: Client, folder: Path) -> None:
-        params = {"folder": str(folder), "settings": {"age": {"min_days": 4, "max_days": 14}}}
-        _result(client, "project.set_settings", params)
-
-        settings = _result(
-            client,
-            "project.set_settings",
-            {"folder": str(folder), "settings": {"age": {"max_days": 28}}},
-        )
-
-        assert settings["age"] == {"min_days": 4, "max_days": 28}
 
     @pytest.mark.parametrize(
         ("settings", "named"),
@@ -346,7 +334,8 @@ class TestSetSettings:
             ({"image_type": "darkfield"}, "image_type"),
             ({"atlas": "allen"}, "atlas"),
             ({"pixel_size_um": 0}, "pixel_size_um"),
-            ({"age": {"min_days": 14}}, "age"),
+            ({"age": {"min_days": 4, "max_days": 14}}, "age"),
+            ({"age": "p3"}, "age"),
         ],
     )
     def test_settings_that_do_not_fit_are_invalid_params_and_change_nothing(

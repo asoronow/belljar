@@ -79,6 +79,13 @@ StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "
 StepStatus = Literal["pending", "done", "failed"]
 SummaryValue = int | float | str | bool | None
 
+AgeRange = Literal["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"]
+"""How old the animals of a project are.
+
+``"adult"``, or a range of days after birth with both ends included:
+``"p4_6"`` is postnatal day 4 to 6.
+"""
+
 
 @dataclass(frozen=True)
 class _Output:
@@ -125,33 +132,20 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
 
-class AgeRange(_Model):
-    """The ages of the animals, in days after birth, both ends included."""
-
-    min_days: int = Field(ge=0)
-    max_days: int = Field(ge=0)
-
-    @model_validator(mode="after")
-    def _ordered(self) -> AgeRange:
-        if self.max_days < self.min_days:
-            raise ValueError("max_days is less than min_days")
-        return self
-
-
 class ProjectSettings(_Model):
     """What the user says of the sections of a project as a whole.
 
     Attributes:
         pixel_size_um: Width of a pixel of the raw images in micrometres;
             None while it has not been given.
-        age: ``"adult"``, or the range of ages of younger animals.
+        age: The age range of the animals.
         image_type: How the images show their tissue; ``"auto"`` decides
             image by image.
         hemispheres: Whether a section holds both hemispheres or one.
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
-    age: Literal["adult"] | AgeRange = "adult"
+    age: AgeRange = "adult"
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["both", "one"] = "both"
 

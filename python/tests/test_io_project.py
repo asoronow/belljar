@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
@@ -128,7 +129,7 @@ class TestCreate:
     def test_settings_given_are_kept(self, tmp_path: Path, images: Path) -> None:
         settings = ProjectSettings(
             pixel_size_um=0.65,
-            age=AgeRange(min_days=4, max_days=14),
+            age="p11_17",
             image_type="brightfield",
             hemispheres="one",
         )
@@ -555,14 +556,20 @@ class TestSettings:
             {"image_type": "darkfield"},
             {"hemispheres": "left"},
             {"age": "young"},
-            {"age": {"min_days": 14, "max_days": 4}},
-            {"age": {"min_days": -1, "max_days": 4}},
+            {"age": "p1_3"},
+            {"age": {"min_days": 4, "max_days": 14}},
             {"atlas": "allen"},
         ],
     )
     def test_settings_that_do_not_fit_are_refused(self, settings: dict) -> None:
         with pytest.raises(ValueError):
             ProjectSettings.model_validate(settings)
+
+    @pytest.mark.parametrize("age", ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"])
+    def test_every_age_range_is_taken(self, age: str) -> None:
+        assert ProjectSettings.model_validate({"age": age}).age == age
+        assert age in get_args(AgeRange)
+        assert len(get_args(AgeRange)) == 6
 
 
 class TestCheck:
