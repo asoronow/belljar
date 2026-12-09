@@ -405,7 +405,11 @@ class Project:
                         f"{folder} came to hold a project while this one was made"
                     ) from error
                 raise
-        progress.report(len(sources), len(sources), "Project created")
+        # The project is made: a report that fails takes nothing back.
+        try:
+            progress.report(len(sources), len(sources), "Project created")
+        except Exception:
+            logger.exception("The creation of the project %s could not be reported", folder)
         logger.info("Created the project %s with %d sections", folder, len(state.sections))
         return project
 

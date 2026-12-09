@@ -401,6 +401,21 @@ class TestCreateBesideOtherFiles:
 
         assert done == ["synced", "named", "synced"]
 
+    def test_report_that_fails_once_the_project_is_made_does_not_undo_it(
+        self, tmp_path: Path, images: Path
+    ) -> None:
+        class Failing(NoProgress):
+            def report(
+                self, current: int, total: int, message: str, *, section: str | None = None
+            ) -> None:
+                if current == total:
+                    raise RuntimeError("the pipe is closed")
+
+        created = Project.create(tmp_path / "p", images, progress=Failing())
+
+        assert Project.open(tmp_path / "p").state == created.state
+        assert len(_history(tmp_path / "p")) == 1
+
 
 class TestOpen:
     def test_open_gives_the_state_that_was_written(self, project: Project) -> None:
