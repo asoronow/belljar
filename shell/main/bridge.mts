@@ -187,7 +187,7 @@ const buildTiles: ParamsCheck = (params) => {
   return { ok: true, params: { folder: params["folder"], sections: [...sections] } };
 };
 
-function isFinite(value: unknown): value is number {
+function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
@@ -199,7 +199,7 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
   }
   const passed: Record<string, unknown> = {};
   for (const name of ["ap", "angle_x", "angle_y", ...more]) {
-    if (!isFinite(params[name])) {
+    if (!isFiniteNumber(params[name])) {
       return refuse(`${name} must be a number`);
     }
     passed[name] = params[name];
@@ -220,7 +220,7 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
   const size = params["max_size"];
   if (size !== undefined) {
     const [least, most] = SLICE_SIZES;
-    if (!isFinite(size) || !Number.isInteger(size) || size < least || size > most) {
+    if (!isFiniteNumber(size) || !Number.isInteger(size) || size < least || size > most) {
       return refuse(`max_size must be a whole number from ${String(least)} to ${String(most)}`);
     }
     passed["max_size"] = size;
