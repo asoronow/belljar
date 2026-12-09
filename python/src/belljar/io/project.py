@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -65,6 +66,7 @@ __all__ = [
     "StepState",
     "migrate_pickle_alignment",
     "natural_key",
+    "project_lock",
 ]
 
 logger = logging.getLogger(__name__)
@@ -258,28 +260,64 @@ def natural_key(name: str) -> tuple[tuple[str | int, ...], str]:
     return tuple(int(part) if index % 2 else part for index, part in enumerate(parts)), name
 
 
+_LOCKS: dict[str, threading.RLock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def project_lock(folder: Path) -> threading.RLock:
+    """The lock of a project folder: one for the folder, however it is spelled, in this process.
+
+    Whoever reads a project in order to change it holds the lock from the
+    reading to the writing. The methods of :class:`Project` that change the
+    state take it themselves; a thread that holds it may take it again.
+    """
+    key = os.path.realpath(folder)
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = _LOCKS[key] = threading.RLock()
+        return lock
+
+
+_Token = tuple[int, int, int]
+"""What tells one written ``project.json`` from the next: its inode, its time and its size."""
+
+
+def _token(status: os.stat_result) -> _Token:
+    return status.st_ino, status.st_mtime_ns, status.st_size
+
+
 class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
     Every method that changes the state writes ``project.json`` and appends
-    to the history before it returns. Two objects of one folder do not see
-    each other's changes: whoever holds one must be the only writer of the
-    folder for as long as it is held.
+    to the history before it returns. Any number of objects, on any thread of
+    the process, may hold one folder and change it. A change is made under
+    :func:`project_lock`, and starts by looking whether ``project.json`` is
+    still the file this object last read or wrote; when another object has
+    written it meanwhile, the state is read again and the change is made to
+    that, so no object writes over what another one changed. An object that
+    only reads sees the state as of its own last reading or change. Another
+    process that writes the folder is not kept out by the lock: its changes
+    are taken in the same way, and one made between the look and the write is
+    lost.
 
     Attributes:
         folder: The folder of the project.
         state: The content of ``project.json``, to be read. It is changed
             through the methods only: a section changed in place is written
-            as it was.
+            as it was. A change may replace the object with one read anew.
     """
 
-    def __init__(self, folder: Path, state: ProjectFile) -> None:
+    def __init__(self, folder: Path, state: ProjectFile, token: _Token | None = None) -> None:
         self.folder = folder
         self.state = state
         self._by_stem = {section.stem: section for section in state.sections}
         # The line of each section as project.json holds it, kept so that a save encodes only
         # the sections that changed since the last one.
         self._lines: dict[str, str] = {}
+        self._token = token
+        self._lock = project_lock(folder)
 
     @classmethod
     def create(
@@ -369,16 +407,8 @@ class Project:
                 cannot read: written under a newer schema, holding a field
                 it does not know, or not fitting the schema otherwise.
         """
-        path = folder / PROJECT_FILE
-        try:
-            content = path.read_bytes()
-        except (FileNotFoundError, NotADirectoryError):
-            raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
-        try:
-            state = ProjectFile.model_validate_json(content)
-        except ValidationError as error:
-            raise _unreadable(path, content, error) from error
-        return cls(folder, state)
+        state, token = _load(folder)
+        return cls(folder, state, token)
 
     def output_path(self, step: StepName, stem: str) -> Path:
         """Where ``step`` leaves its output for the section ``stem``."""
@@ -433,7 +463,6 @@ class Project:
                 summary holds a value of another kind.
         """
         _output(step)
-        section = self._section(stem)
         kept: dict[str, Any] = {}
         if summary:
             from belljar.io.strict_json import strict
@@ -442,16 +471,22 @@ class Project:
                 kept = strict(summary)
             except TypeError as error:
                 raise ProjectError(f"summary: {error}") from error
-        if status == "pending":
-            section.steps.pop(step, None)
-        else:
+        state: StepState | None = None
+        if status != "pending":
             try:
-                section.steps[step] = StepState(status=status, summary=kept)
+                state = StepState(status=status, summary=kept)
             except ValidationError as error:
                 raise ProjectError("; ".join(_messages(error))) from error
-        self._lines.pop(stem, None)
-        self._save()
-        self._record("step", step=step, section=stem, status=status, summary=kept)
+        with self._lock:
+            self._refresh()
+            section = self._section(stem)
+            if state is None:
+                section.steps.pop(step, None)
+            else:
+                section.steps[step] = state
+            self._lines.pop(stem, None)
+            self._save()
+            self._record("step", step=step, section=stem, status=status, summary=kept)
 
     def set_order(self, stems: Sequence[str]) -> None:
         """Put the sections in the order given.
@@ -460,39 +495,43 @@ class Project:
             ProjectError: If ``stems`` is not every section of the project,
                 each once.
         """
-        given = set(stems)
-        problems: list[str] = []
-        if len(given) != len(stems):
-            problems.append("a section is named more than once")
-        unknown = sorted(given - self._by_stem.keys(), key=natural_key)
-        if unknown:
-            problems.append("not in the project: " + _listed(unknown))
-        missing = [stem for stem in self._by_stem if stem not in given]
-        if missing:
-            problems.append("left out: " + _listed(missing))
-        if problems:
-            raise ProjectError("order: " + "; ".join(problems))
         order = list(stems)
-        if order == [section.stem for section in self.state.sections]:
-            return
-        self.state.sections = [self._by_stem[stem] for stem in order]
-        self._save()
-        self._record("order", order=order)
+        given = set(order)
+        with self._lock:
+            self._refresh()
+            problems: list[str] = []
+            if len(given) != len(order):
+                problems.append("a section is named more than once")
+            unknown = sorted(given - self._by_stem.keys(), key=natural_key)
+            if unknown:
+                problems.append("not in the project: " + _listed(unknown))
+            missing = [stem for stem in self._by_stem if stem not in given]
+            if missing:
+                problems.append("left out: " + _listed(missing))
+            if problems:
+                raise ProjectError("order: " + "; ".join(problems))
+            if order == [section.stem for section in self.state.sections]:
+                return
+            self.state.sections = [self._by_stem[stem] for stem in order]
+            self._save()
+            self._record("order", order=order)
 
     def set_settings(self, settings: ProjectSettings) -> None:
         """Replace the settings; the history takes the fields that changed."""
-        before = self.state.settings.model_dump(mode="json")
         after = settings.model_dump(mode="json")
-        changed = {
-            field: {"from": before[field], "to": value}
-            for field, value in after.items()
-            if before[field] != value
-        }
-        if not changed:
-            return
-        self.state.settings = settings
-        self._save()
-        self._record("settings", changed=changed)
+        with self._lock:
+            self._refresh()
+            before = self.state.settings.model_dump(mode="json")
+            changed = {
+                field: {"from": before[field], "to": value}
+                for field, value in after.items()
+                if before[field] != value
+            }
+            if not changed:
+                return
+            self.state.settings = settings
+            self._save()
+            self._record("settings", changed=changed)
 
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone."""
@@ -546,6 +585,17 @@ class Project:
             raise ProjectError(f"the project has no section {stem!r}")
         return section
 
+    def _refresh(self) -> None:
+        """Take in the state another writer left, if ``project.json`` is not the file last seen."""
+        try:
+            current = _token(os.stat(self.folder / PROJECT_FILE))
+        except OSError:
+            current = None
+        if current is None or current != self._token:
+            self.state, self._token = _load(self.folder)
+            self._by_stem = {section.stem: section for section in self.state.sections}
+            self._lines = {}
+
     def _save(self) -> None:
         lines = self._lines
         for section in self.state.sections:
@@ -554,7 +604,7 @@ class Project:
         head = self.state.model_dump_json(exclude={"sections"})
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
         content = f'{head[:-1]},"sections":[\n{sections}\n]}}\n'
-        _write_whole(self.folder / PROJECT_FILE, content.encode("utf-8"))
+        self._token = _write_whole(self.folder / PROJECT_FILE, content.encode("utf-8"))
 
     def _record(self, event: str, **details: Any) -> None:
         line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
@@ -568,11 +618,30 @@ _REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
 """Seconds waited after each refusal to move a file into place, before the last try."""
 
 
-def _write_whole(path: Path, content: bytes) -> None:
+def _load(folder: Path) -> tuple[ProjectFile, _Token]:
+    """Read the ``project.json`` of a folder, and what tells it from the next one written."""
+    path = folder / PROJECT_FILE
+    try:
+        with open(path, "rb") as file:
+            content = file.read()
+            token = _token(os.fstat(file.fileno()))
+    except (FileNotFoundError, NotADirectoryError):
+        raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
+    try:
+        state = ProjectFile.model_validate_json(content)
+    except ValidationError as error:
+        raise _unreadable(path, content, error) from error
+    return state, token
+
+
+def _write_whole(path: Path, content: bytes) -> _Token:
     """Put a file in its place whole and on the disk, or leave its place as it was.
 
     The content goes to a file of its own beside ``path``, under a name no
     other write has, so that two writes never share a file.
+
+    Returns:
+        What tells the file from the next one written to its place.
     """
     temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
@@ -580,11 +649,15 @@ def _write_whole(path: Path, content: bytes) -> None:
             file.write(content)
             file.flush()
             os.fsync(file.fileno())
+            # The move keeps the inode, the time and the size, so they are read here, where
+            # the file is open anyway.
+            token = _token(os.fstat(file.fileno()))
         _replace(temp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             temp.unlink()
         raise
+    return token
 
 
 def _replace(temp: Path, path: Path) -> None:

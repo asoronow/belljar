@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from belljar import server as server_module
 from belljar.io import project as project_module
 from belljar.io.project import HISTORY_FILE, PROJECT_FILE, STEPS, Project
 from belljar.server import BelljarServer
@@ -473,6 +474,52 @@ class TestSetSettings:
 
         assert named in error["data"]
         assert (folder / PROJECT_FILE).read_bytes() == before
+
+
+class TestLock:
+    @pytest.mark.parametrize(
+        ("method", "change"),
+        [
+            ("project.set_order", {"order": ["s10", "s2", "s1"]}),
+            ("project.set_settings", {"settings": {"hemispheres": "one"}}),
+        ],
+    )
+    def test_change_is_read_and_written_under_the_lock_of_the_folder(
+        self,
+        client: Client,
+        folder: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        method: str,
+        change: dict[str, Any],
+    ) -> None:
+        events: list[str] = []
+        lock = project_module.project_lock(folder)
+        opened = Project.open
+        save = Project._save
+
+        class Recording:
+            def __enter__(self) -> None:
+                lock.acquire()
+                events.append("locked")
+
+            def __exit__(self, *exc_info: object) -> None:
+                events.append("unlocked")
+                lock.release()
+
+        def recording_open(folder: Path) -> Project:
+            events.append("read")
+            return opened(folder)
+
+        def recording_save(self: Project) -> None:
+            events.append("written")
+            save(self)
+
+        monkeypatch.setattr(server_module, "project_lock", lambda folder: Recording())
+        monkeypatch.setattr(Project, "open", recording_open)
+        monkeypatch.setattr(Project, "_save", recording_save)
+        _result(client, method, {"folder": str(folder), **change})
+
+        assert events == ["locked", "read", "written", "unlocked"]
 
 
 class TestCheck:

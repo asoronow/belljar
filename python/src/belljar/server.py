@@ -182,7 +182,13 @@ from typing import TYPE_CHECKING, Any, NoReturn, Protocol, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from belljar.config import BelljarConfig
-from belljar.io.project import STEPS, Project, ProjectError, ProjectSettings
+from belljar.io.project import (
+    STEPS,
+    Project,
+    ProjectError,
+    ProjectSettings,
+    project_lock,
+)
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 
@@ -968,7 +974,7 @@ def _project_status(params: Any) -> dict[str, Any]:
 
 def _project_set_order(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectSetOrderParams, "project.set_order", params)
-    with _project_errors():
+    with _project_errors(), project_lock(request.folder):
         project = Project.open(request.folder)
         project.set_order(request.order)
     return {"order": [section.stem for section in project.state.sections]}
@@ -977,7 +983,9 @@ def _project_set_order(params: Any) -> dict[str, Any]:
 def _project_set_settings(params: Any) -> dict[str, Any]:
     """Apply a partial update, as ``config.set`` does to the settings of the server."""
     request = _project_request(_ProjectSetSettingsParams, "project.set_settings", params)
-    with _project_errors():
+    # Held from the reading of the settings to their writing, so that two partial updates
+    # are both kept.
+    with _project_errors(), project_lock(request.folder):
         project = Project.open(request.folder)
         merged = _deep_merge(project.state.settings.model_dump(mode="json"), request.settings)
         try:

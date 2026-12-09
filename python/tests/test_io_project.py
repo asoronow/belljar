@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import get_args
 
@@ -20,8 +21,11 @@ from belljar.io.project import (
     Mismatch,
     Project,
     ProjectError,
+    ProjectFile,
     ProjectSettings,
+    Section,
     natural_key,
+    project_lock,
 )
 from belljar.pipeline.progress import StepCancelled
 from tests.progress_recording import RecordingProgress, Report
@@ -680,6 +684,144 @@ class TestDone:
         project.remaining("sharpen", ["s2"])
 
         assert looked == [project.folder / "sharpened" / "s2.tif"]
+
+
+def _bare_project(folder: Path, count: int) -> Project:
+    """A project of sections that have no image, for what does not look at images."""
+    folder.mkdir()
+    sections = [
+        Section(
+            stem=f"s{index}",
+            source=str(folder / "raw" / f"s{index}.png"),
+            width=8,
+            height=6,
+            channels=1,
+            bit_depth=8,
+            planes=1,
+            size_bytes=100,
+        )
+        for index in range(count)
+    ]
+    state = ProjectFile(name="bare", created="2026-01-01T00:00:00+00:00", sections=sections)
+    Project(folder, state)._save()
+    return Project.open(folder)
+
+
+class TestSeveralWriters:
+    def test_held_object_marks_after_another_changed_the_order_and_both_are_kept(
+        self, project: Project
+    ) -> None:
+        held = Project.open(project.folder)
+
+        Project.open(project.folder).set_order(["s10", "s2", "s1"])
+        held.mark("align", "s2", "done", {"overlap": 0.5})
+
+        reopened = Project.open(project.folder)
+        assert _stems(reopened) == ["s10", "s2", "s1"]
+        assert reopened.state.sections[1].steps["align"].summary == {"overlap": 0.5}
+        assert held.state == reopened.state
+
+    def test_held_object_marks_after_another_changed_the_settings_and_both_are_kept(
+        self, project: Project
+    ) -> None:
+        held = Project.open(project.folder)
+
+        Project.open(project.folder).set_settings(ProjectSettings(pixel_size_um=0.65))
+        held.mark("align", "s2", "failed")
+
+        reopened = Project.open(project.folder)
+        assert reopened.state.settings.pixel_size_um == 0.65
+        assert reopened.state.sections[1].steps["align"].status == "failed"
+
+    def test_two_held_objects_that_mark_in_turn_keep_each_other_s_marks(
+        self, project: Project
+    ) -> None:
+        first, second = Project.open(project.folder), Project.open(project.folder)
+
+        first.mark("align", "s1", "done")
+        second.mark("align", "s2", "done")
+        first.mark("detect", "s1", "done")
+        second.set_order(["s2", "s1", "s10"])
+
+        reopened = Project.open(project.folder)
+        assert _stems(reopened) == ["s2", "s1", "s10"]
+        assert sorted(reopened.state.sections[1].steps) == ["align", "detect"]
+        assert sorted(reopened.state.sections[0].steps) == ["align"]
+
+    def test_order_is_checked_against_the_sections_as_they_stand_on_disk(
+        self, project: Project
+    ) -> None:
+        held = Project.open(project.folder)
+        written = json.loads((project.folder / PROJECT_FILE).read_text())
+        del written["sections"][2]
+        (project.folder / PROJECT_FILE).write_text(json.dumps(written))
+
+        with pytest.raises(ProjectError, match="not in the project: s10"):
+            held.set_order(["s10", "s2", "s1"])
+
+    def test_change_to_a_project_whose_file_is_gone_is_refused(self, project: Project) -> None:
+        (project.folder / PROJECT_FILE).unlink()
+
+        with pytest.raises(ProjectError, match="holds no project"):
+            project.mark("align", "s1", "done")
+
+        assert not (project.folder / PROJECT_FILE).exists()
+
+    def test_object_that_wrote_last_does_not_read_the_file_again(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project.mark("align", "s1", "done")
+
+        def refuse(folder: Path) -> None:
+            raise AssertionError("the project file was read again")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(project_module, "_load", refuse)
+            project.mark("align", "s2", "done")
+
+        assert Project.open(project.folder).state == project.state
+
+    def test_threads_that_mark_through_objects_of_their_own_lose_no_mark(
+        self, tmp_path: Path
+    ) -> None:
+        folder = _bare_project(tmp_path / "p", 40).folder
+        failures: list[BaseException] = []
+        start = threading.Barrier(4)
+
+        def work(worker: int) -> None:
+            try:
+                own = Project.open(folder)
+                start.wait(10)
+                for index in range(worker, 40, 4):
+                    own.mark("align", f"s{index}", "done", {"worker": worker})
+            except BaseException as error:
+                failures.append(error)
+
+        threads = [threading.Thread(target=work, args=(worker,)) for worker in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+
+        assert failures == []
+        assert Project.open(folder).step_counts()["align"]["done"] == 40
+        assert len(_history(folder)) == 40
+
+    def test_one_lock_serves_a_folder_however_it_is_spelled(self, tmp_path: Path) -> None:
+        (tmp_path / "p").mkdir()
+        (tmp_path / "link").symlink_to(tmp_path / "p", target_is_directory=True)
+
+        lock = project_lock(tmp_path / "p")
+
+        assert project_lock(tmp_path / "p" / ".." / "p") is lock
+        assert project_lock(tmp_path / "link") is lock
+        assert project_lock(tmp_path / "q") is not lock
+
+    def test_thread_that_holds_the_lock_can_change_the_project(self, project: Project) -> None:
+        with project_lock(project.folder):
+            project.mark("align", "s1", "done")
+
+        assert project.state.sections[0].steps["align"].status == "done"
 
 
 class TestOrder:
