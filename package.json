@@ -2,7 +2,7 @@
   "name": "belljar",
   "description": "A tool for mouse neurohistology",
   "version": "11.0.0",
-  "main": "main.js",
+  "main": "entry.js",
   "repository": "asoronow/belljar",
   "author": "Alec <a.soronow@gmail.com>",
   "license": "MIT",

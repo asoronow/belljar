@@ -1,5 +1,14 @@
 require("dotenv").config();
+const { execSync } = require("child_process");
+
 module.exports = {
+	hooks: {
+		// The compiled files of shell/ are not committed, so they are made before every
+		// start and every package.
+		generateAssets: async () => {
+			execSync("npm run compile:shell", { cwd: __dirname, stdio: "inherit" });
+		},
+	},
 	packagerConfig: {
 		osxSign: {},
 		asar: false,

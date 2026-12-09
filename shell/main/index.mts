@@ -1,0 +1,164 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { app, BrowserWindow, ipcMain, protocol, session } from "electron";
+
+import type { InvokeOutcome, ServerStatus } from "../api.mjs";
+import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset } from "./assets.mjs";
+import { invoke } from "./bridge.mjs";
+import { RpcClient } from "./rpc-client.mjs";
+import { serverCommand } from "./server-command.mjs";
+
+const SHELL_ROOT = join(import.meta.dirname, "..");
+const RENDERER_ROOT = join(SHELL_ROOT, "renderer");
+const PRELOAD = join(SHELL_ROOT, "preload", "preload.cjs");
+const GROUND = "#0E141A";
+
+async function serveAsset(request: Request): Promise<Response> {
+  const asset = resolveAsset(RENDERER_ROOT, request.url);
+  if (asset === null) {
+    return new Response(null, { status: 404 });
+  }
+  let body: Uint8Array<ArrayBuffer>;
+  try {
+    body = new Uint8Array(await readFile(asset.path));
+  } catch {
+    return new Response(null, { status: 404 });
+  }
+  return new Response(body, {
+    headers: {
+      "content-type": asset.contentType,
+      "content-security-policy": CONTENT_SECURITY_POLICY,
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function createWindow(): BrowserWindow {
+  const window = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 720,
+    minHeight: 520,
+    backgroundColor: GROUND,
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  window.once("ready-to-show", () => {
+    window.show();
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => {
+    event.preventDefault();
+  });
+  void window.loadURL(`${APP_ORIGIN}/`);
+  return window;
+}
+
+/**
+ * Run the one-window shell: the server as a child process, and a sandboxed
+ * window that reaches it only through the methods of the allowlist.
+ *
+ * Called before the app is ready, since the scheme of the window has to be
+ * registered by then.
+ */
+export function startShell(): void {
+  protocol.registerSchemesAsPrivileged([
+    { scheme: APP_SCHEME, privileges: { standard: true, secure: true } },
+  ]);
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+
+  const client = new RpcClient(
+    serverCommand({
+      platform: process.platform,
+      homeDir: app.getPath("home"),
+      appRoot: join(SHELL_ROOT, ".."),
+      env: process.env,
+      allowOverrides: !app.isPackaged,
+    }),
+  );
+  let window: BrowserWindow | null = null;
+
+  const toWindow = (channel: string, payload: unknown): void => {
+    if (window !== null && !window.isDestroyed()) {
+      window.webContents.send(channel, payload);
+    }
+  };
+  client.on("progress", (progress) => {
+    toWindow("belljar:progress", progress);
+  });
+  client.on("status", (status) => {
+    toWindow("belljar:server-state", status);
+  });
+  client.on("log", (line) => {
+    console.error(line);
+  });
+
+  ipcMain.handle("belljar:invoke", (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
+    if (!isAppUrl(event.senderFrame?.url)) {
+      return Promise.resolve({
+        ok: false,
+        error: { kind: "refused", code: null, message: "Requests are taken from the window only" },
+      });
+    }
+    return invoke(
+      {
+        call: (allowed, named) => client.call(allowed, named),
+        restartServer: () => {
+          client.start();
+        },
+      },
+      method,
+      params,
+    );
+  });
+  ipcMain.handle("belljar:server-state", (): ServerStatus => client.status);
+
+  app.on("second-instance", () => {
+    if (window !== null && !window.isDestroyed()) {
+      if (window.isMinimized()) {
+        window.restore();
+      }
+      window.focus();
+    }
+  });
+  app.on("window-all-closed", () => {
+    app.quit();
+  });
+
+  let serverStopped = false;
+  app.on("before-quit", (event) => {
+    if (serverStopped) {
+      return;
+    }
+    event.preventDefault();
+    void client.stop().finally(() => {
+      serverStopped = true;
+      app.quit();
+    });
+  });
+  process.on("exit", () => {
+    client.killNow();
+  });
+
+  void app.whenReady().then(() => {
+    protocol.handle(APP_SCHEME, serveAsset);
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => {
+      decide(false);
+    });
+    client.start();
+    window = createWindow();
+    window.on("closed", () => {
+      window = null;
+    });
+  });
+}
