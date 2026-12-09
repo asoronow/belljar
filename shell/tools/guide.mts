@@ -201,7 +201,13 @@ export function renderPage(source: PageSource, context: GuideContext): RenderedP
   if (body.some((token) => token.type === "heading_open" && token.tag === "h1")) {
     throw new Error(`${source.file} has a second title; the sections of a page begin with "##"`);
   }
-  const title = inline.content.trim();
+  const title = (inline.children ?? [])
+    .map((child) => (child.type === "text" || child.type === "code_inline" ? child.content : ""))
+    .join("")
+    .trim();
+  if (title === "") {
+    throw new Error(`${source.file} has a title with no text`);
+  }
   const html = renderer.renderer.render(body, renderer.options, env);
   const unsafe = unsafeParts(html);
   if (unsafe.length > 0) {
@@ -323,8 +329,8 @@ export function treeOf(html: string): GuideNode[] {
 export function moduleOf(name: string, value: unknown): string {
   // A line or paragraph separator is a line end in older script, and "</" could close a script element.
   const literal = JSON.stringify(value, null, 2)
-    .replaceAll(" ", "\\u2028")
-    .replaceAll(" ", "\\u2029")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029")
     .replaceAll("</", "<\\/");
   return `export const ${name} = ${literal};\n`;
 }

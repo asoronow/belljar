@@ -4,6 +4,7 @@ import {
   ANCHOR_PREFIX,
   guideHash,
   guideTarget,
+  settledHash,
   nodesOf,
   pageModule,
   parsePages,
@@ -57,6 +58,10 @@ export function createGuideScreen(): Screen {
   );
 
   function fail(): void {
+    article.replaceChildren();
+    delete article.dataset["page"];
+    heading.textContent = "Guide";
+    document.title = "Guide · Belljar";
     bannerSlot.replaceChildren(noteBanner("fail", "The guide could not be loaded"));
   }
 
@@ -98,6 +103,9 @@ export function createGuideScreen(): Screen {
 
   async function show(asking: number): Promise<void> {
     const listed = await loadContents();
+    // The app focuses the heading as it shows a screen, before the page is built; the heading
+    // is focused again once it says the title of that page.
+    const focusHeading = document.activeElement === heading;
     const target: GuideTarget | null = listed === null ? null : guideTarget(window.location.hash, listed);
     if (asking !== asked) {
       return;
@@ -105,6 +113,11 @@ export function createGuideScreen(): Screen {
     if (target === null) {
       fail();
       return;
+    }
+    const settled = settledHash(window.location.hash, target);
+    if (settled !== null) {
+      // The address is put right in place: going back does not return to one that names no page.
+      window.history.replaceState(null, "", settled);
     }
     mark(target.page);
     if (article.dataset["page"] !== target.page.slug) {
@@ -127,6 +140,9 @@ export function createGuideScreen(): Screen {
       bannerSlot.replaceChildren();
     }
     document.title = `${target.page.title} · Guide · Belljar`;
+    if (target.anchor === null && focusHeading) {
+      heading.focus();
+    }
     goTo(target.anchor);
   }
 

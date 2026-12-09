@@ -58,6 +58,15 @@ export function guideTarget(hash: string, pages: readonly GuidePage[]): GuideTar
   return { page, anchor: anchor !== undefined && more.length === 0 && NAME.test(anchor) ? anchor : null };
 }
 
+/**
+ * The hash to put in place of one that names no page of the guide, or a
+ * heading that cannot be one; null when the hash already names its target.
+ */
+export function settledHash(hash: string, target: GuideTarget): string | null {
+  const settled = target.anchor === null ? guideHash(target.page.slug) : `${guideHash(target.page.slug)}/${target.anchor}`;
+  return hash === settled ? null : settled;
+}
+
 /** Where the module of a page is, from the modules of the window. Only a page of the contents has one. */
 export function pageModule(page: GuidePage): string {
   return `./generated/guide/${page.slug}.mjs`;

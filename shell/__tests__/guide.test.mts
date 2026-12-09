@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 import { buildGuide } from "../tools/generate.mjs";
 import { anchorOf, brokenLinks, moduleOf, renderPage, treeOf, unsafeParts } from "../tools/guide.mjs";
-import { guideTarget, nodesOf, pageModule, parsePages, type GuideNode } from "../renderer/guide-model.mjs";
+import { guideTarget, nodesOf, pageModule, parsePages, settledHash, type GuideNode } from "../renderer/guide-model.mjs";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const GUIDE = join(ROOT, "docs", "guide");
@@ -51,6 +51,36 @@ test("the title of a page is taken out of it, and its sections get anchors", () 
   assert.deepEqual(first?.[1], { id: "guide-the-first-part" });
   const anchor = elements(rendered.nodes).find(([tag, attributes]) => tag === "a" && attributes["class"] === "guide-anchor");
   assert.deepEqual(anchor?.[1], { class: "guide-anchor", href: "#guide/one/the-first-part", "aria-label": "Link to The first part" });
+});
+
+test("the title of a page is its text, without the marks of its Markdown", () => {
+  const titled = (heading: string): string => renderPage({ file: "one.md", markdown: `# ${heading}\n` }, CONTEXT).title;
+
+  assert.equal(titled("The *sample* dataset"), "The sample dataset");
+  assert.equal(titled("Using `belljar` & more"), "Using belljar & more");
+  assert.equal(titled("[Setup](two.md) again"), "Setup again");
+  assert.equal(titled("A <b>bold</b> claim"), "A <b>bold</b> claim");
+  assert.throws(() => titled("![](images/figure.png)"), /title with no text/);
+});
+
+test("a hash that names no page is replaced by the hash of the page shown", () => {
+  const pages = [
+    { slug: "one", title: "One" },
+    { slug: "two", title: "Two" },
+  ];
+  const settle = (hash: string): string | null => {
+    const target = guideTarget(hash, pages);
+    assert.ok(target !== null);
+    return settledHash(hash, target);
+  };
+
+  assert.equal(settle("#guide"), "#guide/one");
+  assert.equal(settle("#guide/gone"), "#guide/one");
+  assert.equal(settle("#guide/gone/a-part"), "#guide/one");
+  assert.equal(settle("#guide/two/A%20Part"), "#guide/two");
+  assert.equal(settle("#guide/two/a/b"), "#guide/two");
+  assert.equal(settle("#guide/two"), null);
+  assert.equal(settle("#guide/two/a-part"), null);
 });
 
 test("a page without a title, or with two, is refused", () => {
@@ -207,13 +237,15 @@ test("the window accepts the tree of a page", () => {
 test("a module of the window is one export, safe inside a script", async () => {
   const directory = await mkdtemp(join(tmpdir(), "belljar-guide-"));
   scratch.push(directory);
-  const value = ["</script>", "a\u2028b", { "quoted\"": "back\\slash" }];
+  const value = ["</script>", `a${String.fromCharCode(0x2028)}b${String.fromCharCode(0x2029)}c`, { "quoted\"": "back\\slash" }];
   const source = moduleOf("value", value);
   await writeFile(join(directory, "value.mjs"), source);
   const module: unknown = await import(pathToFileURL(join(directory, "value.mjs")).href);
 
   assert.equal(source.includes("</script>"), false);
-  assert.equal(source.includes("\u2028"), false);
+  assert.equal(source.includes(String.fromCharCode(0x2028)), false);
+  assert.equal(source.includes(String.fromCharCode(0x2029)), false);
+  assert.ok(source.includes("a\\u2028b\\u2029c"));
   assert.ok(typeof module === "object" && module !== null && "value" in module);
   assert.deepEqual(module.value, value);
 });
