@@ -318,6 +318,30 @@ class TestPyramid:
             )
             assert np.array_equal(_level(folder, 0, level), halved)
 
+    @pytest.mark.parametrize(
+        ("width", "height", "levels"),
+        [(512, 512, 1), (513, 512, 2), (512, 513, 2), (513, 513, 2), (1024, 1025, 3)],
+    )
+    def test_image_a_pixel_over_a_tile_gets_another_tile_and_another_level(
+        self, tmp_path: Path, width: int, height: int, levels: int
+    ) -> None:
+        tifffile.imwrite(tmp_path / "image.tif", _textured(height, width))
+        folder = tmp_path / "tiles" / "image"
+
+        meta = build_section(folder, TileSource("source", tmp_path / "image.tif"), NoProgress())
+
+        assert len(meta["levels"]) == levels
+        assert sorted(path.name for path in (folder / "0").iterdir()) == [
+            str(level) for level in range(levels)
+        ]
+        assert _level(folder, 0, 0).shape == (height, width)
+        last_column, last_row = (width - 1) // 512, (height - 1) // 512
+        assert _tile(folder, 0, 0, last_column, last_row).shape == (
+            height - 512 * last_row,
+            width - 512 * last_column,
+        )
+        assert [path.name for path in (folder / "0" / str(levels - 1)).iterdir()] == ["0_0.png"]
+
     def test_image_within_one_tile_has_one_level_of_one_tile(self, tmp_path: Path) -> None:
         tifffile.imwrite(tmp_path / "image.tif", _textured(40, 512))
         folder = tmp_path / "tiles" / "image"

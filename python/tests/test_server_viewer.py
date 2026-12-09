@@ -45,12 +45,19 @@ STRUCTURES = {
 
 
 class CountingAtlas(ArrayAtlas):
-    """An atlas that counts how often its annotation was loaded, which takes a moment."""
+    """An atlas that counts how often its annotation was loaded, which takes a moment.
+
+    Attributes:
+        loads: How often the annotation was loaded.
+        loading: Set once a thread is loading it.
+        made: The settings the server asked the factory for this atlas under.
+    """
 
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self.loads = 0
         self.loading = threading.Event()
+        self.made: list[BelljarConfig] = []
         self._loaded: NDArray[Any] | None = None
 
     @property
@@ -129,10 +136,8 @@ def atlas(
 ) -> CountingAtlas:
     """The atlas the server makes, and how many of them it made in ``made``."""
     atlas = CountingAtlas(synthetic_atlas, synthetic_annotation, STRUCTURES)
-    made: list[BelljarConfig] = []
-    atlas.made = made  # type: ignore[attr-defined]
     monkeypatch.setattr(
-        factory, "create_atlas_provider", lambda config: made.append(config) or atlas
+        factory, "create_atlas_provider", lambda config: atlas.made.append(config) or atlas
     )
     return atlas
 
@@ -496,7 +501,7 @@ class TestOneAtlas:
         assert answers[job]["result"]["success"] is True
         assert answers[view]["result"]["width"] == 50
         assert atlas.loads == 1
-        assert len(atlas.made) == 1  # type: ignore[attr-defined]
+        assert len(atlas.made) == 1
         assert read[0] is atlas
 
     def test_job_that_waits_for_the_atlas_the_viewer_loads_can_be_cancelled(
@@ -548,7 +553,7 @@ class TestOneAtlas:
 
             assert client.response()["id"] == waiting
         assert changed["result"]["atlas"]["cerebrum_parent_ids"] == ["1"]
-        assert [config.atlas.cerebrum_parent_ids for config in atlas.made] == [["1"]]  # type: ignore[attr-defined]
+        assert [config.atlas.cerebrum_parent_ids for config in atlas.made] == [["1"]]
 
     def test_atlas_is_kept_when_other_settings_change(
         self, client: Client, atlas: CountingAtlas
@@ -560,7 +565,7 @@ class TestOneAtlas:
         client.call("view.atlas_slice", plane)
 
         assert atlas.loads == 1
-        assert len(atlas.made) == 1  # type: ignore[attr-defined]
+        assert len(atlas.made) == 1
 
 
 class TestBuildTiles:
