@@ -30,21 +30,22 @@ that are not zero, taken on a thinned copy of the channel.
 with one entry of ``levels`` per level, level 0 first, and one of
 ``display_range`` per channel.
 
-The folder of a section appears whole: it is built under another name
-beside it, one that starts with a dot, and renamed when the last file is
-written. A build that is cancelled or fails removes what it wrote and leaves
-the tiles that were there before it.
+The folder of a section appears whole: it is built beside it as
+``.<stem>.building`` and renamed when the last file is written, the tiles it
+replaces having been renamed to ``.<stem>.replaced`` and removed after. A
+build that is cancelled or fails removes what it wrote and leaves the tiles
+that were there before it. What a build that was killed left under those two
+names is removed by the next build of the section; no folder is listed for
+it.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import math
 import os
 import shutil
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -58,7 +59,7 @@ from belljar.io.project import ProjectError
 from belljar.pipeline.max_projection import KNOWN_AXES, UNLABELED_AXES
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Sequence
 
     from numpy.typing import NDArray
 
@@ -285,8 +286,9 @@ def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[
         OSError: If a file cannot be read or written.
     """
     folder.parent.mkdir(parents=True, exist_ok=True)
-    _remove_leftovers(folder)
-    building = folder.parent / f"{_hidden_prefix(folder)}{uuid.uuid4().hex}"
+    building = _building(folder)
+    for leftover in (building, _replaced(folder)):
+        shutil.rmtree(leftover, ignore_errors=True)
     try:
         building.mkdir()
         meta = _write_pyramid(building, source, progress)
@@ -405,28 +407,22 @@ def _write_level(folder: Path, level: NDArray[np.uint8]) -> None:
             (folder / f"{column}_{row}.png").write_bytes(encoded.tobytes())
 
 
-def _hidden_prefix(folder: Path) -> str:
+def _building(folder: Path) -> Path:
     # A stem holds no dot, so no section has a folder of such a name.
-    return f".{folder.name}."
+    return folder.parent / f".{folder.name}.building"
 
 
-def _siblings(folder: Path) -> Iterator[Path]:
-    """What earlier builds of the tiles in ``folder`` left beside it."""
-    prefix = _hidden_prefix(folder)
-    with contextlib.suppress(OSError), os.scandir(folder.parent) as entries:
-        for entry in entries:
-            if entry.name.startswith(prefix):
-                yield Path(entry.path)
-
-
-def _remove_leftovers(folder: Path) -> None:
-    for leftover in list(_siblings(folder)):
-        shutil.rmtree(leftover, ignore_errors=True)
+def _replaced(folder: Path) -> Path:
+    return folder.parent / f".{folder.name}.replaced"
 
 
 def _put_in_place(building: Path, folder: Path) -> None:
-    """Rename a finished build to its folder, taking the tiles that were there out of the way."""
-    replaced = folder.parent / f"{_hidden_prefix(folder)}{uuid.uuid4().hex}"
+    """Rename a finished build to its folder, taking the tiles that were there out of the way.
+
+    Between the two renames of a replacement the folder is not there: for
+    that moment a reader finds no ``meta.json`` and no tile, and reads again.
+    """
+    replaced = _replaced(folder)
     try:
         os.rename(folder, replaced)
     except FileNotFoundError:

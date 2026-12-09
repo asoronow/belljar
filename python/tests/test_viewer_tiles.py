@@ -543,12 +543,36 @@ class TestAppearsWhole:
         assert seen == [False]
 
     def test_what_a_killed_build_left_is_removed_by_the_next(self, project: Project) -> None:
-        left = project.folder / "tiles" / ".s1.0123abcd"
-        (left / "0" / "0").mkdir(parents=True)
-        (left / "0" / "0" / "0_0.png").write_bytes(b"half")
-        other = project.folder / "tiles" / ".s2.0123abcd"
-        other.mkdir()
+        for name in (".s1.building", ".s1.replaced", ".s2.building"):
+            left = project.folder / "tiles" / name
+            (left / "0" / "0").mkdir(parents=True)
+            (left / "0" / "0" / "0_0.png").write_bytes(b"half")
 
         build_tiles(project, ["s1"], NoProgress())
 
-        assert _hidden(project.folder / "tiles") == [".s2.0123abcd"]
+        assert _hidden(project.folder / "tiles") == [".s2.building"]
+        assert (project.tiles_folder("s1") / META_FILE).is_file()
+
+    def test_no_folder_is_listed_for_a_build(
+        self, project: Project, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        build_tiles(project, ["s1"], NoProgress())
+        tifffile.imwrite(project.output_path("max_projection", "s1"), _textured(30, 20))
+        listed: list[str] = []
+        scandir = os.scandir
+
+        def recording(path: Any = ".") -> Any:
+            # Removing a folder lists it, by its descriptor where the platform can.
+            if not isinstance(path, int):
+                listed.append(os.fspath(path))
+            return scandir(path)
+
+        monkeypatch.setattr(os, "scandir", recording)
+        tiles_folder = str(project.folder / "tiles")
+
+        assert build_tiles(project, ["s1", "s2"], NoProgress())["built"] == ["s1", "s2"]
+
+        # Removing what the build replaced lists that folder alone.
+        assert [
+            path for path in listed if not path.startswith(tiles_folder + os.sep + ".s1.")
+        ] == []
