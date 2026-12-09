@@ -1346,7 +1346,18 @@ class TestCheck:
         self, project: Project
     ) -> None:
         project.mark("count", "s1", "done")
-        assert [found.kind for found in project.check()] == ["output_missing"]
+        project.mark("count", "s10", "done")
+        project.mark("estimate", "s2", "done")
+        assert project.check() == [
+            Mismatch(
+                "output_missing", None, "count", project.folder / "counts" / "count_results.csv"
+            ),
+            Mismatch(
+                "output_missing", None, "estimate", project.folder / "estimates" / "estimates.json"
+            ),
+        ]
+
+        (project.folder / "estimates" / "estimates.json").write_text("")
 
         (project.folder / "counts" / "count_results.csv").write_text("")
         assert project.check() == []

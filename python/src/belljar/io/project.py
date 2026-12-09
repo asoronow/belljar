@@ -246,13 +246,15 @@ class Mismatch:
             recorded it. ``"output_missing"``: the step is marked done and
             its output is not there. ``"output_unrecorded"``: the output of
             the section is there and the step is not marked done.
-        section: The stem of the section.
+        section: The stem of the section; None for an output that all the
+            sections of a step share, which is reported once however many
+            of them are marked done.
         step: The step, or None for a raw image.
         path: The file in question.
     """
 
     kind: Literal["source_missing", "output_missing", "output_unrecorded"]
-    section: str
+    section: str | None
     step: StepName | None
     path: Path
 
@@ -601,12 +603,13 @@ class Project:
         Each folder of outputs, and each folder that holds raw images, is
         listed once. A folder that is not there, or cannot be listed, counts
         as empty: what the project expects in it is reported missing. An
-        output that every section of a step shares is
-        reported when it is missing, never as unrecorded: its being there
-        says nothing of any one section.
+        output that every section of a step shares is reported once when it
+        is missing, and never as unrecorded: its being there says nothing of
+        any one section.
 
         Returns:
-            The mismatches, section by section in the order of the project.
+            The mismatches, section by section in the order of the project;
+            a shared output stands where the first section marked done does.
         """
         listings: dict[str, frozenset[str]] = {}
 
@@ -618,6 +621,7 @@ class Project:
             return path.name in names
 
         found: list[Mismatch] = []
+        shared_reported: set[StepName] = set()
         for section in self.state.sections:
             source = Path(section.source)
             if not present(source):
@@ -626,9 +630,13 @@ class Project:
                 state = section.steps.get(step)
                 done = state is not None and state.status == "done"
                 path = self.output_path(step, section.stem)
-                if done and not present(path):
+                if not _OUTPUTS[step].per_section:
+                    if done and step not in shared_reported and not present(path):
+                        shared_reported.add(step)
+                        found.append(Mismatch("output_missing", None, step, path))
+                elif done and not present(path):
                     found.append(Mismatch("output_missing", section.stem, step, path))
-                elif not done and _OUTPUTS[step].per_section and present(path):
+                elif not done and present(path):
                     found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 

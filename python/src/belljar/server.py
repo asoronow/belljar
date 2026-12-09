@@ -70,7 +70,9 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str}``; compares ``project.json`` with the files on
     disk, listing each folder once and changing nothing: ``{"consistent":
     bool, "mismatches": [{"kind": "source_missing" | "output_missing" |
-    "output_unrecorded", "section": str, "step": str | null, "path": str}]}``.
+    "output_unrecorded", "section": str | null, "step": str | null, "path":
+    str}]}``. ``section`` is null for an output that all the sections of a
+    step share, which is reported once.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A

@@ -492,6 +492,26 @@ class TestSetSettings:
         assert (folder / PROJECT_FILE).read_bytes() == before
 
 
+class TestCheckOfSharedOutputs:
+    def test_missing_output_that_sections_share_is_one_mismatch_without_a_section(
+        self, client: Client, folder: Path
+    ) -> None:
+        project = Project.open(folder)
+        for stem in ("s1", "s2", "s10"):
+            project.mark("count", stem, "done")
+
+        checked = _result(client, "project.check", {"folder": str(folder)})
+
+        assert checked["mismatches"] == [
+            {
+                "kind": "output_missing",
+                "section": None,
+                "step": "count",
+                "path": str(folder / "counts" / "count_results.csv"),
+            }
+        ]
+
+
 class TestLock:
     @pytest.mark.parametrize(
         ("method", "change"),
