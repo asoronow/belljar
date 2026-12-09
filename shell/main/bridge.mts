@@ -17,6 +17,7 @@ import {
   type ShellMethod,
 } from "../api.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
+import { isStem, type TileMeta } from "./tiles.mjs";
 
 export interface BridgeRequest {
   readonly id: RequestId;
@@ -30,6 +31,8 @@ export interface BridgeTargets {
   restartServer(): void;
   /** Let the user choose a folder; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
+  /** The meta of the tiles of a section of a project, or null while there is none to read. */
+  readTileMeta(folder: string, stem: string): Promise<TileMeta>;
 }
 
 /**
@@ -47,6 +50,8 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
+  "view.atlas_slice": 120_000,
+  "view.region_at": 120_000,
 };
 
 /**
@@ -63,6 +68,10 @@ const AGES = ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"];
 const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
 const HEMISPHERES = ["both", "one"];
 const NAME_LIMIT = 200;
+const SLICE_HEMISPHERES = ["W", "L"];
+const TILT_MODELS = ["rotation", "linear"];
+const SLICE_SIZES = [16, 8192] as const;
+const SECTIONS_LIMIT = 10_000;
 
 function refuse(problem: string): Checked {
   return { ok: false, problem };
@@ -163,6 +172,75 @@ const projectCreate: ParamsCheck = (params) => {
   return { ok: true, params: passed };
 };
 
+const buildTiles: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "sections"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  const sections = params["sections"];
+  if (sections === undefined) {
+    return { ok: true, params: { folder: params["folder"] } };
+  }
+  if (!Array.isArray(sections) || sections.length === 0 || sections.length > SECTIONS_LIMIT || !sections.every(isStem)) {
+    return refuse("sections must be a list of the names of sections");
+  }
+  return { ok: true, params: { folder: params["folder"], sections: [...sections] } };
+};
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** The cut of the atlas a query names, as it is passed on, or what is wrong with it. */
+function sliceParams(params: Params, more: readonly string[]): Checked {
+  const extra = unknownField(params, ["ap", "angle_x", "angle_y", "hemisphere", "tilt_model", "max_size", ...more]);
+  if (extra !== null) {
+    return refuse(`${extra} is not a param of this method`);
+  }
+  const passed: Record<string, unknown> = {};
+  for (const name of ["ap", "angle_x", "angle_y", ...more]) {
+    if (!isFiniteNumber(params[name])) {
+      return refuse(`${name} must be a number`);
+    }
+    passed[name] = params[name];
+  }
+  const choices: readonly [string, readonly string[]][] = [
+    ["hemisphere", SLICE_HEMISPHERES],
+    ["tilt_model", TILT_MODELS],
+  ];
+  for (const [name, allowed] of choices) {
+    const value = params[name];
+    if (value !== undefined) {
+      if (typeof value !== "string" || !allowed.includes(value)) {
+        return refuse(`${name} must be one of ${allowed.join(", ")}`);
+      }
+      passed[name] = value;
+    }
+  }
+  const size = params["max_size"];
+  if (size !== undefined) {
+    const [least, most] = SLICE_SIZES;
+    if (!isFiniteNumber(size) || !Number.isInteger(size) || size < least || size > most) {
+      return refuse(`max_size must be a whole number from ${String(least)} to ${String(most)}`);
+    }
+    passed["max_size"] = size;
+  }
+  return { ok: true, params: passed };
+}
+
+const atlasSlice: ParamsCheck = (params) => sliceParams(params, []);
+const regionAt: ParamsCheck = (params) => sliceParams(params, ["x", "y"]);
+
+const tileMeta: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "stem"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  return isStem(params["stem"])
+    ? { ok: true, params: { folder: params["folder"], stem: params["stem"] } }
+    : refuse("stem must be the name of a section");
+};
+
 const chooseFolder: ParamsCheck = (params) => {
   if (unknownField(params, ["purpose"]) !== null || !isFolderPurpose(params["purpose"])) {
     return refuse(`purpose must be one of ${FOLDER_PURPOSES.join(", ")}, and the only param`);
@@ -194,9 +272,13 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "project.open": folderAndSections,
   "project.status": folderAndSections,
   "project.create": projectCreate,
+  "view.build_tiles": buildTiles,
+  "view.atlas_slice": atlasSlice,
+  "view.region_at": regionAt,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
+  "shell.tileMeta": tileMeta,
 };
 
 function isServerMethod(method: unknown): method is ServerMethod {
@@ -219,10 +301,21 @@ function failure(error: Failure): InvokeOutcome {
   return { ok: false, error };
 }
 
-export type Bridge = (method: unknown, params: unknown) => Promise<InvokeOutcome>;
+export interface Bridge {
+  (method: unknown, params: unknown): Promise<InvokeOutcome>;
+  /** Whether a folder is one the user chose in this window, or one of a project it was shown. */
+  knowsFolder(folder: string): boolean;
+}
 
 /** The methods that act on the project of a folder the window was shown or chose. */
-const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = ["project.open", "project.status", "projects.forget"];
+const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = [
+  "project.open",
+  "project.status",
+  "projects.forget",
+  "view.build_tiles",
+];
+
+const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";
 
 function folderOf(value: unknown): string | null {
   return isRecord(value) && typeof value["folder"] === "string" ? value["folder"] : null;
@@ -241,7 +334,7 @@ function folderOf(value: unknown): string | null {
  * projects the server listed or answered with. A project is created only of
  * and in chosen folders, and opened, counted or forgotten only where it was
  * chosen or listed: the window cannot point the server at a path of its own
- * making.
+ * making. The same folders are the ones whose tiles the window is served.
  */
 export function createBridge(targets: BridgeTargets): Bridge {
   const running = new Map<JobMethod, Set<RequestId>>();
@@ -264,6 +357,10 @@ export function createBridge(targets: BridgeTargets): Bridge {
     }
   }
 
+  function knowsFolder(folder: string): boolean {
+    return chosen.has(folder) || listed.has(folder);
+  }
+
   function foldersProblem(method: ServerMethod, params: Params | undefined): string | null {
     const folder = params?.["folder"];
     if (method === "project.create") {
@@ -274,9 +371,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
       return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
     }
     if (KNOWN_FOLDER_METHODS.includes(method)) {
-      return typeof folder === "string" && (chosen.has(folder) || listed.has(folder))
-        ? null
-        : "folder is not one chosen in this window or listed to it";
+      return typeof folder === "string" && knowsFolder(folder) ? null : UNKNOWN_FOLDER;
     }
     return null;
   }
@@ -314,7 +409,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
     return { ok: true, result: { cancelled: ids.length } };
   }
 
-  return async (method, params) => {
+  const carryOut = async (method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (params !== undefined && !isRecord(params)) {
       return failure({ kind: "refused", code: -32602, message: "params must be an object of named values" });
     }
@@ -328,7 +423,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
     if (isServerMethod(method)) {
       const problem = foldersProblem(method, checked.params);
       if (problem !== null) {
-        return failure({ kind: "refused", code: -32602, message: problem });
+        return failure({ kind: problem === UNKNOWN_FOLDER ? "unknown-folder" : "refused", code: -32602, message: problem });
       }
       return askServer(method, checked.params);
     }
@@ -357,6 +452,17 @@ export function createBridge(targets: BridgeTargets): Bridge {
         }
         return cancel(job);
       }
+      case "shell.tileMeta": {
+        const { folder, stem } = named;
+        if (typeof folder !== "string" || typeof stem !== "string") {
+          return failure({ kind: "refused", code: -32602, message: "folder and stem name the section" });
+        }
+        if (!knowsFolder(folder)) {
+          return failure({ kind: "unknown-folder", code: -32602, message: UNKNOWN_FOLDER });
+        }
+        return { ok: true, result: await targets.readTileMeta(folder, stem) };
+      }
     }
   };
+  return Object.assign(carryOut, { knowsFolder });
 }

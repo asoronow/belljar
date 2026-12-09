@@ -8,6 +8,8 @@ import { createNewProjectScreen } from "./new-project-screen.mjs";
 import { createProjectScreen } from "./project-screen.mjs";
 import { folderOfHash, projectHash } from "./projects-model.mjs";
 import { createProjectsScreen } from "./projects-screen.mjs";
+import { sectionOfHash } from "./section-model.mjs";
+import { createSectionScreen } from "./section-screen.mjs";
 import { createSetupScreen, type Screen } from "./setup-screen.mjs";
 
 declare global {
@@ -19,13 +21,14 @@ declare global {
 const SECTIONS = ["projects", "setup", "guide", "credits"] as const;
 type Section = (typeof SECTIONS)[number];
 
-const ROUTES = ["projects", "new-project", "project", "setup", "guide", "credits"] as const;
+const ROUTES = ["projects", "new-project", "project", "section", "setup", "guide", "credits"] as const;
 type Route = (typeof ROUTES)[number];
 
 const TITLES: Readonly<Record<Route, string>> = {
   projects: "Projects",
   "new-project": "New project",
   project: "Project",
+  section: "Section",
   setup: "Setup",
   guide: "Guide",
   credits: "Credits",
@@ -36,6 +39,7 @@ const SECTION_OF: Readonly<Record<Route, Section>> = {
   projects: "projects",
   "new-project": "projects",
   project: "projects",
+  section: "projects",
   setup: "setup",
   guide: "guide",
   credits: "credits",
@@ -45,10 +49,13 @@ function routeOf(hash: string): Route {
   if (folderOfHash(hash) !== null) {
     return "project";
   }
+  if (sectionOfHash(hash) !== null) {
+    return "section";
+  }
   if (isGuideHash(hash)) {
     return "guide";
   }
-  return ROUTES.find((route) => route !== "project" && `#${route}` === hash) ?? "projects";
+  return ROUTES.find((route) => route !== "project" && route !== "section" && `#${route}` === hash) ?? "projects";
 }
 
 function start(root: HTMLElement, shell: ShellApi): void {
@@ -62,6 +69,7 @@ function start(root: HTMLElement, shell: ShellApi): void {
   const main = el("main", { class: "main" });
   const project = createProjectScreen(shell);
   const projects = createProjectsScreen(shell);
+  const section = createSectionScreen(shell);
   let shownRoute: Route | null = null;
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
@@ -75,6 +83,7 @@ function start(root: HTMLElement, shell: ShellApi): void {
       }
     }),
     project,
+    section,
     setup: createSetupScreen(shell, (mark) => {
       if (summary.textContent !== mark.word) {
         summary.replaceChildren(statusMark(mark, "bare"));
@@ -101,6 +110,10 @@ function start(root: HTMLElement, shell: ShellApi): void {
     const folder = folderOfHash(window.location.hash);
     if (route === "project" && folder !== null) {
       project.open(folder);
+    }
+    const named = sectionOfHash(window.location.hash);
+    if (route === "section" && named !== null) {
+      section.open(named.folder, named.stem);
     }
     screens[route].shown?.();
     if (moveFocus) {

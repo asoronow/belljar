@@ -3,6 +3,8 @@
 import { closeSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
+import { syntheticOutlines, syntheticReference, writeSyntheticTiles, type SyntheticSection } from "./synthetic-pyramid.mjs";
+
 const env = process.env;
 const ignoresShutdown = env["FAKE_SERVER_IGNORE_SHUTDOWN"] === "1";
 const isSilent = env["FAKE_SERVER_SILENT"] === "1";
@@ -119,6 +121,43 @@ const projects = new Map<string, FakeProject>(
       ]
     : [],
 );
+// FAKE_SERVER_PROJECT_DIR names a folder that is really there, for a project whose tiles can
+// be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
+// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out.
+const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
+const SECTION_IMAGE: SyntheticSection = {
+  width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
+  height: Number(env["FAKE_SERVER_IMAGE_HEIGHT"] ?? "2200"),
+  channels: Number(env["FAKE_SERVER_IMAGE_CHANNELS"] ?? "3"),
+};
+if (projectDir !== undefined) {
+  const others = [...projects];
+  projects.clear();
+  const count = Number(env["FAKE_SERVER_SECTIONS"] ?? "6");
+  const share = (part: number): number => Math.round(count * part);
+  projects.set(
+    projectDir,
+    count === 6
+      ? fakeProject("Brain 7", 6, [6, 6])
+      : fakeProject("Brain 7", count, [], {
+          steps: [
+            [count, 0],
+            [count, 0],
+            [share(0.8), share(0.02)],
+            [share(0.6), 0],
+            [share(0.6), 0],
+            [share(0.6), 0],
+          ],
+        }),
+  );
+  for (const [folder, project] of others) {
+    projects.set(folder, project);
+  }
+}
+const tilesReady = projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1" ? writeSyntheticTiles(projectDir, "s1", SECTION_IMAGE) : Promise.resolve();
+const buildFails = env["FAKE_SERVER_BUILD_FAILS"] === "1";
+const buildStepMs = Number(env["FAKE_SERVER_BUILD_STEP_MS"] ?? "0");
+const sliceMs = Number(env["FAKE_SERVER_SLICE_MS"] ?? "0");
 const recentFails = env["FAKE_SERVER_RECENT_FAILS"] === "1";
 const createStepMs = Number(env["FAKE_SERVER_CREATE_STEP_MS"] ?? "0");
 const createImages = Number(env["FAKE_SERVER_CREATE_IMAGES"] ?? "3");
@@ -151,7 +190,23 @@ function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeP
 function opened(folder: string, project: FakeProject, sections = true): Record<string, unknown> {
   const answer = { folder, schema_version: 1, name: project.name, settings: project.settings };
   return sections
-    ? { ...answer, sections: Array.from({ length: project.sections }, (_section, index) => ({ stem: `s${String(index + 1)}` })) }
+    ? {
+        ...answer,
+        sections: Array.from({ length: project.sections }, (_section, index) => ({
+          stem: `s${String(index + 1)}`,
+          width: SECTION_IMAGE.width,
+          height: SECTION_IMAGE.height,
+          channels: SECTION_IMAGE.channels,
+          // A step is done for the first sections of a project and failed for the ones after them.
+          steps: Object.fromEntries(
+            STEPS.flatMap((step, at) => {
+              const [done, failed] = project.steps[at] ?? [0, 0];
+              const status = index < done ? "done" : index < done + failed ? "failed" : null;
+              return status === null ? [] : [[step, { status, summary: {} }]];
+            }),
+          ),
+        })),
+      }
     : answer;
 }
 
@@ -207,6 +262,61 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   }
 }
 
+async function buildTiles(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): Promise<void> {
+  const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
+  const built: string[] = [];
+  const failed: { section: string; error: string }[] = [];
+  runningJobs.add(id);
+  try {
+    for (const [index, stem] of wanted.entries()) {
+      for (let step = 0; step < 4; step++) {
+        if (cancelled.has(id)) {
+          send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
+          return;
+        }
+        send({
+          jsonrpc: "2.0",
+          method: "progress",
+          params: { id, current: index * 4 + step, total: wanted.length * 4, message: `Building ${stem}`, section: stem, eta_seconds: null },
+        });
+        await delay(buildStepMs);
+      }
+      if (buildFails || !all.includes(stem)) {
+        failed.push({ section: stem, error: buildFails ? `${stem}.tif cannot be read as an image` : `${stem} is no section of the project` });
+        continue;
+      }
+      try {
+        await writeSyntheticTiles(folder, stem, SECTION_IMAGE);
+        built.push(stem);
+      } catch (error) {
+        failed.push({ section: stem, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    send({ jsonrpc: "2.0", id, result: { built, current: [], failed } });
+  } finally {
+    runningJobs.delete(id);
+  }
+}
+
+const SLICE_SIZE = { width: 228, height: 160 };
+/** The query of each method that waits to be run; a newer one takes its place. */
+const waiting = new Map<string, { readonly id: unknown; readonly timer: NodeJS.Timeout }>();
+
+/** Answer a query after a while, unless a newer one of the same method arrives first. */
+function query(id: unknown, method: string, run: () => unknown): void {
+  const older = waiting.get(method);
+  if (older !== undefined) {
+    clearTimeout(older.timer);
+    send({ jsonrpc: "2.0", id: older.id, error: { code: -32800, message: "Superseded by a newer request" } });
+  }
+  const timer = setTimeout(() => {
+    waiting.delete(method);
+    send({ jsonrpc: "2.0", id, result: run() });
+  }, sliceMs);
+  waiting.set(method, { id, timer });
+}
+
 function answer(id: unknown, method: unknown, params: Record<string, unknown>): void {
   const result = (value: unknown): void => {
     send({ jsonrpc: "2.0", id, result: value });
@@ -258,6 +368,30 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "project.create":
       void createProject(id, params);
       break;
+    case "view.build_tiles": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        void buildTiles(id, ...found, params);
+      }
+      break;
+    }
+    case "view.atlas_slice":
+      query(id, "view.atlas_slice", () => ({
+        ...SLICE_SIZE,
+        reference_png: syntheticReference(SLICE_SIZE.width, SLICE_SIZE.height).toString("base64"),
+        outlines_png: syntheticOutlines(SLICE_SIZE.width, SLICE_SIZE.height).toString("base64"),
+        pixel_um: 50,
+      }));
+      break;
+    case "view.region_at": {
+      const x = Number(params["x"]);
+      const y = Number(params["y"]);
+      const within = x >= 0 && y >= 0 && x < SLICE_SIZE.width && y < SLICE_SIZE.height;
+      query(id, "view.region_at", () =>
+        within ? { id: 315, acronym: "Isocortex", name: "Isocortex" } : { id: 0, acronym: null, name: null },
+      );
+      break;
+    }
     case "cancel": {
       const running = runningJobs.has(params["id"]);
       if (running) {
@@ -367,7 +501,10 @@ lines.on("line", (line) => {
     return;
   }
   const { id, method, params } = Object.fromEntries(Object.entries(request));
-  answer(id, method, typeof params === "object" && params !== null ? Object.fromEntries(Object.entries(params)) : {});
+  const named = typeof params === "object" && params !== null ? Object.fromEntries(Object.entries(params)) : {};
+  void tilesReady.finally(() => {
+    answer(id, method, named);
+  });
 });
 lines.on("close", () => {
   if (!ignoresShutdown && !inputClosed) {

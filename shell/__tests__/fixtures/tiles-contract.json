@@ -1,0 +1,235 @@
+{
+  "tile_size": 512,
+  "metas": [
+    {
+      "version": 1,
+      "source": {
+        "kind": "source",
+        "path": "raw/s1x1.tif",
+        "size_bytes": 0,
+        "mtime_ns": 0
+      },
+      "width": 1,
+      "height": 1,
+      "channels": 1,
+      "dtype": "uint16",
+      "tile_size": 512,
+      "levels": [
+        {
+          "width": 1,
+          "height": 1
+        }
+      ],
+      "display_range": [
+        [
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    {
+      "version": 1,
+      "source": {
+        "kind": "source",
+        "path": "raw/s512x512.tif",
+        "size_bytes": 0,
+        "mtime_ns": 0
+      },
+      "width": 512,
+      "height": 512,
+      "channels": 1,
+      "dtype": "uint16",
+      "tile_size": 512,
+      "levels": [
+        {
+          "width": 512,
+          "height": 512
+        }
+      ],
+      "display_range": [
+        [
+          300.7149999999999,
+          59879.71400000001
+        ]
+      ]
+    },
+    {
+      "version": 1,
+      "source": {
+        "kind": "source",
+        "path": "raw/s513x513.tif",
+        "size_bytes": 0,
+        "mtime_ns": 0
+      },
+      "width": 513,
+      "height": 513,
+      "channels": 2,
+      "dtype": "uint16",
+      "tile_size": 512,
+      "levels": [
+        {
+          "width": 513,
+          "height": 513
+        },
+        {
+          "width": 257,
+          "height": 257
+        }
+      ],
+      "display_range": [
+        [
+          150.83999999999992,
+          29940.0
+        ],
+        [
+          30150.0,
+          59939.66399999999
+        ]
+      ]
+    },
+    {
+      "version": 1,
+      "source": {
+        "kind": "source",
+        "path": "raw/s700x300.tif",
+        "size_bytes": 0,
+        "mtime_ns": 0
+      },
+      "width": 700,
+      "height": 300,
+      "channels": 3,
+      "dtype": "uint16",
+      "tile_size": 512,
+      "levels": [
+        {
+          "width": 700,
+          "height": 300
+        },
+        {
+          "width": 350,
+          "height": 150
+        }
+      ],
+      "display_range": [
+        [
+          100.0,
+          19960.0
+        ],
+        [
+          20100.0,
+          39960.0
+        ],
+        [
+          40100.0,
+          59960.0
+        ]
+      ]
+    }
+  ],
+  "levels": [
+    {
+      "width": 1,
+      "height": 1,
+      "levels": [
+        {
+          "width": 1,
+          "height": 1
+        }
+      ]
+    },
+    {
+      "width": 512,
+      "height": 512,
+      "levels": [
+        {
+          "width": 512,
+          "height": 512
+        }
+      ]
+    },
+    {
+      "width": 513,
+      "height": 513,
+      "levels": [
+        {
+          "width": 513,
+          "height": 513
+        },
+        {
+          "width": 257,
+          "height": 257
+        }
+      ]
+    },
+    {
+      "width": 513,
+      "height": 1,
+      "levels": [
+        {
+          "width": 513,
+          "height": 1
+        },
+        {
+          "width": 257,
+          "height": 1
+        }
+      ]
+    },
+    {
+      "width": 3000,
+      "height": 2200,
+      "levels": [
+        {
+          "width": 3000,
+          "height": 2200
+        },
+        {
+          "width": 1500,
+          "height": 1100
+        },
+        {
+          "width": 750,
+          "height": 550
+        },
+        {
+          "width": 375,
+          "height": 275
+        }
+      ]
+    },
+    {
+      "width": 30000,
+      "height": 20000,
+      "levels": [
+        {
+          "width": 30000,
+          "height": 20000
+        },
+        {
+          "width": 15000,
+          "height": 10000
+        },
+        {
+          "width": 7500,
+          "height": 5000
+        },
+        {
+          "width": 3750,
+          "height": 2500
+        },
+        {
+          "width": 1875,
+          "height": 1250
+        },
+        {
+          "width": 938,
+          "height": 625
+        },
+        {
+          "width": 469,
+          "height": 313
+        }
+      ]
+    }
+  ]
+}

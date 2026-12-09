@@ -75,6 +75,13 @@ export async function buildCredits(appRoot: string): Promise<Credits> {
       throw new Error(`${font.licenceFile}, the licence of ${font.name}, is not among the fonts of the window`);
     }
   }
+  for (const library of written.libraries) {
+    try {
+      await readFile(join(appRoot, "shell", "renderer", "vendor", library.licenceFile));
+    } catch {
+      throw new Error(`${library.licenceFile}, the licence of ${library.name}, is not among the libraries of the window`);
+    }
+  }
   const manifest: unknown = JSON.parse(await readFile(join(appRoot, "package.json"), "utf8"));
   const dependencies =
     typeof manifest === "object" && manifest !== null && "dependencies" in manifest && typeof manifest.dependencies === "object" && manifest.dependencies !== null

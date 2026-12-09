@@ -7,6 +7,7 @@ import {
   type Credits,
   type DataCredit,
   type FontCredit,
+  type LibraryCredit,
   type PackageCredit,
   type Person,
 } from "./credits-model.mjs";
@@ -60,6 +61,16 @@ function font(credit: FontCredit): HTMLElement {
   );
 }
 
+function library(credit: LibraryCredit): HTMLElement {
+  return el(
+    "li",
+    { class: "credit" },
+    el("span", { class: "credit__kind" }, "LIBRARY"),
+    el("span", { class: "credit__name" }, `${credit.name} ${credit.version}`),
+    el("dl", { class: "credit__facts" }, stated("COPYRIGHT", credit.copyright, true), stated("LICENCE", credit.licence, true)),
+  );
+}
+
 function packageRow(credit: PackageCredit): HTMLElement {
   return el(
     "tr",
@@ -79,7 +90,7 @@ function sections(credits: Credits): HTMLElement[] {
     ),
     panel(
       { heading: "SOFTWARE", headingId: "credits-software" },
-      el("ul", { class: "credits" }, ...credits.fonts.map(font)),
+      el("ul", { class: "credits" }, ...credits.fonts.map(font), ...credits.libraries.map(library)),
       el(
         "table",
         { class: "packages" },

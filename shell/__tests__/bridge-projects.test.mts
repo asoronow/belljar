@@ -234,7 +234,7 @@ for (const method of ["project.open", "project.status", "projects.forget"]) {
 
     assert.deepEqual(outcome, {
       ok: false,
-      error: { kind: "refused", code: -32602, message: "folder is not one chosen in this window or listed to it" },
+      error: { kind: "unknown-folder", code: -32602, message: "folder is not one chosen in this window or listed to it" },
     });
     assert.deepEqual(server.calls, []);
   });

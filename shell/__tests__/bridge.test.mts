@@ -18,7 +18,7 @@ const NO_PARAMS_METHODS = [
   "shell.restartServer",
 ];
 
-test("the window reaches the status, fetch and project methods and no step of the pipeline", () => {
+test("the window reaches the status, fetch, project and viewer methods and no step of the pipeline", () => {
   assert.deepEqual(
     [...SERVER_METHODS],
     [
@@ -34,6 +34,9 @@ test("the window reaches the status, fetch and project methods and no step of th
       "project.open",
       "project.status",
       "project.create",
+      "view.build_tiles",
+      "view.atlas_slice",
+      "view.region_at",
     ],
   );
 });
@@ -138,6 +141,9 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.open": { folder: "/data/brain" },
     "project.status": { folder: "/data/brain" },
     "project.create": { folder: "/data/brain", images: "/data/raw" },
+    "view.build_tiles": { folder: "/data/brain" },
+    "view.atlas_slice": { ap: 5400, angle_x: 0, angle_y: 0 },
+    "view.region_at": { ap: 5400, angle_x: 0, angle_y: 0, x: 1, y: 1 },
   };
 
   for (const method of SERVER_METHODS) {
@@ -157,6 +163,9 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.open": { timeoutMs: 30_000 },
     "project.status": { timeoutMs: 30_000 },
     "project.create": {},
+    "view.build_tiles": {},
+    "view.atlas_slice": { timeoutMs: 120_000 },
+    "view.region_at": { timeoutMs: 120_000 },
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),
