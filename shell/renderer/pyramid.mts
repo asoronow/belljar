@@ -47,8 +47,9 @@ export function levelsOf(size: Size, tileSize: number): Size[] {
 
 /**
  * Read a meta; null when it is not one a viewer draws: another version, a
- * size, a count of channels or a tile size out of bounds, or levels that are
- * not the halves of the size down to the first that fits one tile.
+ * size, a count of channels or a tile size out of bounds, levels that are
+ * not the halves of the size down to the first that fits one tile, or a
+ * display range that is not two numbers for each channel.
  */
 export function parsePyramid(meta: unknown): Pyramid | null {
   if (!isRecord(meta) || meta["version"] !== 1) {
@@ -70,12 +71,16 @@ export function parsePyramid(meta: unknown): Pyramid | null {
       return null;
     }
   }
+  if (!Array.isArray(ranges) || ranges.length !== channels) {
+    return null;
+  }
   const displayRange: [number, number][] = [];
-  for (const range of Array.isArray(ranges) ? ranges.slice(0, channels) : []) {
-    const [low, high]: unknown[] = Array.isArray(range) ? range : [];
-    if (typeof low === "number" && typeof high === "number" && Number.isFinite(low) && Number.isFinite(high)) {
-      displayRange.push([low, high]);
+  for (const range of ranges) {
+    const [low, high, ...more]: unknown[] = Array.isArray(range) ? range : [];
+    if (typeof low !== "number" || typeof high !== "number" || !Number.isFinite(low) || !Number.isFinite(high) || more.length > 0) {
+      return null;
     }
+    displayRange.push([low, high]);
   }
   return { ...size, channels, tileSize, levels: expected, displayRange };
 }

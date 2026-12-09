@@ -6,7 +6,17 @@ import { levelSizes, syntheticMeta } from "./synthetic-pyramid.mjs";
 
 function meta(width: number, height: number, change: Record<string, unknown> = {}): Record<string, unknown> {
   const tileSize = typeof change["tile_size"] === "number" ? change["tile_size"] : 512;
-  return { version: 1, width, height, channels: 1, tile_size: tileSize, levels: levelsOf({ width, height }, tileSize), ...change };
+  const channels = typeof change["channels"] === "number" ? Math.max(0, Math.floor(change["channels"])) : 1;
+  return {
+    version: 1,
+    width,
+    height,
+    channels,
+    tile_size: tileSize,
+    levels: levelsOf({ width, height }, tileSize),
+    display_range: Array.from({ length: channels }, () => [0, 255]),
+    ...change,
+  };
 }
 
 test("the levels of a section halve, rounding up, down to the first that fits one tile", () => {
@@ -68,11 +78,23 @@ test("what is no meta at all is refused", () => {
   }
 });
 
-test("the ranges of the channels are kept where they are numbers, one for each channel at most", () => {
-  const read = parsePyramid(meta(100, 100, { channels: 2, display_range: [[1, 2], ["a", 3], [4, Number.POSITIVE_INFINITY], [5, 6]] }));
+test("a display range that is not two numbers for each channel refuses the meta", () => {
+  const read = parsePyramid(meta(100, 100, { channels: 2, display_range: [[1, 2], [5, 6.5]] }));
 
-  assert.deepEqual(read?.displayRange, [[1, 2]]);
-  assert.deepEqual(parsePyramid(meta(100, 100, { display_range: "none" }))?.displayRange, []);
+  assert.deepEqual(read?.displayRange, [[1, 2], [5, 6.5]]);
+  for (const ranges of [
+    "none",
+    undefined,
+    [[1, 2]],
+    [[1, 2], [3, 4], [5, 6]],
+    [[1, 2], ["a", 3]],
+    [[1, 2], [4, Number.POSITIVE_INFINITY]],
+    [[1, 2], [3]],
+    [[1, 2], [3, 4, 5]],
+    [[1, 2], null],
+  ]) {
+    assert.equal(parsePyramid(meta(100, 100, { channels: 2, display_range: ranges })), null, JSON.stringify(ranges));
+  }
 });
 
 test("a pyramid written as a meta again reads as the same pyramid, and holds nothing else", () => {
