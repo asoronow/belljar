@@ -25,8 +25,8 @@ notification: a control method is carried out and nothing is answered.
 Control methods are answered at once by the thread that reads the requests,
 whatever job is running. That thread answers one request at a time, and
 ``pipeline.validate``, the status methods and the project methods look at the
-filesystem on it: a mount that stalls holds up the requests behind them, ``cancel`` and
-``shutdown`` among them. The control methods are:
+filesystem on it: a mount that stalls holds up the requests behind them,
+``cancel`` and ``shutdown`` among them. The control methods are:
 
 ``ping``
     ``"pong"``.
