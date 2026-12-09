@@ -35,16 +35,31 @@ test("the window reaches the status and fetch methods and no step of the pipelin
   );
 });
 
-test("an allowed method is passed on with its named params and its result returned", async () => {
+test("an allowed method is passed on without params and its result returned", async () => {
   const server = targets();
 
   assert.deepEqual(await invoke(server, "models.status", undefined), { ok: true, result: "answered" });
-  assert.deepEqual(await invoke(server, "models.fetch", { only: "missing" }), { ok: true, result: "answered" });
+  assert.deepEqual(await invoke(server, "models.fetch", {}), { ok: true, result: "answered" });
   assert.deepEqual(server.calls, [
     ["models.status", undefined],
-    ["models.fetch", { only: "missing" }],
+    ["models.fetch", undefined],
   ]);
 });
+
+for (const method of [...SERVER_METHODS, "shell.restartServer"]) {
+  test(`${method} takes no params: a request that names any is refused`, async () => {
+    const server = targets();
+
+    const outcome = await invoke(server, method, { models_dir: "/elsewhere" });
+
+    assert.deepEqual(outcome, {
+      ok: false,
+      error: { kind: "refused", code: -32602, message: "This method takes no params" },
+    });
+    assert.deepEqual(server.calls, []);
+    assert.equal(server.restarts, 0);
+  });
+}
 
 for (const method of ["shutdown", "cancel", "config.set", "pipeline.align", "constructor", "", 7, null, ["ping"]]) {
   test(`${JSON.stringify(method)} is refused without reaching the server`, async () => {

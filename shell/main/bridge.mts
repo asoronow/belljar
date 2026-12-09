@@ -4,6 +4,7 @@ import {
   isRecord,
   type Failure,
   type InvokeOutcome,
+  type Method,
   type Params,
   type ServerMethod,
   type ShellMethod,
@@ -28,6 +29,27 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "system.status": 120_000,
 };
 
+/** Says what is wrong with the params of a request, or null when they fit the method. */
+type ParamsCheck = (params: Params | undefined) => string | null;
+
+const noParams: ParamsCheck = (params) =>
+  params === undefined || Object.keys(params).length === 0 ? null : "This method takes no params";
+
+/**
+ * What each method open to the window accepts. Every method has an entry, so
+ * one cannot be opened without saying what it takes.
+ */
+const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
+  ping: noParams,
+  "config.get": noParams,
+  "models.status": noParams,
+  "atlas.status": noParams,
+  "system.status": noParams,
+  "models.fetch": noParams,
+  "atlas.fetch": noParams,
+  "shell.restartServer": noParams,
+};
+
 function isServerMethod(method: unknown): method is ServerMethod {
   return SERVER_METHODS.some((allowed) => allowed === method);
 }
@@ -49,17 +71,21 @@ export async function invoke(targets: BridgeTargets, method: unknown, params: un
   if (params !== undefined && !isRecord(params)) {
     return failure({ kind: "refused", code: -32602, message: "params must be an object of named values" });
   }
+  if (!isShellMethod(method) && !isServerMethod(method)) {
+    return failure({ kind: "refused", code: -32601, message: "This method is not open to the window" });
+  }
+  const problem = PARAMS_CHECKS[method](params);
+  if (problem !== null) {
+    return failure({ kind: "refused", code: -32602, message: problem });
+  }
   if (isShellMethod(method)) {
     targets.restartServer();
     return { ok: true, result: null };
   }
-  if (!isServerMethod(method)) {
-    return failure({ kind: "refused", code: -32601, message: "This method is not open to the window" });
-  }
   try {
     const timeoutMs = TIME_LIMITS_MS[method];
     const options = timeoutMs === undefined ? {} : { timeoutMs };
-    return { ok: true, result: await targets.call(method, params, options) };
+    return { ok: true, result: await targets.call(method, undefined, options) };
   } catch (error) {
     if (error instanceof RpcError) {
       return failure({ kind: "failed", code: error.code, message: error.message });
