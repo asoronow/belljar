@@ -46,7 +46,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   });
 
   function folderField(legend: string, label: string, purpose: FolderPurpose, key: "images" | "folder"): FolderField {
-    const path = el("output", { class: "path", "aria-label": label });
+    const path = el("span", { class: "path", role: "group", "aria-label": label });
     const choose = button({
       label: "Choose",
       variant: "quiet",
@@ -93,6 +93,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     inputmode: "decimal",
     autocomplete: "off",
     placeholder: "not set",
+    "aria-describedby": "new-project-pixel-size-hint",
   });
   pixelSize.addEventListener("input", () => {
     set({ pixelSize: pixelSize.value });
@@ -110,7 +111,12 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
         "div",
         { class: "field" },
         el("label", { class: "field__label", for: "new-project-pixel-size" }, "Pixel size"),
-        el("div", { class: "field__inline" }, pixelSize, el("span", { class: "field__unit" }, "µm / px")),
+        el("div", { class: "field__inline" }, pixelSize, el(
+          "span",
+          { class: "field__unit", id: "new-project-pixel-size-hint" },
+          "µm / px",
+          el("span", { class: "visually-hidden" }, ", a number above 0, or empty when it is not known"),
+        )),
       ),
       el(
         "div",
