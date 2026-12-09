@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from belljar.io import project as project_module
 from belljar.io.project import HISTORY_FILE, PROJECT_FILE, STEPS, Project
 from belljar.server import BelljarServer
 from tests.project_images import write_folder
-from tests.server_client import Client, HeldJob
+from tests.server_client import TIME_LIMIT, Client, HeldJob
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,6 +48,39 @@ def images(tmp_path: Path) -> Path:
 def folder(tmp_path: Path, images: Path) -> Path:
     Project.create(tmp_path / "project", images)
     return tmp_path / "project"
+
+
+class HeldRead:
+    """Holds the reading of one image until the test lets it go on.
+
+    Attributes:
+        release: Set by the test to let the reading go on.
+        read: The names of the images whose reading was started, in order.
+    """
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._held = threading.Event()
+        self._read_section = project_module._read_section
+        self.release = threading.Event()
+        self.read: list[str] = []
+
+    def read_section(self, source: Path) -> Any:
+        self.read.append(source.name)
+        if source.name == self._name:
+            self._held.set()
+            assert self.release.wait(TIME_LIMIT), "the test never released the reading"
+        return self._read_section(source)
+
+    def wait_until_held(self) -> None:
+        assert self._held.wait(TIME_LIMIT), "the image was never read"
+
+
+@pytest.fixture
+def held_at_s2(monkeypatch: pytest.MonkeyPatch) -> HeldRead:
+    held = HeldRead("s2.png")
+    monkeypatch.setattr(project_module, "_read_section", held.read_section)
+    return held
 
 
 def _result(client: Client, method: str, params: dict[str, Any]) -> Any:
@@ -154,6 +189,95 @@ class TestCreate:
         )
 
         assert "does not exist" in error["message"]
+
+
+class TestCreateAsAJob:
+    def test_each_image_is_reported_under_the_id_of_the_request(
+        self, client: Client, tmp_path: Path, images: Path
+    ) -> None:
+        request_id = client.request(
+            "project.create", {"folder": str(tmp_path / "p"), "images": str(images)}
+        )
+        response = client.response()
+
+        assert response["id"] == request_id
+        assert [
+            (sent["current"], sent["total"], sent["message"], sent["section"])
+            for sent in client.progress(request_id)
+        ] == [
+            (0, 3, "Reading s1.png", "s1"),
+            (1, 3, "Reading s2.png", "s2"),
+            (2, 3, "Reading s10.png", "s10"),
+            (3, 3, "Project created", None),
+        ]
+
+    def test_create_without_an_id_is_not_run(
+        self, client: Client, tmp_path: Path, images: Path
+    ) -> None:
+        client.notify("project.create", {"folder": str(tmp_path / "p"), "images": str(images)})
+
+        assert client.response()["error"]["code"] == -32600
+        assert client.call("ping")["result"] == "pong"
+        assert not (tmp_path / "p").exists()
+
+    def test_control_methods_are_answered_while_the_images_are_read(
+        self, client: Client, tmp_path: Path, images: Path, held_at_s2: HeldRead
+    ) -> None:
+        request_id = client.request(
+            "project.create", {"folder": str(tmp_path / "p"), "images": str(images)}
+        )
+        held_at_s2.wait_until_held()
+
+        assert client.call("ping")["result"] == "pong"
+        held_at_s2.release.set()
+
+        assert client.response()["id"] == request_id
+        assert (tmp_path / "p" / PROJECT_FILE).is_file()
+
+    def test_cancelled_create_stops_before_the_next_image_and_leaves_nothing(
+        self, client: Client, tmp_path: Path, images: Path, held_at_s2: HeldRead
+    ) -> None:
+        request_id = client.request(
+            "project.create", {"folder": str(tmp_path / "deep" / "p"), "images": str(images)}
+        )
+        held_at_s2.wait_until_held()
+
+        assert client.call("cancel", {"id": request_id})["result"] == {"cancelled": True}
+        held_at_s2.release.set()
+        response = client.response()
+
+        assert response["id"] == request_id
+        assert response["error"] == {"code": -32800, "message": "Request cancelled"}
+        assert held_at_s2.read == ["s1.png", "s2.png"]
+        assert not (tmp_path / "deep").exists()
+
+    def test_image_that_cannot_be_read_is_invalid_params_and_leaves_nothing(
+        self, client: Client, tmp_path: Path, images: Path
+    ) -> None:
+        (images / "s5.png").write_bytes(b"not a png")
+
+        error = _refused(
+            client, "project.create", {"folder": str(tmp_path / "p"), "images": str(images)}
+        )
+
+        assert "s5.png cannot be read as an image" in error["message"]
+        assert not (tmp_path / "p").exists()
+
+    def test_create_that_cannot_be_written_is_an_internal_error_and_leaves_nothing(
+        self, client: Client, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(self: Project, *args: object, **kwargs: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(Project, "_record", fail)
+
+        response = client.call(
+            "project.create", {"folder": str(tmp_path / "p"), "images": str(images)}
+        )
+
+        assert response["error"]["code"] == -32603
+        assert response["error"]["message"] == "the disk is full"
+        assert not (tmp_path / "p").exists()
 
 
 class TestOpen:

@@ -49,12 +49,6 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     few seconds during which no other request is read; no model is loaded.
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
-``project.create``
-    Params ``{"folder": str, "images": str | [str], "name": str,
-    "settings": {...}}``, the last two optional. Makes a project in the
-    folder, of the images of a folder or of the images listed, and returns it
-    as ``project.open`` does. The header of every image is read on the thread
-    that reads the requests.
 ``project.open``
     Params ``{"folder": str}``; the folder and the content of its
     ``project.json``, which is the only file read: the name, the settings and
@@ -93,8 +87,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
 
 Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
 ``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
-``pipeline.count``, ``pipeline.collate``, ``models.fetch`` and
-``atlas.fetch``. Their params are checked when the request is read, and a
+``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``
+and ``project.create``. Their params are checked when the request is read, and a
 request that passes is queued. One worker thread runs the jobs one at a time
 in the order their requests arrived, so that one atlas and one set of models
 are in memory. A job request needs an id: without one it is not run and is
@@ -105,6 +99,13 @@ job in progress, or of another control request.
 
 A cancelled step leaves the files of the sections it finished and no file
 half written under its final name.
+
+``project.create`` takes ``{"folder": str, "images": str | [str], "name":
+str, "settings": {...}}``, the last two optional, and makes a project in the
+folder, of the images of a folder or of the images listed. It reads the
+header of every image, as a step works through sections, and answers with
+the project as ``project.open`` gives it. Cancelled, or failed, it leaves no
+``project.json`` and no folder it made.
 
 A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
 before the next section of a step, the next chunk of a download or the next
@@ -150,6 +151,8 @@ Errors
     For a project method this takes in a folder that holds no project the
     server can read, one written under a newer schema among them, and a
     change that does not fit the project; ``data`` is then left out.
+    ``project.create`` answers so from the worker thread, when it finds that
+    the folder holds a project already or that an image cannot be read.
 -32603
     The method raised, or returned what JSON has no form for; ``message`` is
     the message of the exception and ``data`` its ``type`` and ``traceback``.
@@ -386,7 +389,6 @@ class BelljarServer:
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
-        self.register_control("project.create", _project_create)
         self.register_control("project.open", _project_open)
         self.register_control("project.status", _project_status)
         self.register_control("project.set_order", _project_set_order)
@@ -394,6 +396,7 @@ class BelljarServer:
         self.register_control("project.check", _project_check)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
+        self.register_job("project.create", _project_create)
         for step_name in STEP_NAMES:
             self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
 
@@ -902,13 +905,32 @@ def _project_to_dict(project: Project) -> dict[str, Any]:
     return {"folder": str(project.folder), **project.state.model_dump(mode="json")}
 
 
-def _project_create(params: Any) -> dict[str, Any]:
+def _project_create(params: Any) -> JobRun:
+    """Make a project of the images of a folder, or of the images listed.
+
+    Params ``{"folder": str, "images": str | [str], "name": str, "settings":
+    {...}}``, the last two optional. The header of every image is read, with
+    a progress notification before each that names its section, and a
+    cancelled job stops before the next. The result is the project as
+    ``project.open`` gives it. A creation that is cancelled or fails leaves
+    no ``project.json`` and no folder it made. What the project refuses, a
+    folder that holds one already or an image that cannot be read, is
+    answered with -32602 once the job has run into it.
+    """
     request = _project_request(_ProjectCreateParams, "project.create", params)
-    with _project_errors():
-        project = Project.create(
-            request.folder, request.images, name=request.name, settings=request.settings
-        )
-    return _project_to_dict(project)
+
+    def run(progress: Progress) -> dict[str, Any]:
+        with _project_errors():
+            project = Project.create(
+                request.folder,
+                request.images,
+                name=request.name,
+                settings=request.settings,
+                progress=progress,
+            )
+        return _project_to_dict(project)
+
+    return run
 
 
 def _project_open(params: Any) -> dict[str, Any]:
