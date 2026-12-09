@@ -28,15 +28,19 @@ problem never keeps the server from starting: the defaults are used and
     invalid        The file was read, and some of its values are not settings of
                    this version or not values they take; the others are in force.
 
-Under every status but the first two, the file is moved aside to
-``settings.json.set-aside`` before a new one is written, so that what it
-held can still be looked at; a file that cannot be moved is not written
-over.
+Under every status but the first two, the file is kept under the name
+``settings.json.set-aside`` before a new one takes its place, so that what
+it held can still be looked at; a file that cannot be kept is not written
+over. It is kept as a second name of the file or as a copy, and stays in its
+place meanwhile: when the new file cannot be written, the old one is still
+there and the next try starts where this one did.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import errno
 import json
 import logging
 import os
@@ -226,15 +230,55 @@ class UserSettings:
         encoded = (json.dumps(content, indent=2, allow_nan=False) + "\n").encode()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            if self.status not in ("ok", "missing"):
-                os.replace(self.path, self.set_aside_path)
-            write_durably(self.path, encoded)
+            set_aside = self.status not in ("ok", "missing")
+            write_durably(self.path, encoded, before_placing=self._set_aside if set_aside else None)
         except OSError as error:
             logger.warning("The settings cannot be written (%s)", error)
             raise SettingsError(f"The settings cannot be written ({error})") from error
         self.values = values
         self.status = "ok"
         self.problem = None
+
+    def _set_aside(self) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            self.set_aside_path.unlink()
+        with contextlib.suppress(FileNotFoundError):
+            _keep(self.path, self.set_aside_path)
+
+
+def _keep(source: Path, target: Path) -> None:
+    """Give what is at ``source`` the name ``target`` as well, and leave it where it is.
+
+    A file gets a second name, or a copy where the filesystem gives a file
+    one name only. What is not a file, such as a folder, can only be moved: a
+    new file could not take its place either.
+
+    Raises:
+        FileExistsError: If something has the name.
+        FileNotFoundError: If nothing is at ``source``.
+    """
+    try:
+        os.link(source, target)
+        return
+    except (FileExistsError, FileNotFoundError):
+        raise
+    except OSError:
+        pass
+    if os.path.lexists(target):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
+    if not source.is_file():
+        os.rename(source, target)
+        return
+    content = source.read_bytes()
+    with open(target, "xb") as file:
+        try:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        except BaseException:
+            with contextlib.suppress(OSError):
+                target.unlink()
+            raise
 
 
 def merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:

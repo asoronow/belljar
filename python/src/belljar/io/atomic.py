@@ -21,7 +21,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 __all__ = [
@@ -85,7 +85,13 @@ _REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
 """Seconds waited after each refusal to move a file into place, before the last try."""
 
 
-def write_durably(path: Path, content: bytes, *, new: bool = False) -> FileToken:
+def write_durably(
+    path: Path,
+    content: bytes,
+    *,
+    new: bool = False,
+    before_placing: Callable[[], None] | None = None,
+) -> FileToken:
     """Put a file in its place whole and on the disk, or leave its place as it was.
 
     The content goes to a file of its own beside ``path``, under a name no
@@ -97,6 +103,8 @@ def write_durably(path: Path, content: bytes, *, new: bool = False) -> FileToken
         new: Whether the place has to be free. The file then takes its place
             only if nothing is there, which the filesystem decides in one
             step.
+        before_placing: Called once the content is on the disk and before it takes its
+            place. When it raises, the place is left as it was.
 
     Returns:
         What tells the file from the next one written to its place.
@@ -113,6 +121,8 @@ def write_durably(path: Path, content: bytes, *, new: bool = False) -> FileToken
             # The move keeps the inode, the time and the size, so they are read here, where
             # the file is open anyway.
             token = file_token(os.fstat(file.fileno()))
+        if before_placing is not None:
+            before_placing()
         if new:
             token = _place_new(temp, path, content) or token
             temp.unlink()

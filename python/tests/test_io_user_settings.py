@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from typing import TYPE_CHECKING, Any
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from belljar.config import BelljarConfig, DetectionConfig
-from belljar.io import user_settings
+from belljar.io import atomic, user_settings
 from belljar.io.user_settings import (
     SCHEMA_VERSION,
     SET_ASIDE_SUFFIX,
@@ -285,7 +286,7 @@ class TestFileThatCannotBeRead:
         assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX) / "inside").read_text() == "kept"
         assert _file(home)["values"] == {"align": {"torch_threads": 2}}
 
-    def test_file_that_cannot_be_moved_aside_is_not_written_over(
+    def test_write_that_fails_after_the_file_was_kept_aside_leaves_it_and_a_retry_works(
         self, home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         raw = _write(home, b"{")
@@ -294,14 +295,75 @@ class TestFileThatCannotBeRead:
         def refused(*args: Any) -> None:
             raise PermissionError("the file is in use")
 
-        monkeypatch.setattr(os, "replace", refused)
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "replace", refused)
+            patched.setattr(atomic.time, "sleep", lambda seconds: None)
+            with pytest.raises(SettingsError):
+                settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / SETTINGS_FILE).read_bytes() == raw
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+        assert (settings.status, settings.values) == ("malformed", {})
+        assert _settings(home).status == "malformed"
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert _file(home)["values"] == {"align": {"torch_threads": 2}}
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+        assert sorted(path.name for path in home.iterdir()) == [
+            SETTINGS_FILE,
+            SETTINGS_FILE + SET_ASIDE_SUFFIX,
+        ]
+
+    @pytest.mark.parametrize("failing", ["temp", "keep"])
+    def test_file_that_cannot_be_kept_aside_is_not_written_over(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+    ) -> None:
+        raw = _write(home, b"{")
+        settings = _settings(home)
+
+        def refused(*args: Any, **kwargs: Any) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        if failing == "temp":
+            monkeypatch.setattr(atomic, "open", refused, raising=False)
+        else:
+            monkeypatch.setattr(user_settings, "_keep", refused)
 
         with pytest.raises(SettingsError):
             settings.set({"align": {"torch_threads": 2}})
 
+        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
         assert (home / SETTINGS_FILE).read_bytes() == raw
-        assert settings.status == "malformed"
-        assert settings.values == {}
+        assert (settings.status, settings.values) == ("malformed", {})
+
+    def test_file_is_kept_aside_as_a_copy_where_a_file_has_one_name_only(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        raw = _write(home, b"{")
+        settings = _settings(home)
+
+        def unsupported(*args: Any, **kwargs: Any) -> None:
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        monkeypatch.setattr(os, "link", unsupported)
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert (home / (SETTINGS_FILE + SET_ASIDE_SUFFIX)).read_bytes() == raw
+        assert _file(home)["values"] == {"align": {"torch_threads": 2}}
+
+    def test_file_that_is_gone_when_a_new_one_is_written_is_nothing_to_keep(
+        self, home: Path
+    ) -> None:
+        _write(home, b"{")
+        settings = _settings(home)
+        (home / SETTINGS_FILE).unlink()
+
+        settings.set({"align": {"torch_threads": 2}})
+
+        assert [path.name for path in home.iterdir()] == [SETTINGS_FILE]
+        assert settings.status == "ok"
 
     def test_values_that_are_no_settings_are_left_out_and_the_rest_are_in_force(
         self, home: Path
