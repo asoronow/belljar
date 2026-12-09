@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -76,7 +77,7 @@ def test_opening_a_project_records_its_folder_name_and_time(
     _open(client, folder)
 
     (entry,) = _recent(client)
-    assert entry["folder"] == str(folder)
+    assert entry["folder"] == os.path.realpath(folder)
     assert entry["name"] == "brain 1"
     assert entry["missing"] is False
     assert datetime.fromisoformat(entry["last_opened"]).utcoffset() is not None
@@ -94,7 +95,7 @@ def test_creating_a_project_records_it_under_the_name_it_was_given(
 
     assert "result" in response, response
     assert [(entry["folder"], entry["name"]) for entry in _recent(client)] == [
-        (str(folder), "Cohort A")
+        (os.path.realpath(folder), "Cohort A")
     ]
 
 
@@ -170,6 +171,38 @@ def test_folder_written_another_way_is_the_same_project(
     assert len(_recent(client)) == 1
 
 
+def test_project_opened_through_a_link_is_the_one_entry_of_its_real_folder(
+    client: Client, tmp_path: Path, images: Path
+) -> None:
+    folder = _project(tmp_path, images, "a")
+    link = tmp_path / "link"
+    link.symlink_to(folder, target_is_directory=True)
+
+    _open(client, link)
+    _open(client, folder)
+    _open(client, link)
+
+    assert [entry["folder"] for entry in _recent(client)] == [os.path.realpath(folder)]
+    assert client.call("projects.forget", {"folder": str(link)})["result"] == {"forgotten": True}
+    assert _recent(client) == []
+
+
+def test_folder_spelled_in_another_case_is_the_same_project_where_the_disk_says_so(
+    client: Client, tmp_path: Path, images: Path
+) -> None:
+    folder = _project(tmp_path, images, "Brain")
+    other = tmp_path / "BRAIN"
+    if not other.exists():
+        pytest.skip("the filesystem tells names apart by their case")
+
+    _open(client, folder)
+    _open(client, other)
+
+    assert len(_recent(client)) == 1
+    assert client.call("projects.forget", {"folder": str(folder)})["result"] == {"forgotten": True}
+    assert _recent(client) == []
+
+
 def test_list_keeps_the_fifty_opened_last(home: Path, tmp_path: Path) -> None:
     for index in range(RECENT_LIMIT + 3):
         recent_projects.record(home, tmp_path / f"p{index}", f"p{index}")
@@ -203,8 +236,6 @@ def test_project_whose_file_is_gone_stays_on_the_list_marked_missing(
 def test_listing_reads_no_project_and_lists_no_folder(
     client: Client, tmp_path: Path, images: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import os
-
     folder = _project(tmp_path, images, "a")
     _open(client, folder)
     (folder / PROJECT_FILE).write_text("not a project any more", encoding="utf-8")

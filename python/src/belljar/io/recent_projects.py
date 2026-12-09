@@ -5,6 +5,10 @@ and of the names they had when they were last opened, not an index of what
 the projects hold: nothing here reads a project or looks inside its folder,
 beyond asking whether its ``project.json`` is still there.
 
+A project is one entry however its folder is spelled: the folder is kept as
+its real path, with links followed, and two spellings that name the same
+folder on disk are the same project.
+
 The list is never lost to a problem in reading it. A file that is not there
 is an empty list. A file that cannot be read is left alone and nothing is
 written over it. A file that is not JSON, or holds no list, is moved aside
@@ -74,7 +78,7 @@ def record(home_dir: Path, folder: Path, name: str) -> None:
         RecentProjectsError: If the list cannot be read or written. A list
             that cannot be read is not written over.
     """
-    real = os.path.normpath(folder)
+    real = os.path.realpath(folder)
     with _LOCK:
         content = _read(home_dir, set_aside=True)
         entries = [entry for entry in _entries(content) if not _same(entry["folder"], real)]
@@ -88,7 +92,7 @@ def forget(home_dir: Path, folder: Path) -> bool:
     Raises:
         RecentProjectsError: If the list cannot be read or written.
     """
-    real = os.path.normpath(folder)
+    real = os.path.realpath(folder)
     with _LOCK:
         content = _read(home_dir, set_aside=True)
         entries = _entries(content)
@@ -128,7 +132,13 @@ def _holds_a_project(folder: str) -> bool:
 
 
 def _same(recorded: str, real: str) -> bool:
-    return os.path.normcase(os.path.normpath(recorded)) == os.path.normcase(real)
+    if os.path.normcase(recorded) == os.path.normcase(real):
+        return True
+    # On a disk that takes no notice of case, two spellings name one folder.
+    try:
+        return os.path.samefile(recorded, real)
+    except OSError:
+        return False
 
 
 def _read(home_dir: Path, *, set_aside: bool) -> dict[str, Any]:
