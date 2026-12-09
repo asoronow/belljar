@@ -183,6 +183,7 @@ def alignment(
         case.section.tissue,
         case.section.atlas,
         case.section.labels,
+        atlas_pixel_um=10.0,
         predictor=predictor,
         extractor=extractor,
         ventricle_ids=groups.ventricles,

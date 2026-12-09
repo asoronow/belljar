@@ -15,7 +15,7 @@ import torch
 from belljar.atlas import files as atlas_files
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import ensure_atlas_files
-from belljar.config import AlignConfig, BelljarConfig
+from belljar.config import AlignConfig, AtlasConfig, BelljarConfig
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import CountStep
@@ -25,7 +25,7 @@ from belljar.pipeline.section_alignment import section_summary
 from belljar.registration import weights as registration_weights
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.weights import MANIFEST_NAME
-from belljar.types import DetectionResult, StepResult
+from belljar.types import ADULT_POSITION_ATLAS, DetectionResult, StepResult
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 from tests.alignment_synthetic import (
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
     from belljar.atlas.files import AtlasFile
     from belljar.registration.weights import WeightFile
+    from tests.atlas_source import BrainGlobe
     from tests.weights_source import LocalSource
 
 FALLBACK = "The dense registration could not run and the classical registration ran in its place"
@@ -170,6 +171,8 @@ class TestRun:
                 "tilt_model": "rotation",
                 "hemisphere": "L",
                 "region": "A",
+                "positions_atlas": world.POSITIONS_ATLAS,
+                "converted_from": None,
             }
             assert report["alignment"]["refined"] is True
             assert report["classical"] is None
@@ -319,6 +322,7 @@ class TestSettings:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["intact"], region="C", tilt_model="linear"),
             }
         )
@@ -353,6 +357,151 @@ class TestSettings:
         (row,) = result.metrics["per_section"]
         assert row["check_position"] is True and row["check_folding"] is False
         assert _report(tmp_path / "aligned", "intact")["check_position"] is True
+
+    def test_positions_of_another_atlas_are_converted_and_their_sections_named(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        stated = {"name": "another_atlas", "planes": 600, "first_plane": 100, "last_plane": 500}
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "positions_atlas": stated,
+                "alignments": world.rows(["intact"], ap_position=200.0),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(), params
+        )
+
+        assert result.success, result.warnings
+        assert result.warnings == [
+            "Check intact: its position, plane 2, was converted from plane 200 of the 600 of "
+            "another_atlas"
+        ]
+        (row,) = result.metrics["per_section"]
+        assert row["check_position"] is True
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == 1.75
+        assert cut_by["converted_from"] == {
+            "atlas": "another_atlas",
+            "planes": 600,
+            "first_plane": 100,
+            "last_plane": 500,
+            "ap_position": 200.0,
+        }
+
+    def test_alignments_that_name_no_atlas_are_in_the_planes_of_whatever_adult_atlas_runs(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        atlas = world.atlas()
+        assert atlas.atlas_name != ADULT_POSITION_ATLAS.name
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": world.rows(["intact"]),
+            }
+        )
+
+        result = AlignStep(world.config(home), atlas_provider=atlas).run(NoProgress(), params)
+
+        assert result.success and result.warnings == []
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == world.SLICE["ap_position"]
+        assert cut_by["converted_from"] is None
+        (row,) = result.metrics["per_section"]
+        assert row["check_position"] is False
+
+    def test_alignments_that_name_no_atlas_are_adult_planes_in_a_run_for_a_young_age_range(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        params = AlignParams.model_validate(
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "alignments": world.rows(["intact"], ap_position=660.0),
+            }
+        )
+        young = world.config(home, atlas=AtlasConfig(age_range="p4_6"))
+
+        result = AlignStep(young, atlas_provider=world.atlas()).run(NoProgress(), params)
+
+        assert result.success, result.warnings
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == 3.5
+        assert cut_by["converted_from"] == {
+            "atlas": "allen_ccfv3_2022_10um",
+            "planes": 1320,
+            "first_plane": 1,
+            "last_plane": 1319,
+            "ap_position": 660.0,
+        }
+
+    def test_atlas_of_another_name_whose_brain_lies_alike_is_not_converted(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        alike = {**world.POSITIONS_ATLAS, "name": "another_atlas"}
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(),
+            world.params(sections, tmp_path / "aligned", ["intact"], positions_atlas=alike),
+        )
+
+        assert result.success and result.warnings == []
+        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert cut_by["ap_position"] == world.SLICE["ap_position"]
+        assert cut_by["converted_from"] is None
+
+    def test_positions_of_the_run_atlas_by_name_with_other_planes_stop_the_run_before_a_section(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        contradicting = {**world.POSITIONS_ATLAS, "name": "array_atlas", "planes": 1320}
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(),
+            world.params(sections, tmp_path / "aligned", ["intact"], positions_atlas=contradicting),
+        )
+
+        assert not result.success
+        (error,) = result.errors
+        assert error.startswith(
+            "The positions of the sections cannot be placed in the atlas array_atlas: "
+            "two atlases are both called array_atlas"
+        )
+        assert not list((tmp_path / "aligned").glob("*.json"))
+
+    def test_atlas_with_a_brain_of_one_plane_stops_the_run_before_a_section(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        flat = world.atlas()
+        flat.annotation[1:] = 0
+
+        result = AlignStep(world.config(home), atlas_provider=flat).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert not result.success
+        (error,) = result.errors
+        assert error == (
+            "The positions of the sections cannot be placed in the atlas array_atlas: the "
+            "annotation of the atlas array_atlas holds labels on plane 0 alone; a section "
+            "cannot be placed along a brain of one plane"
+        )
+        assert not list((tmp_path / "aligned").glob("*.json"))
 
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
@@ -729,6 +878,47 @@ class TestAtlas:
         assert "belljar atlas fetch" in error
         assert stand_ins.sam_paths == []
 
+    def test_brainglobe_atlas_that_is_missing_stops_the_step_with_fetching_off(
+        self,
+        brainglobe: BrainGlobe,
+        stand_ins: world.StandInModels,
+        sections: Path,
+        tmp_path: Path,
+    ) -> None:
+        config = world.config(tmp_path / "home", atlas=AtlasConfig(age_range="p4_6"))
+        assert config.align.fetch_weights is False
+
+        result = AlignStep(config).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert result.success is False
+        (error,) = result.errors
+        assert "The atlas demba_allen_seg_dev_mouse_p4_20um is not on this machine" in error
+        assert "belljar atlas fetch --age-range p4_6" in error
+        assert brainglobe.loaded == []
+        assert stand_ins.sam_paths == []
+
+    def test_brainglobe_atlas_that_is_missing_is_downloaded_before_the_first_section(
+        self,
+        brainglobe: BrainGlobe,
+        stand_ins: world.StandInModels,
+        sections: Path,
+        tmp_path: Path,
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        config = world.config(
+            home, atlas=AtlasConfig(age_range="p4_6"), align=AlignConfig(fetch_weights=True)
+        )
+
+        AlignStep(config).run(
+            NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
+        )
+
+        assert brainglobe.downloaded == ["demba_allen_seg_dev_mouse_p4_20um"]
+        assert stand_ins.sam_paths == [home / "models" / world.SAM_FILE]
+
     def test_atlas_file_that_cannot_be_decoded_stops_the_step(
         self,
         small_atlas_files: tuple[AtlasFile, AtlasFile, AtlasFile],
@@ -885,6 +1075,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["intact"], hemisphere="R"),
             }
         )
@@ -910,6 +1101,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": [*world.rows(["intact"], hemisphere="R"), *world.rows(absent)],
             }
         )
@@ -980,6 +1172,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": [*world.rows(["intact"], **stated), *world.rows(["brightfield"])],
             }
         )
@@ -1010,6 +1203,7 @@ class TestInputs:
             {
                 "input_dir": sections,
                 "output_dir": output_dir,
+                "positions_atlas": world.POSITIONS_ATLAS,
                 "alignments": world.rows(["../elsewhere/intact", "..", "intact"]),
             }
         )
@@ -1061,7 +1255,12 @@ class TestFilesOfARun:
 
     def _run(self, home: Path, sections: Path, output_dir: Path, rows: list[dict]) -> StepResult:
         params = AlignParams.model_validate(
-            {"input_dir": sections, "output_dir": output_dir, "alignments": rows}
+            {
+                "input_dir": sections,
+                "output_dir": output_dir,
+                "positions_atlas": world.POSITIONS_ATLAS,
+                "alignments": rows,
+            }
         )
         return AlignStep(world.config(home), atlas_provider=world.atlas()).run(
             NoProgress(), params

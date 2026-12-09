@@ -1,0 +1,45 @@
+allen_ccfv3_2022_nissl_by_structure.json
+========================================
+
+The mean Nissl intensity of every structure of the adult mouse brain, by
+structure id, on the 8-bit grey scale of the Nissl volume it was measured on.
+
+Measured on
+-----------
+The Blue Brain averaged Nissl reference as Belljar distributes it,
+averaged_nissl_10.nrrd (SHA-256
+783bf32089c5a93e60f922e8c7ec0ad15e94e4f37ade0315b1849dcd9380f9a8), which is
+derived from the averaged Nissl reference volume of:
+
+  Piluso S, Verasztó C, Carey H, Delattre É, L'Yvonnet T, Colnot É, Romani A,
+  Bjaalie JG, Markram H, Keller D (2024). An extended and improved CCFv3
+  annotation and Nissl atlas of the entire mouse brain. Zenodo,
+  https://doi.org/10.5281/zenodo.14034334. Preprint: bioRxiv,
+  https://doi.org/10.1101/2024.11.06.622212.
+
+That volume is licensed under Creative Commons Attribution 4.0 International
+(CC BY 4.0), https://creativecommons.org/licenses/by/4.0/. For
+averaged_nissl_10.nrrd, planes 35 to 1354 of its 1415 coronal planes were
+kept and its intensities were rescaled linearly to 8 bits. This table is a
+further derivative of it, distributed under the same licence with the same
+credit.
+
+The structures are those of the 2022 release of the annotation of the Allen
+Mouse Brain Common Coordinate Framework (CCFv3), annotation_10.nrrd (SHA-256
+2c0f34a848211bf75bc23fa5a164f2f1dea0b8b6b12c439815e986702e2eba7b), whose use
+is subject to the Allen Institute Terms of Use,
+https://alleninstitute.org/terms-of-use/. Wang Q, Ding SL, Li Y, et al.
+(2020). The Allen Mouse Brain Common Coordinate Framework: A 3D Reference
+Atlas. Cell, 181(4), 936-953.e20. https://doi.org/10.1016/j.cell.2020.04.007
+
+Method
+------
+The two volumes are on the same grid of 1320 x 800 x 1140 voxels of 10
+micrometres. The mean of a structure is the sum of the grey levels of the
+Nissl volume over every voxel the annotation labels with the id of that
+structure, divided by the number of those voxels, rounded to four decimals.
+The voxels of a structure's parts do not count towards the structure, so only
+ids that label voxels have a mean. Id 0, outside the brain, has none.
+
+scripts/measure_nissl_by_structure.py in the source repository of Belljar
+makes the table from the two files.

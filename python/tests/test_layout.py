@@ -25,6 +25,10 @@ from belljar.types import DetectionResult, SliceAlignment
 STEMS = ["sec_a", "sec_b"]
 
 
+# The atlas of the ``structured_provider`` fixture.
+POSITIONS_ATLAS = {"name": "test_atlas", "planes": 100, "first_plane": 0, "last_plane": 99}
+
+
 @pytest.fixture
 def fast_config(tmp_path: Path) -> BelljarConfig:
     config = BelljarConfig(home_dir=tmp_path / "home", align=AlignConfig(fetch_weights=False))
@@ -83,7 +87,12 @@ class TestAlignThenCount:
             for stem in STEMS
         ]
         params = AlignParams.model_validate(
-            {"input_dir": sections, "output_dir": aligned, "alignments": alignments}
+            {
+                "input_dir": sections,
+                "output_dir": aligned,
+                "positions_atlas": POSITIONS_ATLAS,
+                "alignments": alignments,
+            }
         )
         result = step.run(NoProgress(), params)
         assert result.success, result.errors
@@ -119,6 +128,7 @@ class TestAlignThenCount:
             {
                 "input_dir": sections,
                 "output_dir": aligned,
+                "positions_atlas": POSITIONS_ATLAS,
                 "alignments": [
                     {"section_name": STEMS[0], "ap_position": 50.0, "x_angle": 0.0, "y_angle": 0.0}
                 ],
@@ -153,6 +163,7 @@ class TestAlignThenCount:
             {
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
+                "positions_atlas": POSITIONS_ATLAS,
                 "alignments": [
                     {"section_name": STEMS[0], "ap_position": 50.0, "x_angle": 0.0, "y_angle": 0.0}
                 ],
@@ -200,7 +211,12 @@ class TestAlignThenCount:
             **stated,
         }
         params = AlignParams.model_validate(
-            {"input_dir": sections, "output_dir": tmp_path / "aligned", "alignments": [row]}
+            {
+                "input_dir": sections,
+                "output_dir": tmp_path / "aligned",
+                "positions_atlas": POSITIONS_ATLAS,
+                "alignments": [row],
+            }
         )
         with patch(
             "belljar.pipeline.section_alignment.register_to_atlas", side_effect=recording

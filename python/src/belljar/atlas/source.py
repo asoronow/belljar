@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
+
+from belljar.config import PAINTED_REFERENCE
+from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
     import numpy as np
@@ -40,9 +44,23 @@ class AtlasSource(ABC):
     reference_name: str
 
     @property
+    def paints_reference(self) -> bool:
+        """Whether the reference is painted from the labels of each slice.
+
+        Such an atlas has no reference volume: a slice of its reference is
+        what :func:`belljar.atlas.painted_reference.paint_reference` makes
+        of the same slice of ``annotation``.
+        """
+        return self.reference_name == PAINTED_REFERENCE
+
+    @property
     @abstractmethod
     def reference(self) -> NDArray[np.uint8]:
-        """3D reference image, in grey levels of 0 to 255."""
+        """3D reference image, in grey levels of 0 to 255.
+
+        Raises:
+            ValueError: If the reference is painted.
+        """
 
     @property
     @abstractmethod
@@ -70,12 +88,52 @@ class AtlasSource(ABC):
         """Size of a voxel along each axis, in micrometres."""
 
     @property
+    def version(self) -> str | None:
+        """The version its distributor gives the atlas, None when it states none."""
+        return None
+
+    @property
     def files(self) -> tuple[RegisteredFile, ...]:
         """The registered files the volumes are read from, the annotation first.
 
         None for an atlas that is not kept as registered files.
         """
         return ()
+
+    @cached_property
+    def labelled_planes(self) -> tuple[int, int]:
+        """The first and the last coronal plane that hold a label: the two ends of the brain.
+
+        The planes are read from either end until one holds a label, once for
+        the atlas.
+
+        Raises:
+            ValueError: If no plane holds a label.
+        """
+        annotation = self.annotation
+        planes = annotation.shape[0]
+        first = next((plane for plane in range(planes) if annotation[plane].any()), None)
+        if first is None:
+            raise ValueError(f"the annotation of the atlas {self.atlas_name} holds no label")
+        last = next(plane for plane in range(planes - 1, -1, -1) if annotation[plane].any())
+        return first, last
+
+    @cached_property
+    def positions(self) -> PositionAtlas:
+        """This atlas as the one positions are counted in: its planes and where its brain lies.
+
+        Raises:
+            ValueError: If fewer than two planes hold a label, so that the
+                brain has no length to place a section along. The message
+                names the atlas.
+        """
+        first_plane, last_plane = self.labelled_planes
+        if first_plane == last_plane:
+            raise ValueError(
+                f"the annotation of the atlas {self.atlas_name} holds labels on plane "
+                f"{first_plane} alone; a section cannot be placed along a brain of one plane"
+            )
+        return PositionAtlas(self.atlas_name, self.shape[0], first_plane, last_plane)
 
     @property
     def ap_range(self) -> tuple[int, int]:
@@ -90,11 +148,26 @@ class AtlasSource(ABC):
 
         Returns:
             Tuple of (reference, annotation) volumes.
+
+        Raises:
+            ValueError: If the reference is painted.
         """
-        ref = self.reference
-        ann = self.annotation
-        if hemisphere == "L":
-            mid = ref.shape[2] // 2
-            ref = ref[:, :, :mid]
-            ann = ann[:, :, :mid]
-        return ref, ann
+        return _hemisphere(self.reference, hemisphere), self.hemisphere_annotation(hemisphere)
+
+    def hemisphere_annotation(self, hemisphere: str = "W") -> NDArray:
+        """The annotation of one hemisphere: the first half of its columns for "L"."""
+        return _hemisphere(self.annotation, hemisphere)
+
+
+def painted_reference_has_no_volume(atlas_name: str) -> ValueError:
+    """The error of asking a painted atlas for its reference volume."""
+    return ValueError(
+        f"the reference of the atlas {atlas_name} is painted from the labels of each slice "
+        "and has no volume"
+    )
+
+
+def _hemisphere(volume: NDArray, hemisphere: str) -> NDArray:
+    if hemisphere == "L":
+        return volume[:, :, : volume.shape[2] // 2]
+    return volume

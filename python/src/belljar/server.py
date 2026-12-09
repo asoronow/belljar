@@ -42,6 +42,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     "errors": [str]}``.
 ``models.status``, ``atlas.status``
     The weight files and the atlas files as they stand, without hashing any.
+    ``atlas.status`` also tells for every age range whether its atlas is on
+    this machine.
 ``system.status``
     What the machine offers a run: ``{"gpu": {"available": bool, "name": str |
     null}, "disk": {"path": str, "free_bytes": int | null}}``. Only a CUDA
@@ -172,7 +174,12 @@ within a moment.
     one the pipeline uses and is in memory once. The first request that
     needs it loads it, and decodes its files when that was never done, and
     is answered when that is over: seconds to minutes, with no notification
-    meanwhile.
+    meanwhile. Nothing is downloaded for a slice: a BrainGlobe atlas that
+    is not ready on this machine is an error of type
+    ``AtlasUnavailableError`` whose message names the command that fetches
+    it, which ``atlas.fetch`` does from the window. The reference of an
+    atlas that has no reference volume is painted from the labels of the
+    slice.
 ``view.region_at``
     The params of ``view.atlas_slice`` and ``x`` and ``y``, a pixel of the
     images it gives for them: ``{"id": int, "acronym": str | null, "name":
@@ -252,7 +259,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, TypeVar
 
@@ -801,7 +808,13 @@ class BelljarServer:
         file, with ``cache_path`` and ``cache_built`` telling whether the
         volume has been decoded into the atlas cache, and ``credit`` for a
         file that has one. It is empty for a BrainGlobe atlas, which keeps its
-        own files.
+        own files. ``atlas_name``, ``reference_name`` and ``age_range`` are
+        those of the settings as they are written there.
+        ``selected_atlas_name`` and ``selected_reference_name`` are the atlas
+        and the reference in use, with the age range and the default
+        reference resolved. ``age_ranges`` lists every age
+        range with its ``ages``, its ``atlas_name`` and whether the atlas is
+        ``on_disk``; nothing is downloaded and BrainGlobe is not loaded.
         """
         return _atlas_status(self.config)
 
@@ -841,8 +854,22 @@ class BelljarServer:
         notifications say which file is being decoded and count the passes
         over it, and a cancelled job stops before the next pass. The status
         of every file follows as ``atlas.status`` gives it.
+
+        Params: ``{"age_range": <name>}`` makes the atlas of that age range
+        ready in place of the configured one; the settings stay as they are.
+        A BrainGlobe atlas that is not on this machine is downloaded by
+        BrainGlobe, which reports no progress here.
         """
+        request = {} if params is None else _require_object(params)
+        unknown = sorted(set(request) - {"age_range"})
+        if unknown:
+            raise InvalidParams(f"{unknown[0]}: extra inputs are not permitted")
         config = self.config
+        if "age_range" in request:
+            try:
+                config = config.with_age_range(request["age_range"])
+            except ValidationError as e:
+                raise _invalid_params("atlas.fetch", e) from e
 
         def run(progress: Progress) -> dict[str, Any]:
             from belljar.atlas.prepare import prepare_atlas
@@ -1113,11 +1140,15 @@ def _models_status(config: BelljarConfig) -> dict[str, Any]:
 
 
 def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
-    from belljar.atlas.prepare import atlas_status
+    from belljar.atlas.prepare import age_range_status, atlas_status
 
     return {
         "atlas_name": config.atlas.atlas_name,
         "reference_name": config.atlas.reference_name,
+        "age_range": config.atlas.age_range,
+        "selected_atlas_name": config.atlas.selected_atlas_name,
+        "selected_reference_name": config.atlas.selected_reference_name,
+        "age_ranges": [asdict(status) for status in age_range_status(config)],
         "atlas_files_dir": str(config.atlas_files_dir),
         "atlas_cache_dir": str(config.atlas_cache_dir),
         "files": [

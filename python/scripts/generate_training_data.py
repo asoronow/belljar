@@ -213,6 +213,7 @@ def ensure_atlas(atlas_name: str, reference_name: str = "default") -> None:
 
     # First ensure the base atlas is downloaded
     base_provider = AtlasProvider(atlas_name)
+    base_provider.prepare()
     _ = base_provider.reference
     logger.info("Base atlas cached. Shape: %s", base_provider.shape)
 

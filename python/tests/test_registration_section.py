@@ -17,6 +17,7 @@ from belljar.registration import dense as dense_module
 from belljar.registration import section as section_module
 from belljar.registration.atlas_cut import (
     Candidate,
+    CutLengths,
     clear_gaps,
     near_ventricles,
     tissue_fit,
@@ -86,12 +87,14 @@ def _align(
     *,
     settings: DenseRegistrationConfig | None = None,
     extractor: FeatureExtractor | None = synthetic.derivative_features,
+    atlas_pixel_um: float = 10.0,
     **arguments: Any,
 ) -> SectionAlignment:
     return align_section(
         slide.tissue,
         slide.atlas,
         slide.atlas_labels,
+        atlas_pixel_um=atlas_pixel_um,
         predictor=_predictor(slide),
         extractor=extractor,
         ventricle_ids=VENTRICLE_IDS,
@@ -301,7 +304,10 @@ class TestTornSection:
         ventricle = torn_slide.atlas_labels == synthetic.VENTRICLE
 
         assert (_tear_in_the_atlas(torn_slide) & ventricle).any()
-        assert not (torn.cut & near_ventricles(torn_slide.atlas_labels, VENTRICLE_IDS)).any()
+        margin = CutLengths.for_pixel(10.0).ventricle_margin
+        assert not (
+            torn.cut & near_ventricles(torn_slide.atlas_labels, VENTRICLE_IDS, margin)
+        ).any()
 
     def test_chosen_registration_maps_into_the_cut_atlas(
         self, torn: SectionAlignment, torn_slide: synthetic.SyntheticSlide
@@ -441,6 +447,36 @@ class TestRegistrationsRun:
         assert _stage_parameters(transform) == _stage_parameters(torn_first.result.before_polish)
         assert _stage_parameters(transform) == _stage_parameters(torn_first.result.transform)[:2]
         assert len(_stage_parameters(torn_first.result.transform)) == 3
+
+    @pytest.mark.parametrize("pixel_um", [10.0, 20.0])
+    def test_cut_is_located_with_its_limits_in_pixels_of_the_atlas_slice(
+        self,
+        torn_slide: synthetic.SyntheticSlide,
+        monkeypatch: pytest.MonkeyPatch,
+        pixel_um: float,
+    ) -> None:
+        real = section_module.locate_cut
+        limits: list[CutLengths] = []
+
+        def recording(*arguments: Any) -> BoolImage:
+            limits.append(arguments[-1])
+            return real(*arguments)
+
+        monkeypatch.setattr(section_module, "locate_cut", recording)
+
+        _align(torn_slide, atlas_pixel_um=pixel_um)
+
+        assert limits == [CutLengths.for_pixel(pixel_um)]
+
+    def test_atlas_pixel_that_is_no_length_is_refused_before_anything_is_registered(
+        self, intact_slide: synthetic.SyntheticSlide
+    ) -> None:
+        extracted: list[NDArray[np.uint8]] = []
+
+        with pytest.raises(ValueError, match="pixel of an atlas slice"):
+            _align(intact_slide, extractor=_counting(extracted), atlas_pixel_um=0.0)
+
+        assert extracted == []
 
     def test_torn_pixels_of_a_fallen_back_first_pass_go_through_its_affine(
         self,
