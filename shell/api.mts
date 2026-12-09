@@ -69,7 +69,12 @@ export type Method = ServerMethod | ShellMethod;
 
 export type Params = Readonly<Record<string, unknown>>;
 
-export type FailureKind = "refused" | "unavailable" | "failed";
+/**
+ * Why a request came to nothing. "unknown-folder" is a refusal of its own:
+ * the folder named is not one the window was shown or chose, which a window
+ * opened straight at a project can tell the user in its own words.
+ */
+export type FailureKind = "refused" | "unknown-folder" | "unavailable" | "failed";
 
 export interface Failure {
   readonly kind: FailureKind;

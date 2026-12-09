@@ -8,8 +8,11 @@ import { bridgeWithChosen, heldJob, invoke, invokeChosen, targets } from "./brid
 const FOLDER = "/data/brain";
 const SLICE = { ap: 5400, angle_x: 1.5, angle_y: -2 };
 
+const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";
+
+/** A folder the window does not know is refused under a kind of its own, which the window words itself. */
 function refusal(message: string): unknown {
-  return { ok: false, error: { kind: "refused", code: -32602, message } };
+  return { ok: false, error: { kind: message === UNKNOWN_FOLDER ? "unknown-folder" : "refused", code: -32602, message } };
 }
 
 test("the tiles of a project the window knows are built, for all its sections or the ones named", async () => {
@@ -30,7 +33,7 @@ test("tiles are not built in a folder the window does not know", async () => {
 
   assert.deepEqual(
     await invoke(server, "view.build_tiles", { folder: "/etc" }),
-    refusal("folder is not one chosen in this window or listed to it"),
+    refusal(UNKNOWN_FOLDER),
   );
   assert.deepEqual(server.calls, []);
 });
@@ -128,7 +131,7 @@ test("the meta of the tiles of a section is read for a project the window knows"
 });
 
 for (const [name, params, message] of [
-  ["a folder the window does not know", { folder: "/etc", stem: "s1" }, "folder is not one chosen in this window or listed to it"],
+  ["a folder the window does not know", { folder: "/etc", stem: "s1" }, UNKNOWN_FOLDER],
   ["no section", { folder: FOLDER }, "stem must be the name of a section"],
   ["a section that leads elsewhere", { folder: FOLDER, stem: "../../etc" }, "stem must be the name of a section"],
   ["a file of its own choosing", { folder: FOLDER, stem: "s1", file: "x" }, "file is not a param of this method"],

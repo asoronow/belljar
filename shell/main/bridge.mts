@@ -423,7 +423,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
     if (isServerMethod(method)) {
       const problem = foldersProblem(method, checked.params);
       if (problem !== null) {
-        return failure({ kind: "refused", code: -32602, message: problem });
+        return failure({ kind: problem === UNKNOWN_FOLDER ? "unknown-folder" : "refused", code: -32602, message: problem });
       }
       return askServer(method, checked.params);
     }
@@ -458,7 +458,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
           return failure({ kind: "refused", code: -32602, message: "folder and stem name the section" });
         }
         if (!knowsFolder(folder)) {
-          return failure({ kind: "refused", code: -32602, message: UNKNOWN_FOLDER });
+          return failure({ kind: "unknown-folder", code: -32602, message: UNKNOWN_FOLDER });
         }
         return { ok: true, result: await targets.readTileMeta(folder, stem) };
       }
