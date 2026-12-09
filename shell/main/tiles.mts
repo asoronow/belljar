@@ -1,35 +1,31 @@
-import { readFile, realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 
+import { metaOf, parsePyramid } from "../renderer/pyramid.mjs";
 import { APP_HOST, APP_SCHEME } from "./assets.mjs";
 
 /**
- * The image tiles of a section, as the window is served them.
+ * The image tiles of a section, as the window is given them.
  *
  * A project keeps the tiles of each section under `tiles/<stem>/`: a
  * `meta.json`, and the tiles of each channel and level as
- * `<channel>/<level>/<col>_<row>.png`. The window names a file by the folder
- * of the project and the stem, as
- * `belljar://app/tiles/<folder>/<stem>/meta.json` and
- * `belljar://app/tiles/<folder>/<stem>/<channel>/<level>/<col>_<row>.png`,
- * with the folder and the stem each written as one encoded segment. Nothing
- * else under a project is served, and nothing of a folder the window was not
- * shown or did not choose.
+ * `<channel>/<level>/<col>_<row>.png`. The window loads a tile as an image
+ * from `belljar://app/tiles/<folder>/<stem>/<channel>/<level>/<col>_<row>.png`,
+ * with the folder of the project and the stem each written as one encoded
+ * segment, and asks for the meta through the bridge. Nothing else under a
+ * project is given, and nothing of a folder the window was not shown or did
+ * not choose.
  */
 
 export const TILES_PATH = "/tiles/";
+export const META_SIZE_LIMIT = 256 * 1024;
+export const TILE_SIZE_LIMIT = 8 * 1024 * 1024;
 
 export interface TileRequest {
   readonly folder: string;
   readonly stem: string;
-  /** The path of the file under the tiles of the section, as its segments. */
-  readonly file: readonly string[];
-  readonly contentType: string;
-}
-
-export interface TileFile {
-  readonly path: string;
-  readonly contentType: string;
+  /** The place of the tile under the tiles of the section: channel, level, and its file. */
+  readonly file: readonly [channel: string, level: string, tile: string];
 }
 
 // The server names every output of a section by its stem, which it keeps to these characters.
@@ -45,6 +41,10 @@ function decoded(segment: string): string | null {
   }
 }
 
+export function isStem(value: unknown): value is string {
+  return typeof value === "string" && STEM.test(value);
+}
+
 /** Whether a URL is one of the tiles path, whatever it names there. */
 export function isTileUrl(url: string): boolean {
   try {
@@ -56,8 +56,8 @@ export function isTileUrl(url: string): boolean {
 }
 
 /**
- * What a URL of the tiles path names, or null when it is not written as the
- * meta or a tile of a section of an absolute folder.
+ * The tile a URL of the tiles path names, or null when it is not written as
+ * a tile of a section of an absolute folder.
  */
 export function parseTileUrl(url: string): TileRequest | null {
   if (!isTileUrl(url)) {
@@ -66,59 +66,72 @@ export function parseTileUrl(url: string): TileRequest | null {
   const [rawFolder, rawStem, ...file] = new URL(url).pathname.slice(TILES_PATH.length).split("/");
   const folder = rawFolder === undefined ? null : decoded(rawFolder);
   const stem = rawStem === undefined ? null : decoded(rawStem);
-  if (folder === null || stem === null || folder.includes("\0") || !isAbsolute(folder) || !STEM.test(stem)) {
+  if (folder === null || stem === null || folder.includes("\0") || !isAbsolute(folder) || !isStem(stem)) {
     return null;
-  }
-  if (file.length === 1 && file[0] === "meta.json") {
-    return { folder, stem, file, contentType: "application/json; charset=utf-8" };
   }
   const [channel, level, tile] = file;
-  if (file.length === 3 && channel !== undefined && level !== undefined && tile !== undefined) {
-    if (INDEX.test(channel) && INDEX.test(level) && TILE.test(tile)) {
-      return { folder, stem, file, contentType: "image/png" };
+  if (file.length !== 3 || channel === undefined || level === undefined || tile === undefined) {
+    return null;
+  }
+  return INDEX.test(channel) && INDEX.test(level) && TILE.test(tile) ? { folder, stem, file: [channel, level, tile] } : null;
+}
+
+/**
+ * The path of a file under the tiles of a section, or null when the folder
+ * is not known to the window, the file is not there or is larger than the
+ * limit, or a link leads it out of the tiles of the project.
+ */
+async function fileUnderTiles(
+  folder: string,
+  stem: string,
+  file: readonly string[],
+  limit: number,
+  knows: (folder: string) => boolean,
+): Promise<string | null> {
+  if (!knows(folder) || !isStem(stem)) {
+    return null;
+  }
+  try {
+    const tiles = join(await realpath(folder), "tiles");
+    const path = await realpath(join(folder, "tiles", stem, ...file));
+    if (!path.startsWith(tiles + sep)) {
+      return null;
     }
-  }
-  return null;
-}
-
-/**
- * The file a request names, or null when the folder is not known to the
- * window, the file is not there, or a link leads it out of the tiles of the
- * project.
- */
-export async function tileFile(request: TileRequest, knows: (folder: string) => boolean): Promise<TileFile | null> {
-  if (!knows(request.folder) || !STEM.test(request.stem)) {
-    return null;
-  }
-  try {
-    const tiles = join(await realpath(request.folder), "tiles");
-    const path = await realpath(join(request.folder, "tiles", request.stem, ...request.file));
-    return path.startsWith(tiles + sep) ? { path, contentType: request.contentType } : null;
+    const found = await stat(path);
+    return found.isFile() && found.size <= limit ? path : null;
   } catch {
     return null;
   }
 }
 
-/**
- * The meta of the tiles of a section as it was written, or null while there
- * is none to read: before the tiles are built, and for the moment in which
- * they are being replaced.
- */
-export async function readTileMeta(folder: string, stem: string, knows: (folder: string) => boolean): Promise<unknown> {
-  if (!STEM.test(stem)) {
-    return null;
+/** The file of a tile, or null when the window is not given it. */
+export function tileFile(request: TileRequest, knows: (folder: string) => boolean): Promise<string | null> {
+  const [channel, level, tile] = request.file;
+  if (!INDEX.test(channel) || !INDEX.test(level) || !TILE.test(tile)) {
+    return Promise.resolve(null);
   }
-  const file = await tileFile({ folder, stem, file: ["meta.json"], contentType: "application/json" }, knows);
-  if (file === null) {
+  return fileUnderTiles(request.folder, request.stem, request.file, TILE_SIZE_LIMIT, knows);
+}
+
+/**
+ * The meta of the tiles of a section, holding only what a viewer reads of
+ * one, or null while there is none to read: before the tiles are built, for
+ * the moment in which they are being replaced, and when the file is not a
+ * meta within the bounds of a pyramid.
+ */
+export async function readTileMeta(
+  folder: string,
+  stem: string,
+  knows: (folder: string) => boolean,
+): Promise<Record<string, unknown> | null> {
+  const path = await fileUnderTiles(folder, stem, ["meta.json"], META_SIZE_LIMIT, knows);
+  if (path === null) {
     return null;
   }
   try {
-    return JSON.parse(await readFile(file.path, "utf8"));
+    const pyramid = parsePyramid(JSON.parse(await readFile(path, "utf8")));
+    return pyramid === null ? null : metaOf(pyramid);
   } catch {
     return null;
   }
-}
-
-export function isStem(value: unknown): value is string {
-  return typeof value === "string" && STEM.test(value);
 }

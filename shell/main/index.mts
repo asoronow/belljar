@@ -1,14 +1,14 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
 
 import { CHANNELS, type FolderPurpose, type InvokeOutcome, type StampedStatus } from "../api.mjs";
-import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset } from "./assets.mjs";
+import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
 import { serverCommand } from "./server-command.mjs";
-import { isTileUrl, parseTileUrl, readTileMeta, tileFile } from "./tiles.mjs";
+import { createServe } from "./serve.mjs";
+import { readTileMeta } from "./tiles.mjs";
 import { windowPreferences } from "./window.mjs";
 
 const SHELL_ROOT = join(import.meta.dirname, "..");
@@ -26,36 +26,6 @@ const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
     properties: ["openDirectory", "createDirectory", "promptToCreate"],
   },
 };
-
-async function served(file: { readonly path: string; readonly contentType: string } | null, more: Readonly<Record<string, string>> = {}): Promise<Response> {
-  if (file === null) {
-    return new Response(null, { status: 404 });
-  }
-  let body: Uint8Array<ArrayBuffer>;
-  try {
-    body = new Uint8Array(await readFile(file.path));
-  } catch {
-    return new Response(null, { status: 404 });
-  }
-  return new Response(body, {
-    headers: {
-      "content-type": file.contentType,
-      "content-security-policy": CONTENT_SECURITY_POLICY,
-      "x-content-type-options": "nosniff",
-      ...more,
-    },
-  });
-}
-
-function serveAsset(request: Request): Promise<Response> {
-  return served(resolveAsset(RENDERER_ROOT, request.url));
-}
-
-/** Tiles are written again when a section is built again, so none is kept by the window's cache. */
-async function serveTile(request: Request, knows: (folder: string) => boolean): Promise<Response> {
-  const named = parseTileUrl(request.url);
-  return served(named === null ? null : await tileFile(named, knows), { "cache-control": "no-store" });
-}
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -177,8 +147,9 @@ export function startShell(): void {
   });
 
   void app.whenReady().then(() => {
-    protocol.handle(APP_SCHEME, (request) =>
-      isTileUrl(request.url) ? serveTile(request, (folder) => bridge.knowsFolder(folder)) : serveAsset(request),
+    protocol.handle(
+      APP_SCHEME,
+      createServe({ rendererRoot: RENDERER_ROOT, knowsFolder: (folder) => bridge.knowsFolder(folder) }),
     );
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => {
       decide(false);

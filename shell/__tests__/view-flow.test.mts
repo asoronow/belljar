@@ -96,8 +96,7 @@ test("a section has no tiles until they are built, and then every tile of its py
         assert.ok(named !== null);
         const file = await tileFile(named, (known) => bridge.knowsFolder(known));
         assert.ok(file !== null, tileKey(channel, tile));
-        assert.equal(file.contentType, "image/png");
-        assert.deepEqual(size(await readFile(file.path)), {
+        assert.deepEqual(size(await readFile(file)), {
           width: Math.min(512, levelSize.width - tile.col * 512),
           height: Math.min(512, levelSize.height - tile.row * 512),
           depth: 8,
@@ -108,7 +107,7 @@ test("a section has no tiles until they are built, and then every tile of its py
     }
   }
   assert.equal(served, 2 * (6 + 2 + 1));
-  assert.equal(await tileFile({ folder, stem: "s1", file: ["0", "0", "3_0.png"], contentType: "image/png" }, (known) => bridge.knowsFolder(known)), null);
+  assert.equal(await tileFile({ folder, stem: "s1", file: ["0", "0", "3_0.png"] }, (known) => bridge.knowsFolder(known)), null);
 });
 
 test("a build that fails tells the error of the server for the section", async () => {
