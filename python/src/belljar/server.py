@@ -35,7 +35,38 @@ filesystem on it: a mount that stalls holds up the requests behind them,
 ``config.set``
     Merges a partial update into the settings, nested objects field by field,
     and returns the settings. A job runs on the settings in force when its
-    request was read, so a change reaches the jobs requested after it.
+    request was read, so a change reaches the jobs requested after it. The
+    change lasts as long as the process: nothing is written, and the next
+    start knows nothing of it. ``home_dir`` can be changed this way and no
+    other.
+``settings.get``
+    The settings of the user, which outlast the process: ``{"values": {...},
+    "defaults": {...}, "path": str, "status": "ok" | "missing" | "unreadable" |
+    "malformed" | "newer_version" | "invalid", "problem": str | null}``.
+    ``values`` holds what the user set and nothing else, nested as the
+    settings are; ``defaults`` holds every setting at its default; ``path`` is
+    the file in the data directory that keeps the values. They were laid over
+    the defaults when the server started. A file that could not be made
+    sense of does not keep the server from starting: ``status`` says what was
+    found and ``problem`` is a sentence fit to show, the defaults are in force
+    in its place, and the file is kept, moved to ``<path>.set-aside`` when a
+    new one is first written. :mod:`belljar.io.user_settings` describes the
+    file. The settings of a project are not among these and go on counting
+    for that project.
+``settings.set``
+    Params ``{"values": {...}}``, nested as the settings are; lays them over
+    the values kept, writes the file, and puts them in force for the requests
+    that follow, as ``config.set`` does. Answers as ``settings.get``. A name
+    that is no setting, ``home_dir`` among them, or a value its setting does
+    not take, is answered with -32602, each problem starting with the name of
+    its setting; nothing is then written or changed. A file that cannot be
+    written is answered with -32603 and a message fit to show, and nothing is
+    changed.
+``settings.reset``
+    Params ``{"keys": [str]}``, each a setting named by its fields joined by
+    dots, or a name above several settings for all of them; left out, every
+    value is taken. Takes them out of the file and puts their defaults in
+    force. Answers as ``settings.get``.
 ``pipeline.validate``
     Params ``{"step": <name>, "params": {...}}``; checks the params of a step
     and that its inputs are there, without running it: ``{"valid": bool,
@@ -267,6 +298,8 @@ from belljar.io.project import (
     ProjectSettings,
     project_lock,
 )
+from belljar.io.user_settings import NotASetting, UserSettings
+from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 from belljar.types import TiltModel
@@ -532,8 +565,22 @@ class BelljarServer:
             request was read under.
     """
 
-    def __init__(self, config: BelljarConfig | None = None) -> None:
+    def __init__(self, config: BelljarConfig | None = None, *, user_settings: bool = False) -> None:
+        """Make a server.
+
+        Args:
+            config: The settings before any setting of the user; the defaults
+                when omitted.
+            user_settings: Whether the settings file in ``config.home_dir``
+                is read, laid over ``config`` and written by the
+                ``settings`` methods. Without it those methods answer with an
+                error and the server touches no such file.
+        """
         self.config = config or BelljarConfig()
+        self._user_settings: UserSettings | None = None
+        if user_settings:
+            self._user_settings = UserSettings(self.config.home_dir, self.config)
+            self.config = self._user_settings.applied(self.config)
         self._controls: dict[str, ControlHandler] = {}
         self._jobs: dict[str, JobHandler] = {}
         self._views: dict[str, ViewHandler] = {}
@@ -548,6 +595,9 @@ class BelljarServer:
         self.register_control("ping", self._ping)
         self.register_control("config.get", self._get_config)
         self.register_control("config.set", self._set_config)
+        self.register_control("settings.get", self._settings_get)
+        self.register_control("settings.set", self._settings_set)
+        self.register_control("settings.reset", self._settings_reset)
         self.register_control("pipeline.validate", self._validate_step)
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
@@ -657,6 +707,55 @@ class BelljarServer:
         except ValidationError as e:
             raise _invalid_params("config.set", e) from e
         return self._get_config()
+
+    def _kept_settings(self) -> UserSettings:
+        if self._user_settings is None:
+            raise RuntimeError("This server keeps no settings file")
+        return self._user_settings
+
+    def _settings_get(self, params: Any = None) -> dict[str, Any]:
+        kept = self._kept_settings()
+        return {
+            "values": kept.values,
+            "defaults": kept.defaults,
+            "path": str(kept.path),
+            "status": kept.status,
+            "problem": kept.problem,
+        }
+
+    def _settings_set(self, params: Any) -> dict[str, Any]:
+        request = _project_request(_SettingsSetParams, "settings.set", params)
+        kept = self._kept_settings()
+        try:
+            # Checked against the settings in force too, which may differ from the defaults by
+            # what ``config.set`` changed.
+            config = BelljarConfig.model_validate(
+                merge_settings(self.config.model_dump(mode="json"), request.values)
+            )
+            kept.set(request.values)
+        except NotASetting as error:
+            raise _not_a_setting("settings.set", error.problems) from error
+        except ValidationError as e:
+            raise _invalid_params("settings.set", e) from e
+        self.config = config
+        return self._settings_get()
+
+    def _settings_reset(self, params: Any = None) -> dict[str, Any]:
+        request = _project_request(_SettingsResetParams, "settings.reset", params or {})
+        kept = self._kept_settings()
+        try:
+            keys = kept.reset(request.keys)
+        except NotASetting as error:
+            raise _not_a_setting("settings.reset", error.problems) from error
+        restored = self.config.model_dump(mode="json")
+        for key in keys:
+            *above, last = key.split(".")
+            holder = restored
+            for name in above:
+                holder = holder[name]
+            holder[last] = kept.default_of(key)
+        self.config = BelljarConfig.model_validate(restored)
+        return self._settings_get()
 
     def _validate_step(self, params: Any) -> dict[str, Any]:
         """Check a step's params and inputs without running it or importing it.
@@ -1203,6 +1302,18 @@ class _ProjectSetSettingsParams(_ProjectParams):
     settings: dict[str, Any]
 
 
+class _SettingsSetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    values: dict[str, Any]
+
+
+class _SettingsResetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keys: list[str] | None = None
+
+
 class _BuildTilesParams(_ProjectParams):
     sections: list[str] | None = None
 
@@ -1442,6 +1553,12 @@ def _invalid_params(method: str, error: ValidationError) -> InvalidParams:
     )
 
 
+def _not_a_setting(method: str, problems: list[str]) -> InvalidParams:
+    return InvalidParams(
+        f"Invalid params for {method}: " + "; ".join(problems), data="\n".join(problems)
+    )
+
+
 def _require_object(params: Any) -> dict[str, Any]:
     if not isinstance(params, dict):
         raise InvalidParams("params must be a JSON object")
@@ -1554,7 +1671,7 @@ def main() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         stream=sys.stderr,
     )
-    serve_stdio(BelljarServer(BelljarConfig()))
+    serve_stdio(BelljarServer(BelljarConfig(), user_settings=True))
 
 
 if __name__ == "__main__":
