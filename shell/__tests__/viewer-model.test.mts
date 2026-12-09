@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { parseTileUrl } from "../main/tiles.mjs";
 import {
   IDENTITY,
+  KEPT_BYTES,
+  KEPT_TILES,
   MAX_SCALE,
   TINTS,
   affineOnto,
@@ -11,6 +13,7 @@ import {
   defaultChannels,
   fitView,
   isGray,
+  keptTiles,
   layersOf,
   libraryView,
   parsePyramid,
@@ -223,4 +226,16 @@ test("the zoom and the pixel under the pointer are told in a few characters", ()
   assert.deepEqual(pixelAt({ width: 3000, height: 2200 }, { x: 12.7, y: 0.2 }), { x: 12, y: 0 });
   assert.equal(pixelAt({ width: 3000, height: 2200 }, { x: -0.1, y: 5 }), null);
   assert.equal(pixelAt({ width: 3000, height: 2200 }, { x: 3000, y: 5 }), null);
+});
+
+test("the count of tiles kept follows the size of a tile within a budget of bytes", () => {
+  const [least, most] = KEPT_TILES;
+
+  assert.equal(keptTiles(512), 256);
+  assert.equal(keptTiles(1024), 64);
+  assert.equal(keptTiles(64), most, "never more than the most");
+  assert.equal(keptTiles(4096), least, "never fewer than fill a window");
+  assert.equal(keptTiles(512, 64 * 1024 * 1024), 64);
+  assert.equal(keptTiles(0), least);
+  assert.ok(keptTiles(512) * 512 * 512 * 4 <= KEPT_BYTES);
 });

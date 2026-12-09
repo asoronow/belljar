@@ -38,6 +38,17 @@ export interface TileAddress {
 export const MAX_SCALE = 16;
 /** The least share of the viewer a section is zoomed out to, along the side that fits it. */
 export const MIN_SHARE = 0.23;
+
+/** What the pictures of the tiles kept may take, each of four bytes for a pixel. */
+export const KEPT_BYTES = 256 * 1024 * 1024;
+export const KEPT_TILES = [48, 1024] as const;
+
+/** How many pictures of tiles of a size are kept: what the bytes allow, and never too few to fill a large window. */
+export function keptTiles(tileSize: number, bytes: number = KEPT_BYTES): number {
+  const [least, most] = KEPT_TILES;
+  const fit = Math.floor(bytes / (tileSize * tileSize * 4));
+  return Number.isFinite(fit) ? Math.min(most, Math.max(least, fit)) : least;
+}
 /** The share of the viewer a fitted section leaves free around itself. */
 const FIT_MARGIN = 0.04;
 
