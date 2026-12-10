@@ -127,6 +127,23 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     "output_unrecorded", "section": str | null, "step": str | null, "path":
     str}]}``. ``section`` is null for an output that all the sections of a
     step share, which is reported once.
+``review.positions.get``
+    Params ``{"folder": str}``; where the sections of the project lie, from
+    the estimates the align step reads: ``{"sections": [{"section": str,
+    "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
+    bool, "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    "source": "estimated" | "edited"}], "ap_range": [number, number],
+    "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
+    and the angles are degrees, as ``view.atlas_slice`` takes them;
+    ``ap_range`` is the first and last plane that hold the brain. A project
+    without estimates is answered with -32602.
+``review.positions.set``
+    Params ``{"folder": str, "sections": [{"section": str, "ap": number,
+    "angle_x": number, "angle_y": number, "angles_linked": bool}]}``; writes
+    the positions named into the estimates, whole or not at all, marks them
+    reviewed, adds one line to the history and answers as
+    ``review.positions.get``. A section without an estimate or named twice,
+    or a value out of its range, is answered with -32602.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A
@@ -304,6 +321,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 
 from belljar.config import BelljarConfig
 from belljar.io import recent_projects
+from belljar.io.positions import SectionPosition, get_positions, set_positions
 from belljar.io.project import (
     STEPS,
     Project,
@@ -622,6 +640,8 @@ class BelljarServer:
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
         self.register_control("project.check", _project_check)
+        self.register_control("review.positions.get", _positions_get)
+        self.register_control("review.positions.set", _positions_set)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
@@ -1365,6 +1385,10 @@ class _BuildTilesParams(_ProjectParams):
     sections: list[str] | None = None
 
 
+class _PositionsSetParams(_ProjectParams):
+    sections: list[SectionPosition]
+
+
 class _AtlasSliceParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1500,6 +1524,18 @@ def _project_set_order(params: Any) -> dict[str, Any]:
         project = Project.open(request.folder)
         project.set_order(request.order)
     return {"order": [section.stem for section in project.state.sections]}
+
+
+def _positions_get(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectParams, "review.positions.get", params)
+    with _project_errors():
+        return get_positions(Project.open(request.folder))
+
+
+def _positions_set(params: Any) -> dict[str, Any]:
+    request = _project_request(_PositionsSetParams, "review.positions.set", params)
+    with _project_errors(), project_lock(request.folder):
+        return set_positions(Project.open(request.folder), request.sections)
 
 
 def _project_set_settings(params: Any) -> dict[str, Any]:

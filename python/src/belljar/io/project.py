@@ -677,6 +677,16 @@ class Project:
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
         return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
 
+    def note(self, event: str, **details: Any) -> None:
+        """Add a line to the history for a change made to a file of the project other than its state.
+
+        Args:
+            event: What happened, in a word.
+            details: What the line says of it, as JSON takes it.
+        """
+        with self._lock:
+            self._record(event, **details)
+
     def _save(self) -> None:
         self._token = write_durably(self.folder / PROJECT_FILE, self._content())
 
