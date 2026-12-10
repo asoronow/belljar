@@ -231,3 +231,22 @@ test("the name of a section has no dot, slash or backslash", () => {
     assert.equal(isStem(stem), false, String(stem));
   }
 });
+
+test("the tiles of a detection image are kept apart from those of the alignment image", async () => {
+  const kept = join(project, "tiles_detection", "s1");
+  await mkdir(join(kept, "0", "0"), { recursive: true });
+  await writeFile(join(kept, "meta.json"), JSON.stringify(META));
+  await writeFile(join(kept, "0", "0", "1_0.png"), grayPng(1, 1, new Uint8Array([9])));
+  const url = `${ORIGIN}${tileUrl(tilesBase(project, "s1", true), "0/0/1_0", 1, 0)}`;
+  const tile = parseTileUrl(url);
+  const meta = await readTileMeta(project, "s1", knowsProject, "detection");
+
+  assert.equal(tile?.image, "detection");
+  assert.ok(tile !== null);
+  assert.equal(await tileFile(tile, knowsProject), join(kept, "0", "0", "1_0.png"));
+  assert.equal(await tileFile(tile, () => false), null);
+  assert.equal(await tileFile({ ...tile, image: "alignment" }, knowsProject), null);
+  assert.equal(meta.tiles, "ready");
+  assert.deepEqual(await readTileMeta(project, "s3", knowsProject, "detection"), NONE);
+  assert.equal(parseTileUrl(url.replace("tiles_detection", "tiles_other")), null);
+});

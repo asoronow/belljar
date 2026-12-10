@@ -145,8 +145,8 @@ export function tileKey(channel: number, tile: TileAddress): string {
 }
 
 /** The path the app serves the tiles of a section under. */
-export function tilesBase(folder: string, stem: string): string {
-  return `tiles/${encodeURIComponent(folder)}/${encodeURIComponent(stem)}`;
+export function tilesBase(folder: string, stem: string, detection = false): string {
+  return `${detection ? "tiles_detection" : "tiles"}/${encodeURIComponent(folder)}/${encodeURIComponent(stem)}`;
 }
 
 /**

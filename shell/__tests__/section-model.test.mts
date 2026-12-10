@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  hasDetectionImage,
   buildFailure,
   buildFraction,
   cellText,
@@ -198,4 +199,12 @@ test("the answer of the tiles of a section is none, ready with its pyramid, or u
   ]) {
     assert.deepEqual(tilesAnswer(answer), { tiles: "unreadable" }, JSON.stringify(answer));
   }
+});
+
+test("a section has a second image to show where the server tells of its detection tiles", () => {
+  const told = { sections: [{ section: "s1", tiles: "current", detection_tiles: "none" }, { section: "s2", tiles: "current", detection_tiles: null }] };
+
+  assert.equal(hasDetectionImage(told, "s1"), true);
+  assert.equal(hasDetectionImage(told, "s2"), false);
+  assert.equal(hasDetectionImage(null, "s1"), false);
 });

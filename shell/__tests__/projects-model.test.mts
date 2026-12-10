@@ -250,6 +250,12 @@ test("the meta line tells the sections and the settings in words", () => {
   });
 
   assert.equal(projectMeta(status([]), settings), "10 sections · P7-10 · 0.65 µm / px · Left halves of the image · Fluorescence");
+  const paired = (stated: number | null): unknown => ({
+    settings: { pixel_size_um: 0.65, detection_pixel_size_um: stated, age: "adult", image_type: "auto", hemispheres: "whole" },
+    sections: [{ stem: "s1", width: 1000, detection: { width: 4000 } }],
+  });
+  assert.match(projectMeta(status([]), parseSettings(paired(null))), /· 0\.65 µm \/ px · Detection 0\.1625 µm \/ px ·/);
+  assert.match(projectMeta(status([]), parseSettings(paired(0.2))), /· Detection 0\.2 µm \/ px ·/);
 });
 
 test("the meta line says when the pixel size is not set", () => {

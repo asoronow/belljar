@@ -54,6 +54,12 @@ test("the sections without tiles and those of a changed image are the ones that 
   const told = status({ s1: "current", s2: "none", s3: "stale", s4: "unreadable", s5: "other" });
 
   assert.deepEqual(wantingSections(told.ok && told.result), ["s2", "s3"]);
+  const paired = [
+    { section: "s1", tiles: "current", detection_tiles: "none" },
+    { section: "s2", tiles: "current", detection_tiles: "current" },
+    { section: "s3", tiles: "current", detection_tiles: null },
+  ];
+  assert.deepEqual(wantingSections({ sections: paired }), ["s1"]);
   for (const odd of [null, {}, { sections: "s1" }, { sections: [null, { section: 4, tiles: "none" }, { tiles: "none" }] }]) {
     assert.deepEqual(wantingSections(odd), [], JSON.stringify(odd));
   }

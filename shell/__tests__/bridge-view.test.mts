@@ -123,9 +123,11 @@ test("the meta of the tiles of a section is read for a project the window knows"
   assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s1" }), { ok: true, result: { tiles: "ready", meta: { version: 1, width: 10 } } });
   server.meta = { tiles: "unreadable" };
   assert.deepEqual(await bridge("shell.tileMeta", { folder: FOLDER, stem: "s2" }), { ok: true, result: { tiles: "unreadable" } });
+  await bridge("shell.tileMeta", { folder: FOLDER, stem: "s2", detection: true });
   assert.deepEqual(server.metas, [
     [FOLDER, "s1"],
     [FOLDER, "s2"],
+    [FOLDER, "s2", "detection"],
   ]);
   assert.deepEqual(server.calls, [], "the server is not asked");
 });

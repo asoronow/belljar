@@ -1,9 +1,20 @@
 import type { InvokeOutcome, ShellApi } from "../api.mjs";
-import { actionBanner, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
+import { actionBanner, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { projectHash } from "./projects-model.mjs";
-import { NOT_BUILT, buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
+import {
+  IMAGE_CHOICES,
+  NOT_BUILT,
+  buildFailure,
+  buildFraction,
+  hasDetectionImage,
+  isSuperseded,
+  positionText,
+  sectionMeta,
+  tilesAnswer,
+  type SectionImage,
+} from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import type { TileKeeper } from "./tile-keeper.mjs";
 import {
@@ -43,6 +54,9 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   let current: { readonly folder: string; readonly stem: string } | null = null;
   let revision = 0;
   let channels: ChannelSetting[] = [];
+  /** Which of the two images of the section is shown, and the channels as they were set for the other. */
+  let shown: SectionImage = "alignment";
+  let otherChannels: ChannelSetting[] = [];
   let controls: ChannelControl[] = [];
   let building: ProgressBanner | null = null;
   /** The builds that are not answered yet, by section: leaving the screen does not stop one. */
@@ -56,6 +70,16 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Section");
   const meta = el("p", { class: "screen__meta" });
   const back = el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  const images = choiceGroup("section-image", IMAGE_CHOICES, (image) => {
+    if (current !== null && image !== shown) {
+      [channels, otherChannels] = [otherChannels, channels];
+      shown = image;
+      images.select(image);
+      renderChannels();
+      void load(current.folder, current.stem, ++asked, true);
+    }
+  });
+  images.element.hidden = true;
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const channelBar = el("div", { class: "channels", role: "group", "aria-label": "Channels" });
   const zoom = el("span", { class: "viewer-status__item" });
@@ -66,7 +90,11 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   const element = el(
     "div",
     { class: "screen screen--stage" },
-    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), back),
+    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta),
+      el("span", { class: "visually-hidden", id: "section-image" }, "Image"),
+      images.element,
+      back,
+    ),
     bannerSlot,
     stage,
   );
@@ -196,7 +224,7 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
 
   async function readMeta(folder: string, stem: string, asking: number): Promise<InvokeOutcome | null> {
     for (let attempt = 0; ; attempt++) {
-      const outcome = await shell.invoke("shell.tileMeta", { folder, stem });
+      const outcome = await shell.invoke("shell.tileMeta", { folder, stem, detection: shown === "detection" });
       if (asking !== asked) {
         return null;
       }
@@ -257,7 +285,7 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     meta.textContent = sectionMeta({ ...pyramid });
     stage.hidden = false;
     viewer.setChannels(channels);
-    viewer.setSource({ pyramid, base: tilesBase(folder, stem), revision: ++revision });
+    viewer.setSource({ pyramid, base: tilesBase(folder, stem, shown === "detection"), revision: ++revision });
     position.textContent = positionText(null);
   }
 
@@ -324,6 +352,15 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     const asking = ++asked;
     current = { folder, stem };
     building = null;
+    shown = "alignment";
+    otherChannels = [];
+    images.select(shown);
+    images.element.hidden = true;
+    void shell.invoke("view.tiles_status", { folder, sections: [stem] }).then((told) => {
+      if (asking === asked || (current?.folder === folder && current.stem === stem)) {
+        images.element.hidden = !(told.ok && hasDetectionImage(told.result, stem));
+      }
+    });
     channels = [];
     controls = [];
     channelBar.replaceChildren();

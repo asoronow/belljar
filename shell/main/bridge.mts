@@ -23,7 +23,7 @@ import {
 import { AGE_RANGES } from "../renderer/ages.mjs";
 import { DEFAULTS_FIELDS } from "../renderer/defaults-model.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
-import { isStem, type TileMeta } from "./tiles.mjs";
+import { isStem, type TileImage, type TileMeta } from "./tiles.mjs";
 
 export interface BridgeRequest {
   readonly id: RequestId;
@@ -38,7 +38,7 @@ export interface BridgeTargets {
   /** Let the user choose a folder; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
   /** The meta of the tiles of a section of a project, or null while there is none to read. */
-  readTileMeta(folder: string, stem: string): Promise<TileMeta>;
+  readTileMeta(folder: string, stem: string, image: TileImage): Promise<TileMeta>;
   /**
    * The environment the app builds for its server. Left out when the server
    * is not run from it, where there is nothing to build.
@@ -159,13 +159,15 @@ const folderAndSections: ParamsCheck = (params) => {
 };
 
 function settingsProblem(settings: Record<string, unknown>): string | null {
-  const extra = unknownField(settings, ["pixel_size_um", "age", "image_type", "hemispheres"]);
+  const extra = unknownField(settings, ["pixel_size_um", "detection_pixel_size_um", "age", "image_type", "hemispheres"]);
   if (extra !== null) {
     return `${extra} is not a setting of a project`;
   }
-  const pixel = settings["pixel_size_um"];
-  if (pixel !== undefined && pixel !== null && !(typeof pixel === "number" && Number.isFinite(pixel) && pixel > 0)) {
-    return "pixel_size_um must be a number above 0, or null";
+  for (const name of ["pixel_size_um", "detection_pixel_size_um"]) {
+    const pixel = settings[name];
+    if (pixel !== undefined && pixel !== null && !(typeof pixel === "number" && Number.isFinite(pixel) && pixel > 0)) {
+      return `${name} must be a number above 0, or null`;
+    }
   }
   const choices: readonly [string, readonly string[]][] = [
     ["age", AGES],
@@ -208,7 +210,7 @@ function nameAndSettingsProblem(params: Params, passed: Record<string, unknown>)
 }
 
 const projectCreate: ParamsCheck = (params) => {
-  const problem = fields(params, ["folder", "images", "name", "settings"]);
+  const problem = fields(params, ["folder", "images", "detection_images", "name", "settings"]);
   if (problem !== null) {
     return refuse(problem);
   }
@@ -216,6 +218,13 @@ const projectCreate: ParamsCheck = (params) => {
     return refuse("images must be the absolute path of a folder");
   }
   const passed: Record<string, unknown> = { folder: params["folder"], images: params["images"] };
+  const detection = params["detection_images"];
+  if (detection !== undefined) {
+    if (!isAbsolutePath(detection)) {
+      return refuse("detection_images must be the absolute path of a folder");
+    }
+    passed["detection_images"] = detection;
+  }
   const wrong = nameAndSettingsProblem(params, passed);
   return wrong === null ? { ok: true, params: passed } : refuse(wrong);
 };
@@ -229,7 +238,7 @@ const projectImportLegacy: ParamsCheck = (params) => {
   if (!isRecord(sources)) {
     return refuse("sources must be an object of folders");
   }
-  const extra = unknownField(sources, ["images", ...LEGACY_SOURCES]);
+  const extra = unknownField(sources, ["images", "detection_images", ...LEGACY_SOURCES]);
   if (extra !== null) {
     return refuse(`${extra} is not a folder of an older version`);
   }
@@ -237,7 +246,7 @@ const projectImportLegacy: ParamsCheck = (params) => {
     return refuse("sources.images must be the absolute path of a folder");
   }
   const folders: Record<string, string> = { images: sources["images"] };
-  for (const source of LEGACY_SOURCES) {
+  for (const source of ["detection_images", ...LEGACY_SOURCES]) {
     const given = sources[source];
     if (given === undefined) {
       continue;
@@ -479,12 +488,16 @@ const positionsSet: ParamsCheck = (params) => {
 };
 
 const tileMeta: ParamsCheck = (params) => {
-  const problem = fields(params, ["folder", "stem"]);
+  const problem = fields(params, ["folder", "stem", "detection"]);
   if (problem !== null) {
     return refuse(problem);
   }
+  const detection = params["detection"];
+  if (detection !== undefined && typeof detection !== "boolean") {
+    return refuse("detection must be true or false");
+  }
   return isStem(params["stem"])
-    ? { ok: true, params: { folder: params["folder"], stem: params["stem"] } }
+    ? { ok: true, params: { folder: params["folder"], stem: params["stem"], detection: detection === true } }
     : refuse("stem must be the name of a section");
 };
 
@@ -732,8 +745,13 @@ export function createBridge(targets: BridgeTargets): Bridge {
       if (typeof folder !== "string" || !chosen.has(folder)) {
         return "folder is not one chosen in this window";
       }
-      const images = params?.["images"];
-      return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
+      for (const name of ["images", "detection_images"]) {
+        const images = params?.[name];
+        if (!(name !== "images" && images === undefined) && !(typeof images === "string" && chosen.has(images))) {
+          return `${name} is not a folder chosen in this window`;
+        }
+      }
+      return null;
     }
     if (method === "project.import_legacy") {
       if (typeof folder !== "string" || !chosen.has(folder)) {
@@ -853,7 +871,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
         if (!knowsFolder(folder)) {
           return failure({ kind: "unknown-folder", code: -32602, message: UNKNOWN_FOLDER });
         }
-        return { ok: true, result: await targets.readTileMeta(folder, stem) };
+        return { ok: true, result: await targets.readTileMeta(folder, stem, named["detection"] === true ? "detection" : "alignment") };
       }
     }
   };

@@ -260,7 +260,7 @@ interface FakeProject {
 }
 
 /** How many times wider the detection image of a section is than its alignment image. */
-const DETECTION_SCALE = 20;
+const DETECTION_SCALE = 2;
 
 function fakeProject(name: string, sections: number, done: readonly number[], extra: Partial<FakeProject> = {}): FakeProject {
   return {
@@ -303,6 +303,7 @@ const projects = new Map<string, FakeProject>(
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
 // FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
 // FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated, FAKE_SERVER_ALIGNED=1 has them aligned too.
+// FAKE_SERVER_DETECTION=1 gives each of its sections a detection image.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -329,11 +330,27 @@ if (projectDir !== undefined) {
           ],
         }),
   );
+  const made = projects.get(projectDir);
+  if (made !== undefined && env["FAKE_SERVER_DETECTION"] === "1") {
+    made.detection = true;
+    made.settings = { ...made.settings, pixel_size_um: 0.65 };
+  }
   for (const [folder, project] of others) {
     projects.set(folder, project);
   }
 }
-const tilesReady = projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1" ? writeSyntheticTiles(projectDir, "s1", SECTION_IMAGE) : Promise.resolve();
+const DETECTION_IMAGE: SyntheticSection = {
+  width: SECTION_IMAGE.width * DETECTION_SCALE,
+  height: SECTION_IMAGE.height * DETECTION_SCALE,
+  channels: 2,
+};
+const tilesReady =
+  projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1"
+    ? Promise.all([
+        writeSyntheticTiles(projectDir, "s1", SECTION_IMAGE),
+        ...(env["FAKE_SERVER_DETECTION"] === "1" ? [writeSyntheticTiles(projectDir, "s1", DETECTION_IMAGE, "tiles_detection")] : []),
+      ])
+    : Promise.resolve();
 const buildFails = env["FAKE_SERVER_BUILD_FAILS"] === "1";
 const buildStepMs = Number(env["FAKE_SERVER_BUILD_STEP_MS"] ?? "0");
 const sliceMs = Number(env["FAKE_SERVER_SLICE_MS"] ?? "0");
@@ -508,6 +525,11 @@ async function createProject(
       refuse(id, `${images} holds no image that can be read`);
       return;
     }
+    const paired = sources === null ? params["detection_images"] : sources["detection_images"];
+    if (typeof paired === "string" && paired.endsWith("/fewer")) {
+      refuse(id, `There are ${String(createImages)} alignment images and ${String(createImages - 1)} detection images. Every section needs one of each.`);
+      return;
+    }
     for (let index = 0; index < createImages; index++) {
       if (cancelled.has(id)) {
         send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
@@ -531,7 +553,7 @@ async function createProject(
     const settings = typeof params["settings"] === "object" && params["settings"] !== null ? params["settings"] : {};
     const project = fakeProject(typeof params["name"] === "string" ? params["name"] : (folder.split("/").pop() ?? folder), createImages, [], {
       settings: { ...DEFAULT_SETTINGS, ...settings },
-      detection: params["detection_images"] !== undefined && params["detection_images"] !== null,
+      detection: typeof paired === "string",
     });
     toHead(folder, project);
     if (sources === null) {
@@ -739,6 +761,9 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
       }
       try {
         await writeSyntheticTiles(folder, stem, SECTION_IMAGE);
+        if (project.detection === true) {
+          await writeSyntheticTiles(folder, stem, DETECTION_IMAGE, "tiles_detection");
+        }
         builtSections.add(keyOf(folder, stem));
         built.push(stem);
       } catch (error) {

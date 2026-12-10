@@ -25,6 +25,8 @@ import { isRecord } from "./json.mjs";
 import { fractionOf } from "./setup-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
+type FolderKey = "images" | "detectionImages" | "folder";
+
 interface FolderField {
   readonly fieldset: HTMLFieldSetElement;
   readonly choose: HTMLButtonElement;
@@ -59,8 +61,16 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     "aria-live": "polite",
   });
 
-  function folderField(legend: string, label: string, purpose: FolderPurpose, key: "images" | "folder"): FolderField {
+  function folderField(legend: string, label: string, purpose: FolderPurpose, key: FolderKey, optional = false): FolderField {
     const path = el("span", { class: "path", role: "group", "aria-label": label });
+    const remove = button({
+      label: "Remove",
+      variant: "quiet",
+      onPress: () => {
+        set({ [key]: null });
+      },
+    });
+    remove.setAttribute("aria-label", `Remove the ${label.toLowerCase()}`);
     const choose = button({
       label: "Choose",
       variant: "quiet",
@@ -73,13 +83,14 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       "fieldset",
       { class: "field-panel" },
       el("legend", { class: "field-panel__legend" }, legend),
-      el("div", { class: "field-panel__row" }, path, choose),
+      el("div", { class: "field-panel__row" }, path, optional ? remove : null, choose),
     );
     return {
       fieldset,
       choose,
       show(chosen, needed) {
-        path.textContent = chosen ?? "No folder chosen";
+        remove.hidden = chosen === null;
+        path.textContent = chosen ?? (optional ? "Not used" : "No folder chosen");
         path.toggleAttribute("data-empty", chosen === null);
         fieldset.toggleAttribute("data-needed", needed);
         choose.className = `button button--${needed ? "primary" : "quiet"}`;
@@ -87,8 +98,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     };
   }
 
-  const images = folderField("01 IMAGES", "Images folder", "images", "images");
-  const saveTo = folderField("03 SAVE TO", "Project folder", "project", "folder");
+  const images = folderField("01 ALIGNMENT IMAGES", "Alignment images folder", "images", "images");
+  const detectionImages = folderField("02 DETECTION IMAGES", "Detection images folder", "images", "detectionImages", true);
+  const saveTo = folderField("04 SAVE TO", "Project folder", "project", "folder");
 
   const ages = choiceGroup("new-project-age", AGE_CHOICES, (age) => {
     set({ age });
@@ -112,11 +124,39 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   pixelSize.addEventListener("input", () => {
     set({ pixelSize: pixelSize.value });
   });
+  const detectionPixelSize = el("input", {
+    class: "input input--number",
+    id: "new-project-detection-pixel-size",
+    type: "text",
+    inputmode: "decimal",
+    autocomplete: "off",
+    placeholder: "derived",
+    "aria-describedby": "new-project-detection-pixel-size-hint",
+  });
+  detectionPixelSize.addEventListener("input", () => {
+    set({ detectionPixelSize: detectionPixelSize.value });
+  });
+  const detectionPixelField = el(
+    "div",
+    { class: "field" },
+    el("label", { class: "field__label", for: "new-project-detection-pixel-size" }, "Detection pixel size"),
+    el(
+      "div",
+      { class: "field__inline" },
+      detectionPixelSize,
+      el(
+        "span",
+        { class: "field__unit", id: "new-project-detection-pixel-size-hint" },
+        "µm / px",
+        el("span", { class: "visually-hidden" }, ", a number above 0, or empty to work it out from the sizes of the two images"),
+      ),
+    ),
+  );
 
   const settings = el(
     "fieldset",
     { class: "field-panel" },
-    el("legend", { class: "field-panel__legend" }, "02 ANIMAL AND IMAGING"),
+    el("legend", { class: "field-panel__legend" }, "03 ANIMAL AND IMAGING"),
     el("div", { class: "field" }, el("span", { class: "field__label", id: "new-project-age" }, "Age"), ages.element),
     el(
       "div",
@@ -132,12 +172,13 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
           el("span", { class: "visually-hidden" }, ", a number above 0, or empty when it is not known"),
         )),
       ),
-      el(
-        "div",
-        { class: "field" },
-        el("span", { class: "field__label", id: "new-project-hemispheres" }, "Each image shows"),
-        hemispheres.element,
-      ),
+      detectionPixelField,
+    ),
+    el(
+      "div",
+      { class: "field" },
+      el("span", { class: "field__label", id: "new-project-hemispheres" }, "Each image shows"),
+      hemispheres.element,
     ),
     el(
       "div",
@@ -167,7 +208,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   const legacyFolders = el(
     "fieldset",
     { class: "field-panel" },
-    el("legend", { class: "field-panel__legend" }, "04 OLDER VERSION FOLDERS"),
+    el("legend", { class: "field-panel__legend" }, "05 OLDER VERSION FOLDERS"),
     ...legacyPaths.map((made) => made.row),
   );
   const mode = el("button", { type: "button", class: "button button--quiet" });
@@ -178,7 +219,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       render();
     }
   });
-  const fields = el("form", { class: "form" }, images.fieldset, settings, saveTo.fieldset, legacyFolders, el("div", {}, mode));
+  const fields = el("form", { class: "form" }, images.fieldset, detectionImages.fieldset, settings, saveTo.fieldset, legacyFolders, el("div", {}, mode));
   fields.addEventListener("submit", (event) => {
     event.preventDefault();
   });
@@ -271,6 +312,12 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     }
 
     images.show(form.images, !busy && need === "images");
+    detectionImages.show(form.detectionImages, false);
+    detectionPixelField.hidden = form.detectionImages === null;
+    if (detectionPixelSize.value !== form.detectionPixelSize) {
+      detectionPixelSize.value = form.detectionPixelSize;
+    }
+    detectionPixelSize.setAttribute("aria-invalid", need === "detectionPixelSize" ? "true" : "false");
     saveTo.show(form.folder, !busy && need === "folder");
     ages.select(form.age);
     hemispheres.select(form.hemispheres);
@@ -308,10 +355,10 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     render();
   }
 
-  async function chooseFolder(purpose: FolderPurpose, key: "images" | "folder"): Promise<void> {
+  async function chooseFolder(purpose: FolderPurpose, key: FolderKey): Promise<void> {
     const outcome = await shell.invoke("shell.chooseFolder", { purpose });
     if (outcome.ok && typeof outcome.result === "string") {
-      set(key === "images" ? { images: outcome.result } : { folder: outcome.result });
+      set({ [key]: outcome.result });
     }
   }
 

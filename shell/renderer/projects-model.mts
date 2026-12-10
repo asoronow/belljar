@@ -54,6 +54,10 @@ export interface StripStep {
 
 export interface ProjectSettings {
   readonly pixelSizeUm: number | null;
+  /** Whether the sections have a second image their cells are detected in. */
+  readonly detection: boolean;
+  /** The pixel size of the detection images: the one set, else the one the two sizes of a section give. */
+  readonly detectionPixelSizeUm: number | null;
   readonly age: string;
   readonly imageType: string;
   readonly hemispheres: string;
@@ -147,11 +151,27 @@ export function parseSettings(result: unknown): ProjectSettings | null {
   if (!isRecord(settings)) {
     return null;
   }
-  const { pixel_size_um: pixel, age, image_type: imageType, hemispheres } = settings;
+  const { pixel_size_um: pixel, detection_pixel_size_um: stated, age, image_type: imageType, hemispheres } = settings;
   if (typeof age !== "string" || typeof imageType !== "string" || typeof hemispheres !== "string") {
     return null;
   }
-  return { pixelSizeUm: typeof pixel === "number" ? pixel : null, age, imageType, hemispheres };
+  const pixelSizeUm = typeof pixel === "number" ? pixel : null;
+  const sections: unknown[] = isRecord(result) && Array.isArray(result["sections"]) ? result["sections"] : [];
+  const paired = sections.find((section) => isRecord(section) && isRecord(section["detection"]));
+  const widths = isRecord(paired) && isRecord(paired["detection"]) ? [paired["width"], paired["detection"]["width"]] : [];
+  const [width, detectionWidth] = widths;
+  const derived =
+    pixelSizeUm !== null && typeof width === "number" && typeof detectionWidth === "number" && detectionWidth > 0
+      ? Number(((pixelSizeUm * width) / detectionWidth).toPrecision(4))
+      : null;
+  return {
+    pixelSizeUm,
+    detection: paired !== undefined,
+    detectionPixelSizeUm: typeof stated === "number" ? stated : derived,
+    age,
+    imageType,
+    hemispheres,
+  };
 }
 
 function cellOf(step: StepCount, sectionCount: number): CellState {
@@ -295,6 +315,7 @@ export function projectMeta(status: ProjectStatus, settings: ProjectSettings | n
     parts.push(
       isAgeRange(settings.age) ? AGE_LABELS[settings.age] : settings.age,
       settings.pixelSizeUm === null ? "Pixel size not set" : `${String(settings.pixelSizeUm)} µm / px`,
+      ...(settings.detection && settings.detectionPixelSizeUm !== null ? [`Detection ${String(settings.detectionPixelSizeUm)} µm / px`] : []),
       HEMISPHERE_LABELS[settings.hemispheres] ?? settings.hemispheres,
       IMAGE_TYPE_LABELS[settings.imageType] ?? settings.imageType,
     );

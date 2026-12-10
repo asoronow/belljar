@@ -22,9 +22,11 @@ const CHOSEN: NewProjectForm = { ...EMPTY_FORM, images: "/data/raw", folder: "/d
 test("a form starts with the settings a project has when none are given", () => {
   assert.deepEqual(EMPTY_FORM, {
     images: null,
+    detectionImages: null,
     folder: null,
     age: "adult",
     pixelSize: "",
+    detectionPixelSize: "",
     hemispheres: "whole",
     imageType: "auto",
   });
@@ -71,7 +73,7 @@ test("the form needs the images first, then where to save, then a pixel size tha
 });
 
 test("each need is told in one line", () => {
-  assert.equal(needText("images"), "Choose the folder of images");
+  assert.equal(needText("images"), "Choose the folder of alignment images");
   assert.equal(needText("folder"), "Choose where to save the project");
   assert.equal(needText("pixelSize"), "Pixel size must be a number above 0, or left empty");
 });
@@ -86,14 +88,14 @@ test("the params carry the folders and every setting, the pixel size null when n
   assert.deepEqual(createParams(CHOSEN), {
     folder: "/data/brain",
     images: "/data/raw",
-    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
+    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
   });
   assert.deepEqual(
     createParams({ ...CHOSEN, age: "p7_10", pixelSize: "0,65", hemispheres: "left", imageType: "brightfield" }),
     {
       folder: "/data/brain",
       images: "/data/raw",
-      settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "brightfield", hemispheres: "left" },
+      settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "brightfield", hemispheres: "left" },
     },
   );
 });
@@ -110,7 +112,7 @@ test("the params of an import carry the folders that were chosen and the setting
   assert.deepEqual(importParams({ ...CHOSEN, hemispheres: "left" }, { alignment: "/old/align", counts: "/old/counts" }), {
     folder: "/data/brain",
     sources: { images: "/data/raw", alignment: "/old/align", counts: "/old/counts" },
-    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left" },
+    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left" },
   });
 });
 
@@ -139,4 +141,25 @@ test("what an import did not bring in is told in a line each, the first five", (
   assert.equal(left.more, 2);
   assert.equal(notImportedText(7), "Imported. 7 items were not brought in");
   assert.deepEqual(notImportedOf({ folder: "/data/brain" }), { lines: [], more: 0 });
+});
+
+test("a second folder of images is passed on as the detection images, with their pixel size when one is typed", () => {
+  const paired: NewProjectForm = { ...CHOSEN, detectionImages: "/data/cells", pixelSize: "0.65" };
+
+  assert.equal(createParams(CHOSEN)?.detection_images, undefined);
+  assert.equal(createParams({ ...CHOSEN, detectionPixelSize: "x" })?.settings.detection_pixel_size_um, null);
+  assert.deepEqual(createParams(paired), {
+    folder: "/data/brain",
+    images: "/data/raw",
+    detection_images: "/data/cells",
+    settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
+  });
+  assert.equal(createParams({ ...paired, detectionPixelSize: "0.325" })?.settings.detection_pixel_size_um, 0.325);
+  assert.equal(needOf({ ...paired, detectionPixelSize: "0" }), "detectionPixelSize");
+  assert.equal(createParams({ ...paired, detectionPixelSize: "0" }), null);
+  assert.deepEqual(importParams(paired, { alignment: "/old/alignment" })?.sources, {
+    alignment: "/old/alignment",
+    images: "/data/raw",
+    detection_images: "/data/cells",
+  });
 });

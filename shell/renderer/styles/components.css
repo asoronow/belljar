@@ -694,6 +694,16 @@
   display: none;
 }
 
+.field[hidden],
+.choices[hidden] {
+  display: none;
+}
+
+.screen__top .choices {
+  grid-template-columns: repeat(2, auto);
+  flex: none;
+}
+
 /* The edits of the labels of a section */
 
 .edit-bar [hidden] {

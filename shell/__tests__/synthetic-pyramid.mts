@@ -142,10 +142,10 @@ export function syntheticMeta(section: SyntheticSection, source: string): Record
  * place of any that are there. They are written beside and moved in, so the
  * folder is gone for a moment, as when the server builds a section again.
  */
-export async function writeSyntheticTiles(folder: string, stem: string, section: SyntheticSection): Promise<void> {
+export async function writeSyntheticTiles(folder: string, stem: string, section: SyntheticSection, kept = "tiles"): Promise<void> {
   const tileSize = section.tileSize ?? 512;
-  const target = join(folder, "tiles", stem);
-  const building = join(folder, "tiles", `.${stem}.building`);
+  const target = join(folder, kept, stem);
+  const building = join(folder, kept, `.${stem}.building`);
   await rm(building, { recursive: true, force: true });
   const levels = levelSizes(section.width, section.height, tileSize);
   for (let channel = 0; channel < section.channels; channel++) {
