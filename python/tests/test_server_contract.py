@@ -8,6 +8,8 @@ answers. Write it again by running this test with ``BELLJAR_WRITE_FIXTURES=1``.
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import re
@@ -16,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
@@ -140,6 +143,29 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))
 
 
+def _pictures(value: Any) -> Any:
+    """Put its pixels where an answer carries a PNG.
+
+    The same picture is written as other bytes by another build of the
+    compression library, so the bytes of a PNG are not what an answer says.
+    """
+    if isinstance(value, dict):
+        return {
+            key: _pixels(item) if key.endswith("_png") else _pictures(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_pictures(item) for item in value]
+    return value
+
+
+def _pixels(png: Any) -> dict[str, Any]:
+    assert isinstance(png, str), png
+    with Image.open(io.BytesIO(base64.b64decode(png, validate=True))) as picture:
+        assert picture.format == "PNG"
+        return {"mode": picture.mode, "size": picture.size, "pixels": picture.tobytes().hex()}
+
+
 def test_answers_the_shell_reads_are_those_of_the_fixture(client: Client, tmp_path: Path) -> None:
     answers = _answers(client, tmp_path)
 
@@ -148,4 +174,4 @@ def test_answers_the_shell_reads_are_those_of_the_fixture(client: Client, tmp_pa
         FIXTURE.write_text(json.dumps(answers, indent=2) + "\n", encoding="utf-8")
 
     assert FIXTURE.is_file(), f"{FIXTURE} is missing; run with BELLJAR_WRITE_FIXTURES=1"
-    assert json.loads(FIXTURE.read_text(encoding="utf-8")) == answers
+    assert _pictures(json.loads(FIXTURE.read_text(encoding="utf-8"))) == _pictures(answers)
