@@ -278,7 +278,8 @@ const projects = new Map<string, FakeProject>(
 );
 // FAKE_SERVER_PROJECT_DIR names a folder that is really there, for a project whose tiles can
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
-// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out.
+// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
+// FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -293,7 +294,7 @@ if (projectDir !== undefined) {
   projects.set(
     projectDir,
     count === 6
-      ? fakeProject("Brain 7", 6, [6, 6])
+      ? fakeProject("Brain 7", 6, env["FAKE_SERVER_ESTIMATED"] === "1" ? [6, 6, 6] : [6, 6])
       : fakeProject("Brain 7", count, [], {
           steps: [
             [count, 0],
@@ -352,6 +353,45 @@ async function fetchAtlas(id: unknown, range: string): Promise<void> {
   } finally {
     runningJobs.delete(id);
   }
+}
+
+interface FakePosition {
+  section: string;
+  ap: number;
+  angle_x: number;
+  angle_y: number;
+  angles_linked: boolean;
+  hemisphere: string;
+  tilt_model: string;
+  source: string;
+}
+
+const positions = new Map<FakeProject, FakePosition[]>();
+const reviewed = new Set<FakeProject>();
+const AP_RANGE = [1, 1319];
+
+/** The positions of the sections the estimate step is done for, spread front to back. */
+function positionsOf(project: FakeProject): FakePosition[] {
+  let held = positions.get(project);
+  if (held === undefined) {
+    const [estimated] = project.steps[STEPS.indexOf("estimate")] ?? [0, 0];
+    held = Array.from({ length: estimated }, (_section, index) => ({
+        section: `s${String(index + 1)}`,
+        ap: 300 + Math.round((700 * index) / Math.max(estimated - 1, 1)),
+        angle_x: 2,
+        angle_y: -1.5,
+        angles_linked: true,
+        hemisphere: "W",
+        tilt_model: "rotation",
+        source: "estimated",
+      }));
+    positions.set(project, held);
+  }
+  return held;
+}
+
+function positionsAnswer(project: FakeProject): Record<string, unknown> {
+  return { sections: positionsOf(project), ap_range: AP_RANGE, angle_range: [-30, 30], reviewed: reviewed.has(project) };
 }
 
 /** The project of a folder, or null once the request was refused for there being none to read. */
@@ -602,6 +642,39 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       const found = projectAt(id, params);
       if (found !== null) {
         void buildTiles(id, ...found, params);
+      }
+      break;
+    }
+    case "review.positions.get": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        if (positionsOf(found[1]).length === 0) {
+          refuse(id, "The positions of this project have not been estimated");
+        } else {
+          result(positionsAnswer(found[1]));
+        }
+      }
+      break;
+    }
+    case "review.positions.set": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        const held = positionsOf(found[1]);
+        const given = Array.isArray(params["sections"]) ? (params["sections"] as Record<string, unknown>[]) : [];
+        const strange = given.find((position) => !held.some((row) => row.section === position["section"]));
+        if (strange !== undefined) {
+          refuse(id, `${String(strange["section"])} has no estimated position`);
+          break;
+        }
+        for (const position of given) {
+          const row = held.find((candidate) => candidate.section === position["section"]);
+          if (row !== undefined) {
+            const moved = row.ap !== position["ap"] || row.angle_x !== position["angle_x"] || row.angle_y !== position["angle_y"];
+            Object.assign(row, position, moved ? { source: "edited" } : {});
+          }
+        }
+        reviewed.add(found[1]);
+        result(positionsAnswer(found[1]));
       }
       break;
     }

@@ -72,6 +72,8 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "project.status": 30_000,
   "view.atlas_slice": 120_000,
   "view.region_at": 120_000,
+  "review.positions.get": 30_000,
+  "review.positions.set": 30_000,
 };
 
 /**
@@ -251,6 +253,31 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
 const atlasSlice: ParamsCheck = (params) => sliceParams(params, []);
 const regionAt: ParamsCheck = (params) => sliceParams(params, ["x", "y"]);
 
+const POSITION_FIELDS = ["section", "ap", "angle_x", "angle_y", "angles_linked"];
+
+const positionsSet: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "sections"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  const sections = params["sections"];
+  if (!Array.isArray(sections) || sections.length > SECTIONS_LIMIT) {
+    return refuse("sections must be a list of positions");
+  }
+  const passed: Record<string, unknown>[] = [];
+  for (const position of sections) {
+    if (!isRecord(position) || unknownField(position, POSITION_FIELDS) !== null || !isStem(position["section"])) {
+      return refuse("each position names a section, its ap, its two angles and whether they are linked");
+    }
+    const { section, ap, angle_x, angle_y, angles_linked } = position;
+    if (!isFiniteNumber(ap) || !isFiniteNumber(angle_x) || !isFiniteNumber(angle_y) || typeof angles_linked !== "boolean") {
+      return refuse("ap and the angles must be numbers, and angles_linked true or false");
+    }
+    passed.push({ section, ap, angle_x, angle_y, angles_linked });
+  }
+  return { ok: true, params: { folder: params["folder"], sections: passed } };
+};
+
 const tileMeta: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "stem"]);
   if (problem !== null) {
@@ -364,6 +391,8 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "view.build_tiles": buildTiles,
   "view.atlas_slice": atlasSlice,
   "view.region_at": regionAt,
+  "review.positions.get": folderOnly,
+  "review.positions.set": positionsSet,
   "settings.get": noParams,
   "settings.set": settingsSet,
   "settings.reset": settingsReset,
@@ -408,6 +437,8 @@ const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = [
   "project.status",
   "projects.forget",
   "view.build_tiles",
+  "review.positions.get",
+  "review.positions.set",
 ];
 
 const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";

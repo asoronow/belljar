@@ -5,6 +5,8 @@ import { el } from "./dom.mjs";
 import { isGuideHash } from "./guide-model.mjs";
 import { createGuideScreen } from "./guide-screen.mjs";
 import { createNewProjectScreen } from "./new-project-screen.mjs";
+import { positionsFolderOfHash } from "./positions-model.mjs";
+import { createPositionsScreen } from "./positions-screen.mjs";
 import { createProjectScreen } from "./project-screen.mjs";
 import { folderOfHash, projectHash } from "./projects-model.mjs";
 import { createProjectsScreen } from "./projects-screen.mjs";
@@ -21,7 +23,7 @@ declare global {
 const SECTIONS = ["projects", "setup", "guide", "credits"] as const;
 type Section = (typeof SECTIONS)[number];
 
-const ROUTES = ["projects", "new-project", "project", "section", "setup", "guide", "credits"] as const;
+const ROUTES = ["projects", "new-project", "project", "section", "positions", "setup", "guide", "credits"] as const;
 type Route = (typeof ROUTES)[number];
 
 const TITLES: Readonly<Record<Route, string>> = {
@@ -29,6 +31,7 @@ const TITLES: Readonly<Record<Route, string>> = {
   "new-project": "New project",
   project: "Project",
   section: "Section",
+  positions: "Positions",
   setup: "Setup",
   guide: "Guide",
   credits: "Credits",
@@ -40,6 +43,7 @@ const SECTION_OF: Readonly<Record<Route, Section>> = {
   "new-project": "projects",
   project: "projects",
   section: "projects",
+  positions: "projects",
   setup: "setup",
   guide: "guide",
   credits: "credits",
@@ -52,10 +56,13 @@ function routeOf(hash: string): Route {
   if (sectionOfHash(hash) !== null) {
     return "section";
   }
+  if (positionsFolderOfHash(hash) !== null) {
+    return "positions";
+  }
   if (isGuideHash(hash)) {
     return "guide";
   }
-  return ROUTES.find((route) => route !== "project" && route !== "section" && `#${route}` === hash) ?? "projects";
+  return ROUTES.find((route) => route !== "project" && route !== "section" && route !== "positions" && `#${route}` === hash) ?? "projects";
 }
 
 function start(root: HTMLElement, shell: ShellApi): void {
@@ -70,6 +77,7 @@ function start(root: HTMLElement, shell: ShellApi): void {
   const project = createProjectScreen(shell);
   const projects = createProjectsScreen(shell);
   const section = createSectionScreen(shell);
+  const positions = createPositionsScreen(shell);
   let shownRoute: Route | null = null;
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
@@ -84,6 +92,7 @@ function start(root: HTMLElement, shell: ShellApi): void {
     }),
     project,
     section,
+    positions,
     setup: createSetupScreen(shell, (mark) => {
       if (summary.textContent !== mark.word) {
         summary.replaceChildren(statusMark(mark, "bare"));
@@ -114,6 +123,10 @@ function start(root: HTMLElement, shell: ShellApi): void {
     const named = sectionOfHash(window.location.hash);
     if (route === "section" && named !== null) {
       section.open(named.folder, named.stem);
+    }
+    const reviewed = positionsFolderOfHash(window.location.hash);
+    if (route === "positions" && reviewed !== null) {
+      positions.open(reviewed);
     }
     screens[route].shown?.();
     if (moveFocus) {

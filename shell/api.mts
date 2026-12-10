@@ -44,6 +44,8 @@ export const SERVER_METHODS = [
   "view.build_tiles",
   "view.atlas_slice",
   "view.region_at",
+  "review.positions.get",
+  "review.positions.set",
   "settings.get",
   "settings.set",
   "settings.reset",

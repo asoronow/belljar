@@ -2,6 +2,7 @@ import type { ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, panel, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
+import { hasEstimates, positionsHash } from "./positions-model.mjs";
 import { parseSettings, parseStatus, projectMeta, stripOf, type StripStep } from "./projects-model.mjs";
 import { createSectionMap } from "./section-map.mjs";
 import { parseSections } from "./section-model.mjs";
@@ -37,6 +38,8 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
   const meta = el("p", { class: "screen__meta" });
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const strip = el("ol", { class: "steps", "aria-label": "Steps" });
+  // A link with no address is not one: it is told as unavailable and cannot be followed.
+  const positions = el("a", { class: "button button--quiet", role: "link", "aria-disabled": "true" }, "Positions");
   const sectionMap = createSectionMap();
   const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, sectionMap.element);
   sections.hidden = true;
@@ -47,6 +50,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       "div",
       { class: "screen__top" },
       el("div", { class: "screen__title" }, heading, meta),
+      positions,
       el("a", { class: "button button--quiet", href: "#projects" }, "Back"),
     ),
     bannerSlot,
@@ -61,6 +65,8 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     heading.textContent = "Project";
     meta.textContent = "";
     strip.replaceChildren();
+    positions.removeAttribute("href");
+    positions.setAttribute("aria-disabled", "true");
     sectionMap.setSections(folder, []);
     sections.hidden = true;
     bannerSlot.replaceChildren();
@@ -100,6 +106,10 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
     strip.replaceChildren(...stripOf(status).map(stripStep));
+    if (hasEstimates(status)) {
+      positions.setAttribute("href", positionsHash(folder));
+      positions.removeAttribute("aria-disabled");
+    }
     const listed = opened.ok ? parseSections(opened.result, status.steps.length) : [];
     sectionMap.setSections(folder, listed);
     sections.hidden = listed.length === 0;
