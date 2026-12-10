@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import io
 import json
-import pickle
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -40,8 +39,8 @@ def aligned(tmp_path: Path) -> Path:
     for folder in ("detections", "annotations"):
         (project.folder / folder).mkdir(exist_ok=True)
     for stem in STEMS[:2]:
-        np.save(project.output_path("align", stem), synthetic.labels())
-        project.output_path("detect", stem).write_bytes(pickle.dumps(synthetic.detections()))
+        synthetic.write_labels(project.folder / "annotations", stem, synthetic.labels())
+        synthetic.write_detections(project.folder / "detections", stem, synthetic.detections())
         project.mark("align", stem, "done", {})
     return project.folder
 

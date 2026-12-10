@@ -20,6 +20,7 @@ import pytest
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
 from belljar.server import BelljarServer
+from tests.count_synthetic import write_labels
 from tests.project_images import write_folder, write_tiff
 from tests.server_client import Client
 
@@ -104,8 +105,8 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     reviewed = Project.open(tmp_path / "stacks")
     labels = np.zeros((6, 8), dtype=np.uint32)
     labels[:, 4:] = 7
-    reviewed.output_path("align", "s1").parent.mkdir(exist_ok=True)
-    np.save(reviewed.output_path("align", "s1"), labels)
+    (reviewed.folder / "annotations").mkdir(exist_ok=True)
+    write_labels(reviewed.folder / "annotations", "s1", labels)
     reviewed.mark("align", "s1", "done", {})
     stacked = {"project": str(tmp_path / "stacks")}
     answers["review.alignment.get"] = result("review.alignment.get", stacked)
