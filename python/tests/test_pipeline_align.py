@@ -1104,7 +1104,7 @@ class TestInputs:
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
                 "positions_atlas": world.POSITIONS_ATLAS,
-                "alignments": world.rows(["intact"], hemisphere="R"),
+                "alignments": world.rows(["intact"], hemisphere="X"),
             }
         )
 
@@ -1130,7 +1130,7 @@ class TestInputs:
                 "input_dir": sections,
                 "output_dir": tmp_path / "aligned",
                 "positions_atlas": world.POSITIONS_ATLAS,
-                "alignments": [*world.rows(["intact"], hemisphere="R"), *world.rows(absent)],
+                "alignments": [*world.rows(["intact"], hemisphere="X"), *world.rows(absent)],
             }
         )
 
@@ -1307,7 +1307,7 @@ class TestFilesOfARun:
             home,
             sections,
             aligned,
-            [*world.rows(["intact"], hemisphere="R"), *world.rows(["brightfield"])],
+            [*world.rows(["intact"], hemisphere="X"), *world.rows(["brightfield"])],
         )
 
         assert second.success
@@ -1393,7 +1393,7 @@ class TestFilesOfARun:
     ) -> None:
         aligned = tmp_path / "aligned"
         self._run(home, sections, aligned, world.rows(["intact", "brightfield"]))
-        self._run(home, sections, aligned, world.rows(["intact"], hemisphere="R"))
+        self._run(home, sections, aligned, world.rows(["intact"], hemisphere="X"))
         detections = tmp_path / "detections"
         detections.mkdir()
         for name in ("intact", "brightfield"):
