@@ -83,7 +83,7 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     # How long the rest will take differs from run to run; that a frame tells it does not.
     answers["project.create progress"] = [
         {**told, "eta_seconds": None if told["eta_seconds"] is None else 0.0}
-        for told in client.progress(creating)
+        for told in [*client.starts(creating), *client.progress(creating)]
     ]
     # The recent projects name a folder by its real path, the project by the path given.
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))

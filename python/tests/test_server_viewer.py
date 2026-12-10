@@ -464,8 +464,14 @@ class TestAtlasSlice:
             answer = client.call("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
 
         assert answer["error"]["code"] == INTERNAL_ERROR
-        assert answer["error"]["data"]["type"] == "AtlasUnavailableError"
+        data = answer["error"]["data"]
+        assert data["type"] == "AtlasUnavailableError"
         assert answer["error"]["message"] == (
+            "The atlas for brains of P4 to P6 is not ready on this machine."
+        )
+        assert (data["reason"], data["age_range"]) == ("atlas_missing", "p4_6")
+        assert data["atlas_name"] == "demba_allen_seg_dev_mouse_p4_20um"
+        assert data["detail"] == (
             "The atlas demba_allen_seg_dev_mouse_p4_20um is not on this machine, and nothing "
             "is downloaded with fetching off. Run belljar atlas fetch --age-range p4_6 to "
             "download it."
@@ -615,6 +621,59 @@ class TestOneAtlas:
 
         assert atlas.loads == 1
         assert len(atlas.made) == 1
+
+
+class TestTilesStatus:
+    def test_every_section_is_told_of_in_the_order_of_the_project(
+        self, client: Client, folder: Path, images: Path
+    ) -> None:
+        client.call("view.build_tiles", {"folder": str(folder), "sections": ["s1", "s2"]})
+        tifffile.imwrite(images / "s2.tif", np.ones((40, 61), dtype=np.uint16))
+
+        answer = client.call("view.tiles_status", {"folder": str(folder)})
+
+        assert answer["result"] == {
+            "sections": [
+                {"section": "s1", "tiles": "current"},
+                {"section": "s2", "tiles": "stale"},
+                {"section": "s3", "tiles": "none"},
+            ]
+        }
+
+    def test_sections_named_are_told_of_and_no_other(self, client: Client, folder: Path) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(folder), "sections": ["s3"]})
+
+        assert answer["result"] == {"sections": [{"section": "s3", "tiles": "none"}]}
+
+    def test_it_is_answered_while_a_job_runs(
+        self, server: BelljarServer, client: Client, folder: Path
+    ) -> None:
+        job = HeldJob()
+        server.register_job("test.job", job.accept)
+        job_id = client.request("test.job")
+        job.wait_until_held()
+
+        answer = client.call("view.tiles_status", {"folder": str(folder)})
+        job.release.set()
+
+        assert len(answer["result"]["sections"]) == 3
+        assert client.response()["id"] == job_id
+
+    @pytest.mark.parametrize(
+        "params",
+        [{"sections": ["nowhere"]}, {"folder": "relative"}, {"sections": "s1"}, {"more": 1}],
+    )
+    def test_params_that_do_not_fit_are_refused(
+        self, client: Client, folder: Path, params: dict[str, Any]
+    ) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(folder), **params})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+
+    def test_folder_that_holds_no_project_is_refused(self, client: Client, tmp_path: Path) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(tmp_path / "nowhere")})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
 
 
 class TestBuildTiles:

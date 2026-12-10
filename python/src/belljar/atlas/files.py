@@ -81,6 +81,7 @@ class AtlasFileMismatchError(AtlasFilesError, FileMismatchError):
 class AtlasFile(RegisteredFile):
     """One volume of the atlas, stored as a gzip NRRD file."""
 
+    kind: ClassVar[str] = "atlas"
     fetch_command: ClassVar[str] = "belljar atlas fetch"
     unavailable_error: ClassVar[type[FileUnavailableError]] = AtlasFileUnavailableError
     mismatch_error: ClassVar[type[FileMismatchError]] = AtlasFileMismatchError

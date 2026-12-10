@@ -48,7 +48,9 @@ test("the status of the atlas tells every age range, and a fetch for one makes i
   assert.ok(fetched.ok);
   assert.equal(fetchSucceeded(fetched.result), true);
   assert.equal(parseAgeRanges(fetched.result)?.p4_6, true);
-  assert.ok(progress.length > 0 && progress.every((told) => told.method === "atlas.fetch" && told.total === 100));
+  const [start, ...reports] = progress;
+  assert.deepEqual([start?.method, start?.current, start?.total], ["atlas.fetch", 0, 0]);
+  assert.ok(reports.length > 0 && reports.every((told) => told.method === "atlas.fetch" && told.total === 100));
 });
 
 test("an atlas whose download fails answers without success, and its row offers another try", async () => {

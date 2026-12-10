@@ -144,6 +144,7 @@ test("a project is made of generated images, opened, and listed among the recent
   assert.deepEqual(
     progress.map((told) => [told.method, told.current, told.total, told.section]),
     [
+      ["project.create", 0, 0, null],
       ["project.create", 0, 3, "section_001"],
       ["project.create", 1, 3, "section_002"],
       ["project.create", 2, 3, "section_003"],
@@ -171,6 +172,7 @@ test("the tiles of a section are built by the real server and read as a pyramid 
   assert.deepEqual(
     progress.map((told) => [told.method, told.current, told.total, told.section]),
     [
+      ["view.build_tiles", 0, 0, null],
       ["view.build_tiles", 0, 1, "section_001"],
       ["view.build_tiles", 1, 1, null],
     ],
@@ -191,6 +193,12 @@ test("the window and the real server agree on which tiles are to be built again"
   const build = async (): Promise<unknown> => resultOf(await ask("view.build_tiles", { folder, sections: [stem] }), "view.build_tiles");
   const built = { built: [stem], current: [], failed: [] };
   const current = { built: [], current: [stem], failed: [] };
+  const told = async (): Promise<unknown> => {
+    assert.ok(client !== null);
+    return client.call("view.tiles_status", { folder, sections: [stem] }, { timeoutMs: 5_000 });
+  };
+  const stands = (state: string): unknown => ({ sections: [{ section: stem, tiles: state }] });
+  assert.deepEqual(await told(), stands("none"));
 
   assert.deepEqual(await build(), built);
   assert.deepEqual([await tiles(), await build()], ["ready", current]);
@@ -209,7 +217,9 @@ test("the window and the real server agree on which tiles are to be built again"
   // The image as it was read is kept outside the project: the server alone tells of it.
   await rm(projected);
   assert.deepEqual([await tiles(), await build()], ["ready", built]);
+  assert.deepEqual(await told(), stands("current"));
   await utimes(raw, new Date(), new Date(Date.now() + 5_000));
+  assert.deepEqual(await told(), stands("stale"));
   assert.deepEqual([await tiles(), await build()], ["ready", built]);
 
   const unknown = await ask("view.build_tiles", { folder, sections: ["nothing"] });
