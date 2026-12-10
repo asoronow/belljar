@@ -21,6 +21,7 @@ from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
+from belljar.pipeline.project_run import detection_model
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
@@ -125,7 +126,15 @@ class DetectStep(PipelineStep[DetectParams]):
     ) -> StepResult:
         asked = expect(params, DetectProjectParams)
         config = self.config.detection
-        model = create_detection_model(asked.model_path, config)
+        model_path = detection_model(self.config, asked)
+        if not model_path.is_file():
+            return run.cannot_run(
+                None,
+                f"Detection model not found: {model_path}",
+                "weights_missing",
+                "The detection model is not ready on this machine.",
+            )
+        model = create_detection_model(model_path, config)
 
         def detect(planned: Planned) -> dict[str, Any]:
             results = [
