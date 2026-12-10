@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Protocol, cast
 import cv2
 import numpy as np
 
+from belljar.registration.device import preferred_device
+
 if TYPE_CHECKING:
     import torch
     from numpy.typing import NDArray
@@ -93,6 +95,11 @@ class _Dinov2Extractor:
         self._model = model
         self._device = device
         self._long_side = long_side
+
+    @property
+    def device(self) -> str | torch.device:
+        """The device the model runs on."""
+        return self._device
 
     def __call__(self, image: GreyImage, *, long_side: int | None = None) -> torch.Tensor:
         import torch
@@ -180,7 +187,6 @@ def load_dinov2_extractor(
         raise ValueError(f"DINOv2 weights must be a {WEIGHTS_SUFFIX} file, got {path}")
 
     import timm
-    import torch
 
     # A file named in the pretrained settings takes precedence over the hub as the source of
     # the weights, and they go through the same conversion as the ones the hub serves.
@@ -201,12 +207,7 @@ def load_dinov2_extractor(
     if device is not None:
         return _extractor(model.to(device), device, long_side)
 
-    if torch.backends.mps.is_available():
-        preferred = "mps"
-    elif torch.cuda.is_available():
-        preferred = "cuda"
-    else:
-        preferred = "cpu"
+    preferred: str = preferred_device()
     try:
         model = model.to(preferred)
     # Moving a model fails in backend-specific ways (a dtype the accelerator lacks, no memory

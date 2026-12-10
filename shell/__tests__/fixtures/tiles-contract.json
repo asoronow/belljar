@@ -1,5 +1,25 @@
 {
   "tile_size": 512,
+  "tiles_status": {
+    "sections": [
+      {
+        "section": "s_current",
+        "tiles": "current"
+      },
+      {
+        "section": "s_none",
+        "tiles": "none"
+      },
+      {
+        "section": "s_stale",
+        "tiles": "stale"
+      },
+      {
+        "section": "s_unreadable",
+        "tiles": "unreadable"
+      }
+    ]
+  },
   "metas": [
     {
       "version": 1,

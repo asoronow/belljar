@@ -7,7 +7,7 @@ filtering to improve tissue visibility before registration/detection.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -18,13 +18,15 @@ from skimage.morphology import disk, white_tophat
 from belljar.io.atomic import written_whole
 from belljar.io.formats import check_unique_stems, list_images, section_stem
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import SharpenParams
+from belljar.pipeline.params import SharpenParams, SharpenProjectParams, expect
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import Planned, ProjectRun
 
 logger = logging.getLogger(__name__)
 
@@ -142,3 +144,20 @@ class SharpenStep(PipelineStep[SharpenParams]):
             metrics={"files_processed": processed, "files_total": len(files)},
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        asked = expect(params, SharpenProjectParams)
+
+        def sharpen(planned: Planned) -> dict[str, Any]:
+            img = tiff.imread(str(planned.inputs["image"]))
+            result = sharpen_image(
+                img, equalize=asked.equalize, radius=asked.radius, amount=asked.amount
+            )
+            with written_whole(planned.output) as part:
+                tiff.imwrite(part, result)
+            return {"height": result.shape[0], "width": result.shape[1]}
+
+        run.each(progress, "Sharpening", sharpen)
+        return run.result(output_path=run.project.folder / "sharpened")

@@ -12,11 +12,14 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 
 from belljar.atlas.factory import create_atlas_provider
 from belljar.pipeline.params import StepParams
+from belljar.pipeline.shared_models import SharedModels
 
 if TYPE_CHECKING:
     from belljar.atlas.source import AtlasSource
     from belljar.config import BelljarConfig
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import ProjectRun
     from belljar.types import StepResult
 
 P = TypeVar("P", bound=StepParams)
@@ -31,10 +34,23 @@ class PipelineStep(ABC, Generic[P]):
     """
 
     def __init__(
-        self, config: BelljarConfig, atlas_provider: AtlasSource | None = None
+        self,
+        config: BelljarConfig,
+        atlas_provider: AtlasSource | None = None,
+        models: SharedModels | None = None,
     ) -> None:
+        """Make the step.
+
+        Args:
+            config: Application settings.
+            atlas_provider: The atlas; made from the settings on first use
+                when omitted.
+            models: Holder the step takes its models from, which may
+                outlive the step; one of the step's own when omitted.
+        """
         self.config = config
         self._atlas_provider = atlas_provider
+        self.models = models if models is not None else SharedModels()
 
     @property
     @abstractmethod
@@ -72,3 +88,23 @@ class PipelineStep(ABC, Generic[P]):
             StepResult with success/failure, metrics, and any warnings.
         """
         ...
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        """Run the step for the sections of a project that ``run`` has planned.
+
+        Each section is read from the files ``run`` names for it, its output
+        written whole at the path ``run`` names, and its state recorded
+        through ``run``. Cancelling is as in :meth:`run`.
+
+        Args:
+            progress: Takes the reports of the run and tells when it was
+                cancelled.
+            params: What the step is asked for, of its own project model.
+            run: The sections to do, and where the outcome of each goes.
+
+        Returns:
+            The result ``run`` gives, with the outcome of every section.
+        """
+        raise NotImplementedError(f"{self.name} does not run in a project")

@@ -112,6 +112,7 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
           message: "",
           section: null,
           etaSeconds: null,
+        started: false,
         });
       });
       if (before.state !== "ready" && after.state === "ready") {

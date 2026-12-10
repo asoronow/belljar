@@ -36,6 +36,15 @@ function progress(id: unknown, current: number, total: number, message: string):
   });
 }
 
+/** What the worker of the real server sends when it takes a job up, before anything else of the job. */
+function started(id: unknown): void {
+  send({
+    jsonrpc: "2.0",
+    method: "progress",
+    params: { id, current: 0, total: 0, message: "Started", section: null, eta_seconds: null, started: true },
+  });
+}
+
 function file(name: string, size: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const here = !missing.has(name);
   return { name, state: here ? "verified" : "missing", size, size_on_disk: here ? size : null, ...extra };
@@ -47,7 +56,7 @@ function modelsStatus(): Record<string, unknown> {
 
 // FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
 // FAKE_SERVER_ATLAS_FAILS lists those whose download fails. The download of a young atlas
-// reports no progress, as that of the real server reports none, unless
+// reports its start and no progress after it, as that of the real server does, unless
 // FAKE_SERVER_ATLAS_PROGRESS is 1.
 // The age ranges are those the real server told of, as the contract fixture keeps them.
 const atlasContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "atlas-contract.json"), "utf8"));
@@ -84,6 +93,7 @@ function delay(ms: number): Promise<void> {
 
 async function fetchFiles(id: unknown, names: readonly string[], status: () => Record<string, unknown>): Promise<void> {
   const wanted = names.filter((name) => missing.has(name));
+  started(id);
   for (const name of wanted) {
     for (let step = 0; step <= 4; step++) {
       progress(id, step * 25, 100, `Downloading ${name}`);
@@ -330,6 +340,7 @@ function refuse(id: unknown, message: string): void {
 /** Make the atlas of a young age range ready: a download that can be stopped. */
 async function fetchAtlas(id: unknown, range: string): Promise<void> {
   runningJobs.add(id);
+  started(id);
   try {
     for (let step = 0; step <= 4 && !youngAtlases.has(range); step++) {
       if (cancelled.has(id)) {
@@ -454,6 +465,7 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   const folder = String(params["folder"]);
   const images = String(params["images"]);
   runningJobs.add(id);
+  started(id);
   try {
     if (projects.has(folder) && projects.get(folder)?.missing !== true) {
       refuse(id, `${folder} already holds a project`);
@@ -494,6 +506,93 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   }
 }
 
+/** The sections each step was run for, by project: asked again, they are passed over. */
+const stepsDone = new Set<string>();
+// FAKE_SERVER_STEP_FAILS=s2,s5 names the sections whose image a step run in a project does not find.
+const stepFails = new Set((env["FAKE_SERVER_STEP_FAILS"] ?? "").split(",").filter((stem) => stem !== ""));
+const stepMs = Number(env["FAKE_SERVER_STEP_MS"] ?? "0");
+const STEP_OUTPUTS: Record<string, string> = {
+  max_projection: "max",
+  sharpen: "sharpened",
+  estimate: "estimates/estimates.json",
+  align: "annotations",
+  detect: "detections",
+  count: "counts/count_results.csv",
+  collate: "counts/collated_results.csv",
+};
+
+/** Run a step in a project as the real server does: only the sections it has yet to be run for. */
+async function runStep(id: unknown, step: string, params: Record<string, unknown>): Promise<void> {
+  const found = projectAt(id, { folder: params["project"] });
+  if (found === null) {
+    return;
+  }
+  const [folder, project] = found;
+  const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
+  const unknown = wanted.find((stem) => !all.includes(stem));
+  if (unknown !== undefined) {
+    refuse(id, `the project has no section '${unknown}'`);
+    return;
+  }
+  const key = (stem: string): string => `${folder}\n${step}\n${stem}`;
+  const outcomes = new Map<string, Record<string, unknown>>();
+  const told = (stem: string, outcome: string, reason: string | null = null, error: string | null = null): void => {
+    outcomes.set(stem, { section: stem, outcome, reason, error });
+  };
+  const sections = (): unknown[] => wanted.map((stem) => outcomes.get(stem) ?? { section: stem, outcome: "cancelled", reason: null, error: null });
+  for (const stem of wanted) {
+    if (stepFails.has(stem)) {
+      told(stem, "failed", "input_missing", "The image of the section is not there.");
+    } else if (params["force"] !== true && stepsDone.has(key(stem))) {
+      told(stem, "skipped");
+    }
+  }
+  const planned = wanted.filter((stem) => !outcomes.has(stem));
+  runningJobs.add(id);
+  started(id);
+  try {
+    for (const [index, stem] of planned.entries()) {
+      if (cancelled.has(id)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Request cancelled", data: { sections: sections() } } });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        method: "progress",
+        params: { id, current: index, total: planned.length, message: `Processing ${stem}`, section: stem, eta_seconds: index === 0 ? null : 0 },
+      });
+      await delay(stepMs);
+      stepsDone.add(key(stem));
+      told(stem, "done");
+    }
+    if (planned.length > 0) {
+      progress(id, planned.length, planned.length, "Done");
+    }
+    const count = (outcome: string): number => [...outcomes.values()].filter((section) => section["outcome"] === outcome).length;
+    const index = STEPS.indexOf(step);
+    if (index >= 0) {
+      const done = all.filter((stem) => stepsDone.has(key(stem))).length;
+      const now: readonly [number, number] = [done, count("failed")];
+      project.steps = project.steps.map((counts, at) => (at === index ? now : counts));
+    }
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        success: count("done") > 0 || count("failed") === 0,
+        output_path: `${folder}/${STEP_OUTPUTS[step] ?? step}`,
+        metrics: { sections_done: count("done"), sections_skipped: count("skipped"), sections_failed: count("failed") },
+        errors: [],
+        warnings: [],
+        sections: sections(),
+      },
+    });
+  } finally {
+    runningJobs.delete(id);
+  }
+}
+
 /** The sections whose tiles this server built: asked again, they are current and not built anew. */
 const builtSections = new Set<string>();
 const keyOf = (folder: string, stem: string): string => `${folder}\n${stem}`;
@@ -513,6 +612,7 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
     return;
   }
   runningJobs.add(id);
+  started(id);
   try {
     for (const [index, stem] of wanted.entries()) {
       send({
@@ -555,6 +655,32 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
   } finally {
     runningJobs.delete(id);
   }
+}
+
+// FAKE_SERVER_TILES_STATE names sections whose tiles are told of otherwise than by the files
+// that are there, as "s2:stale,s3:unreadable".
+const TILES_STATES: readonly string[] = ["none", "current", "stale", "unreadable"];
+const tilesStated = new Map(
+  (env["FAKE_SERVER_TILES_STATE"] ?? "")
+    .split(",")
+    .map((entry) => entry.split(":"))
+    .flatMap(([stem, state]): [string, string][] => (stem !== undefined && state !== undefined && TILES_STATES.includes(state) ? [[stem, state]] : [])),
+);
+
+/** How the tiles of the sections stand, as `view.tiles_status` of the real server answers. */
+function tilesStatus(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): void {
+  const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
+  const unknown = wanted.find((stem) => !all.includes(stem));
+  if (unknown !== undefined) {
+    refuse(id, `the project has no section '${unknown}'`);
+    return;
+  }
+  const sections = wanted.map((stem) => ({
+    section: stem,
+    tiles: tilesStated.get(stem) ?? (existsSync(join(folder, "tiles", stem, "meta.json")) ? "current" : "none"),
+  }));
+  send({ jsonrpc: "2.0", id, result: { sections } });
 }
 
 const SLICE_SIZE = { width: 228, height: 160 };
@@ -638,6 +764,19 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "project.create":
       void createProject(id, params);
       break;
+    case "pipeline.max_projection":
+    case "pipeline.sharpen":
+    case "pipeline.estimate":
+    case "pipeline.align":
+    case "pipeline.detect":
+    case "pipeline.count":
+    case "pipeline.collate":
+      if (typeof params["project"] === "string") {
+        void runStep(id, method.slice("pipeline.".length), params);
+      } else {
+        refuse(id, "Invalid params: project: the stand-in runs a step in a project only");
+      }
+      break;
     case "view.build_tiles": {
       const found = projectAt(id, params);
       if (found !== null) {
@@ -678,6 +817,13 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       }
       break;
     }
+    case "view.tiles_status": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        tilesStatus(id, ...found, params);
+      }
+      break;
+    }
     case "view.atlas_slice":
       query(id, "view.atlas_slice", () => ({
         ...SLICE_SIZE,
@@ -714,7 +860,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       break;
     case "system.status":
       result({
-        gpu: { available: hasGpu, name: hasGpu ? "Test GPU" : null },
+        gpu: { available: hasGpu, kind: hasGpu ? "cuda" : null, name: hasGpu ? "Test GPU" : null },
         disk: { path: "/data", free_bytes: 412e9 },
       });
       break;

@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from belljar.registration.device import preferred_device
+
 if TYPE_CHECKING:
     import torch
 
@@ -65,12 +67,7 @@ def load_sam_predictor(
     if device is not None:
         return SamPredictor(model.to(device))
 
-    if torch.backends.mps.is_available():
-        preferred = "mps"
-    elif torch.cuda.is_available():
-        preferred = "cuda"
-    else:
-        preferred = "cpu"
+    preferred = preferred_device()
     try:
         model = model.to(preferred)
     # An accelerator can reject the model in backend-specific ways (an operator or a dtype it

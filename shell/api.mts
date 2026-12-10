@@ -26,7 +26,20 @@ export interface Progress {
   readonly message: string;
   readonly section: string | null;
   readonly etaSeconds: number | null;
+  /** True of the one report a job sends when the server takes it up; until then it waits its turn. */
+  readonly started: boolean;
 }
+
+/** The steps of the pipeline, each run in the project of a folder. */
+export const STEP_METHODS = [
+  "pipeline.max_projection",
+  "pipeline.sharpen",
+  "pipeline.estimate",
+  "pipeline.align",
+  "pipeline.detect",
+  "pipeline.count",
+  "pipeline.collate",
+] as const;
 
 export const SERVER_METHODS = [
   "ping",
@@ -49,10 +62,11 @@ export const SERVER_METHODS = [
   "settings.get",
   "settings.set",
   "settings.reset",
+  ...STEP_METHODS,
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
-export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles"] as const;
+export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles", ...STEP_METHODS] as const;
 
 /**
  * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
@@ -99,6 +113,7 @@ export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];
 export type JobMethod = (typeof JOB_METHODS)[number];
+export type StepMethod = (typeof STEP_METHODS)[number];
 export type ShellMethod = (typeof SHELL_METHODS)[number];
 export type Method = ServerMethod | ShellMethod;
 

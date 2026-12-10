@@ -189,12 +189,18 @@ class Section(_Model):
         source: The absolute path of the raw image.
         width: Width of the image in pixels.
         height: Height of the image in pixels.
-        channels: Samples per pixel.
+        channels: Channels of the image, as the display tiles show them
+            (:mod:`belljar.viewer.tiles`): those of the channel axis of a
+            TIFF, whether they are kept as pages or not, or without one the
+            samples of a pixel; one for a grey PNG or JPEG, and three for
+            any other, its alpha left out.
         bit_depth: Bits per sample; None when the format does not tell.
-        planes: Number of images the file holds one after another: the pages
-            of a TIFF, which for a stack of several channels or times kept
-            as pages of their own counts every one of them, and 1 for a PNG
-            or a JPEG.
+        planes: Planes of each channel, which are shown and processed as
+            their maximum: 1 for a PNG or a JPEG. For a TIFF whose layout
+            the tiles are not made of (a time axis, an alpha sample, pages
+            that are no stack), ``channels`` is the samples of a pixel and
+            ``planes`` the number of pages. So are both in a project made
+            before the two were read this way.
         size_bytes: Size of the file.
         steps: The state of each step that has been run.
     """
@@ -541,6 +547,56 @@ class Project:
                     self._lines[stem] = line
                 raise
             self._record("step", step=step, section=stem, status=status, summary=kept)
+
+    def mark_many(
+        self,
+        step: StepName,
+        marks: dict[str, tuple[Literal["done", "failed"], dict[str, Any]]],
+    ) -> None:
+        """Record how a step stands for several sections, writing ``project.json`` once.
+
+        Args:
+            step: The step.
+            marks: The status and the summary of each section, by its stem.
+
+        Raises:
+            ProjectError: As :meth:`mark` raises it; nothing is recorded then.
+        """
+        from belljar.io.strict_json import strict
+
+        _output(step)
+        states: dict[str, StepState] = {}
+        for stem, (status, summary) in marks.items():
+            try:
+                states[stem] = StepState(status=status, summary=strict(summary))
+            except TypeError as error:
+                raise ProjectError(f"summary: {error}") from error
+            except ValidationError as error:
+                raise ProjectError("; ".join(_messages(error))) from error
+        with self._lock:
+            self._refresh()
+            sections = {stem: self._section(stem) for stem in states}
+            before = {
+                stem: (section.steps, self._lines.pop(stem, None))
+                for stem, section in sections.items()
+            }
+            for stem, section in sections.items():
+                section.steps = {**section.steps, step: states[stem]}
+            try:
+                self._save()
+            except BaseException:
+                for stem, (steps, line) in before.items():
+                    sections[stem].steps = steps
+                    if line is None:
+                        self._lines.pop(stem, None)
+                    else:
+                        self._lines[stem] = line
+                raise
+            self._record(
+                "steps",
+                step=step,
+                sections={stem: state.status for stem, state in states.items()},
+            )
 
     def set_order(self, stems: Sequence[str]) -> None:
         """Put the sections in the order given.
@@ -924,26 +980,29 @@ def _read_section(source: Path) -> Section:
 
 
 _Header = tuple[int, int, int, "int | None", int]
-"""Width, height, samples per pixel, bits per sample and number of images of a file."""
+"""Width, height, channels, bits per sample and planes per channel of a file."""
 
 
 def _tiff_header(source: Path) -> _Header:
     import tifffile
 
+    from belljar.io.formats import tiff_layout
+
     with tifffile.TiffFile(source) as file:
         page = file.pages[0]
         if not isinstance(page, tifffile.TiffPage):
             raise ValueError("the file holds no image")
-        return (
-            page.imagewidth,
-            page.imagelength,
-            page.samplesperpixel,
-            page.bitspersample,
-            len(file.pages),
-        )
+        series = file.series[0]
+        layout = None if page.extrasamples else tiff_layout(series.axes, series.shape)
+        channels, planes = layout or (page.samplesperpixel, len(file.pages))
+        return (page.imagewidth, page.imagelength, channels, page.bitspersample, planes)
 
 
 _PILLOW_FORMATS = ("PNG", "JPEG")
+
+_PILLOW_GREY = frozenset({"1", "L", "I;16", "I;16L", "I;16B", "I;16N", "I", "F"})
+"""The modes of an image of one channel. An image of any other mode is decoded into three colours,
+a grey one with an alpha among them."""
 
 _PILLOW_BITS = {
     "1": 1,
@@ -988,7 +1047,7 @@ def _pillow_header(source: Path) -> _Header:
                 return (
                     image.width,
                     image.height,
-                    len(image.getbands()),
+                    1 if image.mode in _PILLOW_GREY else 3,
                     _PILLOW_BITS.get(image.mode),
                     getattr(image, "n_frames", 1),
                 )

@@ -123,14 +123,14 @@ class TestCreate:
         assert (section.channels, section.bit_depth, section.planes) == (1, 8, 1)
         assert section.size_bytes == image.stat().st_size
 
-    def test_what_a_stack_is_is_read_from_its_header(self, tmp_path: Path) -> None:
+    def test_what_a_tiff_is_is_read_from_its_header(self, tmp_path: Path) -> None:
         image = write_tiff(tmp_path / "a.ome.tif", width=31, height=17, planes=4, channels=3)
 
         section = Project.create(tmp_path / "p", [image]).state.sections[0]
 
         assert section.stem == "a"
         assert (section.width, section.height) == (31, 17)
-        assert (section.channels, section.bit_depth, section.planes) == (3, 16, 4)
+        assert (section.channels, section.bit_depth, section.planes) == (3, 16, 1)
 
     def test_name_is_that_of_the_folder_unless_one_is_given(
         self, tmp_path: Path, images: Path

@@ -113,7 +113,18 @@ class Client:
         return self.response()
 
     def progress(self, request_id: Any) -> list[dict[str, Any]]:
-        """The params of the progress notifications of a request read so far, without its id."""
+        """The params of the reports of a request read so far, without its id.
+
+        The notification that the job was taken up is not among them:
+        :meth:`starts` has it.
+        """
+        return [params for params in self._notified(request_id) if "started" not in params]
+
+    def starts(self, request_id: Any) -> list[dict[str, Any]]:
+        """The params of the notifications that the job was taken up, without its id."""
+        return [params for params in self._notified(request_id) if "started" in params]
+
+    def _notified(self, request_id: Any) -> list[dict[str, Any]]:
         of_the_request = [
             dict(sent["params"])
             for sent in self.notifications

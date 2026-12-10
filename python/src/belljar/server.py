@@ -82,10 +82,15 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     ``atlas.status`` also tells for every age range whether its atlas is on
     this machine.
 ``system.status``
-    What the machine offers a run: ``{"gpu": {"available": bool, "name": str |
-    null}, "disk": {"path": str, "free_bytes": int | null}}``. Only a CUDA
-    device counts as a GPU. The first request imports torch, which takes a
-    few seconds during which no other request is read; no model is loaded.
+    What the machine offers a run: ``{"gpu": {"available": bool, "kind":
+    "cuda" | "mps" | null, "name": str | null}, "disk": {"path": str,
+    "free_bytes": int | null}}``. The GPU told of is the device the
+    registration models pick for themselves: the Apple GPU when torch can use
+    it (``"mps"``), then a CUDA device, and none when they would run on the
+    CPU. ``name`` is that of the CUDA device, or of the Apple chip when the
+    system tells it and ``"Apple GPU"`` otherwise. The first request imports
+    torch, which takes a few seconds during which no other request is read;
+    no model is loaded.
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
 ``project.open``
@@ -144,6 +149,19 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     reviewed, adds one line to the history and answers as
     ``review.positions.get``. A section without an estimate or named twice,
     or a value out of its range, is answered with -32602.
+``view.tiles_status``
+    Params ``{"folder": str, "sections": [str]}``, the sections optional;
+    tells how the display tiles of the sections named, or of every section
+    of the project, stand: ``{"sections": [{"section": stem, "tiles":
+    "none" | "current" | "stale" | "unreadable"}]}``, in the order asked
+    for. ``"current"`` tiles are those ``view.build_tiles`` would pass over:
+    made of the best image the section has, as its file stands now,
+    wherever that file is. ``"stale"`` ones were made of another image, or
+    of that image before it changed, or have lost a tile the window starts
+    from, or belong to a section with no image left; ``"unreadable"`` ones
+    have a ``meta.json`` that does not say what they were made of. Per
+    section one small file is read and, where there are tiles, a handful
+    of files are looked up; no image is opened.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A
@@ -173,6 +191,21 @@ job in progress, or of another control request.
 
 A cancelled step leaves the files of the sections it finished and no file
 half written under its final name.
+
+A step takes the folders of its files, or the folder of a project in their
+place: ``{"project": <folder>, "sections": [<stem>, ...] | absent, "force":
+bool}`` beside the options of the step. It then reads and writes the fixed
+paths of the project, does only the sections it has yet to be run for, as
+:mod:`belljar.pipeline.project_run` tells, and records each in the project.
+Its result has, beside the fields of every step result, ``"sections"``: one
+``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
+"reason": str | null, "error": str | null}`` per section asked for, in the
+order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``,
+``failed``, or one of those of an atlas or a model that is not ready) and
+``error`` a sentence fit to show. A run in a project that was cancelled
+carries the same list as ``error.data.sections``. A step that could do
+nothing because an atlas or a model is not ready has ``"reason"`` in its
+result, and that sentence as its ``errors``, in a project or not.
 
 ``project.create`` takes ``{"folder": str, "images": str | [str], "name":
 str, "settings": {...}}``, the last two optional, and makes a project in the
@@ -230,8 +263,8 @@ within a moment.
     is answered when that is over: seconds to minutes, with no notification
     meanwhile. Nothing is downloaded for a slice: a BrainGlobe atlas that
     is not ready on this machine is an error of type
-    ``AtlasUnavailableError`` whose message names the command that fetches
-    it, which ``atlas.fetch`` does from the window. The reference of an
+    ``AtlasUnavailableError`` with the reason ``"atlas_missing"``, and
+    ``atlas.fetch`` makes it ready. The reference of an
     atlas that has no reference volume is painted from the labels of the
     slice.
 ``view.region_at``
@@ -270,6 +303,12 @@ a download, which counts bytes, the decoding of an atlas volume, which counts
 passes over its file, and what a step reports before its first section and
 after its last. Every notification of a job precedes its response.
 
+The first notification of every job tells that the worker has taken it up,
+and is the only one to carry ``"started": true``: ``current`` and ``total``
+are 0, ``message`` is ``"Started"`` and the rest null. A job that has sent
+none is still queued behind another. A job cancelled while it was queued
+sends none.
+
 Errors
 ------
 -32700
@@ -293,6 +332,18 @@ Errors
 -32603
     The method raised, or returned what JSON has no form for; ``message`` is
     the message of the exception and ``data`` its ``type`` and ``traceback``.
+    When what was raised says that an atlas or a weight file is not ready,
+    ``message`` is a sentence fit to show, which names no command, and
+    ``data`` also holds ``reason`` and ``detail``, the message of the
+    exception. ``reason`` is ``"atlas_missing"`` or ``"atlas_mismatch"``,
+    with ``age_range``, the age range the atlas is of, or null for an atlas
+    of none, and ``file`` for a file of the adult atlas or ``atlas_name``
+    for a BrainGlobe atlas; or ``"weights_missing"`` or
+    ``"weights_mismatch"``, with ``file``, the name ``models.status`` gives
+    the file. A file is missing when it is not there and was not obtained,
+    and a mismatch when it is there and is not the registered one. A step
+    that finds the same answers with a result, whose ``errors`` say it in
+    the words of the command line.
 -32800
     The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
     standard input; or the viewer request was replaced by a newer one of its
@@ -331,8 +382,17 @@ from belljar.io.project import (
 )
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
+from belljar.pipeline.not_ready import not_ready as _not_ready
+from belljar.pipeline.params import ProjectStepParams
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
-from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
+from belljar.pipeline.project_run import run_in_project
+from belljar.pipeline.shared_models import SharedModels
+from belljar.pipeline.steps import (
+    STEP_NAMES,
+    params_model,
+    project_params_model,
+    step_class,
+)
 from belljar.types import TiltModel
 from belljar.viewer.shared_atlas import SharedAtlas
 
@@ -458,6 +518,9 @@ class _FrameWriter:
                 )
 
 
+STARTED_MESSAGE = "Started"
+
+
 class _JobProgress:
     """The progress of one job: notifications that carry the id of its request."""
 
@@ -469,21 +532,38 @@ class _JobProgress:
         self._cancelled = cancelled
         self._eta = SectionEta()
 
+    def started(self) -> None:
+        """Tell that the worker has taken the job up."""
+        self._notify(
+            {
+                "current": 0,
+                "total": 0,
+                "message": STARTED_MESSAGE,
+                "section": None,
+                "eta_seconds": None,
+                "started": True,
+            }
+        )
+
     def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         eta = None
         if section is not None:
             eta = self._eta.update(current, total, time.monotonic())
-        notification = {
-            "jsonrpc": "2.0",
-            "method": "progress",
-            "params": {
-                "id": self._request_id,
+        self._notify(
+            {
                 "current": min(current, total),
                 "total": total,
                 "message": message,
                 "section": section,
                 "eta_seconds": eta,
-            },
+            }
+        )
+
+    def _notify(self, params: dict[str, Any]) -> None:
+        notification = {
+            "jsonrpc": "2.0",
+            "method": "progress",
+            "params": {"id": self._request_id, **params},
         }
         # A report is not worth the run: one that cannot be encoded is left out.
         try:
@@ -616,8 +696,8 @@ class BelljarServer:
         self._jobs: dict[str, JobHandler] = {}
         self._views: dict[str, ViewHandler] = {}
         self._atlas = SharedAtlas()
-        # The steps are kept from one job to the next for the models they hold. Only the worker
-        # thread reads or writes these two.
+        self._models = SharedModels()
+        # Only the worker thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
         # Only the viewer thread reads or writes this one.
@@ -646,6 +726,7 @@ class BelljarServer:
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
         self.register_job("view.build_tiles", _view_build_tiles)
+        self.register_control("view.tiles_status", _view_tiles_status)
         self.register_view("view.atlas_slice", self._view_atlas_slice)
         self.register_view("view.region_at", self._view_region_at)
         for step_name in STEP_NAMES:
@@ -823,8 +904,10 @@ class BelljarServer:
 
     def _pipeline_job(self, step_name: str) -> JobHandler:
         def accept(params: Any) -> JobRun:
+            asked = _require_object(params)
+            of_step = project_params_model if "project" in asked else params_model
             try:
-                model = params_model(step_name).model_validate(_require_object(params))
+                model = of_step(step_name).model_validate(asked)
             except ValidationError as e:
                 raise _invalid_params(f"pipeline.{step_name}", e) from e
             config = self.config
@@ -832,7 +915,17 @@ class BelljarServer:
             def run(progress: Progress) -> dict[str, Any]:
                 # A viewer request may be loading the atlas the step is about to read.
                 with self._atlas.cancellable(progress.raise_if_cancelled):
-                    result = self._step(step_name, config).run(progress, model)
+                    if isinstance(model, ProjectStepParams):
+                        with _project_errors():
+                            result = run_in_project(
+                                step_name,
+                                config,
+                                model,
+                                progress,
+                                lambda settings: self._step(step_name, settings),
+                            )
+                    else:
+                        result = self._step(step_name, config).run(progress, model)
                 return _step_result_to_dict(result)
 
             return run
@@ -845,14 +938,16 @@ class BelljarServer:
         The steps are made again only when the settings differ in value from
         those the steps were made under. Every step reads the atlas the
         viewer reads, which outlives the steps while the atlas settings stay
-        as they are.
+        as they are, and takes its models from the holder of the server,
+        which keeps each while the weight file and the settings that define
+        it stay as they are.
         """
         if config != self._steps_config:
             self._steps = {}
             self._steps_config = config
         step = self._steps.get(step_name)
         if step is None:
-            step = step_class(step_name)(config, self._atlas.provider(config))
+            step = step_class(step_name)(config, self._atlas.provider(config), self._models)
             self._steps[step_name] = step
         return step
 
@@ -955,7 +1050,7 @@ class BelljarServer:
 
     def _system_status(self, params: Any = None) -> dict[str, Any]:
         """Report whether a CUDA GPU is there, and the space left for the data directory."""
-        return {"gpu": _cuda_gpu(), "disk": _free_disk(self.config.home_dir)}
+        return {"gpu": _gpu(), "disk": _free_disk(self.config.home_dir)}
 
     def _project_open(self, params: Any) -> dict[str, Any]:
         opened = _project_open(params)
@@ -1213,10 +1308,11 @@ class _Session:
 
     def _run(self, job: _Job) -> None:
         progress = _JobProgress(job.request_id, self._writer, job.cancelled)
+        progress.started()
         try:
             response = _result(job.request_id, job.run(progress))
-        except StepCancelled:
-            response = _cancelled(job.request_id)
+        except StepCancelled as stopped:
+            response = _cancelled(job.request_id, stopped.sections)
         # A job that exits the interpreter, or fails in any other way, is still answered, and
         # the worker goes on to the next.
         except BaseException as error:
@@ -1297,8 +1393,8 @@ def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
     }
 
 
-def _cuda_gpu() -> dict[str, Any]:
-    """Describe the first CUDA device, or say that there is none.
+def _gpu() -> dict[str, Any]:
+    """Describe the GPU the registration models pick, or say that there is none.
 
     An installation whose torch cannot be imported, or whose driver fails
     when asked, has no GPU to run on either, so every such failure is
@@ -1306,13 +1402,47 @@ def _cuda_gpu() -> dict[str, Any]:
     that does not load (an ``OSError``), a driver that raises.
     """
     try:
-        import torch
+        from belljar.registration.device import preferred_device
 
-        if torch.cuda.is_available():
-            return {"available": True, "name": str(torch.cuda.get_device_name(0))}
+        kind = preferred_device()
+        if kind == "cuda":
+            import torch
+
+            return {
+                "available": True,
+                "kind": kind,
+                "name": str(torch.cuda.get_device_name(0)),
+            }
+        if kind == "mps":
+            return {"available": True, "kind": kind, "name": _apple_gpu_name()}
     except Exception as error:
         logger.warning("No GPU can be told of (%s: %s)", type(error).__name__, error)
-    return {"available": False, "name": None}
+    return {"available": False, "kind": None, "name": None}
+
+
+_APPLE_GPU = "Apple GPU"
+_CHIP_NAME_SECONDS = 2
+
+
+def _apple_gpu_name() -> str:
+    """The name of the Apple chip, whose GPU it is; a general name when it is not told."""
+    import subprocess
+
+    try:
+        told = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            timeout=_CHIP_NAME_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return _APPLE_GPU
+    chip = told.stdout.strip()
+    # An Intel Mac names its processor here, which is not the GPU that torch runs on.
+    if told.returncode != 0 or not chip.startswith("Apple "):
+        return _APPLE_GPU
+    return chip
 
 
 def _free_disk(directory: Path) -> dict[str, Any]:
@@ -1482,6 +1612,15 @@ def _view_build_tiles(params: Any) -> JobRun:
     return run
 
 
+def _view_tiles_status(params: Any) -> dict[str, Any]:
+    request = _project_request(_BuildTilesParams, "view.tiles_status", params)
+    from belljar.viewer.tile_status import tiles_status
+
+    with _project_errors():
+        status = tiles_status(Project.open(request.folder), request.sections)
+    return {"sections": [{"section": stem, "tiles": tiles} for stem, tiles in status.items()]}
+
+
 def _project_open(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
@@ -1589,13 +1728,18 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     """
     from belljar.io.strict_json import strict
 
-    return {
+    told: dict[str, Any] = {
         "success": result.success,
         "output_path": result.output_path,
         "metrics": strict(result.metrics),
-        "errors": result.errors,
+        "errors": result.errors if result.shown is None else [result.shown],
         "warnings": result.warnings,
     }
+    if result.reason is not None:
+        told["reason"] = result.reason
+    if result.sections is not None:
+        told["sections"] = result.sections
+    return told
 
 
 def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
@@ -1727,8 +1871,11 @@ def _error(
     return {"jsonrpc": "2.0", "error": error, "id": request_id}
 
 
-def _cancelled(request_id: RequestId) -> dict[str, Any]:
-    return _error(request_id, REQUEST_CANCELLED, "Request cancelled")
+def _cancelled(
+    request_id: RequestId, sections: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    data = None if sections is None else {"sections": sections}
+    return _error(request_id, REQUEST_CANCELLED, "Request cancelled", data=data)
 
 
 def _failure(request_id: RequestId | None, method: str, error: BaseException) -> dict[str, Any]:
@@ -1736,15 +1883,16 @@ def _failure(request_id: RequestId | None, method: str, error: BaseException) ->
     if isinstance(error, InvalidParams):
         return _error(request_id, INVALID_PARAMS, str(error), data=error.data)
     logger.error("Error handling %s", method, exc_info=error)
-    return _error(
-        request_id,
-        INTERNAL_ERROR,
-        str(error) or type(error).__name__,
-        data={
-            "type": type(error).__name__,
-            "traceback": "".join(traceback.format_exception(error)),
-        },
-    )
+    message = str(error) or type(error).__name__
+    data = {
+        "type": type(error).__name__,
+        "traceback": "".join(traceback.format_exception(error)),
+    }
+    not_ready = _not_ready(error)
+    if not_ready is not None:
+        data = {**data, **not_ready.data, "detail": message}
+        message = not_ready.message
+    return _error(request_id, INTERNAL_ERROR, message, data=data)
 
 
 def main() -> None:

@@ -18,7 +18,7 @@ const NO_PARAMS_METHODS = [
   "shell.restartServer",
 ];
 
-test("the window reaches the status, fetch, project and viewer methods and no step of the pipeline", () => {
+test("the window reaches the status, fetch, project and viewer methods and the steps of the pipeline", () => {
   assert.deepEqual(
     [...SERVER_METHODS],
     [
@@ -42,6 +42,13 @@ test("the window reaches the status, fetch, project and viewer methods and no st
       "settings.get",
       "settings.set",
       "settings.reset",
+      "pipeline.max_projection",
+      "pipeline.sharpen",
+      "pipeline.estimate",
+      "pipeline.align",
+      "pipeline.detect",
+      "pipeline.count",
+      "pipeline.collate",
     ],
   );
 });
@@ -76,7 +83,7 @@ for (const method of [
   "shutdown",
   "cancel",
   "config.set",
-  "pipeline.align",
+  "pipeline.validate",
   "project.set_order",
   "project.set_settings",
   "project.check",
@@ -184,9 +191,11 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "settings.set": { values: { detection: { tile_size: 512 } } },
     "settings.reset": { keys: ["detection.tile_size"] },
   };
+  const inProject: Params = { project: "/data/brain" };
 
   for (const method of SERVER_METHODS) {
-    assert.equal((await invokeChosen(server, method, params[method])).ok, true, method);
+    const asked = method.startsWith("pipeline.") ? inProject : params[method];
+    assert.equal((await invokeChosen(server, method, asked)).ok, true, method);
   }
 
   assert.deepEqual(Object.fromEntries(server.limits), {
@@ -210,6 +219,13 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "settings.get": { timeoutMs: 30_000 },
     "settings.set": { timeoutMs: 30_000 },
     "settings.reset": { timeoutMs: 30_000 },
+    "pipeline.max_projection": {},
+    "pipeline.sharpen": {},
+    "pipeline.estimate": {},
+    "pipeline.align": {},
+    "pipeline.detect": {},
+    "pipeline.count": {},
+    "pipeline.collate": {},
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),

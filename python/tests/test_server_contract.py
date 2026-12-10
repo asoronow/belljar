@@ -19,7 +19,7 @@ import pytest
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
 from belljar.server import BelljarServer
-from tests.project_images import write_folder
+from tests.project_images import write_folder, write_tiff
 from tests.server_client import Client
 
 if TYPE_CHECKING:
@@ -111,7 +111,21 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     # How long the rest will take differs from run to run; that a frame tells it does not.
     answers["project.create progress"] = [
         {**told, "eta_seconds": None if told["eta_seconds"] is None else 0.0}
-        for told in client.progress(creating)
+        for told in [*client.starts(creating), *client.progress(creating)]
+    ]
+    # A step run in a project, with one section whose image has gone.
+    stacks = tmp_path / "stacks-raw"
+    stacks.mkdir()
+    planes = [write_tiff(stacks / f"{stem}.tif", planes=2) for stem in ("s1", "s2", "s3")]
+    Project.create(tmp_path / "stacks", planes)
+    planes[1].unlink()
+    running = client.request("pipeline.max_projection", {"project": str(tmp_path / "stacks")})
+    ran = client.response()
+    assert ran["id"] == running and "error" not in ran, ran
+    answers["pipeline.max_projection in a project"] = ran["result"]
+    answers["pipeline.max_projection in a project progress"] = [
+        {**told, "eta_seconds": None if told["eta_seconds"] is None else 0.0}
+        for told in [*client.starts(running), *client.progress(running)]
     ]
     # The recent projects name a folder by its real path, the project by the path given.
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))

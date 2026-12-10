@@ -119,6 +119,8 @@ class RegisteredFile:
         credit: The credit to show with the file, where its licence asks for
             one: who made it, where it is published, and what was changed.
         noun: What a file of this kind is called after its title in messages.
+        kind: What files of this kind make up, in one word a program can
+            tell them apart by.
         fetch_command: The command that fetches files of this kind, as typed.
         unavailable_error: Raised for a file of this kind that was not obtained.
         mismatch_error: Raised for a file of this kind that is not the
@@ -135,6 +137,7 @@ class RegisteredFile:
     credit: str | None = None
 
     noun: ClassVar[str] = "file"
+    kind: ClassVar[str] = "file"
     fetch_command: ClassVar[str]
     unavailable_error: ClassVar[type[FileUnavailableError]] = FileUnavailableError
     mismatch_error: ClassVar[type[FileMismatchError]] = FileMismatchError
@@ -470,9 +473,7 @@ def _is_recorded(
     )
 
 
-def _record(
-    directory: Path, file: RegisteredFile, found: os.stat_result, *, fetched: bool
-) -> None:
+def _record(directory: Path, file: RegisteredFile, found: os.stat_result, *, fetched: bool) -> None:
     """Record in the manifest that the file, as found, is the registered one.
 
     A file that was already recorded with this hash keeps the times of its

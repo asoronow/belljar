@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 
-import type { Progress } from "../api.mjs";
+import { isRecord, type Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { parseTileUrl, readTileMeta, tileFile } from "../main/tiles.mjs";
@@ -76,6 +76,7 @@ test("a section has no tiles until they are built, and then every tile of its py
   assert.deepEqual(
     progress.map((told) => [told.method, told.current, told.total, told.section]),
     [
+      ["view.build_tiles", 0, 0, null],
       ["view.build_tiles", 0, 1, "s1"],
       ["view.build_tiles", 1, 1, null],
     ],
@@ -114,6 +115,37 @@ test("a section has no tiles until they are built, and then every tile of its py
   }
   assert.equal(served, 2 * (6 + 2 + 1));
   assert.equal(await tileFile({ folder, stem: "s1", file: ["0", "0", "3_0.png"] }, (known) => bridge.knowsFolder(known)), null);
+});
+
+test("the server tells how the tiles of every section stand, as its contract says", async () => {
+  const { bridge, client, folder } = await shell({ FAKE_SERVER_SECTIONS: "4", FAKE_SERVER_TILES_STATE: "s3:stale,s4:unreadable" });
+  const contract: unknown = JSON.parse(await readFile(join(import.meta.dirname, "fixtures", "tiles-contract.json"), "utf8"));
+  assert.ok(isRecord(contract) && isRecord(contract["tiles_status"]));
+  const told = contract["tiles_status"]["sections"];
+  assert.ok(Array.isArray(told) && told.every(isRecord));
+  const built = await bridge("view.build_tiles", { folder, sections: ["s1"] });
+  assert.ok(built.ok);
+
+  const answer = await client.call("view.tiles_status", { folder }, { timeoutMs: 5_000 });
+
+  assert.deepEqual(answer, {
+    sections: [
+      { section: "s1", tiles: "current" },
+      { section: "s2", tiles: "none" },
+      { section: "s3", tiles: "stale" },
+      { section: "s4", tiles: "unreadable" },
+    ],
+  });
+  assert.ok(isRecord(answer) && Array.isArray(answer["sections"]));
+  const rows: unknown[] = answer["sections"];
+  assert.deepEqual(
+    rows.map((row) => (isRecord(row) ? [Object.keys(row).sort(), row["tiles"]] : null)),
+    told.map((row) => [Object.keys(row).sort(), row["tiles"]]),
+  );
+  assert.deepEqual(await client.call("view.tiles_status", { folder, sections: ["s2"] }, { timeoutMs: 5_000 }), {
+    sections: [{ section: "s2", tiles: "none" }],
+  });
+  await assert.rejects(client.call("view.tiles_status", { folder, sections: ["s9"] }, { timeoutMs: 5_000 }), /no section/);
 });
 
 test("tiles asked for again are current, and a section the project has not is refused", async () => {

@@ -7,13 +7,19 @@ axis metadata to decide which dimensions are stack dimensions.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import tifffile as tiff
 
 from belljar.io.atomic import written_whole
-from belljar.io.formats import check_unique_stems, list_tiffs, section_stem
+from belljar.io.formats import (
+    KNOWN_AXES,
+    UNLABELED_AXES,
+    check_unique_stems,
+    list_tiffs,
+    section_stem,
+)
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import MaxProjectionParams
 from belljar.types import StepResult
@@ -23,15 +29,11 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import Planned, ProjectRun
 
 logger = logging.getLogger(__name__)
-
-# Axis letters tifffile assigns from explicit metadata, and the letters it
-# uses when the file does not say what its leading dimensions are (Q for
-# shaped arrays without axes, I for a bare page sequence).
-KNOWN_AXES = frozenset("ZCSYX")
-UNLABELED_AXES = frozenset("QI")
 
 
 def max_project(img: NDArray, axes: str, name: str) -> NDArray:
@@ -115,3 +117,15 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
             metrics={"files_processed": processed, "files_total": len(files)},
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        def project(planned: Planned) -> dict[str, Any]:
+            projected = max_project_file(planned.inputs["image"])
+            with written_whole(planned.output) as part:
+                tiff.imwrite(part, projected)
+            return {"height": projected.shape[0], "width": projected.shape[1]}
+
+        run.each(progress, "Processing", project)
+        return run.result(output_path=run.project.folder / "max")

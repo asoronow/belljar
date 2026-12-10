@@ -105,6 +105,7 @@ class WeightFile(RegisteredFile):
     """
 
     noun: ClassVar[str] = "weights"
+    kind: ClassVar[str] = "weights"
     fetch_command: ClassVar[str] = "belljar models fetch"
     unavailable_error: ClassVar[type[FileUnavailableError]] = WeightsUnavailableError
     mismatch_error: ClassVar[type[FileMismatchError]] = WeightsMismatchError

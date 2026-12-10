@@ -1,9 +1,9 @@
 import type { ShellApi } from "../api.mjs";
-import { actionBanner, noteBanner, panel, statusMark } from "./components.mjs";
+import { actionBanner, noteBanner, panel } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
-import { hasEstimates, positionsHash } from "./positions-model.mjs";
-import { parseSettings, parseStatus, projectMeta, stripOf, type StripStep } from "./projects-model.mjs";
+import { parseSettings, parseStatus, projectMeta } from "./projects-model.mjs";
+import { createRunControls } from "./run-controls.mjs";
 import { createSectionMap } from "./section-map.mjs";
 import { parseSections } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
@@ -13,16 +13,6 @@ const NOT_READ = "The project could not be read";
 export interface ProjectScreen extends Screen {
   /** Show the project of a folder, asking the server for it. */
   open(folder: string): void;
-}
-
-function stripStep(step: StripStep): HTMLElement {
-  return el(
-    "li",
-    { class: "step", "data-tone": step.mark.tone, "data-state": step.state },
-    statusMark(step.mark, "bare"),
-    el("span", { class: "step__name" }, step.label),
-    el("span", { class: "step__count" }, step.count),
-  );
 }
 
 /** One project: its name, what was said of its images, how far each step is, and its sections. */
@@ -37,10 +27,18 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Project");
   const meta = el("p", { class: "screen__meta" });
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
-  const strip = el("ol", { class: "steps", "aria-label": "Steps" });
-  // A link with no address is not one: it is told as unavailable and cannot be followed.
-  const positions = el("a", { class: "button button--quiet", role: "link", "aria-disabled": "true" }, "Positions");
   const sectionMap = createSectionMap();
+  const controls = createRunControls(shell, {
+    bannerSlot,
+    onSection: (stem) => {
+      sectionMap.markRunning(stem);
+    },
+    reload: (folder) => {
+      if (current === folder) {
+        void load(folder, true);
+      }
+    },
+  });
   const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, sectionMap.element);
   sections.hidden = true;
   const element = el(
@@ -50,26 +48,27 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       "div",
       { class: "screen__top" },
       el("div", { class: "screen__title" }, heading, meta),
-      positions,
       el("a", { class: "button button--quiet", href: "#projects" }, "Back"),
     ),
     bannerSlot,
-    strip,
+    controls.steps,
+    controls.failures,
     sections,
   );
 
-  async function load(folder: string): Promise<void> {
+  /** Read the project and show it; `again` keeps what is on screen until the answer is there. */
+  async function load(folder: string, again = false): Promise<void> {
     const asking = ++asked;
     current = folder;
-    loaded = false;
-    heading.textContent = "Project";
-    meta.textContent = "";
-    strip.replaceChildren();
-    positions.removeAttribute("href");
-    positions.setAttribute("aria-disabled", "true");
-    sectionMap.setSections(folder, []);
-    sections.hidden = true;
-    bannerSlot.replaceChildren();
+    if (!again) {
+      loaded = false;
+      heading.textContent = "Project";
+      meta.textContent = "";
+      controls.clear();
+      sectionMap.setSections(folder, []);
+      sections.hidden = true;
+      bannerSlot.replaceChildren();
+    }
     // Opening comes first: it is what puts the project at the head of the recent ones.
     const opened = await shell.invoke("project.open", { folder });
     const counted = opened.ok ? await shell.invoke("project.status", { folder }) : opened;
@@ -77,6 +76,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       return;
     }
     if (!counted.ok) {
+      controls.clear();
       bannerSlot.replaceChildren(
         counted.error.kind === "unknown-folder"
           ? actionBanner({
@@ -98,6 +98,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     }
     const status = parseStatus(counted.result);
     if (status === null) {
+      controls.clear();
       bannerSlot.replaceChildren(noteBanner("fail", NOT_READ));
       return;
     }
@@ -105,11 +106,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     heading.textContent = status.name;
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
-    strip.replaceChildren(...stripOf(status).map(stripStep));
-    if (hasEstimates(status)) {
-      positions.setAttribute("href", positionsHash(folder));
-      positions.removeAttribute("aria-disabled");
-    }
+    controls.show(folder, status);
     const listed = opened.ok ? parseSections(opened.result, status.steps.length) : [];
     sectionMap.setSections(folder, listed);
     sections.hidden = listed.length === 0;
@@ -130,6 +127,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     hidden: () => {
       asked += 1;
       current = null;
+      controls.clear();
     },
   };
 }

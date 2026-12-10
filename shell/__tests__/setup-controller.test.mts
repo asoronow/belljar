@@ -74,13 +74,13 @@ test("the atlases asked for are fetched one at a time, in the order they were as
   assert.deepEqual([word("p7_10"), word("p4_6"), word("p11_17")], ["READY", "READY", "MISSING"]);
 });
 
-test("an atlas whose download the server never reports on waits until it is there", async () => {
+test("an atlas whose download the server reports the start of and nothing more is downloading until it is there", async () => {
   const { controller, seen, word, until } = await setup();
 
   controller.atlasAction("p4_6", "download");
   await until(() => word("p4_6") === "READY", "the atlas");
 
-  assert.deepEqual(seen["p4_6"], ["CHECKING", "MISSING", "WAITING", "READY"]);
+  assert.deepEqual(seen["p4_6"], ["CHECKING", "MISSING", "WAITING", "DOWNLOADING", "READY"]);
 });
 
 test("the files of the banner are fetched before the atlases that wait, and its action waits meanwhile", async () => {
@@ -232,7 +232,7 @@ test("a build is asked for once, shows its progress, can be stopped, and ends as
     },
   };
   const controller = createSetupController(shell, { onChange: () => undefined });
-  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null });
+  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null, started: false });
   const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
   await settled();
   assert.deepEqual(controller.state().environment, { state: "needed", problem: null });
