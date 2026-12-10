@@ -66,16 +66,21 @@ test("a section has no tiles until they are built, and then every tile of its py
   client.on("progress", (told) => progress.push(told));
   const opened = await bridge("project.open", { folder });
   assert.ok(opened.ok);
-  assert.equal(parseSections(opened.result, 6)[0]?.meta, "1100 × 600 · 2 channels");
+  assert.equal(parseSections(opened.result, 6)[0]?.meta, "1100 × 600");
 
   assert.deepEqual(await bridge("shell.tileMeta", { folder, stem: "s1" }), { ok: true, result: { tiles: "none" } });
   const built = await bridge("view.build_tiles", { folder, sections: ["s1"] });
   assert.ok(built.ok);
   assert.deepEqual(built.result, { built: ["s1"], current: [], failed: [] });
   assert.equal(buildFailure(built.result, "s1"), null);
-  const [start, ...reports] = progress;
-  assert.deepEqual([start?.method, start?.total, start?.section], ["view.build_tiles", 0, null]);
-  assert.ok(reports.length > 0 && reports.every((told) => told.method === "view.build_tiles" && told.section === "s1"));
+  assert.deepEqual(
+    progress.map((told) => [told.method, told.current, told.total, told.section]),
+    [
+      ["view.build_tiles", 0, 0, null],
+      ["view.build_tiles", 0, 1, "s1"],
+      ["view.build_tiles", 1, 1, null],
+    ],
+  );
 
   const meta = await bridge("shell.tileMeta", { folder, stem: "s1" });
   assert.ok(meta.ok);
@@ -141,6 +146,18 @@ test("the server tells how the tiles of every section stand, as its contract say
     sections: [{ section: "s2", tiles: "none" }],
   });
   await assert.rejects(client.call("view.tiles_status", { folder, sections: ["s9"] }, { timeoutMs: 5_000 }), /no section/);
+});
+
+test("tiles asked for again are current, and a section the project has not is refused", async () => {
+  const { bridge, folder } = await shell();
+
+  const first = await bridge("view.build_tiles", { folder, sections: ["s1"] });
+  const again = await bridge("view.build_tiles", { folder, sections: ["s1", "s2"] });
+  const unknown = await bridge("view.build_tiles", { folder, sections: ["s1", "nothing"] });
+
+  assert.deepEqual(first, { ok: true, result: { built: ["s1"], current: [], failed: [] } });
+  assert.deepEqual(again, { ok: true, result: { built: ["s2"], current: ["s1"], failed: [] } });
+  assert.deepEqual(unknown, { ok: false, error: { kind: "failed", code: -32602, message: "the project has no section 'nothing'" } });
 });
 
 test("a build that fails tells the error of the server for the section", async () => {

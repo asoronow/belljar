@@ -1,5 +1,6 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isAgeRange, type AgeRange } from "./ages.mjs";
+import { REFUSED_BY_SERVER } from "./failure.mjs";
 import { isRecord } from "./json.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -215,7 +216,6 @@ export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
   };
 }
 
-const REFUSED_BY_SERVER = -32602;
 
 /**
  * What an answer to `project.status` says of a project. The server refuses a

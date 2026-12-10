@@ -63,5 +63,90 @@
         "missing": true
       }
     ]
-  }
+  },
+  "project.create": {
+    "folder": "/fixture/made",
+    "schema_version": 1,
+    "name": "made",
+    "created": "2026-01-01T00:00:00+00:00",
+    "settings": {
+      "pixel_size_um": null,
+      "age": "adult",
+      "image_type": "auto",
+      "hemispheres": "both"
+    },
+    "sections": [
+      {
+        "stem": "s1",
+        "source": "/fixture/raw/s1.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {}
+      },
+      {
+        "stem": "s2",
+        "source": "/fixture/raw/s2.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {}
+      },
+      {
+        "stem": "s3",
+        "source": "/fixture/raw/s3.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {}
+      }
+    ]
+  },
+  "project.create progress": [
+    {
+      "current": 0,
+      "total": 0,
+      "message": "Started",
+      "section": null,
+      "eta_seconds": null,
+      "started": true
+    },
+    {
+      "current": 0,
+      "total": 3,
+      "message": "Reading s1.png",
+      "section": "s1",
+      "eta_seconds": null
+    },
+    {
+      "current": 1,
+      "total": 3,
+      "message": "Reading s2.png",
+      "section": "s2",
+      "eta_seconds": 0.0
+    },
+    {
+      "current": 2,
+      "total": 3,
+      "message": "Reading s3.png",
+      "section": "s3",
+      "eta_seconds": 0.0
+    },
+    {
+      "current": 3,
+      "total": 3,
+      "message": "Project created",
+      "section": null,
+      "eta_seconds": null
+    }
+  ]
 }
