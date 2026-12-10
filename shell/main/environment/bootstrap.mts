@@ -2,7 +2,9 @@ import { existsSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { EnvironmentStatus } from "../../api.mjs";
+import { readFile } from "node:fs/promises";
+
+import type { BuildStage, EnvironmentStatus } from "../../api.mjs";
 import { RpcClient } from "../rpc-client.mjs";
 import { BuildError, download, sha256Of } from "./download.mjs";
 import {
@@ -44,15 +46,74 @@ export interface BootstrapOptions {
   readonly installTimeoutMs?: number;
 }
 
+/** How far a build is: the stage it is at, what the stage has counted so far, and the share of the whole build done. */
+export interface BuildProgress {
+  readonly stage: BuildStage;
+  /** How much of what the stage counts is done and how much there is: bytes of the download, packages of the install. */
+  readonly counted: { readonly done: number; readonly of: number } | null;
+  readonly fraction: number;
+}
+
+/** A line pip writes as it takes up one more package of those it was given. */
+const PACKAGE_TAKEN_UP = /^\s*(Collecting|Processing|Requirement already satisfied:) /;
+/** A line pip writes of a package of the list that is not for this machine. */
+const PACKAGE_LEFT_OUT = /^\s*Ignoring .* markers /;
+
+/** The packages taken up and those there are to take up, after one more line of what pip writes. */
+export function packagesAfter(counted: { readonly done: number; readonly of: number }, line: string): { readonly done: number; readonly of: number } {
+  if (PACKAGE_LEFT_OUT.test(line)) {
+    return { done: counted.done, of: Math.max(counted.done, counted.of - 1) };
+  }
+  return PACKAGE_TAKEN_UP.test(line) && counted.done < counted.of ? { done: counted.done + 1, of: counted.of } : counted;
+}
+const DOWNLOAD_TOLD_MS = 100;
+/** The least time between two reports that tell nothing new but that the build is alive. */
+const BEAT_MS = 500;
+/** The share of the install stage that is over once every package is fetched and only the writing of them is left. */
+const FETCHED_SHARE = 0.8;
+
+/** The packages a lock file pins, one line each. */
+export function packagesIn(lock: string): number {
+  return lock.split("\n").filter((line) => /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?==/.test(line)).length;
+}
+
+const INSTALL_FAILED = "The packages could not be installed";
+
+/** What is said of a build that failed, from the step it failed in and what was recorded of it. */
+export function failureReason(step: Step, reason: string, detail: string): string {
+  if (reason === "mismatch") {
+    return "The download is not the file that was expected";
+  }
+  if (reason === "archive") {
+    return "The download could not be unpacked";
+  }
+  switch (step) {
+    case "download":
+      return "The download did not complete";
+    case "unpack":
+      return "The download could not be unpacked";
+    case "create":
+      return "Python could not be set up";
+    case "install": {
+      const said = detail.split("\n").findLast((line) => line.startsWith("ERROR: "));
+      return said === undefined ? INSTALL_FAILED : `${INSTALL_FAILED}: ${said.slice("ERROR: ".length, 200).trim()}`;
+    }
+    case "verify":
+      return "The new environment did not start";
+    case "switch":
+      return "The new environment could not be put to use";
+  }
+}
+
 export interface Bootstrap {
   status(): Promise<EnvironmentStatus>;
   /**
    * Build the environment of the manifest, taking up a build that was
    * interrupted where it stopped, and answer with how it stands afterwards.
-   * `onProgress` is told the share of the work done, or null while it cannot
-   * be told. A build asked for while one runs is that one.
+   * `onProgress` is told the stage as each begins, and again whenever what
+   * the stage counts has moved. A build asked for while one runs is that one.
    */
-  build(onProgress?: (fraction: number | null) => void): Promise<EnvironmentStatus>;
+  build(onProgress?: (progress: BuildProgress) => void): Promise<EnvironmentStatus>;
   /** Stop the build that runs. What it finished is kept for the next one. */
   stop(): void;
   /** Remove the folders of the versions built here, and the record of them. */
@@ -75,6 +136,9 @@ function installArgs(lockPath: string, lock: Lock, wheels: string | null): strin
     "install",
     "--no-input",
     "--disable-pip-version-check",
+    // One line for each part of a download, where the bar of a terminal would write none to a pipe.
+    "--progress-bar",
+    "raw",
     "--require-hashes",
     "--only-binary",
     ":all:",
@@ -110,15 +174,18 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     }
     const state = await readState(layout);
     if (state.version === manifest.version && state.lastError !== null) {
-      return { state: "failed", problem: state.lastError.step === "download" ? "download" : "build" };
+      const { step, reason, detail } = state.lastError;
+      return { state: "failed", problem: step === "download" ? "download" : "build", reason: failureReason(step, reason, detail) };
     }
     return { state: "needed", problem: null };
   }
 
-  async function command(step: Step, python: string, args: readonly string[], signal: AbortSignal): Promise<void> {
+  async function command(step: Step, python: string, args: readonly string[], signal: AbortSignal, onLine?: (line: string) => void): Promise<void> {
     const ran = await run(python, args, {
-      env: cleanEnv(options.env),
+      // Unbuffered, so that each line is heard when it is written and not when a block of them is full.
+      env: { ...cleanEnv(options.env), PYTHONUNBUFFERED: "1" },
       signal,
+      ...(onLine === undefined ? {} : { onLine }),
       ...(options.installTimeoutMs === undefined ? {} : { timeoutMs: options.installTimeoutMs }),
     });
     signal.throwIfAborted();
@@ -137,7 +204,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     return tried.status === 0;
   }
 
-  async function verify(python: string, signal: AbortSignal): Promise<void> {
+  async function verify(python: string, signal: AbortSignal, onLine: () => void): Promise<void> {
     const inherited = cleanEnv(options.env);
     const client = new RpcClient({
       command: python,
@@ -149,6 +216,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     const log: string[] = [];
     client.on("log", (line) => {
       log.push(line);
+      onLine();
     });
     const stop = (): void => {
       client.killNow();
@@ -175,7 +243,26 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     }
   }
 
-  async function carryOut(build: Extract<Plan, { kind: "build" }>, signal: AbortSignal, onProgress: (fraction: number | null) => void): Promise<void> {
+  async function carryOut(build: Extract<Plan, { kind: "build" }>, signal: AbortSignal, onProgress: (progress: BuildProgress) => void): Promise<void> {
+    /** Tell how far a stage is: `share` of it done, from 0 to 1. */
+    let last: { readonly progress: BuildProgress; readonly at: number } | null = null;
+    const tell = (stage: Step, share: number, counted: BuildProgress["counted"] = null): void => {
+      // A download tells of every piece it receives, thousands in a second: a few of them are enough to see it move.
+      if (stage === "download" && last !== null && last.progress.counted !== null && counted !== null && counted.done < counted.of && Date.now() - last.at < DOWNLOAD_TOLD_MS) {
+        return;
+      }
+      const next = STEPS[STEPS.indexOf(stage) + 1];
+      const end = next === undefined ? 1 : STARTS[next];
+      last = { progress: { stage, counted, fraction: STARTS[stage] + (end - STARTS[stage]) * Math.min(1, Math.max(0, share)) }, at: Date.now() };
+      onProgress(last.progress);
+    };
+    /** Tell again what was told last: a stage that writes while it counts nothing new is alive all the same. */
+    const beat = (): void => {
+      if (last !== null && Date.now() - last.at >= BEAT_MS) {
+        last = { progress: last.progress, at: Date.now() };
+        onProgress(last.progress);
+      }
+    };
     const folder = versionDir(layout, build.version);
     const before = await readState(layout);
     let state: BuildState = {
@@ -192,7 +279,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     let redo = false;
     const step = async (name: Step, kept: boolean, work: () => Promise<void>): Promise<void> => {
       signal.throwIfAborted();
-      onProgress(STARTS[name]);
+      tell(name, 0);
       if (redo || !doneBefore.includes(name) || !kept) {
         redo = true;
         state = { ...state, steps: STEPS.slice(0, STEPS.indexOf(name)) };
@@ -226,7 +313,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
         sha256: build.interpreter.sha256,
         signal,
         onProgress: (received, total) => {
-          onProgress(STARTS.download + (STARTS.unpack - STARTS.download) * (received / total));
+          tell("download", received / total, { done: received, of: total });
         },
       }),
     );
@@ -250,16 +337,31 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
       if ((await sha256Of(lockPath, signal)) !== build.lock.sha256) {
         throw new BuildError("mismatch", "The list of packages is not the one of the manifest");
       }
-      onProgress(null);
+      let counted = { done: 0, of: packagesIn(await readFile(lockPath, "utf8")) };
+      const count = (): void => {
+        tell("install", counted.of === 0 ? 0 : (FETCHED_SHARE * counted.done) / counted.of, counted);
+      };
+      count();
       const offline = await wheelsComplete(python, lockPath, build.lock, signal);
-      await command("install", python, installArgs(lockPath, build.lock, offline ? layout.wheels : null), signal);
+      await command("install", python, installArgs(lockPath, build.lock, offline ? layout.wheels : null), signal, (line) => {
+        const after = packagesAfter(counted, line);
+        if (after !== counted) {
+          counted = after;
+          count();
+        } else if (line.startsWith("Installing collected packages")) {
+          // The writing of the packages tells nothing of how far it is.
+          tell("install", FETCHED_SHARE);
+        } else {
+          beat();
+        }
+      });
     });
-    await step("verify", false, () => verify(python, signal));
+    await step("verify", false, () => verify(python, signal, beat));
     await step("switch", false, () => writeCurrent(layout, build.version));
-    onProgress(1);
+    tell("switch", 1);
   }
 
-  async function buildOnce(abort: AbortController, onProgress: (fraction: number | null) => void): Promise<void> {
+  async function buildOnce(abort: AbortController, onProgress: (progress: BuildProgress) => void): Promise<void> {
     const planned = await plan();
     if (planned.kind !== "build" || (await isCurrent())) {
       return;

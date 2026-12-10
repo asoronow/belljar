@@ -4,6 +4,8 @@ export interface RunOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
+  /** Told each whole line the command writes, as it writes it. */
+  onLine?(line: string): void;
 }
 
 export interface Ran {
@@ -22,8 +24,17 @@ const TAIL_LENGTH = 4000;
 export function run(command: string, args: readonly string[], options: RunOptions): Promise<Ran> {
   return new Promise((resolve) => {
     let tail = "";
+    let unfinished = "";
     const keep = (chunk: Buffer): void => {
-      tail = (tail + chunk.toString("utf8")).slice(-TAIL_LENGTH);
+      const text = chunk.toString("utf8");
+      tail = (tail + text).slice(-TAIL_LENGTH);
+      if (options.onLine !== undefined) {
+        const lines = (unfinished + text).split(/\r?\n|\r/);
+        unfinished = lines.pop() ?? "";
+        for (const line of lines) {
+          options.onLine(line);
+        }
+      }
     };
     const child = spawn(command, [...args], {
       env: options.env,

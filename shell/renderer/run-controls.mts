@@ -1,5 +1,5 @@
 import type { ShellApi } from "../api.mjs";
-import { actionBanner, button, noteBanner, panel, progressBanner, statusMark, type ProgressBanner } from "./components.mjs";
+import { actionBanner, button, noteBanner, panel, progressBanner, setupNeededBanner, statusMark, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import type { ProjectStatus } from "./projects-model.mjs";
@@ -39,6 +39,8 @@ export interface RunControls {
   show(folder: string, status: ProjectStatus): void;
   /** Show nothing: the project is being read, or the screen was left. */
   clear(): void;
+  /** Tell whether the app lacks something it needs to run: the banner then leads to Setup, and no step is run. */
+  setupNeeded(needed: boolean): void;
 }
 
 interface Outcome {
@@ -61,6 +63,7 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
   let running: (Running & { readonly folder: string }) | null = null;
   let outcome: Outcome | null = null;
   let progress: ProgressBanner | null = null;
+  let lacking: HTMLElement | null = null;
   /** The steps that ran to their end in this window with no section failed, by folder. */
   const settled = new Map<string, Set<RunStep>>();
 
@@ -107,6 +110,9 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       return progress.element;
     }
     progress = null;
+    if (lacking !== null) {
+      return lacking;
+    }
     if (outcome?.folder === folder) {
       const { step, failed, error } = outcome;
       if (error !== null) {
@@ -171,7 +177,7 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
   }
 
   async function run(step: RunStep): Promise<void> {
-    if (running !== null || shown === null) {
+    if (running !== null || shown === null || lacking !== null) {
       return;
     }
     const { folder } = shown;
@@ -228,6 +234,12 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       steps.replaceChildren();
       failedList.replaceChildren();
       failures.hidden = true;
+    },
+    setupNeeded(needed) {
+      if ((lacking !== null) !== needed) {
+        lacking = needed ? setupNeededBanner() : null;
+        render();
+      }
     },
   };
 }

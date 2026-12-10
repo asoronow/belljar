@@ -20,15 +20,17 @@ import {
   fractionOf,
   missingIn,
   parseAtlasFiles,
+  parseBuild,
   parseEnvironment,
   parseModelFiles,
+  planOf,
   systemAfter,
   type FileGroup,
   type SetupState,
 } from "./setup-model.mjs";
 
 const FETCH_METHODS = { models: "models.fetch", atlas: "atlas.fetch" } as const;
-const FETCH_ORDER: readonly FileGroup[] = ["models", "atlas"];
+const FETCH_ORDER: readonly FileGroup[] = ["atlas", "models"];
 const BUILD_METHOD = "shell.buildEnvironment";
 
 export interface SetupHooks {
@@ -36,6 +38,8 @@ export interface SetupHooks {
   onChange(): void;
   /** Called each time the server becomes ready, with the other questions asked of it then. */
   onReady?(): Promise<void>;
+  /** The time in milliseconds; that of the system when left out. */
+  now?(): number;
 }
 
 export interface SetupController {
@@ -43,13 +47,20 @@ export interface SetupController {
   atlases(): AtlasesState;
   /** The rows of the atlases as they stand. */
   rows(): AtlasRow[];
-  /** Ask for the files the banner of the screen says are missing. */
-  fetchFiles(): void;
+  /**
+   * Do everything that is missing, as one run: the environment, then the
+   * atlas, then the models. A run that failed or was stopped is taken up
+   * where it ended, since only what is still missing is done.
+   */
+  setUp(): void;
+  /** Stop what runs, and set up again once it has stopped. */
+  retry(): void;
+  /** Stop the run. What it finished is kept. */
+  stop(): void;
+  /** Take note of the time, by which what runs is seen to move or to have stalled. */
+  tick(): void;
   atlasAction(range: AgeRange, action: RowAction): void;
   restartServer(): void;
-  /** Build the environment, or take up the build that failed or was stopped. */
-  buildEnvironment(): void;
-  stopBuild(): void;
 }
 
 /**
@@ -63,6 +74,8 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
   let state: SetupState = INITIAL_SETUP;
   let atlases: AtlasesState = INITIAL_ATLASES;
   let fetching = false;
+  let again = false;
+  const now = hooks.now ?? Date.now;
 
   function set(change: Partial<SetupState>): void {
     state = { ...state, ...change };
@@ -105,7 +118,27 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     set({ models: models.ok ? parseModelFiles(models.result) : state.models });
     // Asked last: the first answer takes the server a few seconds, during which it reads nothing else.
     await loadSystem();
+    carryOn();
     pump();
+  }
+
+  /** The run goes on to the files once the environment it built has told which are missing. */
+  function carryOn(): void {
+    if (state.run === null || state.environment?.state === "building" || state.activity !== null || state.fetchQueued) {
+      return;
+    }
+    if (missingIn(state.atlas).length + missingIn(state.models).length > 0) {
+      set({ fetchQueued: true });
+    } else {
+      set({ run: null });
+    }
+  }
+
+  function ended(): void {
+    if (again) {
+      again = false;
+      setUp();
+    }
   }
 
   async function download(range: AgeRange): Promise<void> {
@@ -129,11 +162,11 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
         if (missingIn(state[group]).length === 0) {
           continue;
         }
-        set({ activity: { group, reported: false, fraction: null }, fetchQueued: false, fetchFailed: false });
+        set({ activity: { group, reported: false, fraction: null }, fetchQueued: false, fetchFailed: false, heard: now(), since: now(), now: now() });
         const outcome = await invoke(FETCH_METHODS[group]);
         if (!outcome.ok) {
-          failed = true;
-          continue;
+          failed = !isSuperseded(outcome);
+          break;
         }
         const rows = group === "models" ? parseModelFiles(outcome.result) : parseAtlasFiles(outcome.result);
         const onDisk = group === "atlas" ? parseAgeRanges(outcome.result) : null;
@@ -143,15 +176,19 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
         if (rows !== null) {
           set({ [group]: rows });
         }
-        failed ||= !fetchSucceeded(outcome.result);
+        if (!fetchSucceeded(outcome.result)) {
+          failed = true;
+          break;
+        }
       }
     } catch {
       failed = true;
     } finally {
-      set({ activity: null, fetchQueued: false, fetchFailed: failed });
+      set({ activity: null, fetchQueued: false, fetchFailed: failed, run: null, stopping: false });
     }
     await loadAtlas();
     await loadSystem();
+    ended();
   }
 
   /** Send the fetches asked for, one after the other: the files of the banner before the atlases of the rows. */
@@ -193,25 +230,78 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     const outcome = await invoke(method);
     const told = outcome.ok ? parseEnvironment(outcome.result) : null;
     if (told !== null) {
-      set({ environment: told, buildStopping: false, ...(told.state === "building" ? {} : { buildFraction: null }) });
+      set({ environment: told, ...(told.state === "building" ? {} : { build: null, stopping: state.activity !== null && state.stopping }) });
+    }
+    if (method !== BUILD_METHOD) {
+      return;
+    }
+    if (state.environment?.state !== "ready") {
+      set({ run: null });
+      ended();
+    } else if (state.server === "ready" && state.models !== null && state.atlas !== null) {
+      carryOn();
+      pump();
     }
   }
 
-  void askEnvironment("shell.environment");
+  function setUp(): void {
+    if (state.run !== null || state.activity !== null || state.fetchQueued || state.environment?.state === "building") {
+      return;
+    }
+    const run = planOf(state);
+    const at = now();
+    if (run.includes("environment")) {
+      set({ run, environment: { state: "building", problem: null }, build: null, stopping: false, fetchFailed: false, heard: at, since: at, now: at });
+      void askEnvironment(BUILD_METHOD);
+    } else if (run.length > 0) {
+      set({ run, fetchQueued: true, stopping: false, heard: at, since: at, now: at });
+      pump();
+    }
+  }
+
+  function stop(): void {
+    if (state.stopping) {
+      return;
+    }
+    if (state.environment?.state === "building") {
+      set({ stopping: true });
+      void invoke("shell.stopEnvironment");
+    } else if (state.activity !== null) {
+      set({ stopping: true });
+      void invoke("shell.cancel", { method: FETCH_METHODS[state.activity.group] });
+    } else if (state.run !== null) {
+      set({ run: null, fetchQueued: false });
+    }
+  }
+
+  // A build that already runs is followed to its end: one asked for while it runs is that one.
+  void askEnvironment("shell.environment").then(() => {
+    if (state.environment?.state === "building") {
+      const at = now();
+      set({ heard: at, since: at, now: at });
+      void askEnvironment(BUILD_METHOD);
+    }
+  });
   shell.onServerState((server) => {
     set({ server });
     if (server === "ready") {
       void load().catch(() => undefined);
+    } else if ((server === "failed" || server === "stopped") && state.run !== null && state.environment?.state !== "building") {
+      set({ run: null, fetchQueued: false });
     }
   });
   shell.onProgress((progress) => {
     const activity = state.activity;
     if (progress.method === BUILD_METHOD) {
-      if (state.environment?.state === "building") {
-        set({ buildFraction: fractionOf(progress.current, progress.total) });
+      const build = parseBuild(progress);
+      if (state.environment?.state === "building" && build !== null) {
+        const at = now();
+        const moved = build.stage !== state.build?.stage || (build.counted === null) !== (state.build.counted === null);
+        set({ build, heard: at, now: at, ...(moved ? { since: at } : {}) });
       }
     } else if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {
-      set({ activity: { group: activity.group, reported: true, fraction: fractionOf(progress.current, progress.total) } });
+      const at = now();
+      set({ activity: { group: activity.group, reported: true, fraction: fractionOf(progress.current, progress.total) }, heard: at, now: at });
     } else if (activity === null && atlases.running !== null && progress.method === FETCH_METHODS.atlas) {
       tell({ type: "progress", fraction: fractionOf(progress.current, progress.total) });
     }
@@ -221,10 +311,21 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     state: () => state,
     atlases: () => atlases,
     rows: () => atlasRows(atlases, context()),
-    fetchFiles() {
-      if (state.activity === null && !state.fetchQueued) {
-        set({ fetchQueued: true });
-        pump();
+    setUp,
+    retry() {
+      again = true;
+      if (state.stopping) {
+        return;
+      }
+      stop();
+      if (!state.stopping) {
+        ended();
+      }
+    },
+    stop,
+    tick() {
+      if (state.run !== null || state.activity !== null || state.environment?.state === "building") {
+        set({ now: now() });
       }
     },
     atlasAction(range, action) {
@@ -239,18 +340,6 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     },
     restartServer() {
       void invoke("shell.restartServer");
-    },
-    buildEnvironment() {
-      if (state.environment?.state !== "building") {
-        set({ environment: { state: "building", problem: null }, buildFraction: null, buildStopping: false });
-        void askEnvironment(BUILD_METHOD);
-      }
-    },
-    stopBuild() {
-      if (state.environment?.state === "building" && !state.buildStopping) {
-        set({ buildStopping: true });
-        void invoke("shell.stopEnvironment");
-      }
     },
   };
 }

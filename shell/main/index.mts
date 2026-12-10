@@ -110,13 +110,13 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     status: () => bootstrap.status(),
     async build() {
       const before = await bootstrap.status();
-      const after = await bootstrap.build((fraction) => {
+      const after = await bootstrap.build(({ stage, counted, fraction }) => {
         wiring.report({
           id: 0,
           method: BUILD_ENVIRONMENT,
-          current: fraction === null ? 0 : Math.round(fraction * BUILD_PARTS),
-          total: fraction === null ? 0 : BUILD_PARTS,
-          message: "",
+          current: Math.round(fraction * BUILD_PARTS),
+          total: BUILD_PARTS,
+          message: counted === null ? stage : `${stage} ${String(counted.done)} ${String(counted.of)}`,
           section: null,
           etaSeconds: null,
         started: false,

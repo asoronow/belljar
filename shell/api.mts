@@ -129,7 +129,18 @@ export interface EnvironmentStatus {
   readonly state: EnvironmentState;
   /** Of a failed build, whether it was the download that failed or the building. */
   readonly problem: "download" | "build" | null;
+  /** Of a failed build, a sentence that says what failed; absent when there is none to give. */
+  readonly reason?: string;
 }
+
+/**
+ * The stages of a build of the environment, in their order. A build names
+ * the stage it is at in the message of each report of its progress, followed
+ * where the stage counts something by how much of it is done and how much
+ * there is: `download 1048576 21924000` in bytes, `install 37 92` in packages.
+ */
+export const BUILD_STAGES = ["download", "unpack", "create", "install", "verify", "switch"] as const;
+export type BuildStage = (typeof BUILD_STAGES)[number];
 
 /**
  * Whether there is a newer version of the app: none that is known of, one
