@@ -60,7 +60,9 @@ sections the record does not cover. ``--score-only`` aligns nothing and
 compares nothing: it scores what the directory holds and names the selected
 sections it does not hold.
 
-The sections are scored from the ``.npy`` labels the align step writes. A
+The sections are scored from the ``.tif`` labels the align step writes, and
+from the ``.npy`` labels an earlier version of it wrote where a section has
+no ``.tif``. A
 ``.pkl`` file found among the aligned files is not opened, since loading a
 pickle runs the code it holds; it is named in the output as a file that was
 not read. Aligned files of sections that are not selected, which an earlier
@@ -118,6 +120,7 @@ from belljar.config import BelljarConfig
 from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
+from belljar.pipeline.count import load_annotation
 from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
 from belljar.registration.weights import REGISTRATION_WEIGHTS
@@ -921,7 +924,10 @@ def _labels_on_channels(
             if "channel" not in arrays.files:
                 raise ValueError(f"{file} holds no channel for the torn plate {key}")
             channel = arrays["channel"]
-        labels = np.load(aligned / f"Annotation_{key}.npy")
+        held = labels_file(aligned, key)
+        if held is None:
+            raise FileNotFoundError(f"{aligned} holds no labels of {key}")
+        labels = load_annotation(held)
         try:
             shares[key] = labelled_share_of_channel(labels, channel)
         except ValueError as error:
@@ -942,6 +948,19 @@ def read_json(path: Path) -> Any:
         raise ValueError(f"{path} could not be read: {error}") from error
 
 
+# The label file of the align step, then the array file an earlier version of it wrote.
+LABEL_SUFFIXES = (".tif", ".npy")
+
+
+def labels_file(aligned: Path, key: str) -> Path | None:
+    """The file that holds the labels of a section in a directory of aligned files, if any."""
+    for suffix in LABEL_SUFFIXES:
+        path = aligned / f"Annotation_{key}{suffix}"
+        if path.is_file():
+            return path
+    return None
+
+
 def aligned_report(aligned: Path, key: str) -> tuple[dict[str, Any] | None, str]:
     """The report of a section that is aligned, or None with why it does not count as aligned.
 
@@ -949,7 +968,7 @@ def aligned_report(aligned: Path, key: str) -> tuple[dict[str, Any] | None, str]
     the report can be read.
     """
     path = aligned / f"Report_{key}.json"
-    if not path.is_file() or not (aligned / f"Annotation_{key}.npy").is_file():
+    if not path.is_file() or labels_file(aligned, key) is None:
         return None, "it has no aligned files"
     try:
         report = read_json(path)
@@ -1179,7 +1198,11 @@ def _identity(file: Any) -> dict[str, str]:
 
 def _aligned_sections(aligned: Path) -> set[str]:
     """Keys of the sections a pass has left labels of in its directory of aligned files."""
-    return {path.stem[len("Annotation_") :] for path in aligned.glob("Annotation_*.npy")}
+    return {
+        path.stem[len("Annotation_") :]
+        for suffix in LABEL_SUFFIXES
+        for path in aligned.glob(f"Annotation_*{suffix}")
+    }
 
 
 def _aligned_in_any_pass(output: Path) -> set[str]:

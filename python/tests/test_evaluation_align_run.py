@@ -26,6 +26,7 @@ from belljar.evaluation.align_run import (
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.metrics import dice_per_structure, mean_dice
 from belljar.evaluation.structures import StructureGroups
+from belljar.io.label_files import read_labels
 from tests import alignment_synthetic as world
 from tests import evaluation_synthetic as syn
 
@@ -140,7 +141,7 @@ class TestFromReports:
     ) -> None:
         aligned = tmp_path / "aligned"
         aligned.mkdir()
-        for kind in ("Annotation_intact.npy", "Report_intact.json"):
+        for kind in ("Annotation_intact.tif", "Report_intact.json"):
             shutil.copy(synthetic_align_run.output_dir / kind, aligned / kind)
         report = _report(synthetic_align_run, "intact")
         earlier = {**report, "schema": 1, "measures": {**report["measures"], "outline": 0.5}}
@@ -161,7 +162,7 @@ class TestFromReports:
         aligned = tmp_path / "aligned"
         aligned.mkdir()
         for name in ("intact", "torn"):
-            for kind in (f"Annotation_{name}.npy", f"Report_{name}.json"):
+            for kind in (f"Annotation_{name}.tif", f"Report_{name}.json"):
                 shutil.copy(synthetic_align_run.output_dir / kind, aligned / kind)
         (aligned / "Report_torn.json").write_text("[1, 2]", encoding="utf-8")
 
@@ -366,32 +367,64 @@ class TestPickledAnnotations:
         assert evaluation.compared is not None and evaluation.compared.rows == []
         assert evaluation.compared.skipped == evaluation.skipped
 
-    def test_pickle_that_cannot_be_loaded_skips_its_section_when_pickles_are_read(
+    def test_pickle_that_carries_a_call_skips_its_section_and_the_call_is_not_made(
         self, groups: StructureGroups, tmp_path: Path
     ) -> None:
         aligned = tmp_path / "aligned"
         aligned.mkdir()
         with open(aligned / "Annotation_alone.pkl", "wb") as file:
             pickle.dump(_RaisesWhenLoaded(), file)
+        with pytest.raises(RuntimeError, match="this pickle was loaded"):
+            pickle.loads((aligned / "Annotation_alone.pkl").read_bytes())
         images = syn.write_images(tmp_path / "images", ["alone"])
 
         evaluation = evaluate_align(aligned, groups, images_dir=images)
 
-        assert evaluation.skipped == {"alone": "RuntimeError: this pickle was loaded"}
+        (reason,) = evaluation.skipped.values()
+        assert reason.startswith("Annotation_alone.pkl is a pickle that names ")
+        assert "_refuse_to_load, which is not read" in reason
 
-    def test_section_with_both_kinds_of_annotation_file_is_skipped(
-        self, groups: StructureGroups, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("earlier", "read"),
+        [
+            (["npy", "pkl"], "the file of this version"),
+            (["pkl"], "the file of this version"),
+            (["npy+pkl"], "the array file"),
+        ],
+    )
+    def test_section_with_several_annotation_files_is_scored_from_the_newest_kind(
+        self, groups: StructureGroups, tmp_path: Path, earlier: list[str], read: str
     ) -> None:
-        aligned = syn.write_labels(tmp_path / "aligned", {"s1": 0})
-        syn.write_labels(aligned, {"s1": 0}, pickled=True)
+        aligned = tmp_path / "aligned"
+        aligned.mkdir()
+        unread = b"not read"
+        if earlier == ["npy+pkl"]:
+            np.save(aligned / "Annotation_s1.npy", syn.cortex_labels())
+            (aligned / "Annotation_s1.pkl").write_bytes(unread)
+        else:
+            syn.write_labels(aligned, {"s1": 0})
+            for suffix in earlier:
+                (aligned / f"Annotation_s1.{suffix}").write_bytes(unread)
         images = syn.write_images(tmp_path / "images", ["s1"])
 
         evaluation = evaluate_align(aligned, groups, images_dir=images)
 
-        assert evaluation.skipped == {
-            "s1": "the section has more than one annotation file: Annotation_s1.npy, "
-            "Annotation_s1.pkl"
-        }
+        assert evaluation.skipped == {}, read
+        assert [row["section"] for row in evaluation.rows] == ["s1"]
+
+    def test_labels_of_this_version_and_of_an_earlier_one_score_alike(
+        self, groups: StructureGroups, tmp_path: Path
+    ) -> None:
+        now = syn.write_labels(tmp_path / "now", {"s1": 4})
+        then = tmp_path / "then"
+        then.mkdir()
+        np.save(then / "Annotation_s1.npy", syn.cortex_labels(4))
+        images = syn.write_images(tmp_path / "images", ["s1"])
+
+        (row_now,) = evaluate_align(now, groups, images_dir=images).rows
+        (row_then,) = evaluate_align(then, groups, images_dir=images).rows
+
+        assert row_now == row_then
 
 
 class TestGroundTruth:
@@ -587,7 +620,7 @@ class TestGroundTruth:
     ) -> None:
         hand_drawn = tmp_path / "hand"
         hand_drawn.mkdir()
-        labels = np.load(synthetic_align_run.output_dir / "Annotation_intact.npy")
+        labels = read_labels(synthetic_align_run.output_dir / "Annotation_intact.tif")
         np.save(hand_drawn / "intact.npy", labels)
 
         evaluation = evaluate_align(
