@@ -52,7 +52,7 @@ from belljar.pipeline.params import (
     StepParams,
 )
 from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.steps import step_class
+from belljar.pipeline.steps import project_params_model, step_class
 from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
     from belljar.io.verified_files import RegisteredFile
     from belljar.pipeline.base import PipelineStep
+    from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
 
@@ -217,16 +218,19 @@ def _execute(step: PipelineStep[Any], params: StepParams) -> bool:
             logger.error("Validation error: %s", err)
         return False
 
-    result = step.run(_progress, params)
+    return _logged(step.name, step.run(_progress, params))
 
+
+def _logged(name: str, result: StepResult) -> bool:
+    """Log the outcome of a step and tell whether it succeeded."""
     if result.success:
-        logger.info("Step '%s' completed successfully", step.name)
+        logger.info("Step '%s' completed successfully", name)
         if result.output_path:
             logger.info("Output: %s", result.output_path)
         if result.metrics:
             logger.info("Metrics: %s", json.dumps(result.metrics, indent=2))
     else:
-        logger.error("Step '%s' failed", step.name)
+        logger.error("Step '%s' failed", name)
         for err in result.errors:
             logger.error("  %s", err)
 
@@ -252,6 +256,14 @@ def _run_step(args: argparse.Namespace, config: BelljarConfig) -> int:
 def _run_full_pipeline(args: argparse.Namespace, config: BelljarConfig) -> int:
     """Run estimate -> align -> detect -> count -> collate; 1 on any failure."""
     try:
+        if args.project is not None:
+            return _run_project_steps(args, config)
+        if args.input_dir is None or args.output_dir is None:
+            logger.error("run takes --project, or --input-dir with --output-dir")
+            return 1
+        if args.detection_model is None and args.detections_dir is None:
+            logger.error("one of --detection-model and --detections-dir is required")
+            return 1
         return _run_pipeline_steps(args, config)
     except ValidationError as e:
         logger.error("Invalid arguments: %s", e)
@@ -259,6 +271,58 @@ def _run_full_pipeline(args: argparse.Namespace, config: BelljarConfig) -> int:
     except InputError as e:
         logger.error("%s", e)
         return 1
+
+
+def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Run the steps in a project, each for the sections it has yet to be run for.
+
+    Detection runs when a detection model is given, and the cells of an
+    earlier run are counted otherwise.
+    """
+    from belljar.io.project import ProjectError
+    from belljar.pipeline.project_run import run_in_project
+
+    count = {
+        "pixel_size_um": args.pixel_size_um,
+        "colocalization_method": args.colocalization,
+        "colocalization_threshold": args.colocalization_threshold,
+    }
+    steps: dict[str, dict[str, Any]] = {
+        "estimate": {
+            "model_path": args.model_path,
+            "gcs_model_uri": args.gcs_model_uri,
+            "uncertainty": args.uncertainty,
+        },
+        # Left at auto, the images are taken as the project says they are.
+        "align": {} if args.polarity == "auto" else {"polarity": args.polarity},
+        "detect": {"model_path": args.detection_model},
+        "count": {
+            "include_layers": args.include_layers,
+            **{name: value for name, value in count.items() if value is not None},
+        },
+        "collate": {"include_layers": args.include_layers},
+    }
+    if args.detection_model is None:
+        del steps["detect"]
+    for name, options in steps.items():
+        params = project_params_model(name).model_validate({"project": args.project, **options})
+        logger.info("=== %s ===", name)
+        try:
+            result = run_in_project(
+                name,
+                config,
+                params,
+                _progress,
+                lambda settings, name=name: _make_step(name, settings),
+            )
+        except ProjectError as e:
+            logger.error("%s", e)
+            return 1
+        for told in result.sections or []:
+            logger.info("  %s: %s", told["section"], told["outcome"])
+        if not _logged(name, result):
+            return 1
+    return 0
 
 
 def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
@@ -842,7 +906,19 @@ def _build_parser() -> argparse.ArgumentParser:
     run = subparsers.add_parser(
         "run", help="Run the full pipeline (estimate -> align -> detect -> count -> collate)."
     )
-    _add_io_dirs(run, sections_help, "Output directory for all results.")
+    run.add_argument(
+        "--project",
+        type=Path,
+        default=None,
+        help=(
+            "Folder of a project: the steps read and write its files, and each does only the "
+            "sections it has yet to be run for. Takes the place of --input-dir and --output-dir."
+        ),
+    )
+    run.add_argument("--input-dir", type=Path, default=None, help=sections_help)
+    run.add_argument(
+        "--output-dir", type=Path, default=None, help="Output directory for all results."
+    )
     run.add_argument(
         "--model-path", type=Path, default=None, help="Path to estimator model checkpoint."
     )
@@ -852,7 +928,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."
     )
-    detection_source = run.add_mutually_exclusive_group(required=True)
+    detection_source = run.add_mutually_exclusive_group()
     detection_source.add_argument(
         "--detection-model", type=Path, help="Path to the YOLO detection model."
     )

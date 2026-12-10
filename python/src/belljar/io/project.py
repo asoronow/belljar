@@ -548,6 +548,56 @@ class Project:
                 raise
             self._record("step", step=step, section=stem, status=status, summary=kept)
 
+    def mark_many(
+        self,
+        step: StepName,
+        marks: dict[str, tuple[Literal["done", "failed"], dict[str, Any]]],
+    ) -> None:
+        """Record how a step stands for several sections, writing ``project.json`` once.
+
+        Args:
+            step: The step.
+            marks: The status and the summary of each section, by its stem.
+
+        Raises:
+            ProjectError: As :meth:`mark` raises it; nothing is recorded then.
+        """
+        from belljar.io.strict_json import strict
+
+        _output(step)
+        states: dict[str, StepState] = {}
+        for stem, (status, summary) in marks.items():
+            try:
+                states[stem] = StepState(status=status, summary=strict(summary))
+            except TypeError as error:
+                raise ProjectError(f"summary: {error}") from error
+            except ValidationError as error:
+                raise ProjectError("; ".join(_messages(error))) from error
+        with self._lock:
+            self._refresh()
+            sections = {stem: self._section(stem) for stem in states}
+            before = {
+                stem: (section.steps, self._lines.pop(stem, None))
+                for stem, section in sections.items()
+            }
+            for stem, section in sections.items():
+                section.steps = {**section.steps, step: states[stem]}
+            try:
+                self._save()
+            except BaseException:
+                for stem, (steps, line) in before.items():
+                    sections[stem].steps = steps
+                    if line is None:
+                        self._lines.pop(stem, None)
+                    else:
+                        self._lines[stem] = line
+                raise
+            self._record(
+                "steps",
+                step=step,
+                sections={stem: state.status for stem, state in states.items()},
+            )
+
     def set_order(self, stems: Sequence[str]) -> None:
         """Put the sections in the order given.
 

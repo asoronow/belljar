@@ -13,7 +13,7 @@ checked without loading them.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
@@ -149,30 +149,9 @@ class DetectParams(StepParams):
         return errors
 
 
-class CountParams(StepParams):
-    """What the count step is asked for.
+class _CountOptions(StepParams):
+    """How cells are counted, wherever the files of the sections are."""
 
-    Attributes:
-        predictions_dir: Directory of the prediction files, one per section.
-        annotations_dir: Directory of the annotation files of the same
-            sections.
-        output_dir: Where the tables are written.
-        pixel_size_um: Size in micrometres of one pixel of the images the
-            cells were detected on.
-        include_layers: Whether layers are counted as regions of their own
-            or as part of the area above them.
-        colocalization_method: The rule by which cells of two channels are
-            the same cell.
-        colocalization_threshold: The threshold of that rule: micrometres for
-            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
-            below 1 for ``iou``. None takes the one of
-            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
-    """
-
-    predictions_dir: Path
-    annotations_dir: Path
-    output_dir: Path
-    pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
     include_layers: bool = False
     colocalization_method: ColocalizationMethod = "centroid_distance"
     colocalization_threshold: float | None = Field(
@@ -208,6 +187,32 @@ class CountParams(StepParams):
             return self.colocalization_threshold
         return COLOCALIZATION_THRESHOLDS.get(self.colocalization_method)
 
+
+class CountParams(_CountOptions):
+    """What the count step is asked for.
+
+    Attributes:
+        predictions_dir: Directory of the prediction files, one per section.
+        annotations_dir: Directory of the annotation files of the same
+            sections.
+        output_dir: Where the tables are written.
+        pixel_size_um: Size in micrometres of one pixel of the images the
+            cells were detected on.
+        include_layers: Whether layers are counted as regions of their own
+            or as part of the area above them.
+        colocalization_method: The rule by which cells of two channels are
+            the same cell.
+        colocalization_threshold: The threshold of that rule: micrometres for
+            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
+            below 1 for ``iou``. None takes the one of
+            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
+    """
+
+    predictions_dir: Path
+    annotations_dir: Path
+    output_dir: Path
+    pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
+
     def input_errors(self) -> list[str]:
         errors: list[str] = []
         if not self.predictions_dir.is_dir():
@@ -241,3 +246,84 @@ class CollateParams(StepParams):
         return [
             f"Input CSV does not exist: {path}" for path in self.input_csvs if not path.is_file()
         ]
+
+
+class ProjectStepParams(StepParams):
+    """What a step run in a project is asked for.
+
+    Attributes:
+        project: The folder of the project.
+        sections: The stems of the sections to run the step for; every
+            section of the project when None.
+        force: Whether a section is done again though the project says it is
+            done as it would be done now.
+    """
+
+    project: Path
+    sections: list[str] | None = None
+    force: bool = False
+
+
+class MaxProjectionProjectParams(ProjectStepParams):
+    pass
+
+
+class SharpenProjectParams(ProjectStepParams):
+    equalize: bool = False
+    radius: float = 3.0
+    amount: float = 2.0
+
+
+class EstimateProjectParams(ProjectStepParams):
+    model_path: Path | None = None
+    gcs_model_uri: str | None = None
+    uncertainty: bool = False
+
+
+class AlignProjectParams(ProjectStepParams):
+    """What the align step is asked for in a project.
+
+    Attributes:
+        alignments: Where sections lie, each named by its stem. A section
+            without one is placed where the estimate step put it.
+        positions_atlas: As in :class:`AlignParams`.
+        polarity: How the images show their tissue; what the project states
+            when None.
+    """
+
+    alignments: list[SliceAlignment] | None = None
+    positions_atlas: PositionAtlas | None = None
+    polarity: PolaritySetting | None = None
+
+
+class DetectProjectParams(ProjectStepParams):
+    model_path: Path
+
+
+class CountProjectParams(ProjectStepParams, _CountOptions):
+    """What the count step is asked for in a project.
+
+    Attributes:
+        pixel_size_um: Size of a pixel in micrometres; what the project
+            states when None.
+    """
+
+    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class CollateProjectParams(ProjectStepParams):
+    include_layers: bool = False
+
+
+_Asked = TypeVar("_Asked", bound=ProjectStepParams)
+
+
+def expect(params: ProjectStepParams, model: type[_Asked]) -> _Asked:
+    """Return ``params`` as the model a step takes in a project.
+
+    Raises:
+        TypeError: If they are of another model.
+    """
+    if not isinstance(params, model):
+        raise TypeError(f"{type(params).__name__} given where {model.__name__} is taken")
+    return params
