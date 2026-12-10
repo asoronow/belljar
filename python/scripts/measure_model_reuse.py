@@ -6,7 +6,8 @@ the same sections several times. The first run loads the models; the runs
 after it are handed the ones the server holds. For each run the time from the
 request to its answer is printed beside the time the sections themselves
 took, which the step reports: the difference is what the run spent setting
-up, the loading of the models included.
+up, the loading of the models included. The label maps of each run are
+hashed, and the last line says whether every run wrote the same ones.
 
 Nothing is downloaded: the atlas files and the weights are read from the
 Belljar home directory given. The real models are loaded, so this is not run
@@ -20,9 +21,17 @@ The server writes no log file; its log goes to standard error. The section
 images and everything the runs produce go to a temporary directory that is
 removed at the end.
 
+With ``--linked`` nothing at all is written under the home directory: the
+server runs under a home of its own in the temporary directory, which links
+to the atlas files, the decoded volumes and the weight files of the one given
+and starts from a copy of its two manifests. A weight file the home
+directory lacks is linked from the Hugging Face cache when that holds the
+registered revision.
+
 Usage:
     python scripts/measure_model_reuse.py --home HOME
     python scripts/measure_model_reuse.py --home HOME --sections allen_181 allen_201 --runs 3
+    python scripts/measure_model_reuse.py --home HOME --linked
 """
 
 from __future__ import annotations
@@ -30,13 +39,16 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import IO, Any
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,6 +59,10 @@ from run_registration_fixtures import (  # noqa: E402
     default_fixtures_dir,
     read_json,
 )
+
+from belljar.atlas.files import ATLAS_FILES  # noqa: E402
+from belljar.io.verified_files import MANIFEST_NAME  # noqa: E402
+from belljar.registration.weights import REGISTRATION_WEIGHTS  # noqa: E402
 
 DEFAULT_SECTIONS = ["allen_181"]
 SHUTDOWN_ID = -1
@@ -75,6 +91,55 @@ def call(server: subprocess.Popen[bytes], request_id: int, method: str, params: 
         return frame["result"]
 
 
+def linked_home(home: Path, folder: Path) -> Path:
+    """Make a home under ``folder`` that reads the files of ``home`` and writes none there."""
+    linked = folder / "home"
+    for name in ("nrrd", "models"):
+        (linked / name).mkdir(parents=True)
+        manifest = home / name / MANIFEST_NAME
+        if manifest.is_file():
+            shutil.copy2(manifest, linked / name / MANIFEST_NAME)
+    for file in ATLAS_FILES:
+        if (home / "nrrd" / file.file_name).is_file():
+            (linked / "nrrd" / file.file_name).symlink_to(home / "nrrd" / file.file_name)
+    # Each decoded volume is linked on its own, so that one decoded during the run is written
+    # beside the links and not into the directory they point to.
+    (linked / "atlas_cache").mkdir()
+    if (home / "atlas_cache").is_dir():
+        for volume in (home / "atlas_cache").glob("*.npy"):
+            (linked / "atlas_cache" / volume.name).symlink_to(volume)
+    for weight in REGISTRATION_WEIGHTS:
+        found: Path | None = home / "models" / weight.file_name
+        if not found.is_file():
+            found = _in_hub_cache(weight.url)
+        if found is not None:
+            (linked / "models" / weight.file_name).symlink_to(found)
+    return linked
+
+
+def _in_hub_cache(url: str) -> Path | None:
+    """The file of the revision a Hugging Face address names, when the local cache holds it."""
+    parts = urlsplit(url).path.split("/")
+    if urlsplit(url).netloc != "huggingface.co" or len(parts) != 6:
+        return None
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return None
+    _, owner, repository, _, revision, file_name = parts
+    cached = try_to_load_from_cache(f"{owner}/{repository}", file_name, revision=revision)
+    return Path(cached) if isinstance(cached, str) else None
+
+
+def labels_hash(aligned: Path) -> str:
+    """One hash over the label maps of a run, each with the name of its file."""
+    digest = hashlib.sha256()
+    for file in sorted(aligned.glob("Annotation_*.npy")):
+        digest.update(file.name.encode())
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 def _pipes(server: subprocess.Popen[bytes]) -> tuple[IO[bytes], IO[bytes]]:
     if server.stdin is None or server.stdout is None:
         raise RuntimeError("the server was started without pipes")
@@ -91,6 +156,11 @@ def main(argv: list[str] | None = None) -> int:
         "--sections", nargs="+", default=DEFAULT_SECTIONS, help="Keys of the manifest to align"
     )
     parser.add_argument("--runs", type=int, default=2, help="How many times to align them")
+    parser.add_argument(
+        "--linked",
+        action="store_true",
+        help="Run under a temporary home that links to the files of HOME and writes none there",
+    )
     args = parser.parse_args(argv)
 
     manifest = read_json(args.fixtures / "manifest.json")
@@ -102,6 +172,10 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="belljar-model-reuse-") as folder:
         work = Path(folder)
         _write_inputs(args.fixtures, manifest, args.sections, work)
+        home = args.home.expanduser().resolve()
+        if args.linked:
+            home = linked_home(home, work)
+        hashes: list[str] = []
         alignments = [
             dataclasses.asdict(alignment_of(key, manifest["sections"][key]))
             for key in args.sections
@@ -115,11 +189,14 @@ def main(argv: list[str] | None = None) -> int:
                 0,
                 "config.set",
                 {
-                    "home_dir": str(args.home.expanduser().resolve()),
+                    "home_dir": str(home),
                     "align": {"fetch_weights": False, "classical_fallback": False},
                 },
             )
-            print(f"{'run':>3}  {'request s':>9}  {'sections s':>10}  {'setup s':>7}  aligned")
+            print(
+                f"{'run':>3}  {'request s':>9}  {'sections s':>10}  {'setup s':>7}  "
+                f"{'aligned':>7}  labels"
+            )
             for run in range(1, args.runs + 1):
                 started = time.perf_counter()
                 result = call(
@@ -139,9 +216,14 @@ def main(argv: list[str] | None = None) -> int:
                     return 1
                 sections = sum(row["seconds"] for row in result["metrics"]["per_section"])
                 aligned = f"{result['metrics']['sections_processed']} of {len(alignments)}"
+                hashes.append(labels_hash(work / f"aligned_{run}"))
                 print(
-                    f"{run:>3}  {took:>9.1f}  {sections:>10.1f}  {took - sections:>7.1f}  {aligned}"
+                    f"{run:>3}  {took:>9.1f}  {sections:>10.1f}  {took - sections:>7.1f}  "
+                    f"{aligned:>7}  {hashes[-1][:16]}",
+                    flush=True,
                 )
+            same = "the same" if len(set(hashes)) == 1 else "DIFFERENT"
+            print(f"The label maps of the {len(hashes)} runs are {same}.")
         finally:
             stop(server)
     return 0
