@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdtemp, readdir, realpath, rm, utimes } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, utimes } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -58,10 +58,14 @@ before(async () => {
   scratch = await realpath(await mkdtemp(join(tmpdir(), "belljar-real-")));
   const images = join(scratch, "images");
   const project = join(scratch, "project");
-  // The server keeps its settings, its recent projects and its log in the home it finds.
-  const env = { ...process.env, HOME: join(scratch, "home"), USERPROFILE: join(scratch, "home") };
+  const home = join(scratch, "home");
+  // The server keeps its settings and its recent projects in the home it finds. A command a
+  // developer set in place of the server's would make this a run against something else.
+  const { BELLJAR_SERVER_COMMAND: _replaced, ...inherited } = process.env;
+  const env = { ...inherited, HOME: home, USERPROFILE: home };
   const command = serverCommand({ platform: process.platform, homeDir: homedir(), appRoot: APP_ROOT, env, allowOverrides: true });
-  spawnSync("mkdir", ["-p", images, env.HOME]);
+  await mkdir(images, { recursive: true });
+  await mkdir(home, { recursive: true });
   const written = spawnSync(command.command, ["-c", WRITE_IMAGES, images, "3", "700", "500", "3"], { env: command.env, encoding: "utf8" });
   assert.equal(written.status, 0, `The interpreter ${command.command} could not write the images: ${written.stderr}`);
 
@@ -178,26 +182,35 @@ test("the tiles of a section are built by the real server and read as a pyramid 
   assert.equal(other.tiles, "none");
 });
 
-test("tiles are stale once their image changes, and current again once the real server rebuilds them", { skip: !wanted }, async () => {
+test("the window and the real server agree on which tiles are to be built again", { skip: !wanted }, async () => {
   const folder = join(scratch, "project");
-  const image = join(scratch, "images", "section_001.tif");
-  const tiles = async (): Promise<string> => tilesAnswer(resultOf(await ask("shell.tileMeta", { folder, stem: "section_001" }), "shell.tileMeta")).tiles;
+  const stem = "section_002";
+  const raw = join(scratch, "images", `${stem}.tif`);
+  const projected = join(folder, "max", `${stem}.tif`);
+  const tiles = async (): Promise<string> => tilesAnswer(resultOf(await ask("shell.tileMeta", { folder, stem }), "shell.tileMeta")).tiles;
+  const build = async (): Promise<unknown> => resultOf(await ask("view.build_tiles", { folder, sections: [stem] }), "view.build_tiles");
+  const built = { built: [stem], current: [], failed: [] };
+  const current = { built: [], current: [stem], failed: [] };
 
-  assert.deepEqual(resultOf(await ask("view.build_tiles", { folder, sections: ["section_001"] }), "view.build_tiles"), {
-    built: [],
-    current: ["section_001"],
-    failed: [],
-  });
-  await copyFile(join(scratch, "images", "section_002.tif"), image);
-  await utimes(image, new Date(), new Date(Date.now() + 5_000));
+  assert.deepEqual(await build(), built);
+  assert.deepEqual([await tiles(), await build()], ["ready", current]);
 
-  assert.equal(await tiles(), "stale");
-  assert.deepEqual(resultOf(await ask("view.build_tiles", { folder, sections: ["section_001"] }), "view.build_tiles"), {
-    built: ["section_001"],
-    current: [],
-    failed: [],
-  });
-  assert.equal(await tiles(), "ready");
+  // An image the server prefers appears in the project.
+  await mkdir(join(folder, "max"), { recursive: true });
+  await copyFile(raw, projected);
+  assert.deepEqual([await tiles(), await build()], ["stale", built]);
+  assert.deepEqual([await tiles(), await build()], ["ready", current], "both read the same time of change of the image");
+
+  // That image changes.
+  await utimes(projected, new Date(), new Date(Date.now() + 5_000));
+  assert.deepEqual([await tiles(), await build()], ["stale", built]);
+  assert.deepEqual([await tiles(), await build()], ["ready", current]);
+
+  // The image as it was read is kept outside the project: the server alone tells of it.
+  await rm(projected);
+  assert.deepEqual([await tiles(), await build()], ["ready", built]);
+  await utimes(raw, new Date(), new Date(Date.now() + 5_000));
+  assert.deepEqual([await tiles(), await build()], ["ready", built]);
 
   const unknown = await ask("view.build_tiles", { folder, sections: ["nothing"] });
   assert.ok(!unknown.ok);
