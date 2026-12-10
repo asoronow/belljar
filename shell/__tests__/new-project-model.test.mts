@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { AGE_RANGES } from "../renderer/ages.mjs";
 import {
   AGE_CHOICES,
   EMPTY_FORM,
@@ -28,7 +29,7 @@ test("a form starts with the settings a project has when none are given", () => 
 test("the ages offered are the six the server knows", () => {
   assert.deepEqual(
     AGE_CHOICES.map((choice) => choice.value).sort(),
-    ["adult", "p11_17", "p18_27", "p28_55", "p4_6", "p7_10"],
+    [...AGE_RANGES].sort(),
   );
 });
 

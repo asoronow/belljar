@@ -228,14 +228,14 @@ test("without a gpu the tile warns that runs will be slow, and nothing is asked 
 test("one missing file is named in the banner, which offers to fetch it", () => {
   const view = viewOf(ready({ atlas: [row("Atlas labels", true), row("Atlas image", false)] }));
 
-  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch", label: "Download" });
+  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch", label: "Download", waiting: false });
   assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "1 FILE MISSING" });
 });
 
 test("several missing files are counted", () => {
   const view = viewOf(ready({ models: [row("Section finder", false), row("Feature model", false)] }));
 
-  assert.deepEqual(view.banner, { kind: "action", text: "2 files are missing", action: "fetch", label: "Download" });
+  assert.deepEqual(view.banner, { kind: "action", text: "2 files are missing", action: "fetch", label: "Download", waiting: false });
   assert.equal(view.summary.word, "2 FILES MISSING");
 });
 
@@ -248,17 +248,24 @@ test("only after a fetch that failed does the banner say so and offer to try aga
     text: "Atlas image did not download",
     action: "fetch",
     label: "Try again",
+    waiting: false,
   });
-  assert.deepEqual(two.banner, { kind: "action", text: "2 files did not download", action: "fetch", label: "Try again" });
+  assert.deepEqual(two.banner, { kind: "action", text: "2 files did not download", action: "fetch", label: "Try again", waiting: false });
+});
+
+test("files asked for behind another download keep their banner, whose action waits and cannot be taken again", () => {
+  const view = viewOf(ready({ fetchQueued: true, atlas: [row("Atlas image", false)] }));
+
+  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch", label: "Download", waiting: true });
 });
 
 test("while files are fetched the banner shows the progress and carries no action", () => {
   const missing = [row("Section finder", false)];
 
-  const models = viewOf(ready({ models: missing, activity: { group: "models", fraction: 0.4 } }));
+  const models = viewOf(ready({ models: missing, activity: { group: "models", reported: true, fraction: 0.4 } }));
   assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", fraction: 0.4 });
   assert.equal(models.summary.word, "DOWNLOADING");
-  const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", fraction: null } }));
+  const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", reported: false, fraction: null } }));
   assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", fraction: null });
   assert.deepEqual(atlas.summary, { tone: "run", icon: "busy", word: "PREPARING" });
 });
@@ -283,6 +290,7 @@ test("a server that did not start is the one thing asked about, whatever files a
     text: "The environment did not start",
     action: "restart",
     label: "Try again",
+    waiting: false,
   });
   assert.deepEqual(view.tiles[0], { label: "ENVIRONMENT", value: "NOT READY", note: "", tone: "fail" });
   assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "NOT READY" });

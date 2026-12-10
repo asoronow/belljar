@@ -1,0 +1,40 @@
+{
+  "age_ranges": [
+    {
+      "age_range": "adult",
+      "ages": "P56 and older",
+      "atlas_name": "allen_ccfv3_2022_10um",
+      "on_disk": false
+    },
+    {
+      "age_range": "p28_55",
+      "ages": "P28 to P55",
+      "atlas_name": "demba_allen_seg_dev_mouse_p28_20um",
+      "on_disk": false
+    },
+    {
+      "age_range": "p18_27",
+      "ages": "P18 to P27",
+      "atlas_name": "demba_allen_seg_dev_mouse_p21_20um",
+      "on_disk": false
+    },
+    {
+      "age_range": "p11_17",
+      "ages": "P11 to P17",
+      "atlas_name": "demba_allen_seg_dev_mouse_p14_20um",
+      "on_disk": false
+    },
+    {
+      "age_range": "p7_10",
+      "ages": "P7 to P10",
+      "atlas_name": "demba_allen_seg_dev_mouse_p8_20um",
+      "on_disk": false
+    },
+    {
+      "age_range": "p4_6",
+      "ages": "P4 to P6",
+      "atlas_name": "demba_allen_seg_dev_mouse_p4_20um",
+      "on_disk": false
+    }
+  ]
+}

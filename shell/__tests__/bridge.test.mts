@@ -13,8 +13,8 @@ const NO_PARAMS_METHODS = [
   "atlas.status",
   "system.status",
   "models.fetch",
-  "atlas.fetch",
   "projects.recent",
+  "settings.get",
   "shell.restartServer",
 ];
 
@@ -37,6 +37,9 @@ test("the window reaches the status, fetch, project and viewer methods and no st
       "view.build_tiles",
       "view.atlas_slice",
       "view.region_at",
+      "settings.get",
+      "settings.set",
+      "settings.reset",
     ],
   );
 });
@@ -144,6 +147,8 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "view.build_tiles": { folder: "/data/brain" },
     "view.atlas_slice": { ap: 5400, angle_x: 0, angle_y: 0 },
     "view.region_at": { ap: 5400, angle_x: 0, angle_y: 0, x: 1, y: 1 },
+    "settings.set": { values: { detection: { tile_size: 512 } } },
+    "settings.reset": { keys: ["detection.tile_size"] },
   };
 
   for (const method of SERVER_METHODS) {
@@ -166,6 +171,9 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "view.build_tiles": {},
     "view.atlas_slice": { timeoutMs: 120_000 },
     "view.region_at": { timeoutMs: 120_000 },
+    "settings.get": { timeoutMs: 30_000 },
+    "settings.set": { timeoutMs: 30_000 },
+    "settings.reset": { timeoutMs: 30_000 },
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),
@@ -180,4 +188,92 @@ test("a call that ran out of time comes back as unavailable", async () => {
     ok: false,
     error: { kind: "unavailable", code: null, message: "The server did not answer in time" },
   });
+});
+
+test("an atlas is fetched for the settings or for one of the age ranges, and for nothing else", async () => {
+  const server = targets();
+
+  assert.equal((await invoke(server, "atlas.fetch", undefined)).ok, true);
+  assert.equal((await invoke(server, "atlas.fetch", { age_range: "p4_6" })).ok, true);
+  assert.deepEqual(server.calls, [
+    ["atlas.fetch", undefined],
+    ["atlas.fetch", { age_range: "p4_6" }],
+  ]);
+  for (const params of [{ age_range: "p1_3" }, { age_range: 4 }, { age_range: "p4_6", atlas_name: "another" }, { atlas_name: "another" }]) {
+    const outcome = await invoke(server, "atlas.fetch", params);
+    assert.equal(!outcome.ok && outcome.error.kind, "refused", JSON.stringify(params));
+  }
+  assert.equal(server.calls.length, 2);
+});
+
+test("the settings the window shows are changed by section and field, each in its own type", async () => {
+  const server = targets();
+  const values = { detection: { confidence_threshold: 0.9, tile_size: 512 }, align: { torch_threads: 2, fetch_weights: false } };
+
+  assert.equal((await invoke(server, "settings.set", { values })).ok, true);
+  assert.deepEqual(server.calls, [["settings.set", { values }]]);
+});
+
+for (const [name, params] of [
+  ["no values", {}],
+  ["values that are no object", { values: [["detection", {}]] }],
+  ["no setting at all", { values: { detection: {} } }],
+  ["a section the server keeps no settings of", { values: { training: { epochs: 1 } } }],
+  ["the home directory", { values: { home_dir: "/elsewhere" } }],
+  ["a section that is no object", { values: { detection: 5 } }],
+  ["a setting of the server the window does not show", { values: { detection: { overlap_ratio: 0.2 } } }],
+  ["another setting beside one the window shows", { values: { detection: { tile_size: 512, model_name: "another.pt" } } }],
+  ["the atlas the server reads", { values: { atlas: { atlas_name: "another" } } }],
+  ["a word where a number goes", { values: { detection: { tile_size: "512" } } }],
+  ["a fraction where a whole number goes", { values: { align: { torch_threads: 2.5 } } }],
+  ["a number where true or false goes", { values: { align: { fetch_weights: 1 } } }],
+  ["true where a number goes", { values: { detection: { confidence_threshold: true } } }],
+  ["nothing where a number goes", { values: { detection: { tile_size: null } } }],
+  ["a value that is an object", { values: { detection: { tile_size: { $gt: 1 } } } }],
+  ["a number that is not finite", { values: { detection: { tile_size: Number.NaN } } }],
+  ["a field of no name the server could have", { values: { detection: { "__proto__.x": 1 } } }],
+  ["another param beside the values", { values: { detection: { tile_size: 512 } }, path: "/elsewhere" }],
+] as const) {
+  test(`settings.set with ${name} is refused and does not reach the server`, async () => {
+    const server = targets();
+
+    const outcome = await invoke(server, "settings.set", params);
+
+    assert.equal(!outcome.ok && outcome.error.kind, "refused");
+    assert.equal(!outcome.ok && outcome.error.code, -32602);
+    assert.deepEqual(server.calls, []);
+  });
+}
+
+test("a fraction is taken where the setting is one, and a whole number too", async () => {
+  const server = targets();
+
+  assert.equal((await invoke(server, "settings.set", { values: { detection: { confidence_threshold: 1 } } })).ok, true);
+  assert.equal((await invoke(server, "settings.set", { values: { detection: { confidence_threshold: 0.25 } } })).ok, true);
+});
+
+test("the settings the window shows are reset by their names, and nothing is reset all together", async () => {
+  const server = targets();
+  const keys = ["detection.tile_size", "align.torch_threads", "align.fetch_weights", "detection.confidence_threshold"];
+
+  assert.equal((await invoke(server, "settings.reset", { keys })).ok, true);
+  assert.deepEqual(server.calls, [["settings.reset", { keys }]]);
+  for (const params of [
+    undefined,
+    {},
+    { keys: [] },
+    { keys: "detection.tile_size" },
+    { keys: ["tile_size"] },
+    { keys: ["detection"] },
+    { keys: ["detection.overlap_ratio"] },
+    { keys: ["training.epochs"] },
+    { keys: ["detection.tile_size.more"] },
+    { keys: ["detection.tile_size", "detection.tile_size"] },
+    { keys: [7] },
+    { all: true },
+  ]) {
+    const outcome = await invoke(server, "settings.reset", params);
+    assert.equal(!outcome.ok && outcome.error.kind, "refused", JSON.stringify(params));
+  }
+  assert.equal(server.calls.length, 1);
 });

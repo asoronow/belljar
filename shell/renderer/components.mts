@@ -79,16 +79,21 @@ export interface ActionBannerOptions {
   readonly tone: keyof typeof BANNER_ICONS;
   readonly text: string;
   readonly action: ButtonOptions;
+  /** Set when the action was taken and waits its turn: the mark is shown and the button cannot be pressed. */
+  readonly waiting?: Mark;
 }
 
 /** The one thing the screen needs of the user, with the one action that answers it. */
 export function actionBanner(options: ActionBannerOptions): HTMLElement {
+  const action = button(options.action);
+  action.disabled = options.waiting !== undefined;
   return el(
     "div",
     { class: "banner", "data-tone": options.tone },
     icon(BANNER_ICONS[options.tone], 18),
     el("span", { class: "banner__text" }, options.text),
-    button(options.action),
+    options.waiting === undefined ? null : statusMark(options.waiting, "bare"),
+    action,
   );
 }
 

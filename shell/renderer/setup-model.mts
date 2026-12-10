@@ -23,6 +23,8 @@ export type SystemKnowledge = SystemInfo | "unknown" | null;
 
 export interface Activity {
   readonly group: FileGroup;
+  /** Whether the server reported on the fetch: until then the request may wait behind another job. */
+  readonly reported: boolean;
   /** The share of the work done, from 0 to 1; null while it cannot be told. */
   readonly fraction: number | null;
 }
@@ -33,6 +35,8 @@ export interface SetupState {
   readonly atlas: readonly FileRow[] | null;
   readonly system: SystemKnowledge;
   readonly activity: Activity | null;
+  /** Whether the files were asked for and their fetch waits for another download to end. */
+  readonly fetchQueued: boolean;
   /** Whether the last attempt to fetch the files left some of them missing. */
   readonly fetchFailed: boolean;
 }
@@ -43,6 +47,7 @@ export const INITIAL_SETUP: SetupState = {
   atlas: null,
   system: null,
   activity: null,
+  fetchQueued: false,
   fetchFailed: false,
 };
 
@@ -62,7 +67,14 @@ export interface Tile {
 export type BannerAction = "fetch" | "restart";
 
 export type Banner =
-  | { readonly kind: "action"; readonly text: string; readonly action: BannerAction; readonly label: string }
+  | {
+      readonly kind: "action";
+      readonly text: string;
+      readonly action: BannerAction;
+      readonly label: string;
+      /** Whether the action was taken and waits its turn: it is shown and cannot be taken again. */
+      readonly waiting: boolean;
+    }
   | { readonly kind: "progress"; readonly text: string; readonly fraction: number | null };
 
 export interface SetupView {
@@ -208,7 +220,7 @@ function diskTile(system: SystemKnowledge): Tile {
 
 function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   if (state.server === "failed" || state.server === "stopped") {
-    return { kind: "action", text: "The environment did not start", action: "restart", label: "Try again" };
+    return { kind: "action", text: "The environment did not start", action: "restart", label: "Try again", waiting: false };
   }
   if (state.activity !== null) {
     return {
@@ -224,7 +236,13 @@ function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   const what = missing.length === 1 && only !== undefined ? only.label : `${String(missing.length)} files`;
   const happened = state.fetchFailed ? "did not download" : missing.length === 1 ? "is missing" : "are missing";
   // "Try again" is for what has been tried: before the first fetch the action is a download.
-  return { kind: "action", text: `${what} ${happened}`, action: "fetch", label: state.fetchFailed ? "Try again" : "Download" };
+  return {
+    kind: "action",
+    text: `${what} ${happened}`,
+    action: "fetch",
+    label: state.fetchFailed ? "Try again" : "Download",
+    waiting: state.fetchQueued,
+  };
 }
 
 function summary(state: SetupState, missing: readonly FileRow[]): Mark {
