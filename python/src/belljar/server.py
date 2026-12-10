@@ -1541,6 +1541,7 @@ class _ProjectParams(BaseModel):
 
 class _ProjectCreateParams(_ProjectParams):
     images: _AbsolutePath | list[_AbsolutePath]
+    detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
     name: str | None = None
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
 
@@ -1676,6 +1677,7 @@ def _project_create(params: Any) -> JobRun:
             project = Project.create(
                 request.folder,
                 request.images,
+                detection_images=request.detection_images,
                 name=request.name,
                 settings=request.settings,
                 progress=progress,
@@ -1699,11 +1701,18 @@ def _view_build_tiles(params: Any) -> JobRun:
 
 def _view_tiles_status(params: Any) -> dict[str, Any]:
     request = _project_request(_BuildTilesParams, "view.tiles_status", params)
-    from belljar.viewer.tile_status import tiles_status
+    from belljar.viewer.tile_status import detection_tiles_status, tiles_status
 
     with _project_errors():
-        status = tiles_status(Project.open(request.folder), request.sections)
-    return {"sections": [{"section": stem, "tiles": tiles} for stem, tiles in status.items()]}
+        project = Project.open(request.folder)
+        status = tiles_status(project, request.sections)
+        of_cells = detection_tiles_status(project, request.sections)
+    return {
+        "sections": [
+            {"section": stem, "tiles": tiles, "detection_tiles": of_cells[stem]}
+            for stem, tiles in status.items()
+        ]
+    }
 
 
 def _project_open(params: Any) -> dict[str, Any]:

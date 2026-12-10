@@ -245,7 +245,7 @@ function resetSettings(id: unknown, params: Record<string, unknown>): void {
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
-const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
+const DEFAULT_SETTINGS = { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
 
 interface FakeProject {
   name: string;
@@ -255,7 +255,12 @@ interface FakeProject {
   settings: Record<string, unknown>;
   missing: boolean;
   unreadable: boolean;
+  /** Whether its sections have a detection image beside the alignment image. */
+  detection?: boolean;
 }
+
+/** How many times wider the detection image of a section is than its alignment image. */
+const DETECTION_SCALE = 20;
 
 function fakeProject(name: string, sections: number, done: readonly number[], extra: Partial<FakeProject> = {}): FakeProject {
   return {
@@ -286,7 +291,7 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
               [0, 0],
             ],
-            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
+            settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
           }),
         ],
         ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],
@@ -447,6 +452,18 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
           bit_depth: 16,
           planes: SECTION_IMAGE.channels,
           size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * SECTION_IMAGE.channels * 2,
+          detection:
+            project.detection === true
+              ? {
+                  source: `/data/cells/c${String(index + 1)}.tif`,
+                  width: SECTION_IMAGE.width * DETECTION_SCALE,
+                  height: SECTION_IMAGE.height * DETECTION_SCALE,
+                  channels: 1,
+                  bit_depth: 8,
+                  planes: 1,
+                  size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * DETECTION_SCALE * DETECTION_SCALE,
+                }
+              : null,
           // A step is done for the first sections of a project and failed for the ones after them.
           steps: Object.fromEntries(
             STEPS.flatMap((step, at) => {
@@ -506,6 +523,7 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
     const settings = typeof params["settings"] === "object" && params["settings"] !== null ? params["settings"] : {};
     const project = fakeProject(typeof params["name"] === "string" ? params["name"] : (folder.split("/").pop() ?? folder), createImages, [], {
       settings: { ...DEFAULT_SETTINGS, ...settings },
+      detection: params["detection_images"] !== undefined && params["detection_images"] !== null,
     });
     toHead(folder, project);
     send({ jsonrpc: "2.0", id, result: opened(folder, project) });
@@ -721,6 +739,8 @@ function tilesStatus(id: unknown, folder: string, project: FakeProject, params: 
   const sections = wanted.map((stem) => ({
     section: stem,
     tiles: tilesStated.get(stem) ?? (existsSync(join(folder, "tiles", stem, "meta.json")) ? "current" : "none"),
+    detection_tiles:
+      project.detection === true ? (existsSync(join(folder, "tiles_detection", stem, "meta.json")) ? "current" : "none") : null,
   }));
   send({ jsonrpc: "2.0", id, result: { sections } });
 }

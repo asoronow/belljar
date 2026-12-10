@@ -649,15 +649,15 @@ class TestOpen:
     ) -> None:
         path = project.folder / PROJECT_FILE
         written = json.loads(path.read_text())
-        written["schema_version"] = 2
+        written["schema_version"] = 3
         written["layout"] = "something this code has never heard of"
         path.write_text(json.dumps(written))
 
         with pytest.raises(ProjectError, match="newer Belljar") as refused:
             Project.open(project.folder)
 
-        assert "schema version 2" in str(refused.value)
-        assert "up to schema version 1" in str(refused.value)
+        assert "schema version 3" in str(refused.value)
+        assert "up to schema version 2" in str(refused.value)
 
     @pytest.mark.parametrize("where", ["project", "settings", "section", "step"])
     def test_unknown_field_is_refused(self, project: Project, where: str) -> None:
@@ -731,7 +731,7 @@ class TestSaving:
 
         written = json.loads(text, parse_constant=pytest.fail)
 
-        assert written["schema_version"] == 1
+        assert written["schema_version"] == 2
         assert [section["stem"] for section in written["sections"]] == ["s1", "s2", "s10"]
         assert text.count("\n") == 2 + len(written["sections"])
 

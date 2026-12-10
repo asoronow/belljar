@@ -121,11 +121,22 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
     def run_in_project(
         self, progress: Progress, params: ProjectStepParams, run: ProjectRun
     ) -> StepResult:
+        outputs = {
+            "image": lambda stem: run.project.output_path("max_projection", stem),
+            "detection": run.project.detection_max_path,
+        }
+
         def project(planned: Planned) -> dict[str, Any]:
-            projected = max_project_file(planned.inputs["image"])
-            with written_whole(planned.output) as part:
-                tiff.imwrite(part, projected)
-            return {"height": projected.shape[0], "width": projected.shape[1]}
+            summary: dict[str, Any] = {}
+            for what, source in planned.inputs.items():
+                projected = max_project_file(source)
+                output = outputs[what](planned.stem)
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with written_whole(output) as part:
+                    tiff.imwrite(part, projected)
+                if what == "image" or "height" not in summary:
+                    summary.update(height=projected.shape[0], width=projected.shape[1])
+            return summary
 
         run.each(progress, "Processing", project)
         return run.result(output_path=run.project.folder / "max")

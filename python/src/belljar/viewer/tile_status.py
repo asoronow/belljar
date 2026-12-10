@@ -28,6 +28,8 @@ __all__ = [
     "TileSource",
     "TilesState",
     "best_image",
+    "detection_image",
+    "detection_tiles_status",
     "is_current",
     "recorded_path",
     "tiles_status",
@@ -74,6 +76,66 @@ def best_image(project: Project, section: Section) -> TileSource:
         if candidate.path.is_file():
             return candidate
     raise FileNotFoundError(f"no image of the section {section.stem} is there: {section.source}")
+
+
+def detection_image(project: Project, section: Section) -> TileSource | None:
+    """The image the cells of a section are detected in, when it is not the alignment image.
+
+    Its max projection, else the image as it was read; None for a section
+    that has no detection image.
+
+    Raises:
+        FileNotFoundError: If the section has one and neither is there.
+    """
+    if section.detection is None:
+        return None
+    candidates = (
+        TileSource("max", project.detection_max_path(section.stem)),
+        TileSource("source", Path(section.detection.source)),
+    )
+    for candidate in candidates:
+        if candidate.path.is_file():
+            return candidate
+    raise FileNotFoundError(
+        f"the detection image of the section {section.stem} is not there: "
+        f"{section.detection.source}"
+    )
+
+
+def detection_tiles_status(
+    project: Project, stems: Sequence[str] | None
+) -> dict[str, TilesState | None]:
+    """How the tiles of the detection images stand, as :func:`tiles_status` tells of the others.
+
+    Returns:
+        The state for each section, None for one without a detection image.
+
+    Raises:
+        ProjectError: If the project has no section of a stem given.
+    """
+    by_stem = {section.stem: section for section in project.state.sections}
+    if stems is None:
+        stems = list(by_stem)
+    unknown = [stem for stem in stems if stem not in by_stem]
+    if unknown:
+        raise ProjectError(f"the project has no section {unknown[0]!r}")
+    status: dict[str, TilesState | None] = {}
+    for stem in stems:
+        if by_stem[stem].detection is None:
+            status[stem] = None
+            continue
+        folder = project.detection_tiles_folder(stem)
+        meta = _read_meta(folder)
+        if not isinstance(meta, dict):
+            status[stem] = meta
+            continue
+        try:
+            source = detection_image(project, by_stem[stem])
+        except FileNotFoundError:
+            source = None
+        made = source is not None and _made_of(meta, folder, source)
+        status[stem] = "current" if made else "stale"
+    return status
 
 
 def is_current(folder: Path, source: TileSource) -> bool:

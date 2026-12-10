@@ -84,7 +84,7 @@ test("on a home without settings every field shown has its default and none is c
   assert.equal(read.problem, null);
   assert.deepEqual(shownFields(read).map((field) => field.key), KEYS, "every field of the panel is a setting of the server");
   assert.deepEqual(read.values, {
-    "detection.confidence_threshold": 0.85,
+    "detection.confidence_threshold": 0.5,
     "detection.tile_size": 640,
     "align.torch_threads": 4,
     "align.fetch_weights": true,

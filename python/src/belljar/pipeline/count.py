@@ -102,6 +102,7 @@ from belljar.io.label_files import (
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams, CountProjectParams, expect
+from belljar.pipeline.project_run import detection_pixel_size
 from belljar.pipeline.section_alignment import SectionFiles
 from belljar.registration.preprocessing import nearest_index
 from belljar.types import DetectionResult, StepResult
@@ -764,8 +765,15 @@ class CountStep(PipelineStep[CountParams]):
         self, progress: Progress, params: ProjectStepParams, run: ProjectRun
     ) -> StepResult:
         asked = expect(params, CountProjectParams)
-        pixel_size_um = asked.pixel_size_um or run.project.state.settings.pixel_size_um
-        if pixel_size_um is None:
+        by_stem = {section.stem: section for section in run.project.state.sections}
+        sizes = {
+            planned.stem: detection_pixel_size(
+                run.project, by_stem[planned.stem], asked.pixel_size_um
+            )
+            for planned in run.planned
+        }
+        pixel_sizes = {stem: size for stem, size in sizes.items() if size is not None}
+        if len(pixel_sizes) < len(sizes):
             return run.cannot_run(
                 None,
                 "The project states no pixel size, and cells cannot be counted without.",
@@ -794,7 +802,7 @@ class CountStep(PipelineStep[CountParams]):
                     predictions,
                     annotation,
                     hierarchy,
-                    pixel_size_um,
+                    pixel_sizes[planned.stem],
                     asked.colocalization_method,
                     asked.colocalization_threshold_in_use,
                     load_sides(planned.inputs["annotation"]),
