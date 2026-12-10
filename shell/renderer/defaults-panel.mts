@@ -1,18 +1,7 @@
 import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
-import {
-  changeOf,
-  entryText,
-  isChanged,
-  parseDefaults,
-  readEntry,
-  refusalFor,
-  resetParams,
-  shownFields,
-  type Defaults,
-  type DefaultsField,
-  type FieldValue,
-} from "./defaults-model.mjs";
+import { entryText, isChanged, readEntry, shownFields, type DefaultsField, type FieldValue } from "./defaults-model.mjs";
+import { createDefaultsStore } from "./defaults-store.mjs";
 import { el, icon } from "./dom.mjs";
 
 export interface DefaultsPanel {
@@ -36,10 +25,8 @@ const SAVED = { tone: "good", icon: "check", word: "SAVED" } as const;
  * it is made; what the server refuses is told beside the field it refused.
  */
 export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
-  let defaults: Defaults | null = null;
+  const store = createDefaultsStore(shell);
   let controls: Control[] = [];
-  /** The changes are sent one after the other, so that each is answered before the next is made. */
-  let last: Promise<void> = Promise.resolve();
 
   const body = el("div", { class: "defaults__body" });
   const problemText = el("span", {});
@@ -76,6 +63,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
 
   /** Put the values of the server in the fields. An entry that was turned down stays as it was typed, but for the one just saved. */
   function sync(saved: Control | null): void {
+    const defaults = store.defaults();
     if (defaults === null) {
       return;
     }
@@ -91,41 +79,22 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
     }
   }
 
-  async function read(): Promise<boolean> {
-    const outcome = await shell.invoke("settings.get");
-    const read = outcome.ok ? parseDefaults(outcome.result) : null;
-    if (read === null) {
-      return false;
-    }
-    defaults = read;
-    return true;
-  }
-
-  function send(control: Control, method: "settings.set" | "settings.reset", params: Readonly<Record<string, unknown>>): void {
-    last = last.then(async () => {
-      const outcome = await shell.invoke(method, params);
-      if (!outcome.ok) {
-        tell(control, outcome.error.kind === "unavailable" ? "Not saved" : refusalFor(outcome.error.message, control.field.key));
+  function hold(control: Control, value: FieldValue | "default"): void {
+    void store.hold(control.field.key, value).then((settled) => {
+      if (settled.kind === "failed") {
+        tell(control, settled.problem);
         return;
       }
-      // A change is answered with the settings as they then are.
-      const answered = parseDefaults(outcome.result);
-      if (answered === null) {
-        await read();
-      } else {
-        defaults = answered;
-      }
-      sync(control);
       tell(control, null);
-      control.note.replaceChildren(statusMark(SAVED, "bare"));
+      sync(control);
+      if (settled.kind === "saved") {
+        control.note.replaceChildren(statusMark(SAVED, "bare"));
+      }
     });
   }
 
   function changed(control: Control): void {
     const { field, input } = control;
-    if (defaults === null) {
-      return;
-    }
     for (const other of controls) {
       // The saved state is of the last change only.
       if (other.note.querySelector(".mark") !== null) {
@@ -143,10 +112,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
       input.value = entryText(value);
     }
     tell(control, null);
-    const change = changeOf(defaults, field.key, value);
-    if (change !== null) {
-      send(control, change.method, change.params);
-    }
+    hold(control, value);
   }
 
   function controlOf(field: DefaultsField): Control {
@@ -181,7 +147,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
       changed(control);
     });
     reset.addEventListener("click", () => {
-      send(control, "settings.reset", resetParams(field.key));
+      hold(control, "default");
     });
     return control;
   }
@@ -189,7 +155,8 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
   return {
     element,
     async load() {
-      if (!(await read()) || defaults === null) {
+      const defaults = (await store.load()) ? store.defaults() : null;
+      if (defaults === null) {
         // A server that keeps no settings of its own has nothing to show here.
         element.hidden = true;
         return;

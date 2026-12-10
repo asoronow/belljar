@@ -1,10 +1,11 @@
+import type { Failure } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
 /**
  * The few settings of the server a user changes from the Setup screen. Each
- * is named as the server names it, by its section and its field, and held to
- * the bounds the server holds it to, so that what the window lets through is
- * what the server takes.
+ * is named as the server names it, by its section and its field. The bounds
+ * are those of the server, but for the least size of a tile: the server sets
+ * none, and the window takes no tile under one pixel.
  */
 
 interface FieldBase {
@@ -149,9 +150,9 @@ function boundsText(field: NumberField): string {
   return field.most === null ? `${kind}, ${String(field.least)} or more` : `${kind} from ${String(field.least)} to ${String(field.most)}`;
 }
 
-/** Read what was typed into a field, by the bounds the server holds the setting to. */
+/** Read what was typed into a field, by the bounds of the field. A comma is read as the decimal point. */
 export function readEntry(field: NumberField, text: string): Entry {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(",", ".");
   const value = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed) ? Number(trimmed) : Number.NaN;
   const inBounds = value >= field.least && (field.most === null || value <= field.most);
   if (!Number.isFinite(value) || !inBounds || (field.whole && !Number.isSafeInteger(value))) {
@@ -202,13 +203,29 @@ export function readRefusal(message: string, keys: readonly string[]): Refusal {
   return { byField, rest: rest.join("; ") };
 }
 
+export const NOT_TAKEN = "Not a value this setting takes";
+export const NOT_SAVED = "Not saved";
+const INVALID_PARAMS = -32602;
+
 function sentence(text: string): string {
   const trimmed = text.trim();
-  return trimmed === "" ? "Not a value this setting takes" : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return trimmed === "" ? NOT_TAKEN : trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-/** What the refusal of a change to one field is shown as, beside that field. */
+/**
+ * What the refusal of a change to one field is shown as, beside that field:
+ * what the server said of that field, and a fixed sentence when it named
+ * another or none.
+ */
 export function refusalFor(message: string, key: string): string {
-  const refusal = readRefusal(message, [key]);
-  return refusal.byField[key] ?? sentence(refusal.rest);
+  return readRefusal(message, [key]).byField[key] ?? NOT_TAKEN;
+}
+
+/**
+ * What is shown beside a field whose change came to nothing. Only a refusal
+ * of the value is told in the words of the server; anything else that went
+ * wrong is not of the field, and its message is not for the screen.
+ */
+export function failureText(error: Failure, key: string): string {
+  return error.code === INVALID_PARAMS ? refusalFor(error.message, key) : NOT_SAVED;
 }

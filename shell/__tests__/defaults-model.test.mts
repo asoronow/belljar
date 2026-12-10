@@ -10,7 +10,10 @@ import {
   refusalFor,
   resetParams,
   setParams,
+  NOT_SAVED,
+  NOT_TAKEN,
   changeOf,
+  failureText,
   problemOf,
   shownFields,
   type NumberField,
@@ -130,7 +133,8 @@ test("an entry is held to the bounds of the server: the confidence from 0 to 1",
   assert.deepEqual(readEntry(confidence, "0"), { ok: true, value: 0 });
   assert.deepEqual(readEntry(confidence, "1"), { ok: true, value: 1 });
   assert.deepEqual(readEntry(confidence, ".5"), { ok: true, value: 0.5 });
-  for (const text of ["1.01", "-0.1", "", "high", "0,9", "1e-1", "0x1", "Infinity"]) {
+  assert.deepEqual(readEntry(confidence, "0,9"), { ok: true, value: 0.9 }, "a comma is the decimal point of many keyboards");
+  for (const text of ["1.01", "-0.1", "", "high", "0,9,1", "1,5", "1e-1", "0x1", "Infinity"]) {
     assert.deepEqual(readEntry(confidence, text), { ok: false, problem: "A number from 0 to 1" }, text);
   }
 });
@@ -142,7 +146,7 @@ test("a count is a whole number of 1 or more, with no upper bound of the window'
   assert.deepEqual(readEntry(threads, "1"), { ok: true, value: 1 });
   assert.deepEqual(readEntry(threads, "64"), { ok: true, value: 64 });
   assert.deepEqual(readEntry(tile, "1024"), { ok: true, value: 1024 });
-  for (const text of ["0", "-2", "2.5", "four", ""]) {
+  for (const text of ["0", "-2", "2.5", "2,5", "four", ""]) {
     assert.deepEqual(readEntry(threads, text), { ok: false, problem: "A whole number, 1 or more" }, text);
   }
 });
@@ -176,7 +180,32 @@ test("the refusal of one field is shown beside it, in the words of the server", 
     refusalFor("Invalid params for settings.set: detection.tile_size: Value error, this machine cannot use that value", "detection.tile_size"),
     "Value error, this machine cannot use that value",
   );
-  assert.equal(refusalFor("The settings file cannot be written", "detection.tile_size"), "The settings file cannot be written");
-  assert.equal(refusalFor("detection.tile_size:", "detection.tile_size"), "Not a value this setting takes");
-  assert.equal(refusalFor("", "detection.tile_size"), "Not a value this setting takes");
+});
+
+test("a refusal that names another field, or none, is told in a fixed sentence and never in its own words", () => {
+  for (const message of [
+    "Invalid params for settings.set: align.torch_threads: Input should be greater than or equal to 1",
+    "Invalid params for settings.set: values: Field required",
+    "The settings file cannot be written",
+    "detection.tile_size:",
+    "",
+  ]) {
+    assert.equal(refusalFor(message, "detection.tile_size"), NOT_TAKEN, message);
+  }
+});
+
+test("only a refusal of the value is told in the words of the server; any other failure is not saved", () => {
+  const key = "detection.tile_size";
+  const message = "detection.tile_size: Input should be a valid integer";
+
+  assert.equal(failureText({ kind: "failed", code: -32602, message }, key), "Input should be a valid integer");
+  assert.equal(failureText({ kind: "refused", code: -32602, message: "detection.tile_size is of another type than the setting takes" }, key), NOT_TAKEN);
+  for (const error of [
+    { kind: "failed", code: -32603, message: "The settings cannot be written ([Errno 28] No space left on device)" },
+    { kind: "failed", code: -32603, message },
+    { kind: "failed", code: -32601, message: "Method not found: settings.set" },
+    { kind: "unavailable", code: null, message: "The server is not running" },
+  ] as const) {
+    assert.equal(failureText(error, key), NOT_SAVED, error.message);
+  }
 });
