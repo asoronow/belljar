@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import gc
+import json
 import os
 import threading
 import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -18,11 +20,11 @@ from belljar.config import BelljarConfig, DenseRegistrationConfig
 from belljar.estimation import predictor
 from belljar.pipeline import align as align_module
 from belljar.pipeline import estimate as estimate_module
-from belljar.pipeline.align import FEATURE_MODEL, SEGMENTATION_MODEL, AlignStep
-from belljar.pipeline.estimate import ESTIMATOR_MODEL, EstimateStep
+from belljar.pipeline.align import AlignStep
+from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.params import EstimateParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
-from belljar.pipeline.shared_models import SharedModels, weights_identity
+from belljar.pipeline.shared_models import HeldModel, SharedModels, weights_identity
 from belljar.server import BelljarServer
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
@@ -36,10 +38,15 @@ if TYPE_CHECKING:
 
 
 class Model:
-    """Stands in for a model; ``device`` is where it says it is."""
+    """Stands in for a model; ``device`` is where it says it is.
+
+    It holds itself, as a module of torch does through its parameters and
+    hooks, so it is gone only once it was collected.
+    """
 
     def __init__(self, device: str = "cpu") -> None:
         self.device = device
+        self.itself = self
 
 
 @dataclass
@@ -64,97 +71,38 @@ class Counted:
         return model
 
     @property
+    def alive_now(self) -> int:
+        """How many are there at this moment, with nothing collected for the count."""
+        return sum(made() is not None for made in self.made)
+
+    @property
     def alive(self) -> int:
         gc.collect()
-        return sum(made() is not None for made in self.made)
+        return self.alive_now
 
 
 class TestHolder:
     def test_model_is_loaded_once_for_a_key(self) -> None:
-        models, counted = SharedModels(), Counted()
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
 
-        first = models.model("m", ("weights", "cpu"), counted.load)
-        second = models.model("m", ("weights", "cpu"), counted.load)
+        first = held.model(("weights", "cpu"), counted.load)
+        second = held.model(("weights", "cpu"), counted.load)
 
         assert first is second
         assert counted.loads == 1
-        assert models.holds("m")
+        assert held.held
 
-    def test_another_key_loads_anew_and_lets_the_model_before_go(self) -> None:
-        models, counted = SharedModels(), Counted()
-        models.model("m", ("weights", "cpu"), counted.load)
-        alive_at_the_load: list[int] = []
+    def test_another_key_loads_anew(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+        first = held.model(("weights", "cpu"), counted.load)
 
-        def load() -> Model:
-            alive_at_the_load.append(counted.alive)
-            return counted.load()
+        second = held.model(("weights", "mps"), counted.load)
 
-        models.model("m", ("weights", "mps"), load)
-
-        assert alive_at_the_load == [0]
-        assert (counted.loads, counted.alive) == (2, 1)
-
-    def test_models_of_different_names_are_held_side_by_side(self) -> None:
-        models, counted = SharedModels(), Counted()
-
-        one = models.model("one", "key", counted.load)
-        other = models.model("other", "key", counted.load)
-
-        assert one is not other
-        assert models.model("one", "key", counted.load) is one
-        assert (counted.loads, counted.alive) == (2, 2)
-
-    def test_load_that_fails_is_not_held_and_the_next_one_loads(self) -> None:
-        models, counted = SharedModels(), Counted()
-        models.model("m", "old", counted.load)
-
-        def broken() -> Model:
-            raise RuntimeError("not a checkpoint")
-
-        with pytest.raises(RuntimeError, match="not a checkpoint"):
-            models.model("m", "new", broken)
-
-        assert not models.holds("m")
-        assert counted.alive == 0
-        assert models.model("m", "new", counted.load) is models.model("m", "new", counted.load)
+        assert first is not second
+        assert held.model(("weights", "mps"), counted.load) is second
         assert counted.loads == 2
-
-    @pytest.mark.parametrize("stopped", [KeyboardInterrupt, StepCancelled])
-    def test_load_that_is_stopped_leaves_the_holder_usable(
-        self, stopped: type[BaseException]
-    ) -> None:
-        models, counted = SharedModels(), Counted()
-
-        def stop() -> Model:
-            raise stopped
-
-        with pytest.raises(stopped):
-            models.model("m", "key", stop)
-
-        assert not models.holds("m")
-        assert models.model("m", "key", counted.load) is not None
-        assert counted.loads == 1
-
-    def test_memory_does_not_grow_over_ten_runs_that_each_change_the_key(self) -> None:
-        models, counted = SharedModels(), Counted()
-
-        for run in range(10):
-            models.model("m", ("weights", run // 2), counted.load)
-            assert counted.alive == 1
-
-        assert counted.loads == 5
-
-    def test_release_lets_go_of_one_model_or_of_all(self) -> None:
-        models, counted = SharedModels(), Counted()
-        models.model("one", "key", counted.load)
-        models.model("other", "key", counted.load)
-
-        models.release("one")
-        assert (models.holds("one"), models.holds("other"), counted.alive) == (False, True, 1)
-
-        models.release()
-        models.release("never held")
-        assert counted.alive == 0
 
     @pytest.mark.parametrize(
         ("device", "emptied"), [("cuda", 1), ("cuda:0", 1), ("cpu", 0), ("mps", 0), (None, 0)]
@@ -164,10 +112,10 @@ class TestHolder:
     ) -> None:
         calls: list[None] = []
         monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append(None))
-        models = SharedModels()
-        models.model("m", "old", lambda: Model(device) if device else object())
+        held: HeldModel[object] = HeldModel()
+        held.model("old", lambda: Model(device) if device else object())
 
-        models.model("m", "new", lambda: Model("cpu"))
+        held.model("new", lambda: Model("cpu"))
 
         assert len(calls) == emptied
 
@@ -176,16 +124,83 @@ class TestHolder:
     ) -> None:
         calls: list[None] = []
         monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append(None))
-        models = SharedModels()
-        models.model("m", "key", lambda: torch.nn.Linear(2, 2))
-        models.model("empty", "key", torch.nn.Identity)
+        module: HeldModel[torch.nn.Module] = HeldModel()
+        without_parameters: HeldModel[torch.nn.Module] = HeldModel()
+        module.model("key", lambda: torch.nn.Linear(2, 2))
+        without_parameters.model("key", torch.nn.Identity)
 
-        models.release()
+        module.release()
+        without_parameters.release()
 
         assert calls == []
 
-    def test_two_threads_that_ask_at_once_load_once(self) -> None:
+    def test_load_that_fails_is_not_held_and_the_next_one_loads(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+        held.model("old", counted.load)
+
+        def broken() -> Model:
+            raise RuntimeError("not a checkpoint")
+
+        with pytest.raises(RuntimeError, match="not a checkpoint"):
+            held.model("new", broken)
+
+        assert not held.held
+        assert counted.alive == 0
+        assert held.model("new", counted.load) is held.model("new", counted.load)
+        assert counted.loads == 2
+
+    @pytest.mark.parametrize("stopped", [KeyboardInterrupt, StepCancelled])
+    def test_load_that_is_stopped_leaves_the_holder_usable(
+        self, stopped: type[BaseException]
+    ) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+
+        def stop() -> Model:
+            raise stopped
+
+        with pytest.raises(stopped):
+            held.model("key", stop)
+
+        assert not held.held
+        assert held.model("key", counted.load) is not None
+        assert counted.loads == 1
+
+    def test_memory_does_not_grow_over_ten_runs_that_each_change_the_key(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+
+        for run in range(10):
+            held.model(("weights", run // 2), counted.load)
+            assert counted.alive == 1
+
+        assert counted.loads == 5
+
+    def test_release_lets_go_of_the_model_and_of_nothing_when_none_is_held(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+        held.model("key", counted.load)
+
+        held.release()
+        held.release()
+
+        assert (held.held, counted.alive) == (False, 0)
+
+    def test_models_of_the_steps_are_held_side_by_side_and_let_go_together(self) -> None:
         models, counted = SharedModels(), Counted()
+        models.segmentation.model("key", lambda: counted.keep(Predictor([])))
+        models.features.model("key", lambda: counted.keep(Extractor()))
+        models.estimator.model("key", lambda: counted.keep(torch.nn.Identity()))
+        assert counted.alive == 3
+
+        models.release()
+
+        assert counted.alive == 0
+
+    def test_two_threads_that_ask_at_once_load_once(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
         loading, go_on = threading.Event(), threading.Event()
         got: list[Model] = []
 
@@ -195,7 +210,7 @@ class TestHolder:
             return counted.load()
 
         def ask() -> None:
-            got.append(models.model("m", "key", slow))
+            got.append(held.model("key", slow))
 
         threads = [threading.Thread(target=ask) for _ in range(2)]
         threads[0].start()
@@ -240,10 +255,36 @@ class TestWeightsIdentity:
         missing = weights_identity(tmp_path / "missing.pth")
 
         assert (missing.size, missing.modified_ns) == (-1, -1)
+        assert missing != weights_identity(tmp_path / "other.pth")
 
 
 class Predictor(synthetic.ScriptedPredictor):
-    """The stand-in segmentation model, one object for each load."""
+    """The stand-in segmentation model, which answers only for an image it was given.
+
+    As the real predictor, it keeps the image of ``set_image`` and answers
+    every click on it. Each answer names the image it was for, and an answer
+    asked for before any image was given is refused.
+
+    Attributes:
+        images: How many images it was given.
+        answered_for: For each answer, which image it was for, counted from one.
+    """
+
+    def __init__(self, masks: list[Any]) -> None:
+        if masks:
+            super().__init__(masks)
+        self.images = 0
+        self.answered_for: list[int] = []
+
+    def set_image(self, image: NDArray[np.uint8]) -> None:
+        super().set_image(image)
+        self.images += 1
+
+    def predict(self, **prompt: Any) -> Any:
+        if not self.images:
+            raise RuntimeError("predict was called before any image was set")
+        self.answered_for.append(self.images)
+        return super().predict(**prompt)
 
 
 class Extractor:
@@ -259,6 +300,11 @@ class Loaders:
 
     sam: Counted = field(default_factory=Counted)
     dinov2: Counted = field(default_factory=Counted)
+    predictors: list[weakref.ref[Predictor]] = field(default_factory=list)
+
+    def made_predictor(self, made: Predictor) -> Predictor:
+        self.predictors.append(weakref.ref(made))
+        return self.sam.keep(made)
 
     @property
     def loads(self) -> tuple[int, int]:
@@ -277,7 +323,7 @@ def loaders(monkeypatch: pytest.MonkeyPatch) -> Loaders:
     monkeypatch.setattr(
         align_module,
         "load_sam_predictor",
-        lambda weights_path: counted.sam.keep(Predictor([section])),
+        lambda weights_path: counted.made_predictor(Predictor([section])),
     )
     monkeypatch.setattr(
         align_module,
@@ -290,7 +336,7 @@ def loaders(monkeypatch: pytest.MonkeyPatch) -> Loaders:
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     world.place_weights(tmp_path / "home")
-    world.write_slides(tmp_path / "sections", ["intact", "torn"])
+    world.write_slides(tmp_path / "sections", ["intact", "torn", "blank"])
     return tmp_path / "home"
 
 
@@ -343,6 +389,27 @@ class TestAlignStep:
         assert loaders.loads == (2, 2)
         assert _sections(reused.metrics) == _sections(alone.metrics)
         assert (root / "aligned" / "Annotation_intact.npy").read_bytes() == labels
+
+    def test_every_section_of_a_later_run_is_answered_for_its_own_image(
+        self, loaders: Loaders, home: Path
+    ) -> None:
+        models = SharedModels()
+        _align(models, home, ["torn", "intact"])
+        shared = loaders.predictors[0]()
+        assert shared is not None
+        answers_of_the_first_run = len(shared.answered_for)
+
+        _align(models, home, ["intact"])
+
+        assert len(loaders.predictors) == 1
+        assert shared.images == 3
+        later = shared.answered_for[answers_of_the_first_run:]
+        assert later
+        assert set(later) == {3}
+
+    def test_stand_in_predictor_refuses_to_answer_before_it_was_given_an_image(self) -> None:
+        with pytest.raises(RuntimeError, match="before any image was set"):
+            Predictor([]).predict()
 
     def test_step_without_a_holder_loads_for_itself(self, loaders: Loaders, home: Path) -> None:
         _align(None, home, ["intact"])
@@ -409,7 +476,7 @@ class TestAlignStep:
         for run in range(10):
             if run == 5:
                 _rewrite(home / "models" / world.SAM_FILE)
-            assert _align(models, home, []).success is False
+            assert _align(models, home, ["intact"]).success
             assert loaders.alive == (1, 1)
 
         assert loaders.loads == (2, 1)
@@ -430,7 +497,7 @@ class TestAlignStep:
 
         assert failed.success is False
         assert "feature model of the dense registration could not be loaded" in failed.errors[0]
-        assert (models.holds(SEGMENTATION_MODEL), models.holds(FEATURE_MODEL)) == (True, False)
+        assert (models.segmentation.held, models.features.held) == (True, False)
 
         assert _align(models, home, ["intact"]).success
         assert loaders.loads == (1, 1)
@@ -449,6 +516,29 @@ class TestAlignStep:
         assert loaders.alive == (1, 1)
 
 
+class Estimator(torch.nn.Module):
+    """A small stand-in for the estimator, with a dropout layer as the real one has.
+
+    Attributes:
+        fail_at: The forward pass, counted from one, that raises; None for none.
+        passes: How many forward passes were asked for.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pool = torch.nn.AdaptiveAvgPool2d(4)
+        self.dropout = torch.nn.Dropout(0.2)
+        self.head = torch.nn.Linear(16, 9)
+        self.fail_at: int | None = None
+        self.passes = 0
+
+    def forward(self, image: torch.Tensor) -> torch.Tensor:
+        self.passes += 1
+        if self.passes == self.fail_at:
+            raise RuntimeError("the backend gave up")
+        return self.head(self.dropout(self.pool(image).flatten(1)))
+
+
 class TestEstimateStep:
     @pytest.fixture
     def checkpoint(self, tmp_path: Path) -> Path:
@@ -462,13 +552,7 @@ class TestEstimateStep:
 
         def load_model(model_path: Path, config: object) -> torch.nn.Module:
             torch.manual_seed(0)
-            model = torch.nn.Sequential(
-                torch.nn.AdaptiveAvgPool2d(4),
-                torch.nn.Flatten(),
-                torch.nn.Dropout(0.2),
-                torch.nn.Linear(16, 9),
-            )
-            return counted.keep(model.eval())
+            return counted.keep(Estimator().eval())
 
         monkeypatch.setattr(estimate_module, "load_model", load_model)
         monkeypatch.setattr(predictor, "_get_device", lambda: torch.device("cpu"))
@@ -476,25 +560,28 @@ class TestEstimateStep:
 
     @staticmethod
     def _estimate(
-        models: SharedModels, images: Path, checkpoint: Path, out: Path, **settings: Any
+        models: SharedModels,
+        images: Path,
+        checkpoint: Path,
+        out: Path,
+        progress: Any = None,
+        **settings: Any,
     ) -> Any:
         config = BelljarConfig()
         config = config.model_copy(
             update={"estimation": config.estimation.model_copy(update=settings)}
         )
         return EstimateStep(config, models=models).run(
-            NoProgress(),
+            progress or NoProgress(),
             EstimateParams(input_dir=images, output_dir=out, model_path=checkpoint),
         )
 
     @pytest.fixture
     def images(self, tmp_path: Path) -> Path:
-        import cv2
-
         folder = tmp_path / "images"
         folder.mkdir()
         rng = np.random.default_rng(0)
-        for index in range(2):
+        for index in range(3):
             image = rng.integers(0, 255, (64, 64), dtype=np.uint8)
             assert cv2.imwrite(str(folder / f"section_{index}.png"), image)
         return folder
@@ -509,7 +596,7 @@ class TestEstimateStep:
 
         assert first.success and second.success
         assert counted.loads == 1
-        assert models.holds(ESTIMATOR_MODEL)
+        assert models.estimator.held
         assert _alignments(tmp_path / "first") == _alignments(tmp_path / "second")
 
     def test_checkpoint_written_again_or_another_build_of_the_model_is_loaded_anew(
@@ -528,6 +615,45 @@ class TestEstimateStep:
         self._estimate(models, images, checkpoint, tmp_path / "out", orthogonalize_directions=False)
         assert (counted.loads, counted.alive) == (3, 1)
 
+    def test_estimator_is_usable_after_a_cancel_between_two_sections(
+        self, counted: Counted, images: Path, checkpoint: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+
+        with pytest.raises(StepCancelled):
+            self._estimate(
+                models,
+                images,
+                checkpoint,
+                tmp_path / "cancelled",
+                RecordingProgress(cancel_at="section_0"),
+            )
+        after = self._estimate(models, images, checkpoint, tmp_path / "after")
+        alone = self._estimate(SharedModels(), images, checkpoint, tmp_path / "alone")
+
+        assert after.success and alone.success
+        assert counted.loads == 2
+        assert after.metrics["sections_estimated"] == 3
+        assert _alignments(tmp_path / "after") == _alignments(tmp_path / "alone")
+
+    def test_dropout_is_off_again_after_an_error_inside_the_uncertainty_passes(self) -> None:
+        model = Estimator().eval()
+        model.fail_at = 2
+        config = BelljarConfig().estimation.model_copy(update={"mc_dropout_samples": 4})
+        image = np.random.default_rng(0).integers(0, 255, (64, 64), dtype=np.uint8)
+        cpu = torch.device("cpu")
+
+        with pytest.raises(RuntimeError, match="the backend gave up"):
+            predictor.predict_with_uncertainty(image, model, config, cpu)
+
+        assert model.passes == 2
+        assert not model.dropout.training
+        assert not model.training
+        model.fail_at = None
+        first = predictor.predict_slice_position(image, model, config, cpu)
+        again = predictor.predict_slice_position(image, model, config, cpu)
+        assert first["z_position"] == again["z_position"]
+
 
 def _sections(metrics: dict[str, Any]) -> list[dict[str, Any]]:
     """What a run says of its sections, without how long each took."""
@@ -538,8 +664,6 @@ def _sections(metrics: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _alignments(folder: Path) -> Any:
-    import json
-
     return json.loads((folder / "estimates.json").read_text())["alignments"]
 
 

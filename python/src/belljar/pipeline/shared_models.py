@@ -1,33 +1,43 @@
 """The models of a process, each loaded once and handed to every run that asks for the same one.
 
 Loading a model takes seconds to tens of seconds, and a server runs a step
-many times. A holder keeps one model under each name, with the key it was
-loaded under: the weight file as it is on the disk, the device, and whatever
-else decides what the loader returns. A run that asks under the same key gets
-the same object; a run that asks under another gets a model loaded anew, and
-the one before is let go first, so that the two are never in memory together.
+many times. A holder keeps one model of each kind, with the key it was loaded
+under: the weight file as it is on the disk, the device, and whatever else
+decides what the loader returns. A run that asks under the same key gets the
+same object; a run that asks under another gets a model loaded anew, and the
+one before is let go first, so that the two are never in memory together.
 
 A step that is given no holder has one of its own, which lasts as long as the
 step does: a command that runs one step and ends loads each model once, as it
 would without a holder.
 
-This module imports nothing of torch. It finds torch among the modules
-already imported when a model that was on a CUDA device is let go.
+This module imports nothing of torch until a model that was on a CUDA device
+is let go, by when the model has brought torch in.
 """
 
 from __future__ import annotations
 
 import gc
-import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar, runtime_checkable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable
 
-__all__ = ["AUTOMATIC_DEVICE", "SharedModels", "WeightsIdentity", "weights_identity"]
+    from torch import nn
+
+    from belljar.registration.features import FeatureExtractor
+    from belljar.registration.section_mask import PointPromptPredictor
+
+__all__ = [
+    "AUTOMATIC_DEVICE",
+    "HeldModel",
+    "SharedModels",
+    "WeightsIdentity",
+    "weights_identity",
+]
 
 AUTOMATIC_DEVICE = "automatic"
 """The device of a key when the loader is left to choose it.
@@ -70,14 +80,29 @@ def weights_identity(path: Path | str) -> WeightsIdentity:
     return WeightsIdentity(str(resolved), found.st_size, found.st_mtime_ns)
 
 
+@runtime_checkable
+class _OnADevice(Protocol):
+    """What says where it is: a predictor, an extractor, a parameter of a module."""
+
+    @property
+    def device(self) -> object: ...
+
+
+@runtime_checkable
+class _WithParameters(Protocol):
+    """A module, which is where its parameters are."""
+
+    def parameters(self) -> Iterable[object]: ...
+
+
 @dataclass
-class _Held:
+class _Held(Generic[_Model]):
     key: Hashable
-    model: Any
+    model: _Model
 
 
-class SharedModels:
-    """Holds one model under each name, loaded under the key it was last asked for.
+class HeldModel(Generic[_Model]):
+    """Holds one model, loaded under the key it was last asked for.
 
     Every method may be called from any thread. A load runs under the lock
     of the holder: of two threads that ask at once, one loads and the other
@@ -86,65 +111,88 @@ class SharedModels:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._held: dict[str, _Held] = {}
+        self._held: _Held[_Model] | None = None
 
-    def model(self, name: str, key: Hashable, load: Callable[[], _Model]) -> _Model:
-        """The model of ``name`` under ``key``, loaded when it is not the one held.
+    def model(self, key: Hashable, load: Callable[[], _Model]) -> _Model:
+        """The model under ``key``, loaded when it is not the one held.
 
         Args:
-            name: Which model: the holder keeps one under each name.
             key: Everything that decides what ``load`` returns.
             load: Loads the model. What it raises is passed on, and nothing
-                is then held under the name.
+                is then held.
 
         Returns:
             The model, the same object for every call under the same key.
         """
         with self._lock:
-            held = self._held.get(name)
-            if held is not None and held.key == key:
-                return cast("_Model", held.model)
-            del held
-            self.release(name)
+            if self._held is not None and self._held.key == key:
+                return self._held.model
+            self.release()
             model = load()
-            self._held[name] = _Held(key, model)
+            self._held = _Held(key, model)
             return model
 
-    def release(self, name: str | None = None) -> None:
-        """Let go of the model under a name, or of every model.
+    def release(self) -> None:
+        """Let go of the model.
 
         The memory of a model goes when its last user lets go of it too. The
         memory torch keeps set aside on a CUDA device is given back here when
         a model that was on one is let go.
         """
         with self._lock:
-            names = list(self._held) if name is None else [name]
-            was_on_cuda = False
-            for held_name in names:
-                held = self._held.pop(held_name, None)
-                if held is not None:
-                    was_on_cuda = was_on_cuda or _is_on_cuda(held.model)
-                del held
-            if was_on_cuda:
-                torch = sys.modules.get("torch")
-                if torch is not None:
-                    # A model holds itself in cycles, which keep its tensors until collected.
-                    gc.collect()
-                    torch.cuda.empty_cache()
+            if self._held is None:
+                return
+            device = _device_of(self._held.model)
+            self._held = None
+        _free(device)
 
-    def holds(self, name: str) -> bool:
-        """Whether a model is held under the name."""
+    @property
+    def held(self) -> bool:
+        """Whether a model is held."""
         with self._lock:
-            return name in self._held
+            return self._held is not None
 
 
-def _is_on_cuda(model: object) -> bool:
-    """Whether a model says it is on a CUDA device, or its first parameter is on one."""
-    device = getattr(model, "device", None)
-    if device is None:
-        parameters = getattr(model, "parameters", None)
-        if callable(parameters):
-            for parameter in cast("Iterable[object]", parameters()):
-                device = getattr(parameter, "device", None)
-                break
-    return str(device).startswith("cuda")
+class SharedModels:
+    """The models of the steps, one holder for each.
+
+    Attributes:
+        segmentation: The model that finds a section on its slide.
+        features: The feature extractor of the dense registration.
+        estimator: The slice position estimator.
+    """
+
+    def __init__(self) -> None:
+        self.segmentation: HeldModel[PointPromptPredictor] = HeldModel()
+        self.features: HeldModel[FeatureExtractor] = HeldModel()
+        self.estimator: HeldModel[nn.Module] = HeldModel()
+
+    def release(self) -> None:
+        """Let go of every model."""
+        self.segmentation.release()
+        self.features.release()
+        self.estimator.release()
+
+
+def _device_of(model: object) -> str:
+    """Where a model says it is, or where the first parameter of a module is; "" if neither."""
+    if isinstance(model, _OnADevice):
+        return str(model.device)
+    if isinstance(model, _WithParameters):
+        for parameter in model.parameters():
+            if isinstance(parameter, _OnADevice):
+                return str(parameter.device)
+            break
+    return ""
+
+
+def _free(device: str) -> None:
+    """Give back what torch keeps set aside on the CUDA device a model was on."""
+    if device.partition(":")[0] != "cuda":
+        return
+    # A model holds itself in cycles, which keep its tensors until collected.
+    gc.collect()
+    # A model was on the accelerator, so torch is imported already.
+    import torch
+
+    torch.cuda.empty_cache()

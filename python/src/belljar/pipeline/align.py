@@ -71,9 +71,6 @@ _Model = TypeVar("_Model")
 
 _MOST_FAILURES_AS_ERRORS = 5
 
-SEGMENTATION_MODEL = "segmentation"
-FEATURE_MODEL = "features"
-"""The names the models of the dense registration are held under."""
 
 
 class _CannotRun(Exception):
@@ -272,8 +269,7 @@ class AlignStep(PipelineStep[AlignParams]):
             _loaded(
                 "segmentation model",
                 weights.sam,
-                lambda: models.model(
-                    SEGMENTATION_MODEL,
+                lambda: models.segmentation.model(
                     (weights_identity(weights.sam), AUTOMATIC_DEVICE),
                     lambda: load_sam_predictor(weights.sam),
                 ),
@@ -282,8 +278,7 @@ class AlignStep(PipelineStep[AlignParams]):
                 "feature model",
                 weights.dinov2,
                 # The extractor carries the long side it scales an image to.
-                lambda: models.model(
-                    FEATURE_MODEL,
+                lambda: models.features.model(
                     (
                         weights_identity(weights.dinov2),
                         AUTOMATIC_DEVICE,

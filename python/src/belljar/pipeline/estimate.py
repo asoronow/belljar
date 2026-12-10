@@ -38,9 +38,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-ESTIMATOR_MODEL = "estimator"
-"""The name the slice position estimator is held under."""
-
 
 def _json_default(obj: Any) -> Any:
     """JSON encoder for numpy types."""
@@ -94,8 +91,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         estimation_config = self.config.estimation
         # The checkpoint is read into a model built with or without the layer that
         # makes the direction vectors orthogonal.
-        model = self.models.model(
-            ESTIMATOR_MODEL,
+        model = self.models.estimator.model(
             (
                 weights_identity(model_path),
                 AUTOMATIC_DEVICE,
