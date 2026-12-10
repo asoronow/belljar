@@ -41,7 +41,16 @@ from belljar.estimation.model_manager import DEFAULT_MODEL_NAME, INSTALLED_MODEL
 
 STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"]
 AGAIN = ["align_again", "align_edited", "count_flagged"]
-OUTPUT_FOLDERS = ["max", "sharpened", "estimates", "annotations", "detections", "counts", "review"]
+OUTPUT_FOLDERS = [
+    "max",
+    "max_detection",
+    "sharpened",
+    "estimates",
+    "annotations",
+    "detections",
+    "counts",
+    "review",
+]
 
 
 class Server:
