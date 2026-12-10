@@ -3,23 +3,52 @@
 import numpy as np
 import pytest
 
-from belljar.registration.preprocessing import resize_nearest_neighbor
+from belljar.registration.preprocessing import nearest_index, resize_nearest_neighbor
 
 
 class TestResizeNearestNeighbor:
-    """Tests for nearest-neighbor resizing."""
-
-    def test_preserves_label_values(self) -> None:
-        """Resizing should only produce values present in the input (plus 0 from padding)."""
+    def test_pixel_takes_the_label_its_centre_falls_on(self) -> None:
         image = np.array([[1, 2], [3, 4]], dtype=np.uint32)
-        result = resize_nearest_neighbor(image, (4, 4))
-        assert set(np.unique(result)).issubset({0, 1, 2, 3, 4})
 
-    def test_output_shape(self) -> None:
-        """Output should have the requested shape."""
-        image = np.zeros((10, 10), dtype=np.uint8)
-        result = resize_nearest_neighbor(image, (20, 20))
-        assert result.shape == (20, 20)
+        result = resize_nearest_neighbor(image, (6, 4))
+
+        assert result.dtype == np.uint32
+        np.testing.assert_array_equal(
+            result,
+            [[1, 1, 1, 2, 2, 2], [1, 1, 1, 2, 2, 2], [3, 3, 3, 4, 4, 4], [3, 3, 3, 4, 4, 4]],
+        )
+
+    def test_smaller_image_reads_the_pixel_under_each_centre(self) -> None:
+        image = np.arange(100, dtype=np.uint32).reshape(10, 10)
+
+        result = resize_nearest_neighbor(image, (5, 2))
+
+        np.testing.assert_array_equal(result, [[21, 23, 25, 27, 29], [71, 73, 75, 77, 79]])
+
+    @pytest.mark.parametrize(("size", "source"), [(600, 30), (601, 30), (7, 3), (5, 5)])
+    def test_larger_image_reads_every_pixel_and_each_as_often_as_the_next(
+        self, size: int, source: int
+    ) -> None:
+        read = nearest_index(size, source)
+
+        assert read[0] == 0 and read[-1] == source - 1 and (np.diff(read) >= 0).all()
+        times = np.bincount(read, minlength=source)
+        assert times.max() - times.min() <= 1
+        np.testing.assert_array_equal(read, np.floor((np.arange(size) + 0.5) * source / size))
+
+    @pytest.mark.parametrize("size", [(600, 400), (1200, 80), (30, 20), (20, 10)])
+    def test_pixels_are_those_opencv_reads_by_the_centre_of_a_pixel(
+        self, size: tuple[int, int]
+    ) -> None:
+        import cv2
+
+        labels = np.random.default_rng(0).integers(0, 255, (40, 60)).astype(np.uint8)
+
+        ours = resize_nearest_neighbor(labels, size)
+
+        np.testing.assert_array_equal(
+            ours, cv2.resize(labels, size, interpolation=cv2.INTER_NEAREST_EXACT)
+        )
 
 
 def _blob_image(size: int) -> np.ndarray:

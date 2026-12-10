@@ -69,35 +69,34 @@ def match_histograms(
     return matcher.Execute(to_match, match_to)
 
 
-def resize_nearest_neighbor(image: NDArray, new_size: tuple[int, int]) -> NDArray:
-    """Resize an image using nearest-neighbor interpolation via SimpleITK.
+def nearest_index(size: int, source_size: int) -> NDArray[np.intp]:
+    """The pixel of a row or column each pixel of a resized one reads.
 
-    Used for annotation volumes where interpolation would create invalid labels.
+    A pixel ``i`` reaches from ``i`` to ``i + 1`` and has its centre at
+    ``i + 0.5``; the centre of pixel ``i`` of ``size`` falls in the pixel
+    ``floor((i + 0.5) * source_size / size)`` of ``source_size``. This is
+    the convention of ``cv2.resize``, by which the grey images are resized.
+    Computed in whole numbers.
+    """
+    pixels = np.arange(size, dtype=np.int64)
+    return ((2 * pixels + 1) * source_size // (2 * size)).astype(np.intp)
+
+
+def resize_nearest_neighbor(image: NDArray, new_size: tuple[int, int]) -> NDArray:
+    """Resize an image of labels: each pixel takes the label its centre falls on.
+
+    No value is made that the image does not hold, and every pixel of the
+    result reads a pixel of the image, as :func:`nearest_index` tells.
 
     Args:
-        image: Input numpy array.
+        image: 2-D array.
         new_size: Target size as (width, height).
 
     Returns:
-        Resized numpy array with original dtype preserved.
+        The resized array, of the dtype of ``image``.
     """
-    sitk_image = sitk.GetImageFromArray(image)
-    original_size = sitk_image.GetSize()
-    original_spacing = sitk_image.GetSpacing()
-    new_spacing = [
-        float(orig_space) * float(orig_size) / float(new_dim)
-        for orig_space, orig_size, new_dim in zip(
-            original_spacing, original_size, new_size, strict=True
-        )
-    ]
+    width, height = new_size
+    rows = nearest_index(height, image.shape[0])
+    columns = nearest_index(width, image.shape[1])
+    return image[np.ix_(rows, columns)]
 
-    resampler = sitk.ResampleImageFilter()
-    resampler.SetInterpolator(sitk.sitkNearestNeighbor)
-    resampler.SetOutputSpacing(new_spacing)
-    resampler.SetOutputPixelType(sitk_image.GetPixelIDValue())
-    resampler.SetSize(new_size)
-    resampler.SetOutputOrigin(sitk_image.GetOrigin())
-    resampler.SetOutputDirection(sitk_image.GetDirection())
-
-    resized = resampler.Execute(sitk_image)
-    return sitk.GetArrayFromImage(resized)
