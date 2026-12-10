@@ -71,4 +71,4 @@ jobs:
       - run: npm test
 
       - name: Compiled output matches sources
-        run: git diff --exit-code -- entry.js main.js launch.js __tests__
+        run: git diff --exit-code -- entry.js

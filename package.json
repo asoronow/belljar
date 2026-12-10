@@ -13,7 +13,7 @@
   "scripts": {
     "compile": "tsc && npm run compile:shell",
     "compile:shell": "tsc -p shell && tsc -p shell/renderer && node shell/tools/generate.mjs",
-    "test": "npm run compile && node --test --test-timeout=60000 \"__tests__/**/*.test.js\" \"shell/__tests__/**/*.test.mjs\"",
+    "test": "npm run compile && node --test --test-timeout=60000 \"shell/__tests__/**/*.test.mjs\"",
     "lock:environment": "npm run compile:shell && node shell/tools/lock-environment.mjs",
     "test:real": "npm run compile && BELLJAR_REAL_SERVER=1 node --test --test-timeout=300000 shell/__tests__/real-server.test.mjs",
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
@@ -24,12 +24,6 @@
     "make:linuxarm64": "electron-forge make --platform=linux --arch=arm64",
     "make:linuxamd64": "electron-forge make --platform=linux --arch=x64",
     "make:all": "yarn make:osx64 && yarn make:win32 && yarn make:linuxarm64 && yarn make:linuxamd64"
-  },
-  "dependencies": {
-    "@fortawesome/fontawesome-free": "^6.1.1",
-    "python-shell": "^3.0.1",
-    "semver": "^7.5.4",
-    "tar": "^7.5.23"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
@@ -44,7 +38,6 @@
     "@types/node": "^24.19.2",
     "@typescript-eslint/eslint-plugin": "^4.29.0",
     "@typescript-eslint/parser": "^4.29.0",
-    "dotenv": "^16.3.1",
     "electron": "45.3.0",
     "eslint": "^7.32.0",
     "markdown-it": "14.1.0",
