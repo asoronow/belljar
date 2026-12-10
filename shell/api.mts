@@ -61,7 +61,36 @@ export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "vi
  * tiles of that section, holding only what a viewer reads of one, `{tiles: "none"}`
  * while there is none, or `{tiles: "unreadable"}` when the one there cannot be drawn from.
  */
-export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel", "shell.tileMeta"] as const;
+export const SHELL_METHODS = [
+  "shell.restartServer",
+  "shell.chooseFolder",
+  "shell.cancel",
+  "shell.tileMeta",
+  "shell.environment",
+  "shell.buildEnvironment",
+  "shell.stopEnvironment",
+] as const;
+
+/**
+ * How the environment the app builds for its server stands: ready to run
+ * from, needed and not built, being built, failed at the last build, or
+ * unavailable when none can be built on this machine yet.
+ */
+export const ENVIRONMENT_STATES = ["ready", "needed", "building", "failed", "unavailable"] as const;
+export type EnvironmentState = (typeof ENVIRONMENT_STATES)[number];
+
+/**
+ * What `shell.environment` answers, and `shell.buildEnvironment` once the
+ * build has ended; `shell.stopEnvironment` stops a build. A build reports its
+ * progress under the method `shell.buildEnvironment`.
+ */
+export interface EnvironmentStatus {
+  readonly state: EnvironmentState;
+  /** Of a failed build, whether it was the download that failed or the building. */
+  readonly problem: "download" | "build" | null;
+}
+
+export const BUILD_ENVIRONMENT = "shell.buildEnvironment";
 
 export const FOLDER_PURPOSES = ["images", "project"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
