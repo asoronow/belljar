@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from belljar.cli import _load_estimates
 from belljar.config import BelljarConfig
 from belljar.io.project import HISTORY_FILE, Project
-from belljar.pipeline.params import AlignParams
+from belljar.pipeline.project_run import estimate_file
 from belljar.server import BelljarServer
-from belljar.types import ADULT_FIRST_PLANE, ADULT_LAST_PLANE
+from belljar.types import (
+    ADULT_FIRST_PLANE,
+    ADULT_LAST_PLANE,
+    ADULT_POSITION_ATLAS,
+    SliceAlignment,
+)
 from tests.project_images import write_folder
 from tests.server_client import Client
 
@@ -42,6 +47,9 @@ def write_estimates(folder: Path, stems: list[str]) -> Path:
         }
         for index, stem in enumerate(stems)
     ]
+    for alignment in alignments:
+        section = {"alignment": alignment, "positions_atlas": asdict(ADULT_POSITION_ATLAS)}
+        (path.parent / f"{alignment['section_name']}.json").write_text(json.dumps(section))
     path.write_text(json.dumps({"alignments": alignments, "metadata": {"total_sections": 2}}))
     return path
 
@@ -116,6 +124,7 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
 ) -> None:
     path = write_estimates(folder, ["s1", "s2"])
     history_before = (folder / HISTORY_FILE).read_text().splitlines()
+    untouched = (folder / "estimates" / "s2.json").read_bytes()
 
     answered = _result(
         client,
@@ -131,11 +140,13 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
     assert answered == _result(client, "review.positions.get", {"folder": str(folder)})
     written = json.loads(path.read_text())
     assert written["metadata"] == {"total_sections": 2}
-    assert written["review"]["edited"] == ["s1"]
-    params = AlignParams(input_dir=folder, output_dir=folder, **_load_estimates(path))
-    first, second = params.alignments
+    assert [row["ap_position"] for row in written["alignments"]] == [410.5, 450.0]
+    assert json.loads((folder / "estimates" / "review.json").read_text())["edited"] == ["s1"]
+    assert (folder / "estimates" / "s2.json").read_bytes() == untouched
+    placed = json.loads(estimate_file(Project.open(folder), "s1").read_text())
+    assert placed["positions_atlas"] == asdict(ADULT_POSITION_ATLAS)
+    first = SliceAlignment(**placed["alignment"])
     assert (first.ap_position, first.x_angle, first.anchoring_vectors) == (410.5, 3.0, None)
-    assert (second.ap_position, second.anchoring_vectors) == (450.0, {"ox": 1.0})
     history = (folder / HISTORY_FILE).read_text().splitlines()
     assert len(history) == len(history_before) + 1
     assert {**json.loads(history[-1]), "time": None} == {
@@ -162,7 +173,8 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
 def test_set_refuses_what_does_not_fit_and_writes_nothing(
     client: Client, folder: Path, sections: list[dict[str, Any]], said: str
 ) -> None:
-    path = write_estimates(folder, ["s1", "s2"])
+    write_estimates(folder, ["s1", "s2"])
+    path = folder / "estimates" / "s1.json"
     before = path.read_bytes()
     history = (folder / HISTORY_FILE).read_bytes()
 
@@ -182,7 +194,7 @@ def test_project_without_estimates_or_with_unreadable_ones_is_refused(
 
     assert "have not been estimated" in _refused(client, "review.positions.get", params)
     (folder / "estimates").mkdir(exist_ok=True)
-    (folder / "estimates" / "estimates.json").write_text('{"alignments": [{"section_name": 1}]}')
+    (folder / "estimates" / "s1.json").write_text('{"alignment": {"section_name": 1}}')
     assert "not a file of estimates" in _refused(client, "review.positions.get", params)
     assert "not a file of estimates" in _refused(
         client, "review.positions.set", {**params, "sections": []}

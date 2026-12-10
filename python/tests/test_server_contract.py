@@ -73,18 +73,12 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         "project.status": result("project.status", {"folder": str(folder)}),
         "projects.recent": result("projects.recent"),
     }
-    estimates = folder / "estimates" / "estimates.json"
-    estimates.write_text(
-        json.dumps(
-            {
-                "alignments": [
-                    {"section_name": stem, "ap_position": plane, "x_angle": 2.0, "y_angle": -1.5}
-                    for stem, plane in (("s1", 400.0), ("s2", 450.0), ("s3", 500.0))
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
+    (folder / "estimates").mkdir(exist_ok=True)
+    for stem, plane in (("s1", 400.0), ("s2", 450.0), ("s3", 500.0)):
+        alignment = {"section_name": stem, "ap_position": plane, "x_angle": 2.0, "y_angle": -1.5}
+        (folder / "estimates" / f"{stem}.json").write_text(
+            json.dumps({"alignment": alignment}), encoding="utf-8"
+        )
     answers["review.positions.get"] = result("review.positions.get", {"folder": str(folder)})
     answers["review.positions.set"] = result(
         "review.positions.set",
