@@ -1052,6 +1052,15 @@ a.cell-map__cell:focus-visible {
   letter-spacing: 0.06em;
 }
 
+.note-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 /* Section and its viewer */
 
 .screen--stage {
