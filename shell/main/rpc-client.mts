@@ -10,6 +10,8 @@ export interface RpcClientOptions {
   readonly args: readonly string[];
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
+  /** Asked each time a server is started, for a command that can change between starts; it stands in for the one above. */
+  readonly commandNow?: () => { readonly command: string; readonly args: readonly string[]; readonly env?: NodeJS.ProcessEnv };
   /** Restarts allowed within `restartWindowMs` before the server counts as failed. */
   readonly maxRestarts?: number;
   readonly restartWindowMs?: number;
@@ -273,7 +275,8 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
 
   #launch(status: "starting" | "restarting"): void {
     this.#setStatus(status);
-    const { command, args, env, cwd } = this.#options;
+    const { cwd } = this.#options;
+    const { command, args, env } = this.#options.commandNow?.() ?? this.#options;
     const child = spawn(command, [...args], {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
@@ -420,6 +423,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       message: isString(params["message"]) ? params["message"] : "",
       section: nullable(params["section"], isString),
       etaSeconds: nullable(params["eta_seconds"], isNumber),
+      started: params["started"] === true,
     });
   }
 

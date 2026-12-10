@@ -26,7 +26,20 @@ export interface Progress {
   readonly message: string;
   readonly section: string | null;
   readonly etaSeconds: number | null;
+  /** True of the one report a job sends when the server takes it up; until then it waits its turn. */
+  readonly started: boolean;
 }
+
+/** The steps of the pipeline, each run in the project of a folder. */
+export const STEP_METHODS = [
+  "pipeline.max_projection",
+  "pipeline.sharpen",
+  "pipeline.estimate",
+  "pipeline.align",
+  "pipeline.detect",
+  "pipeline.count",
+  "pipeline.collate",
+] as const;
 
 export const SERVER_METHODS = [
   "ping",
@@ -47,10 +60,11 @@ export const SERVER_METHODS = [
   "settings.get",
   "settings.set",
   "settings.reset",
+  ...STEP_METHODS,
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
-export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles"] as const;
+export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles", ...STEP_METHODS] as const;
 
 /**
  * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
@@ -61,13 +75,43 @@ export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "vi
  * tiles of that section, holding only what a viewer reads of one, `{tiles: "none"}`
  * while there is none, or `{tiles: "unreadable"}` when the one there cannot be drawn from.
  */
-export const SHELL_METHODS = ["shell.restartServer", "shell.chooseFolder", "shell.cancel", "shell.tileMeta"] as const;
+export const SHELL_METHODS = [
+  "shell.restartServer",
+  "shell.chooseFolder",
+  "shell.cancel",
+  "shell.tileMeta",
+  "shell.environment",
+  "shell.buildEnvironment",
+  "shell.stopEnvironment",
+] as const;
+
+/**
+ * How the environment the app builds for its server stands: ready to run
+ * from, needed and not built, being built, failed at the last build, or
+ * unavailable when none can be built on this machine yet.
+ */
+export const ENVIRONMENT_STATES = ["ready", "needed", "building", "failed", "unavailable"] as const;
+export type EnvironmentState = (typeof ENVIRONMENT_STATES)[number];
+
+/**
+ * What `shell.environment` answers, and `shell.buildEnvironment` once the
+ * build has ended; `shell.stopEnvironment` stops a build. A build reports its
+ * progress under the method `shell.buildEnvironment`.
+ */
+export interface EnvironmentStatus {
+  readonly state: EnvironmentState;
+  /** Of a failed build, whether it was the download that failed or the building. */
+  readonly problem: "download" | "build" | null;
+}
+
+export const BUILD_ENVIRONMENT = "shell.buildEnvironment";
 
 export const FOLDER_PURPOSES = ["images", "project"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];
 export type JobMethod = (typeof JOB_METHODS)[number];
+export type StepMethod = (typeof STEP_METHODS)[number];
 export type ShellMethod = (typeof SHELL_METHODS)[number];
 export type Method = ServerMethod | ShellMethod;
 

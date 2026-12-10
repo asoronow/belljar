@@ -7,7 +7,7 @@ Runs YOLO + SAHI tiled detection on tissue images, with post-processing
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from belljar.detection.detector import (
     _prepare_for_detection,
@@ -20,15 +20,34 @@ from belljar.io.atomic import written_whole
 from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import DetectParams
+from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
 from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.project_run import detection_model
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+    from sahi.models.base import DetectionModel
+
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import Planned, ProjectRun
 
 logger = logging.getLogger(__name__)
+
+
+def _channels(path: Path) -> list[NDArray]:
+    """Read an image as the planes cells are detected on, one per channel."""
+    img, index_order = load_image(path)
+    if img.ndim == 3 and index_order == "C":
+        return [img[c] for c in range(img.shape[0])]
+    if img.ndim == 3 and index_order == "F":
+        return [img[:, :, c] for c in range(img.shape[2])]
+    return [img]
 
 
 class DetectStep(PipelineStep[DetectParams]):
@@ -45,8 +64,11 @@ class DetectStep(PipelineStep[DetectParams]):
         fails, by an error or by detecting in no image, lets it go, and a
         run that was cancelled keeps it.
         """
+        return self._keeping_model(lambda: self._detect(progress, params))
+
+    def _keeping_model(self, work: Callable[[], StepResult]) -> StepResult:
         try:
-            result = self._detect(progress, params)
+            result = work()
         except StepCancelled:
             raise
         except BaseException:
@@ -55,6 +77,15 @@ class DetectStep(PipelineStep[DetectParams]):
         if not result.success:
             self.models.detector.release()
         return result
+
+    def _model(self, model_path: Path) -> DetectionModel:
+        """The detection model of a weight file, from the holder of the step."""
+        config = self.config.detection
+        # The confidence threshold is set in the model when it is made.
+        return self.models.detector.model(
+            (weights_identity(model_path), AUTOMATIC_DEVICE, config.confidence_threshold),
+            lambda: create_detection_model(model_path, config),
+        )
 
     def _detect(self, progress: Progress, params: DetectParams) -> StepResult:
         input_dir = params.input_dir
@@ -65,11 +96,7 @@ class DetectStep(PipelineStep[DetectParams]):
 
         config = self.config.detection
 
-        # The confidence threshold is set in the model when it is made.
-        model = self.models.detector.model(
-            (weights_identity(model_path), AUTOMATIC_DEVICE, config.confidence_threshold),
-            lambda: create_detection_model(model_path, config),
-        )
+        model = self._model(model_path)
 
         files = list_images(input_dir)
         if not files:
@@ -88,17 +115,7 @@ class DetectStep(PipelineStep[DetectParams]):
                 i, len(files), f"Detecting in {file_path.name}", section=section_stem(file_path)
             )
             try:
-                img, index_order = load_image(file_path)
-
-                # Handle multi-channel images
-                if img.ndim == 3 and index_order == "C":
-                    # Channel-first TIFF (z/c, y, x)
-                    channels = [img[c] for c in range(img.shape[0])]
-                elif img.ndim == 3 and index_order == "F":
-                    # Channel-last (y, x, c) — typically BGR from cv2
-                    channels = [img[:, :, c] for c in range(img.shape[2])]
-                else:
-                    channels = [img]
+                channels = _channels(file_path)
 
                 channel_results: list[DetectionResult] = []
                 for ch_idx, channel_img in enumerate(channels):
@@ -137,3 +154,36 @@ class DetectStep(PipelineStep[DetectParams]):
             },
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        """Detect the cells of the planned sections, with the model as :meth:`run` keeps it."""
+        asked = expect(params, DetectProjectParams)
+        return self._keeping_model(lambda: self._detect_in_project(progress, asked, run))
+
+    def _detect_in_project(
+        self, progress: Progress, asked: DetectProjectParams, run: ProjectRun
+    ) -> StepResult:
+        config = self.config.detection
+        model_path = detection_model(self.config, asked)
+        if not model_path.is_file():
+            return run.cannot_run(
+                None,
+                f"Detection model not found: {model_path}",
+                "weights_missing",
+                "The detection model is not ready on this machine.",
+            )
+        model = self._model(model_path)
+
+        def detect(planned: Planned) -> dict[str, Any]:
+            results = [
+                detect_neurons(channel, model, config, channel_index=index)
+                for index, channel in enumerate(_channels(planned.inputs["image"]))
+            ]
+            with written_whole(planned.output) as part:
+                part.write_bytes(encode_detections(results))
+            return {"detections": sum(result.count for result in results)}
+
+        run.each(progress, "Detecting in", detect)
+        return run.result(output_path=run.project.folder / "detections")

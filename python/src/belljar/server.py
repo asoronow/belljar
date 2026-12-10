@@ -175,6 +175,21 @@ job in progress, or of another control request.
 A cancelled step leaves the files of the sections it finished and no file
 half written under its final name.
 
+A step takes the folders of its files, or the folder of a project in their
+place: ``{"project": <folder>, "sections": [<stem>, ...] | absent, "force":
+bool}`` beside the options of the step. It then reads and writes the fixed
+paths of the project, does only the sections it has yet to be run for, as
+:mod:`belljar.pipeline.project_run` tells, and records each in the project.
+Its result has, beside the fields of every step result, ``"sections"``: one
+``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
+"reason": str | null, "error": str | null}`` per section asked for, in the
+order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``,
+``failed``, or one of those of an atlas or a model that is not ready) and
+``error`` a sentence fit to show. A run in a project that was cancelled
+carries the same list as ``error.data.sections``. A step that could do
+nothing because an atlas or a model is not ready has ``"reason"`` in its
+result, and that sentence as its ``errors``, in a project or not.
+
 ``project.create`` takes ``{"folder": str, "images": str | [str], "name":
 str, "settings": {...}}``, the last two optional, and makes a project in the
 folder, of the images of a folder or of the images listed. It reads the
@@ -338,7 +353,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, T
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
-from belljar.config import ADULT, AGE_RANGE_ATLASES, BelljarConfig
+from belljar.config import BelljarConfig
 from belljar.io import recent_projects
 from belljar.io.project import (
     STEPS,
@@ -349,10 +364,17 @@ from belljar.io.project import (
 )
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
-from belljar.io.verified_files import FileMismatchError, FileUnavailableError
+from belljar.pipeline.not_ready import not_ready as _not_ready
+from belljar.pipeline.params import ProjectStepParams
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
+from belljar.pipeline.project_run import run_in_project
 from belljar.pipeline.shared_models import SharedModels
-from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
+from belljar.pipeline.steps import (
+    STEP_NAMES,
+    params_model,
+    project_params_model,
+    step_class,
+)
 from belljar.types import TiltModel
 from belljar.viewer.shared_atlas import SharedAtlas
 
@@ -862,8 +884,10 @@ class BelljarServer:
 
     def _pipeline_job(self, step_name: str) -> JobHandler:
         def accept(params: Any) -> JobRun:
+            asked = _require_object(params)
+            of_step = project_params_model if "project" in asked else params_model
             try:
-                model = params_model(step_name).model_validate(_require_object(params))
+                model = of_step(step_name).model_validate(asked)
             except ValidationError as e:
                 raise _invalid_params(f"pipeline.{step_name}", e) from e
             config = self.config
@@ -871,7 +895,17 @@ class BelljarServer:
             def run(progress: Progress) -> dict[str, Any]:
                 # A viewer request may be loading the atlas the step is about to read.
                 with self._atlas.cancellable(progress.raise_if_cancelled):
-                    result = self._step(step_name, config).run(progress, model)
+                    if isinstance(model, ProjectStepParams):
+                        with _project_errors():
+                            result = run_in_project(
+                                step_name,
+                                config,
+                                model,
+                                progress,
+                                lambda settings: self._step(step_name, settings),
+                            )
+                    else:
+                        result = self._step(step_name, config).run(progress, model)
                 return _step_result_to_dict(result)
 
             return run
@@ -1257,8 +1291,8 @@ class _Session:
         progress.started()
         try:
             response = _result(job.request_id, job.run(progress))
-        except StepCancelled:
-            response = _cancelled(job.request_id)
+        except StepCancelled as stopped:
+            response = _cancelled(job.request_id, stopped.sections)
         # A job that exits the interpreter, or fails in any other way, is still answered, and
         # the worker goes on to the next.
         except BaseException as error:
@@ -1658,13 +1692,18 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     """
     from belljar.io.strict_json import strict
 
-    return {
+    told: dict[str, Any] = {
         "success": result.success,
         "output_path": result.output_path,
         "metrics": strict(result.metrics),
-        "errors": result.errors,
+        "errors": result.errors if result.shown is None else [result.shown],
         "warnings": result.warnings,
     }
+    if result.reason is not None:
+        told["reason"] = result.reason
+    if result.sections is not None:
+        told["sections"] = result.sections
+    return told
 
 
 def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
@@ -1796,8 +1835,11 @@ def _error(
     return {"jsonrpc": "2.0", "error": error, "id": request_id}
 
 
-def _cancelled(request_id: RequestId) -> dict[str, Any]:
-    return _error(request_id, REQUEST_CANCELLED, "Request cancelled")
+def _cancelled(
+    request_id: RequestId, sections: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    data = None if sections is None else {"sections": sections}
+    return _error(request_id, REQUEST_CANCELLED, "Request cancelled", data=data)
 
 
 def _failure(request_id: RequestId | None, method: str, error: BaseException) -> dict[str, Any]:
@@ -1815,64 +1857,6 @@ def _failure(request_id: RequestId | None, method: str, error: BaseException) ->
         data = {**data, **not_ready.data, "detail": message}
         message = not_ready.message
     return _error(request_id, INTERNAL_ERROR, message, data=data)
-
-
-@dataclass(frozen=True)
-class _NotReady:
-    """What to tell a client of an atlas or a model that a request found not ready.
-
-    Attributes:
-        message: A sentence fit to show, which names no command.
-        data: The reason, and what it concerns, for a program to act on.
-    """
-
-    message: str
-    data: dict[str, Any]
-
-
-def _not_ready(error: BaseException) -> _NotReady | None:
-    """Describe an error that says an atlas or a weight file is not ready; None for any other."""
-    if isinstance(error, FileUnavailableError | FileMismatchError):
-        file = error.file
-        missing = isinstance(error, FileUnavailableError)
-        if file.kind == "atlas":
-            return _NotReady(
-                "The atlas for adult brains is not ready on this machine."
-                if missing
-                else "A file of the atlas for adult brains is not the one Belljar expects.",
-                {
-                    "reason": "atlas_missing" if missing else "atlas_mismatch",
-                    "age_range": ADULT,
-                    "file": file.name,
-                },
-            )
-        if file.kind == "weights":
-            return _NotReady(
-                f"The model {file.title} is not ready on this machine."
-                if missing
-                else f"The file of the model {file.title} is not the one Belljar expects.",
-                {
-                    "reason": "weights_missing" if missing else "weights_mismatch",
-                    "file": file.name,
-                },
-            )
-        return None
-    # The module is imported by whatever raised the error, and by nothing a light request
-    # needs.
-    provider = sys.modules.get("belljar.atlas.provider")
-    if provider is None or not isinstance(error, provider.AtlasUnavailableError):
-        return None
-    atlas_name = getattr(error, "atlas_name", None)
-    for age_range, atlas in AGE_RANGE_ATLASES.items():
-        if atlas.atlas_name == atlas_name:
-            return _NotReady(
-                f"The atlas for brains of {atlas.ages} is not ready on this machine.",
-                {"reason": "atlas_missing", "age_range": age_range, "atlas_name": atlas_name},
-            )
-    return _NotReady(
-        f"The atlas {atlas_name} is not ready on this machine.",
-        {"reason": "atlas_missing", "age_range": None, "atlas_name": atlas_name},
-    )
 
 
 def main() -> None:

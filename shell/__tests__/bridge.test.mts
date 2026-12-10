@@ -18,7 +18,7 @@ const NO_PARAMS_METHODS = [
   "shell.restartServer",
 ];
 
-test("the window reaches the status, fetch, project and viewer methods and no step of the pipeline", () => {
+test("the window reaches the status, fetch, project and viewer methods and the steps of the pipeline", () => {
   assert.deepEqual(
     [...SERVER_METHODS],
     [
@@ -40,6 +40,13 @@ test("the window reaches the status, fetch, project and viewer methods and no st
       "settings.get",
       "settings.set",
       "settings.reset",
+      "pipeline.max_projection",
+      "pipeline.sharpen",
+      "pipeline.estimate",
+      "pipeline.align",
+      "pipeline.detect",
+      "pipeline.count",
+      "pipeline.collate",
     ],
   );
 });
@@ -74,7 +81,7 @@ for (const method of [
   "shutdown",
   "cancel",
   "config.set",
-  "pipeline.align",
+  "pipeline.validate",
   "project.set_order",
   "project.set_settings",
   "project.check",
@@ -137,6 +144,36 @@ test("restarting the server is done here and not asked of the server", async () 
   assert.deepEqual(server.calls, []);
 });
 
+test("the environment is asked about, built and stopped here, and counts as ready where there is none to build", async () => {
+  const asked: string[] = [];
+  const server = {
+    ...targets(),
+    environment: {
+      status: () => {
+        asked.push("status");
+        return Promise.resolve({ state: "needed", problem: null } as const);
+      },
+      build: () => {
+        asked.push("build");
+        return Promise.resolve({ state: "failed", problem: "download" } as const);
+      },
+      stop: () => {
+        asked.push("stop");
+      },
+    },
+  };
+  const without = targets();
+
+  assert.deepEqual(await invoke(server, "shell.environment", undefined), { ok: true, result: { state: "needed", problem: null } });
+  assert.deepEqual(await invoke(server, "shell.buildEnvironment", undefined), { ok: true, result: { state: "failed", problem: "download" } });
+  assert.deepEqual(await invoke(server, "shell.stopEnvironment", undefined), { ok: true, result: null });
+  assert.deepEqual(asked, ["status", "build", "stop"]);
+  assert.deepEqual(await invoke(without, "shell.environment", undefined), { ok: true, result: { state: "ready", problem: null } });
+  assert.deepEqual(await invoke(without, "shell.buildEnvironment", undefined), { ok: true, result: { state: "ready", problem: null } });
+  assert.equal((await invoke(server, "shell.buildEnvironment", { version: "2" })).ok, false);
+  assert.deepEqual([...server.calls, ...without.calls], []);
+});
+
 test("the control methods are given a time limit and the jobs none", async () => {
   const server = targets();
   const params: Readonly<Record<string, Params>> = {
@@ -150,9 +187,11 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "settings.set": { values: { detection: { tile_size: 512 } } },
     "settings.reset": { keys: ["detection.tile_size"] },
   };
+  const inProject: Params = { project: "/data/brain" };
 
   for (const method of SERVER_METHODS) {
-    assert.equal((await invokeChosen(server, method, params[method])).ok, true, method);
+    const asked = method.startsWith("pipeline.") ? inProject : params[method];
+    assert.equal((await invokeChosen(server, method, asked)).ok, true, method);
   }
 
   assert.deepEqual(Object.fromEntries(server.limits), {
@@ -174,6 +213,13 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "settings.get": { timeoutMs: 30_000 },
     "settings.set": { timeoutMs: 30_000 },
     "settings.reset": { timeoutMs: 30_000 },
+    "pipeline.max_projection": {},
+    "pipeline.sharpen": {},
+    "pipeline.estimate": {},
+    "pipeline.align": {},
+    "pipeline.detect": {},
+    "pipeline.count": {},
+    "pipeline.collate": {},
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),

@@ -133,8 +133,8 @@ test("progress notifications are emitted with the method of their request, befor
   events.push(String(await request.result));
 
   assert.deepEqual(events, [
-    { id: request.id, method: "test.progress", current: 0, total: 2, message: "first", section: null, etaSeconds: null },
-    { id: request.id, method: "test.progress", current: 1, total: 2, message: "second", section: "s01", etaSeconds: 1.5 },
+    { id: request.id, method: "test.progress", current: 0, total: 2, message: "first", section: null, etaSeconds: null, started: false },
+    { id: request.id, method: "test.progress", current: 1, total: 2, message: "second", section: "s01", etaSeconds: 1.5, started: false },
     "done",
   ]);
 });
@@ -410,4 +410,18 @@ test("stopping while a restart is due calls the restart off", async () => {
 
   assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
   assert.equal(rpc.pid, null);
+});
+
+test("the command is asked for at each start, so that a server started again runs from what is current then", async () => {
+  let command = join(tmpdir(), "belljar-no-such-interpreter");
+  const made = client({}, { commandNow: () => ({ command, args: [FAKE_SERVER], env: process.env }), maxRestarts: 0 });
+
+  made.start();
+  await reached(made, "failed");
+  command = process.execPath;
+  await made.stop();
+  made.start();
+  await reached(made, "ready");
+
+  assert.equal(await made.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
 });

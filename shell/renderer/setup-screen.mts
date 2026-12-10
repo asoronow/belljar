@@ -1,6 +1,6 @@
 import type { ShellApi } from "../api.mjs";
 import { createAtlasesPanel } from "./atlases-panel.mjs";
-import { actionBanner, panel, progressBanner, statusMark, tile, type ProgressBanner } from "./components.mjs";
+import { actionBanner, noteBanner, panel, progressBanner, statusMark, tile, type ProgressBanner } from "./components.mjs";
 import { createDefaultsPanel } from "./defaults-panel.mjs";
 import { el } from "./dom.mjs";
 import { createSetupController } from "./setup-controller.mjs";
@@ -35,6 +35,7 @@ export interface Screen {
  */
 export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => void): Screen {
   let running: ProgressBanner | null = null;
+  let runningCancel: string | null = null;
   let asked: string | null = null;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Setup");
@@ -68,6 +69,9 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
     restart: () => {
       controller.restartServer();
     },
+    build: () => {
+      controller.buildEnvironment();
+    },
   };
 
   function renderBanner(banner: ReturnType<typeof viewOf>["banner"]): void {
@@ -78,11 +82,27 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
       bannerSlot.replaceChildren();
     } else if (banner.kind === "progress") {
       asked = null;
-      if (running === null) {
-        running = progressBanner();
+      if (running === null || runningCancel !== banner.cancel) {
+        runningCancel = banner.cancel;
+        running =
+          banner.cancel === "offered"
+            ? progressBanner({
+                label: "Cancel",
+                variant: "quiet",
+                onPress: () => {
+                  controller.stopBuild();
+                },
+              })
+            : progressBanner();
         bannerSlot.replaceChildren(running.element);
       }
-      running.update(banner.text, banner.fraction);
+      running.update(banner.cancel === "stopping" ? "Cancelling" : banner.text, banner.fraction);
+    } else if (banner.kind === "note") {
+      running = null;
+      if (asked !== banner.text) {
+        asked = banner.text;
+        bannerSlot.replaceChildren(noteBanner("warn", banner.text));
+      }
     } else {
       running = null;
       // Built again only when it says something else, so that the button keeps the focus and
@@ -92,7 +112,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
         asked = asking;
         bannerSlot.replaceChildren(
           actionBanner({
-            tone: "fail",
+            tone: banner.action === "build" && banner.label !== "Try again" ? "warn" : "fail",
             text: banner.text,
             action: { label: banner.label, variant: "primary", onPress: act[banner.action] },
             ...(banner.waiting ? { waiting: WAITING } : {}),

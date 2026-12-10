@@ -7,6 +7,7 @@ import {
   formatBytes,
   fractionOf,
   parseAtlasFiles,
+  parseEnvironment,
   parseModelFiles,
   parseSystem,
   systemAfter,
@@ -263,10 +264,10 @@ test("while files are fetched the banner shows the progress and carries no actio
   const missing = [row("Section finder", false)];
 
   const models = viewOf(ready({ models: missing, activity: { group: "models", reported: true, fraction: 0.4 } }));
-  assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", fraction: 0.4 });
+  assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", fraction: 0.4, cancel: null });
   assert.equal(models.summary.word, "DOWNLOADING");
   const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", reported: false, fraction: null } }));
-  assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", fraction: null });
+  assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", fraction: null, cancel: null });
   assert.deepEqual(atlas.summary, { tone: "run", icon: "busy", word: "PREPARING" });
 });
 
@@ -294,4 +295,53 @@ test("a server that did not start is the one thing asked about, whatever files a
   });
   assert.deepEqual(view.tiles[0], { label: "ENVIRONMENT", value: "NOT READY", note: "", tone: "fail" });
   assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "NOT READY" });
+});
+
+test("the environment tile and the banner tell how the build stands, with the one action there is", () => {
+  const down = { server: "failed", models: null, atlas: null } as const;
+  const tileOf = (state: SetupState): unknown => {
+    const [tile] = viewOf(state).tiles;
+    return [tile?.value, tile?.tone];
+  };
+
+  const needed = ready({ ...down, environment: { state: "needed", problem: null } });
+  assert.deepEqual(tileOf(needed), ["NEEDS YOU", "warn"]);
+  assert.deepEqual(viewOf(needed).banner, { kind: "action", text: "The environment needs to be built", action: "build", label: "Build environment", waiting: false });
+  assert.deepEqual(viewOf(needed).summary, { tone: "warn", icon: "alert", word: "NEEDS YOU" });
+
+  const building = ready({ ...down, environment: { state: "building", problem: null }, buildFraction: 0.3 });
+  assert.deepEqual(tileOf(building), ["BUILDING", "run"]);
+  assert.deepEqual(viewOf(building).banner, { kind: "progress", text: "Building the environment", fraction: 0.3, cancel: "offered" });
+  assert.deepEqual(viewOf({ ...building, buildStopping: true }).banner, { kind: "progress", text: "Building the environment", fraction: 0.3, cancel: "stopping" });
+  assert.equal(viewOf(building).summary.word, "BUILDING");
+
+  const failed = ready({ ...down, environment: { state: "failed", problem: "build" } });
+  assert.deepEqual(tileOf(failed), ["FAILED", "fail"]);
+  assert.deepEqual(viewOf(failed).banner, { kind: "action", text: "The environment could not be built", action: "build", label: "Try again", waiting: false });
+  assert.equal(viewOf(failed).summary.word, "NOT READY");
+  const download = viewOf(ready({ ...down, environment: { state: "failed", problem: "download" } })).banner;
+  assert.equal(download?.text, "The environment could not be downloaded");
+
+  const unavailable = ready({ ...down, environment: { state: "unavailable", problem: null } });
+  assert.deepEqual(tileOf(unavailable), ["NOT AVAILABLE", "fail"]);
+  assert.deepEqual(viewOf(unavailable).banner, { kind: "note", text: "The environment cannot be built on this computer yet" });
+});
+
+test("an environment that is ready, or cannot be built while the server runs, leaves the screen as it was", () => {
+  for (const state of ["ready", "unavailable"] as const) {
+    const view = viewOf(ready({ environment: { state, problem: null } }));
+
+    assert.deepEqual(view, viewOf(ready()));
+    assert.equal(view.tiles[0]?.value, "READY");
+  }
+  const stopped = viewOf(ready({ server: "failed", environment: { state: "ready", problem: null } }));
+  assert.equal(stopped.banner?.kind === "action" && stopped.banner.action, "restart");
+});
+
+test("only an answer that tells a state of the environment is taken as one", () => {
+  assert.deepEqual(parseEnvironment({ state: "failed", problem: "download" }), { state: "failed", problem: "download" });
+  assert.deepEqual(parseEnvironment({ state: "needed", problem: "other" }), { state: "needed", problem: null });
+  for (const bad of [null, "ready", {}, { state: "done" }]) {
+    assert.equal(parseEnvironment(bad), null);
+  }
 });

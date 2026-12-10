@@ -1,4 +1,4 @@
-import type { InvokeOutcome, ServerStatus } from "../api.mjs";
+import type { EnvironmentStatus, InvokeOutcome, ServerStatus } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
@@ -31,6 +31,12 @@ export interface Activity {
 
 export interface SetupState {
   readonly server: ServerStatus;
+  /** How the environment the app builds stands; null until it has been asked. */
+  readonly environment: EnvironmentStatus | null;
+  /** The share of a build done, from 0 to 1; null while it cannot be told. */
+  readonly buildFraction: number | null;
+  /** Whether the build that runs was asked to stop. */
+  readonly buildStopping: boolean;
   readonly models: readonly FileRow[] | null;
   readonly atlas: readonly FileRow[] | null;
   readonly system: SystemKnowledge;
@@ -43,6 +49,9 @@ export interface SetupState {
 
 export const INITIAL_SETUP: SetupState = {
   server: "starting",
+  environment: null,
+  buildFraction: null,
+  buildStopping: false,
   models: null,
   atlas: null,
   system: null,
@@ -64,7 +73,7 @@ export interface Tile {
   readonly tone: Tone;
 }
 
-export type BannerAction = "fetch" | "restart";
+export type BannerAction = "fetch" | "restart" | "build";
 
 export type Banner =
   | {
@@ -75,7 +84,14 @@ export type Banner =
       /** Whether the action was taken and waits its turn: it is shown and cannot be taken again. */
       readonly waiting: boolean;
     }
-  | { readonly kind: "progress"; readonly text: string; readonly fraction: number | null };
+  | {
+      readonly kind: "progress";
+      readonly text: string;
+      readonly fraction: number | null;
+      /** Whether what runs can be stopped from the banner: "stopping" once that was asked. */
+      readonly cancel: "offered" | "stopping" | null;
+    }
+  | { readonly kind: "note"; readonly text: string };
 
 export interface SetupView {
   readonly banner: Banner | null;
@@ -188,7 +204,39 @@ export function missingIn(rows: readonly FileRow[] | null): FileRow[] {
   return (rows ?? []).filter((row) => !row.ready);
 }
 
-function environmentTile(server: ServerStatus): Tile {
+/** What `shell.environment` or `shell.buildEnvironment` answered; null when it is not such an answer. */
+export function parseEnvironment(result: unknown): EnvironmentStatus | null {
+  if (!isRecord(result)) {
+    return null;
+  }
+  const { state, problem } = result;
+  if (state !== "ready" && state !== "needed" && state !== "building" && state !== "failed" && state !== "unavailable") {
+    return null;
+  }
+  return { state, problem: problem === "download" || problem === "build" ? problem : null };
+}
+
+function isDown(server: ServerStatus): boolean {
+  return server === "failed" || server === "stopped";
+}
+
+function environmentTile(server: ServerStatus, environment: EnvironmentStatus | null): Tile {
+  switch (environment?.state) {
+    case "needed":
+      return { label: "ENVIRONMENT", value: "NEEDS YOU", note: "", tone: "warn" };
+    case "building":
+      return { label: "ENVIRONMENT", value: "BUILDING", note: "", tone: "run" };
+    case "failed":
+      return { label: "ENVIRONMENT", value: "FAILED", note: "", tone: "fail" };
+    case "unavailable":
+      if (isDown(server)) {
+        return { label: "ENVIRONMENT", value: "NOT AVAILABLE", note: "", tone: "fail" };
+      }
+      break;
+    case "ready":
+    case undefined:
+      break;
+  }
   switch (server) {
     case "ready":
       return { label: "ENVIRONMENT", value: "READY", note: "", tone: "good" };
@@ -219,7 +267,34 @@ function diskTile(system: SystemKnowledge): Tile {
 }
 
 function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
-  if (state.server === "failed" || state.server === "stopped") {
+  switch (state.environment?.state) {
+    case "building":
+      return {
+        kind: "progress",
+        text: "Building the environment",
+        fraction: state.buildFraction,
+        cancel: state.buildStopping ? "stopping" : "offered",
+      };
+    case "failed":
+      return {
+        kind: "action",
+        text: state.environment.problem === "download" ? "The environment could not be downloaded" : "The environment could not be built",
+        action: "build",
+        label: "Try again",
+        waiting: false,
+      };
+    case "needed":
+      return { kind: "action", text: "The environment needs to be built", action: "build", label: "Build environment", waiting: false };
+    case "unavailable":
+      if (isDown(state.server)) {
+        return { kind: "note", text: "The environment cannot be built on this computer yet" };
+      }
+      break;
+    case "ready":
+    case undefined:
+      break;
+  }
+  if (isDown(state.server)) {
     return { kind: "action", text: "The environment did not start", action: "restart", label: "Try again", waiting: false };
   }
   if (state.activity !== null) {
@@ -227,6 +302,7 @@ function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
       kind: "progress",
       text: state.activity.group === "models" ? "Downloading the models" : "Preparing the atlas",
       fraction: state.activity.fraction,
+      cancel: null,
     };
   }
   if (state.server !== "ready" || missing.length === 0) {
@@ -246,7 +322,13 @@ function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
 }
 
 function summary(state: SetupState, missing: readonly FileRow[]): Mark {
-  if (state.server === "failed" || state.server === "stopped") {
+  if (state.environment?.state === "building") {
+    return { tone: "run", icon: "busy", word: "BUILDING" };
+  }
+  if (state.environment?.state === "needed") {
+    return { tone: "warn", icon: "alert", word: "NEEDS YOU" };
+  }
+  if (state.environment?.state === "failed" || isDown(state.server)) {
     return { tone: "fail", icon: "alert", word: "NOT READY" };
   }
   if (state.server !== "ready" || state.models === null || state.atlas === null) {
@@ -271,7 +353,7 @@ export function viewOf(state: SetupState): SetupView {
   const missing = missingIn(files);
   return {
     banner: banner(state, missing),
-    tiles: [environmentTile(state.server), gpuTile(state.system), diskTile(state.system)],
+    tiles: [environmentTile(state.server, state.environment), gpuTile(state.system), diskTile(state.system)],
     files,
     summary: summary(state, missing),
   };

@@ -8,7 +8,7 @@ compute with, so that a caller can hold a progress without loading them.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,7 +24,13 @@ class StepCancelled(BaseException):
     Not an ``Exception``: a step that catches ``Exception`` around one
     section, to go on with the next, must not take the end of the run for the
     failure of that section.
+
+    Attributes:
+        sections: Of a run in a project, what became of every section asked
+            for, as ``StepResult.sections`` tells it.
     """
+
+    sections: list[dict[str, Any]] | None = None
 
 
 class Progress(Protocol):

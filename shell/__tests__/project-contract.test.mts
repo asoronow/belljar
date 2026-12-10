@@ -131,3 +131,28 @@ test("the stand-in server creates a project as the real one does, frame for fram
     real.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"], told["eta_seconds"] === null] : null)),
   );
 });
+
+test("the stand-in server runs a step in a project as the real one does, frame for frame", async () => {
+  const read = await answers();
+  const env = { ...process.env, FAKE_SERVER_STEP_FAILS: "s2" };
+  const client = new RpcClient({ command: process.execPath, args: [join(import.meta.dirname, "fake-server.mjs")], env });
+  started.push(client);
+  client.start();
+  await client.call("project.create", { folder: "/fixture/stacks", images: "/fixture/stacks-raw" });
+  const progress: Progress[] = [];
+  client.on("progress", (told) => progress.push(told));
+
+  const ran = await client.call("pipeline.max_projection", { project: "/fixture/stacks" });
+  const again = await client.call("pipeline.max_projection", { project: "/fixture/stacks", sections: ["s1"] });
+
+  const real = read["pipeline.max_projection in a project"];
+  assert.deepEqual(ran, real);
+  const frames = read["pipeline.max_projection in a project progress"];
+  assert.ok(Array.isArray(frames));
+  assert.deepEqual(
+    progress.slice(0, frames.length).map((told) => [told.current, told.total, told.section, told.etaSeconds === null]),
+    frames.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"], told["eta_seconds"] === null] : null)),
+  );
+  assert.ok(isRecord(again) && Array.isArray(again["sections"]));
+  assert.deepEqual(again["sections"], [{ section: "s1", outcome: "skipped", reason: null, error: null }]);
+});
