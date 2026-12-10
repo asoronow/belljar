@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 import tifffile
 
+from belljar.io import label_files
 from belljar.io.label_files import (
     LABEL_SCHEMA,
     LabelDescription,
@@ -32,6 +34,10 @@ DESCRIBED = LabelDescription(
     hemisphere="W",
     pixel_size_um=0.65,
 )
+
+
+def _refuse_to_decode(*args: object, **kwargs: object) -> np.ndarray:
+    raise AssertionError("the image was decoded")
 
 
 def _labels(height: int = 700, width: int = 1300) -> np.ndarray:
@@ -116,14 +122,85 @@ class TestLabels:
     def test_file_that_is_no_tiff_is_named(self, tmp_path: Path) -> None:
         (tmp_path / "Annotation_s1.tif").write_bytes(b"not a tiff at all")
 
-        with pytest.raises(ValueError, match="Annotation_s1.tif could not be read as a TIFF"):
+        with pytest.raises(ValueError, match="Annotation_s1.tif could not be decoded as a label"):
             read_labels(tmp_path / "Annotation_s1.tif")
+        with pytest.raises(ValueError, match="Annotation_s1.tif could not be read as a TIFF"):
+            read_label_description(tmp_path / "Annotation_s1.tif")
+
+    def test_file_that_is_not_there_is_an_error_of_the_file_system(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    @pytest.mark.parametrize("order", ["<", ">"])
+    def test_ids_are_read_in_either_byte_order(self, tmp_path: Path, order: str) -> None:
+        ids = np.array([REAL_IDS], dtype=np.uint32)
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", ids, byteorder=order)
+
+        read = read_labels(tmp_path / "Annotation_s1.tif")
+
+        assert read.dtype == np.dtype("=u4")
+        assert read.tolist() == [REAL_IDS]
+
+    @pytest.mark.parametrize(
+        "image",
+        [
+            np.zeros((4, 5), np.int32),
+            np.zeros((4, 5), np.uint64),
+            np.zeros((4, 5), np.float32),
+            np.zeros((4, 5, 3), np.uint32),
+            np.zeros((3, 4, 5), np.uint32),
+        ],
+        ids=["int32", "uint64", "float32", "three samples", "three images"],
+    )
+    def test_tiff_that_is_not_one_image_of_uint32_is_refused_by_its_tags(
+        self, tmp_path: Path, image: np.ndarray, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", image)
+        monkeypatch.setattr(tifffile.TiffPage, "asarray", _refuse_to_decode)
+
+        with pytest.raises(ValueError, match="Annotation_s1.tif is not a label file"):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    def test_label_file_with_an_image_added_to_it_is_refused(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels(8, 8))
+        tifffile.imwrite(path, np.zeros((8, 8), np.uint32), append=True)
+
+        with pytest.raises(ValueError, match="it holds 2 images"):
+            read_labels(path)
+
+    def test_image_of_more_pixels_than_a_label_file_may_hold_is_refused_undecoded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _written(tmp_path, _labels(40, 50))
+        monkeypatch.setattr(label_files, "_MAX_PIXELS", 40 * 50 - 1)
+        monkeypatch.setattr(tifffile.TiffPage, "asarray", _refuse_to_decode)
+
+        with pytest.raises(ValueError, match="states an image of 50 by 40 pixels"):
+            read_labels(path)
+
+    def test_file_cut_short_is_refused_by_name(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels())
+        whole = path.read_bytes()
+
+        for kept in (len(whole) // 2, 64, 9):
+            path.write_bytes(whole[:kept])
+            with pytest.raises(ValueError, match="Annotation_s1.tif"):
+                read_labels(path)
+
+    def test_tile_that_does_not_decompress_is_refused_by_name(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels())
+        with tifffile.TiffFile(path) as file:
+            offset = file.pages.first.dataoffsets[0]
+        spoiled = bytearray(path.read_bytes())
+        spoiled[offset : offset + 64] = b"\xff" * 64
+        path.write_bytes(spoiled)
+
+        with pytest.raises(ValueError, match="Annotation_s1.tif could not be decoded"):
+            read_labels(path)
 
 
 class TestDescription:
-    def test_file_names_its_atlas_its_source_image_and_its_hemisphere(
-        self, tmp_path: Path
-    ) -> None:
+    def test_file_names_its_atlas_its_source_image_and_its_hemisphere(self, tmp_path: Path) -> None:
         described = LabelDescription("demba_allen_seg_dev_mouse_p4_20um", "1.0", 1300, 700, "L")
         path = _written(tmp_path, _labels(), described)
 
@@ -174,5 +251,87 @@ class TestDescription:
             metadata=None,
         )
 
-        with pytest.raises(ValueError, match="the description of cut.tif lacks"):
+        with pytest.raises(ValueError, match="the description of cut.tif is not what a label"):
             read_label_description(tmp_path / "cut.tif")
+
+    @pytest.mark.parametrize(
+        ("at", "value"),
+        [
+            (("source", "width"), True),
+            (("source", "width"), "1300"),
+            (("source", "width"), 1300.0),
+            (("source", "width"), 0),
+            (("source", "height"), -700),
+            (("source", "height"), None),
+            (("source",), [1300, 700]),
+            (("pixel_size_um",), "0.65"),
+            (("pixel_size_um",), True),
+            (("pixel_size_um",), 0),
+            (("pixel_size_um",), -0.65),
+            (("pixel_size_um",), float("nan")),
+            (("pixel_size_um",), float("inf")),
+            (("atlas", "name"), 5),
+            (("atlas", "name"), ""),
+            (("atlas", "version"), 3),
+            (("atlas",), "allen_ccfv3_2022_10um"),
+            (("hemisphere",), None),
+            (("hemisphere",), ""),
+        ],
+    )
+    def test_value_that_is_not_of_the_type_its_key_states_is_refused(
+        self, tmp_path: Path, at: tuple[str, ...], value: Any
+    ) -> None:
+        stated = json.loads(DESCRIBED.to_json())
+        inner = stated
+        for key in at[:-1]:
+            inner = inner[key]
+        inner[at[-1]] = value
+        tifffile.imwrite(
+            tmp_path / "odd.tif",
+            np.zeros((4, 5), np.uint32),
+            description=json.dumps(stated),
+            metadata=None,
+        )
+
+        with pytest.raises(ValueError, match="the description of odd.tif is not what a label"):
+            read_label_description(tmp_path / "odd.tif")
+
+    @pytest.mark.parametrize("schema", [2, 0, "1", True, 1.0, None])
+    def test_description_of_another_schema_is_refused_by_its_number(
+        self, tmp_path: Path, schema: Any
+    ) -> None:
+        stated = {**json.loads(DESCRIBED.to_json()), "schema": schema}
+        tifffile.imwrite(
+            tmp_path / "odd.tif",
+            np.zeros((4, 5), np.uint32),
+            description=json.dumps(stated),
+            metadata=None,
+        )
+
+        with pytest.raises(ValueError, match="this version reads schema 1"):
+            read_label_description(tmp_path / "odd.tif")
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"pixel_size_um": 0.0},
+            {"pixel_size_um": -0.65},
+            {"pixel_size_um": float("nan")},
+            {"pixel_size_um": float("inf")},
+            {"pixel_size_um": "0.65"},
+            {"pixel_size_um": True},
+            {"source_width": 0},
+            {"source_height": 700.0},
+            {"source_width": True},
+            {"atlas_name": ""},
+            {"atlas_version": 3},
+            {"hemisphere": ""},
+            {"schema": 0},
+        ],
+        ids=str,
+    )
+    def test_description_that_is_not_one_cannot_be_made_so_cannot_be_written(
+        self, change: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ValueError, match=next(iter(change))):
+            dataclasses.replace(DESCRIBED, **change)
