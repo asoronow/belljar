@@ -36,6 +36,15 @@ function progress(id: unknown, current: number, total: number, message: string):
   });
 }
 
+/** What the worker of the real server sends when it takes a job up, before anything else of the job. */
+function started(id: unknown): void {
+  send({
+    jsonrpc: "2.0",
+    method: "progress",
+    params: { id, current: 0, total: 0, message: "Started", section: null, eta_seconds: null, started: true },
+  });
+}
+
 function file(name: string, size: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const here = !missing.has(name);
   return { name, state: here ? "verified" : "missing", size, size_on_disk: here ? size : null, ...extra };
@@ -47,7 +56,7 @@ function modelsStatus(): Record<string, unknown> {
 
 // FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
 // FAKE_SERVER_ATLAS_FAILS lists those whose download fails. The download of a young atlas
-// reports no progress, as that of the real server reports none, unless
+// reports its start and no progress after it, as that of the real server does, unless
 // FAKE_SERVER_ATLAS_PROGRESS is 1.
 // The age ranges are those the real server told of, as the contract fixture keeps them.
 const atlasContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "atlas-contract.json"), "utf8"));
@@ -84,6 +93,7 @@ function delay(ms: number): Promise<void> {
 
 async function fetchFiles(id: unknown, names: readonly string[], status: () => Record<string, unknown>): Promise<void> {
   const wanted = names.filter((name) => missing.has(name));
+  started(id);
   for (const name of wanted) {
     for (let step = 0; step <= 4; step++) {
       progress(id, step * 25, 100, `Downloading ${name}`);
@@ -326,6 +336,7 @@ function refuse(id: unknown, message: string): void {
 /** Make the atlas of a young age range ready: a download that can be stopped. */
 async function fetchAtlas(id: unknown, range: string): Promise<void> {
   runningJobs.add(id);
+  started(id);
   try {
     for (let step = 0; step <= 4 && !youngAtlases.has(range); step++) {
       if (cancelled.has(id)) {
@@ -406,6 +417,7 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   const folder = String(params["folder"]);
   const images = String(params["images"]);
   runningJobs.add(id);
+  started(id);
   try {
     if (projects.has(folder) && projects.get(folder)?.missing !== true) {
       refuse(id, `${folder} already holds a project`);
@@ -451,6 +463,7 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
   const built: string[] = [];
   const failed: { section: string; error: string }[] = [];
   runningJobs.add(id);
+  started(id);
   try {
     for (const [index, stem] of wanted.entries()) {
       for (let step = 0; step < 4; step++) {

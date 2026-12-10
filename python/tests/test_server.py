@@ -656,7 +656,8 @@ class TestModels:
         assert all(
             sent["method"] == "progress" and "id" not in sent for sent in client.notifications
         )
-        assert len(client.notifications) == 4
+        assert len(client.notifications) == 5
+        assert len(client.starts(response["id"])) == 1
         assert client.progress(response["id"]) == [
             _download("sam_small.pth", 0, sam.size),
             _download("sam_small.pth", sam.size, sam.size),
@@ -844,7 +845,7 @@ class TestAtlas:
         assert all(
             sent["method"] == "progress" and "id" not in sent for sent in client.notifications
         )
-        assert len(client.notifications) == 8
+        assert len(client.notifications) == 9
         assert client.progress(response["id"]) == [
             _download("annotation_small.nrrd", 0, annotation.size),
             _download("annotation_small.nrrd", annotation.size, annotation.size),
@@ -867,7 +868,7 @@ class TestAtlas:
         response = client.call("atlas.fetch")
 
         assert response["result"]["success"] is True
-        assert client.notifications == []
+        assert client.progress(response["id"]) == []
 
     def test_fetch_reports_a_file_that_verifies_and_cannot_be_decoded(
         self,

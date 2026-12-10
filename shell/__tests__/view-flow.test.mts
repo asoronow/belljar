@@ -73,7 +73,9 @@ test("a section has no tiles until they are built, and then every tile of its py
   assert.ok(built.ok);
   assert.deepEqual(built.result, { built: ["s1"], current: [], failed: [] });
   assert.equal(buildFailure(built.result, "s1"), null);
-  assert.ok(progress.length > 0 && progress.every((told) => told.method === "view.build_tiles" && told.section === "s1"));
+  const [start, ...reports] = progress;
+  assert.deepEqual([start?.method, start?.total, start?.section], ["view.build_tiles", 0, null]);
+  assert.ok(reports.length > 0 && reports.every((told) => told.method === "view.build_tiles" && told.section === "s1"));
 
   const meta = await bridge("shell.tileMeta", { folder, stem: "s1" });
   assert.ok(meta.ok);

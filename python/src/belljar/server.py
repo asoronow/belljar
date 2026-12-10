@@ -258,6 +258,12 @@ a download, which counts bytes, the decoding of an atlas volume, which counts
 passes over its file, and what a step reports before its first section and
 after its last. Every notification of a job precedes its response.
 
+The first notification of every job tells that the worker has taken it up,
+and is the only one to carry ``"started": true``: ``current`` and ``total``
+are 0, ``message`` is ``"Started"`` and the rest null. A job that has sent
+none is still queued behind another. A job cancelled while it was queued
+sends none.
+
 Errors
 ------
 -32700
@@ -445,6 +451,9 @@ class _FrameWriter:
                 )
 
 
+STARTED_MESSAGE = "Started"
+
+
 class _JobProgress:
     """The progress of one job: notifications that carry the id of its request."""
 
@@ -456,21 +465,38 @@ class _JobProgress:
         self._cancelled = cancelled
         self._eta = SectionEta()
 
+    def started(self) -> None:
+        """Tell that the worker has taken the job up."""
+        self._notify(
+            {
+                "current": 0,
+                "total": 0,
+                "message": STARTED_MESSAGE,
+                "section": None,
+                "eta_seconds": None,
+                "started": True,
+            }
+        )
+
     def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         eta = None
         if section is not None:
             eta = self._eta.update(current, total, time.monotonic())
-        notification = {
-            "jsonrpc": "2.0",
-            "method": "progress",
-            "params": {
-                "id": self._request_id,
+        self._notify(
+            {
                 "current": min(current, total),
                 "total": total,
                 "message": message,
                 "section": section,
                 "eta_seconds": eta,
-            },
+            }
+        )
+
+    def _notify(self, params: dict[str, Any]) -> None:
+        notification = {
+            "jsonrpc": "2.0",
+            "method": "progress",
+            "params": {"id": self._request_id, **params},
         }
         # A report is not worth the run: one that cannot be encoded is left out.
         try:
@@ -1198,6 +1224,7 @@ class _Session:
 
     def _run(self, job: _Job) -> None:
         progress = _JobProgress(job.request_id, self._writer, job.cancelled)
+        progress.started()
         try:
             response = _result(job.request_id, job.run(progress))
         except StepCancelled:
