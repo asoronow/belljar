@@ -2,11 +2,14 @@
 
 Sides
 -----
-The volumes of an atlas have the medial-lateral axis last. The left side is
-the one of the low columns: the half the hemisphere ``"L"`` of an alignment
-cuts, and the half that lies on the left of a slice as the atlas shows it.
-Whether that is the left of the animal is a matter of how the atlas is
-oriented, which this module does not read.
+Left and right are those of the animal. The volumes of an atlas have the
+medial-lateral axis last and begin at the right of the animal, as the
+BrainGlobe atlases are oriented (``asr``: anterior, superior, right first):
+the low columns are the right side and the high columns the left. A coronal
+slice is shown with its low columns on the left of the image, so the right
+of the animal is on the left of a slice as it is shown. The half the
+hemisphere ``"L"`` of an alignment cuts is the half of the low columns, the
+one on the left of the image, and is the right side of the animal.
 
 The plane between the sides
 ---------------------------
@@ -20,7 +23,7 @@ annotation that names its two sides apart, or holds one side alone, mirrors
 onto itself nowhere: where fewer than ``_MIN_AGREEMENT`` of the labelled
 voxels agree about the best plane, the plane is the middle of the volume.
 
-A column the plane runs through the middle of is on the left.
+A column the plane runs through the middle of is on the right.
 """
 
 from __future__ import annotations
@@ -80,4 +83,4 @@ def mirror_plane(annotation: NDArray[np.integer], labelled_planes: tuple[int, in
 
 def side_of_columns(width: int, plane: float) -> NDArray[np.uint8]:
     """The side of each column of a volume ``width`` wide whose sides meet at ``plane``."""
-    return np.where(np.arange(width) < plane, LEFT_SIDE, RIGHT_SIDE).astype(np.uint8)
+    return np.where(np.arange(width) < plane, RIGHT_SIDE, LEFT_SIDE).astype(np.uint8)
