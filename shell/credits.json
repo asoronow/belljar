@@ -28,7 +28,7 @@
       "title": "Single-brain Nissl reference",
       "source": null,
       "licence": null,
-      "credit": null
+      "credit": "Allen Institute for Brain Science. Allen Mouse Brain Common Coordinate Framework (CCFv3). Wang Q, Ding SL, Li Y, et al. (2020). The Allen Mouse Brain Common Coordinate Framework: A 3D Reference Atlas. Cell, 181(4), 936-953.e20. https://doi.org/10.1016/j.cell.2020.04.007"
     },
     {
       "id": "sam_vit_b",
