@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+import tifffile
 from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
 from belljar.io.count_tables import COLOCALIZATION_COLUMNS, COUNT_TABLE_COLUMNS
-from belljar.pipeline.count import CountStep
+from belljar.pipeline.count import CountStep, check_one_image
 from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CountParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.types import DetectionResult, StepResult
@@ -270,7 +271,9 @@ class TestPhysicalUnits:
         self, tmp_path: Path
     ) -> None:
         coarse = synthetic.labels()[::2, ::2]
-        synthetic.write_section(tmp_path, "s1", image=coarse)
+        predictions, annotations = synthetic.write_section(tmp_path, "s1")
+        (annotations / "Annotation_s1.tif").unlink()
+        np.save(annotations / "Annotation_s1.npy", coarse)
 
         _run(tmp_path)
 
@@ -636,3 +639,91 @@ class TestBoxesThatAreNotBoxes:
         assert warning.startswith("Failed to count s2: s2.json holds a channel that is not")
         assert "edges the wrong way round" in warning
         assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+
+class TestOneImage:
+    """The labels and the cells of a section have to be of the same image."""
+
+    @staticmethod
+    def _cells(width: int, height: int) -> list[DetectionResult]:
+        return [DetectionResult([[1.0, 1.0, 3.0, 3.0]], [0.9], width, height)]
+
+    def test_label_file_made_for_an_image_of_another_size_leaves_its_section_out(
+        self, tmp_path: Path
+    ) -> None:
+        synthetic.write_section(tmp_path, "s1")
+        _, annotations = synthetic.write_section(tmp_path, "s2")
+        synthetic.write_labels(annotations, "s2", synthetic.labels()[::2, ::2])
+
+        result = _run(tmp_path)
+
+        assert result.success
+        assert result.warnings == [
+            "Failed to count s2: Annotation_s2.tif was made for an image of 150 by 50 pixels and "
+            "s2.json holds the cells of one of 300 by 100: they are not of the same image"
+        ]
+        assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+    @pytest.mark.parametrize("shape", [(50, 150), (33, 100), (34, 101), (200, 600), (201, 599)])
+    def test_labels_that_state_no_size_are_counted_at_any_scale_of_the_image(
+        self, tmp_path: Path, shape: tuple[int, int]
+    ) -> None:
+        predictions, annotations = synthetic.write_section(tmp_path, "s1")
+        (annotations / "Annotation_s1.tif").unlink()
+        np.save(annotations / "Annotation_s1.npy", np.full(shape, synthetic.AREA_B, np.uint32))
+
+        result = _run(tmp_path)
+
+        assert result.success and result.warnings == []
+        area = {k: int(v) for k, v in _by_region(_counts(tmp_path), 0, "area_px").items()}
+        assert area["B"] + area["outside"] == synthetic.HEIGHT * synthetic.WIDTH
+        assert area["B"] > 0.9 * synthetic.HEIGHT * synthetic.WIDTH
+
+    @pytest.mark.parametrize("suffix", ["npy", "pkl", "tif"])
+    def test_labels_of_another_shape_than_the_image_leave_their_section_out(
+        self, tmp_path: Path, suffix: str
+    ) -> None:
+        synthetic.write_section(tmp_path, "s1")
+        _, annotations = synthetic.write_section(tmp_path, "s2")
+        (annotations / "Annotation_s2.tif").unlink()
+        square = np.full((100, 100), synthetic.AREA_B, np.uint32)
+        if suffix == "npy":
+            np.save(annotations / "Annotation_s2.npy", square)
+        elif suffix == "pkl":
+            (annotations / "Annotation_s2.pkl").write_bytes(pickle.dumps(square))
+        else:
+            tifffile.imwrite(annotations / "Annotation_s2.tif", square)
+
+        result = _run(tmp_path)
+
+        assert result.warnings == [
+            f"Failed to count s2: Annotation_s2.{suffix} is 100 by 100 pixels and s2.json holds "
+            "the cells of an image of 300 by 100, which is of another shape: they are not of "
+            "the same image"
+        ]
+        assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+    @pytest.mark.parametrize(
+        ("labels", "image", "one_image"),
+        [
+            ((633, 607), (12145, 12661), True),
+            ((633, 607), (12145, 12660), True),
+            ((633, 607), (12661, 12145), False),
+            ((633, 607), (12145, 12000), False),
+            ((9000, 12000), (12000, 9000), True),
+            ((9000, 12000), (9000, 12000), False),
+            ((1, 3), (300, 100), True),
+            ((10, 10), (300, 100), False),
+        ],
+    )
+    def test_shape_is_that_of_the_image_within_a_pixel_of_rounding_at_one_scale(
+        self, tmp_path: Path, labels: tuple[int, int], image: tuple[int, int], one_image: bool
+    ) -> None:
+        held = np.broadcast_to(np.uint32(0), labels)
+        files = (tmp_path / "s1.pkl", self._cells(*image), tmp_path / "Annotation_s1.pkl", held)
+
+        if one_image:
+            check_one_image(*files)
+        else:
+            with pytest.raises(ValueError, match="they are not of the same image"):
+                check_one_image(*files)

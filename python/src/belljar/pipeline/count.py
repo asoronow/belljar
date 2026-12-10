@@ -27,6 +27,13 @@ Areas are counted in pixels of the image the cells were detected on. The
 labels are brought to the width and height the prediction file states by
 nearest-neighbour resampling before anything is counted.
 
+The labels and the cells of a section have to be of one image, and a section
+whose files are not is left out with a warning that names both. A label file
+that states the size of the image it was made for is of the image of the
+cells when the two sizes are equal. Labels that state no size, as the files
+of earlier versions do not, are of that image when their width and height
+are those of the image at one scale, each within a pixel of rounding.
+
 Files read
 ----------
 The cells of a section are read from ``<section>.json``, which
@@ -63,7 +70,7 @@ from belljar.io.count_tables import (
 )
 from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
-from belljar.io.label_files import read_labels
+from belljar.io.label_files import read_label_description, read_labels
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
@@ -195,6 +202,53 @@ def load_annotation(path: Path) -> NDArray:
     if not isinstance(held, np.ndarray) or held.dtype == object:
         raise ValueError(f"{path.name} does not hold an array of structure ids")
     return held
+
+
+def check_one_image(
+    predictions: Path,
+    detections: Sequence[DetectionResult],
+    annotations: Path,
+    annotation: NDArray,
+) -> None:
+    """Check that the labels and the cells of a section are of one image.
+
+    Args:
+        predictions: The file the cells were read from.
+        detections: The cells of each channel.
+        annotations: The file the labels were read from.
+        annotation: The labels.
+
+    Raises:
+        ValueError: If the label file states another image size than the
+            cells do, or the labels are of another shape than the image of
+            the cells. Channels that do not state one image size are left
+            to :func:`count_section`.
+    """
+    sizes = {(detection.image_width, detection.image_height) for detection in detections}
+    if len(sizes) != 1 or annotation.ndim != 2:
+        return
+    width, height = next(iter(sizes))
+    described = (
+        read_label_description(annotations) if annotations.suffix.lower() == ".tif" else None
+    )
+    if described is not None and (described.source_width, described.source_height) != (
+        width,
+        height,
+    ):
+        raise ValueError(
+            f"{annotations.name} was made for an image of {described.source_width} by "
+            f"{described.source_height} pixels and {predictions.name} holds the cells of one of "
+            f"{width} by {height}: they are not of the same image"
+        )
+    rows, columns = annotation.shape
+    # Two sizes are one image at two scales when each side of the smaller is the scaled side
+    # of the larger within a pixel: |columns/width - rows/height| <= 1/width + 1/height.
+    if abs(columns * height - rows * width) > max(width + height, columns + rows):
+        raise ValueError(
+            f"{annotations.name} is {columns} by {rows} pixels and {predictions.name} holds the "
+            f"cells of an image of {width} by {height}, which is of another shape: they are "
+            "not of the same image"
+        )
 
 
 def load_predictions(path: Path) -> list[DetectionResult]:
@@ -442,10 +496,13 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(i, total, f"Counting {section_name}", section=section_name)
 
             try:
+                detections = load_predictions(pred_path)
+                annotation = load_annotation(ann_path)
+                check_one_image(pred_path, detections, ann_path, annotation)
                 counts = count_section(
                     section_name,
-                    load_predictions(pred_path),
-                    load_annotation(ann_path),
+                    detections,
+                    annotation,
                     hierarchy,
                     params.pixel_size_um,
                     params.colocalization_method,
