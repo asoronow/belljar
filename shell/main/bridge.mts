@@ -7,6 +7,7 @@ import {
   SHELL_METHODS,
   isRecord,
   type Failure,
+  type EnvironmentStatus,
   type FolderPurpose,
   type InvokeOutcome,
   type JobMethod,
@@ -35,7 +36,21 @@ export interface BridgeTargets {
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
   /** The meta of the tiles of a section of a project, or null while there is none to read. */
   readTileMeta(folder: string, stem: string): Promise<TileMeta>;
+  /**
+   * The environment the app builds for its server. Left out when the server
+   * is not run from it, where there is nothing to build.
+   */
+  readonly environment?: EnvironmentTarget;
 }
+
+export interface EnvironmentTarget {
+  status(): Promise<EnvironmentStatus>;
+  /** Build it, and answer with how it stands once the build has ended. */
+  build(): Promise<EnvironmentStatus>;
+  stop(): void;
+}
+
+const NOTHING_TO_BUILD: EnvironmentStatus = { state: "ready", problem: null };
 
 /**
  * How long each control method may take to be answered. The server answers
@@ -356,6 +371,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
   "shell.tileMeta": tileMeta,
+  "shell.environment": noParams,
+  "shell.buildEnvironment": noParams,
+  "shell.stopEnvironment": noParams,
 };
 
 function isServerMethod(method: unknown): method is ServerMethod {
@@ -508,6 +526,13 @@ export function createBridge(targets: BridgeTargets): Bridge {
     switch (method) {
       case "shell.restartServer":
         targets.restartServer();
+        return { ok: true, result: null };
+      case "shell.environment":
+        return { ok: true, result: (await targets.environment?.status()) ?? NOTHING_TO_BUILD };
+      case "shell.buildEnvironment":
+        return { ok: true, result: (await targets.environment?.build()) ?? NOTHING_TO_BUILD };
+      case "shell.stopEnvironment":
+        targets.environment?.stop();
         return { ok: true, result: null };
       case "shell.chooseFolder": {
         const purpose = named["purpose"];

@@ -8,6 +8,8 @@ export interface ServerCommandInput {
   readonly env: NodeJS.ProcessEnv;
   /** Whether the overrides of the environment are honoured; a packaged app ignores them. */
   readonly allowOverrides: boolean;
+  /** The interpreter of the environment the app built and found working, when there is one. */
+  readonly builtPython?: string | null;
 }
 
 export interface ServerCommand {
@@ -16,7 +18,7 @@ export interface ServerCommand {
   readonly env: NodeJS.ProcessEnv;
 }
 
-/** The interpreter of the environment the app keeps in the user's home. */
+/** The interpreter of the environment earlier versions of the app kept in the user's home. */
 export function environmentPython(platform: NodeJS.Platform, homeDir: string): string {
   const inEnvironment = platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python3"];
   return join(homeDir, ".belljar", "benv", ...inEnvironment);
@@ -41,14 +43,16 @@ function commandOverride(value: string | undefined): readonly [string, ...string
 
 /**
  * How the server is run: `python -m belljar.server` with the interpreter of
- * the app's environment and the package of this checkout on its path.
+ * the app's environment and the package of this checkout on its path. The
+ * environment is the one the app built, or without one the one earlier
+ * versions kept.
  *
  * Outside a packaged app, `BELLJAR_PYTHON` names another interpreter, and
  * `BELLJAR_SERVER_COMMAND`, a JSON array of a command and its arguments,
  * replaces the whole command.
  */
 export function serverCommand(input: ServerCommandInput): ServerCommand {
-  const { platform, homeDir, appRoot, env, allowOverrides } = input;
+  const { platform, homeDir, appRoot, env, allowOverrides, builtPython } = input;
   const inherited = env["PYTHONPATH"];
   const packageDir = join(appRoot, "python", "src");
   const childEnv: NodeJS.ProcessEnv = {
@@ -64,8 +68,14 @@ export function serverCommand(input: ServerCommandInput): ServerCommand {
   }
   const python = allowOverrides ? env["BELLJAR_PYTHON"] : undefined;
   return {
-    command: python === undefined || python === "" ? environmentPython(platform, homeDir) : python,
+    command: python === undefined || python === "" ? (builtPython ?? environmentPython(platform, homeDir)) : python,
     args: ["-m", "belljar.server"],
     env: childEnv,
   };
+}
+
+/** Whether the environment names what is run as the server, so that the app's own environment is not what runs. */
+export function isOverridden(env: NodeJS.ProcessEnv, allowOverrides: boolean): boolean {
+  const python = env["BELLJAR_PYTHON"];
+  return allowOverrides && (commandOverride(env["BELLJAR_SERVER_COMMAND"]) !== null || (python !== undefined && python !== ""));
 }

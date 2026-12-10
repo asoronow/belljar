@@ -137,6 +137,36 @@ test("restarting the server is done here and not asked of the server", async () 
   assert.deepEqual(server.calls, []);
 });
 
+test("the environment is asked about, built and stopped here, and counts as ready where there is none to build", async () => {
+  const asked: string[] = [];
+  const server = {
+    ...targets(),
+    environment: {
+      status: () => {
+        asked.push("status");
+        return Promise.resolve({ state: "needed", problem: null } as const);
+      },
+      build: () => {
+        asked.push("build");
+        return Promise.resolve({ state: "failed", problem: "download" } as const);
+      },
+      stop: () => {
+        asked.push("stop");
+      },
+    },
+  };
+  const without = targets();
+
+  assert.deepEqual(await invoke(server, "shell.environment", undefined), { ok: true, result: { state: "needed", problem: null } });
+  assert.deepEqual(await invoke(server, "shell.buildEnvironment", undefined), { ok: true, result: { state: "failed", problem: "download" } });
+  assert.deepEqual(await invoke(server, "shell.stopEnvironment", undefined), { ok: true, result: null });
+  assert.deepEqual(asked, ["status", "build", "stop"]);
+  assert.deepEqual(await invoke(without, "shell.environment", undefined), { ok: true, result: { state: "ready", problem: null } });
+  assert.deepEqual(await invoke(without, "shell.buildEnvironment", undefined), { ok: true, result: { state: "ready", problem: null } });
+  assert.equal((await invoke(server, "shell.buildEnvironment", { version: "2" })).ok, false);
+  assert.deepEqual([...server.calls, ...without.calls], []);
+});
+
 test("the control methods are given a time limit and the jobs none", async () => {
   const server = targets();
   const params: Readonly<Record<string, Params>> = {

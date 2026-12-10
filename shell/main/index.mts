@@ -1,12 +1,17 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
 
-import { CHANNELS, type FolderPurpose, type InvokeOutcome, type StampedStatus } from "../api.mjs";
+import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
-import { createBridge } from "./bridge.mjs";
+import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
+import { createBootstrap } from "./environment/bootstrap.mjs";
+import { hasNvidia } from "./environment/gpu.mjs";
+import { currentPython } from "./environment/layout.mjs";
+import { ENVIRONMENT_URL, parseManifest } from "./environment/manifest.mjs";
 import { RpcClient } from "./rpc-client.mjs";
-import { serverCommand } from "./server-command.mjs";
+import { isOverridden, serverCommand } from "./server-command.mjs";
 import { createServe } from "./serve.mjs";
 import { readTileMeta } from "./tiles.mjs";
 import { windowPreferences } from "./window.mjs";
@@ -15,6 +20,10 @@ const SHELL_ROOT = join(import.meta.dirname, "..");
 const RENDERER_ROOT = join(SHELL_ROOT, "renderer");
 const PRELOAD = join(SHELL_ROOT, "preload", "preload.cjs");
 const GROUND = "#0E141A";
+const MANIFEST = join(SHELL_ROOT, "environment.json");
+const LOCKS = join(SHELL_ROOT, "environment");
+/** Progress is told in thousandths of the whole build. */
+const BUILD_PARTS = 1000;
 const CANCEL_TIME_LIMIT_MS = 30_000;
 
 const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
@@ -49,6 +58,70 @@ function createWindow(): BrowserWindow {
   return window;
 }
 
+interface EnvironmentWiring {
+  readonly homeDir: string;
+  readonly appRoot: string;
+  readonly allowOverrides: boolean;
+  report(progress: Progress): void;
+  /** Start the server anew, from the environment that is current now. */
+  restartServer(): Promise<void>;
+}
+
+/**
+ * The environment the app builds, as the window asks about it; null when the
+ * server is run from something else, or the manifest of this app cannot be
+ * read.
+ */
+function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
+  if (isOverridden(process.env, wiring.allowOverrides)) {
+    return null;
+  }
+  let manifest: ReturnType<typeof parseManifest>;
+  try {
+    manifest = parseManifest(JSON.parse(readFileSync(MANIFEST, "utf8")));
+  } catch {
+    manifest = null;
+  }
+  if (manifest === null) {
+    return null;
+  }
+  const bootstrap = createBootstrap({
+    homeDir: wiring.homeDir,
+    platform: process.platform,
+    arch: process.arch,
+    appRoot: wiring.appRoot,
+    manifest,
+    locksDir: LOCKS,
+    baseUrl: ENVIRONMENT_URL,
+    env: process.env,
+    hasNvidia: () => hasNvidia(process.platform, process.env),
+  });
+  return {
+    status: () => bootstrap.status(),
+    async build() {
+      const before = await bootstrap.status();
+      const after = await bootstrap.build((fraction) => {
+        wiring.report({
+          id: 0,
+          method: BUILD_ENVIRONMENT,
+          current: fraction === null ? 0 : Math.round(fraction * BUILD_PARTS),
+          total: fraction === null ? 0 : BUILD_PARTS,
+          message: "",
+          section: null,
+          etaSeconds: null,
+        });
+      });
+      if (before.state !== "ready" && after.state === "ready") {
+        await wiring.restartServer();
+      }
+      return after;
+    },
+    stop: () => {
+      bootstrap.stop();
+    },
+  };
+}
+
 /**
  * Run the one-window shell: the server as a child process, and a sandboxed
  * window that reaches it only through the methods of the allowlist.
@@ -65,15 +138,20 @@ export function startShell(): void {
     return;
   }
 
-  const client = new RpcClient(
+  const homeDir = app.getPath("home");
+  const appRoot = join(SHELL_ROOT, "..");
+  const allowOverrides = !app.isPackaged;
+  // Asked at each start: the server is run from the environment that is current by then.
+  const commandNow = (): ReturnType<typeof serverCommand> =>
     serverCommand({
       platform: process.platform,
-      homeDir: app.getPath("home"),
-      appRoot: join(SHELL_ROOT, ".."),
+      homeDir,
+      appRoot,
       env: process.env,
-      allowOverrides: !app.isPackaged,
-    }),
-  );
+      allowOverrides,
+      builtPython: currentPython(homeDir, process.platform),
+    });
+  const client = new RpcClient({ ...commandNow(), commandNow });
   let window: BrowserWindow | null = null;
 
   const toWindow = (channel: string, payload: unknown): void => {
@@ -93,7 +171,20 @@ export function startShell(): void {
     console.error(line);
   });
 
+  const environment = environmentOf({
+    homeDir,
+    appRoot,
+    allowOverrides,
+    report: (progress) => {
+      toWindow(CHANNELS.progress, progress);
+    },
+    restartServer: async () => {
+      await client.stop();
+      client.start();
+    },
+  });
   const bridge = createBridge({
+    ...(environment === null ? {} : { environment }),
     request: (allowed, named, options) => client.request(allowed, named, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: CANCEL_TIME_LIMIT_MS }),
     restartServer: () => {

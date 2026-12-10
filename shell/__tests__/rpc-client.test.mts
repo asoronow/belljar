@@ -411,3 +411,17 @@ test("stopping while a restart is due calls the restart off", async () => {
   assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
   assert.equal(rpc.pid, null);
 });
+
+test("the command is asked for at each start, so that a server started again runs from what is current then", async () => {
+  let command = join(tmpdir(), "belljar-no-such-interpreter");
+  const made = client({}, { commandNow: () => ({ command, args: [FAKE_SERVER], env: process.env }), maxRestarts: 0 });
+
+  made.start();
+  await reached(made, "failed");
+  command = process.execPath;
+  await made.stop();
+  made.start();
+  await reached(made, "ready");
+
+  assert.equal(await made.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
+});
