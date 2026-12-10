@@ -136,7 +136,7 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str}``; where the sections of the project lie, from
     the estimates the align step reads: ``{"sections": [{"section": str,
     "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
-    bool, "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    bool, "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
     "source": "estimated" | "edited"}], "ap_range": [number, number],
     "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
     and the angles are degrees, as ``view.atlas_slice`` takes them;
