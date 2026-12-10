@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from pydantic import ValidationError
 
 from belljar.config import AGE_RANGE_ATLASES, BelljarConfig
+from belljar.io.model_files import model_files
 from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
@@ -53,7 +54,6 @@ from belljar.pipeline.params import (
 )
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.steps import project_params_model, step_class
-from belljar.registration import weights as registration_weights
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -72,9 +72,7 @@ class _ConsoleProgress(NoProgress):
     is, so the progress itself never cancels a run.
     """
 
-    def report(
-        self, current: int, total: int, message: str, *, section: str | None = None
-    ) -> None:
+    def report(self, current: int, total: int, message: str, *, section: str | None = None) -> None:
         if total > 0:
             pct = current / total * 100
             sys.stderr.write(f"\r[{pct:5.1f}%] {message}")
@@ -442,8 +440,8 @@ def _fetch_files(files: Sequence[RegisteredFile], directory: Path) -> bool:
 
 
 def _run_models(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Show the registration's weight files, after fetching and checking them when asked to."""
-    files = registration_weights.REGISTRATION_WEIGHTS
+    """Show the model files, after fetching and checking them when asked to."""
+    files = model_files()
     failed = args.models_command == "fetch" and not _fetch_files(files, config.models_dir)
     _print_files_status("Models directory", config.models_dir, files)
     return 1 if failed else 0
