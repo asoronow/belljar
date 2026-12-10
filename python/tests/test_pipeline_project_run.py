@@ -359,6 +359,19 @@ class TestNotReady:
         assert {row["reason"] for row in told["sections"]} == {"atlas_missing"}
         assert _state(stacks, "align", "s1") is None
 
+    def test_detection_without_its_model_tells_that_the_weights_are_missing(
+        self, stacks: Path
+    ) -> None:
+        result = _run("detect", stacks)
+
+        told = _step_result_to_dict(result)
+        assert not result.success and told["reason"] == "weights_missing"
+        assert told["errors"] == ["The detection model is not ready on this machine."]
+        assert result.errors[0].endswith(
+            str(stacks.parent / "home" / "models" / "ancientwizard.pt")
+        )
+        assert {row["reason"] for row in told["sections"]} == {"weights_missing"}
+
     def test_run_on_folders_tells_the_reason_too(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

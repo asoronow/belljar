@@ -219,7 +219,11 @@ class ProjectRun:
         self.project.mark_many(_step_name(self.step), marks)
 
     def cannot_run(
-        self, error: BaseException | None, said: str, reason: str = FAILED
+        self,
+        error: BaseException | None,
+        said: str,
+        reason: str = FAILED,
+        shown: str | None = None,
     ) -> StepResult:
         """The result of a run that could do no section, for a reason that holds for all of them.
 
@@ -230,11 +234,13 @@ class ProjectRun:
             said: The error in the words of the command line.
             reason: The reason code, unless the error tells of an atlas or a
                 model that is not ready, which has its own.
+            shown: The sentence fit to show, when it is another than ``said``
+                and the error tells none.
         """
         described = None if error is None else not_ready(error)
         if described is not None:
             reason = str(described.data["reason"])
-        shown = said if described is None else described.message
+        shown = (shown or said) if described is None else described.message
         for planned in self.planned:
             self.outcomes[planned.stem] = ("failed", reason, shown)
         return self.result(success=False, errors=[said], reason=reason, shown=shown)
@@ -492,7 +498,7 @@ def _settings(
     if isinstance(params, DetectProjectParams):
         return {
             "detection": config.detection.model_dump(mode="json"),
-            "model": _file_identity(params.model_path),
+            "model": _file_identity(detection_model(config, params)),
         }
     if isinstance(params, CountProjectParams):
         return {
@@ -504,6 +510,13 @@ def _settings(
             "tables": "counts",
         }
     return {}
+
+
+def detection_model(config: BelljarConfig, params: DetectProjectParams) -> Path:
+    """The weights a detection in a project uses: those given, else those of the settings."""
+    if params.model_path is not None:
+        return params.model_path
+    return config.models_dir / config.detection.model_name
 
 
 def estimate_file(project: Project, stem: str) -> Path:

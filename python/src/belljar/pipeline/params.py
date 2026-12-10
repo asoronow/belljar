@@ -310,7 +310,14 @@ class AlignProjectParams(ProjectStepParams):
 
 
 class DetectProjectParams(ProjectStepParams):
-    model_path: Path
+    """What the detect step is asked for in a project.
+
+    Attributes:
+        model_path: The weights of the detection model; the file the
+            settings name in the models folder when None.
+    """
+
+    model_path: Path | None = None
 
 
 class CountProjectParams(_WholeProjectParams, _CountOptions):
