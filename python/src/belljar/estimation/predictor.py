@@ -279,8 +279,13 @@ def _get_transforms(config: EstimationConfig) -> Callable[[NDArray], torch.Tenso
     ])
 
 
+def _preprocessing(model: nn.Module, config: EstimationConfig) -> str:
+    # The network of the first version was trained on Sobel edges and reads nothing else.
+    return "sobel" if isinstance(model, LegacySliceEstimator) else config.preprocessing
+
+
 def _preprocess_image(
-    image: NDArray, config: EstimationConfig
+    image: NDArray, config: EstimationConfig, mode: str | None = None
 ) -> torch.Tensor:
     """Preprocess an image for the estimator model.
 
@@ -301,7 +306,7 @@ def _preprocess_image(
     image = cv2.resize(image, (config.input_size, config.input_size))
 
     # Apply configured preprocessing
-    mode = config.preprocessing
+    mode = config.preprocessing if mode is None else mode
     if mode == "clahe":
         from belljar.estimation.data_generation import clahe_normalize
 
@@ -343,7 +348,7 @@ def predict_slice_position(
     if device is None:
         device = _get_device()
 
-    input_tensor = _preprocess_image(image, config).to(device)
+    input_tensor = _preprocess_image(image, config, _preprocessing(model, config)).to(device)
 
     model.eval()
     with torch.no_grad():
@@ -402,7 +407,7 @@ def predict_with_uncertainty(
     if device is None:
         device = _get_device()
 
-    input_tensor = _preprocess_image(image, config).to(device)
+    input_tensor = _preprocess_image(image, config, _preprocessing(model, config)).to(device)
     n_samples = config.mc_dropout_samples
 
     # Only dropout layers switch to train mode: model.train() would also put
@@ -543,6 +548,10 @@ def load_model(
         )
 
     checkpoint = torch.load(str(model_path), map_location=device, weights_only=False)
+    stated = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else {}
+    if not legacy and "conv1.0.weight" in stated and "fc.weight" in stated:
+        legacy = True
+        model = LegacySliceEstimator()
 
     # Support enriched checkpoint format from train.py
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
