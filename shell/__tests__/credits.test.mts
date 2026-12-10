@@ -90,6 +90,47 @@ test("the credits of the app name its people without an address, and its fonts w
   }
 });
 
+test("the credits name the library kept among the files of the window, at the version that is kept", async () => {
+  const credits = await buildCredits(ROOT);
+  const vendor = join(ROOT, "shell", "renderer", "vendor");
+  const installedAt = join(ROOT, "node_modules", "openseadragon");
+  const manifest: unknown = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
+  const pinned = typeof manifest === "object" && manifest !== null && "devDependencies" in manifest ? manifest.devDependencies : null;
+  const library = credits.libraries.find((listed) => listed.name === "OpenSeadragon");
+  assert.ok(library !== undefined);
+
+  assert.equal(credits.libraries.length, 1);
+  assert.ok(typeof pinned === "object" && pinned !== null && "openseadragon" in pinned);
+  assert.equal(pinned.openseadragon, library.version, "the package the types come from is pinned to the same version");
+  const kept = await readFile(join(vendor, "openseadragon.min.js"));
+  assert.ok(kept.includes(`versionStr:"${library.version}"`), "the file kept says its version");
+  assert.deepEqual(kept, await readFile(join(installedAt, "build", "openseadragon", "openseadragon.min.js")), "the file kept is the one of the package, unchanged");
+  const licence = await readFile(join(vendor, library.licenceFile), "utf8");
+  assert.equal(licence, await readFile(join(installedAt, "LICENSE.txt"), "utf8"));
+  for (const holder of library.copyright.split("; ")) {
+    assert.ok(licence.includes(holder), holder);
+  }
+  assert.match(licence, /Neither the name of CodePlex Foundation nor the names of its contributors\s+may be used to endorse/);
+  assert.equal(library.licence, "BSD 3-Clause License");
+});
+
+test("credits that name a library licence the window does not carry are not built", async () => {
+  const root = await mkdtemp(join(tmpdir(), "belljar-credits-"));
+  scratch.push(root);
+  const library = { name: "A Library", version: "1.2.3", copyright: "Copyright", licence: "A licence", licenceFile: "a-library-LICENSE.txt" };
+  await mkdir(join(root, "shell", "renderer", "vendor"), { recursive: true });
+  await writeFile(join(root, "shell", "credits.json"), JSON.stringify({ people: [], data: [], fonts: [], libraries: [library] }));
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "app", version: "1.0.0", dependencies: {} }));
+  await installed(root, "node_modules/electron", { name: "electron", version: "1.0.0", license: "MIT" });
+
+  await assert.rejects(buildCredits(root), /a-library-LICENSE\.txt, the licence of A Library, is not among the libraries/);
+  await writeFile(join(root, "shell", "renderer", "vendor", "a-library-LICENSE.txt"), "A licence\n");
+  assert.deepEqual((await buildCredits(root)).libraries, [library]);
+  assert.throws(() => parseWritten({ people: [], data: [], fonts: [], libraries: [{ ...library, version: "^1.2.3" }] }), /one exact version/);
+  assert.throws(() => parseWritten({ people: [], data: [], fonts: [], libraries: "none" }), /libraries must be a list/);
+  assert.deepEqual(parseWritten({ people: [], data: [], fonts: [] }).libraries, []);
+});
+
 test("the credits list every package the app depends on, and Electron", async () => {
   const credits = await buildCredits(ROOT);
   const manifest: unknown = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
@@ -118,6 +159,10 @@ test("the window reads the credits the app was built with", async () => {
   assert.deepEqual(
     read?.fonts,
     built.fonts.map(({ name, copyright, licence }) => ({ name, copyright, licence })),
+  );
+  assert.deepEqual(
+    read?.libraries,
+    built.libraries.map(({ name, version, copyright, licence }) => ({ name, version, copyright, licence })),
   );
   assert.equal(EMAIL.test(JSON.stringify(module.credits)), false);
 });
@@ -160,6 +205,7 @@ test("what the repository does not record is said so, and never filled in", () =
     people: [{ name: "A Person", role: "Author" }],
     data: [{ id: "a", kind: "atlas", title: "A", source: null, licence: null, credit: null }],
     fonts: [],
+    libraries: [],
     packages: [{ name: "p", version: "1.0.0", licence: null }],
   });
   assert.equal(parseCredits("credits"), null);

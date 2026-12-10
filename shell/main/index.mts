@@ -1,13 +1,14 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
 
 import { CHANNELS, type FolderPurpose, type InvokeOutcome, type StampedStatus } from "../api.mjs";
-import { APP_ORIGIN, APP_SCHEME, CONTENT_SECURITY_POLICY, isAppUrl, resolveAsset } from "./assets.mjs";
+import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge } from "./bridge.mjs";
 import { RpcClient } from "./rpc-client.mjs";
 import { serverCommand } from "./server-command.mjs";
+import { createServe } from "./serve.mjs";
+import { readTileMeta } from "./tiles.mjs";
 import { windowPreferences } from "./window.mjs";
 
 const SHELL_ROOT = join(import.meta.dirname, "..");
@@ -25,26 +26,6 @@ const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
     properties: ["openDirectory", "createDirectory", "promptToCreate"],
   },
 };
-
-async function serveAsset(request: Request): Promise<Response> {
-  const asset = resolveAsset(RENDERER_ROOT, request.url);
-  if (asset === null) {
-    return new Response(null, { status: 404 });
-  }
-  let body: Uint8Array<ArrayBuffer>;
-  try {
-    body = new Uint8Array(await readFile(asset.path));
-  } catch {
-    return new Response(null, { status: 404 });
-  }
-  return new Response(body, {
-    headers: {
-      "content-type": asset.contentType,
-      "content-security-policy": CONTENT_SECURITY_POLICY,
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -125,6 +106,7 @@ export function startShell(): void {
       const chosen = await dialog.showOpenDialog(window, FOLDER_DIALOGS[purpose]);
       return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
     },
+    readTileMeta: (folder, stem) => readTileMeta(folder, stem, (asked) => bridge.knowsFolder(asked)),
   });
   ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (!isAppUrl(event.senderFrame?.url)) {
@@ -165,7 +147,10 @@ export function startShell(): void {
   });
 
   void app.whenReady().then(() => {
-    protocol.handle(APP_SCHEME, serveAsset);
+    protocol.handle(
+      APP_SCHEME,
+      createServe({ rendererRoot: RENDERER_ROOT, knowsFolder: (folder) => bridge.knowsFolder(folder) }),
+    );
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => {
       decide(false);
     });

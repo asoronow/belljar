@@ -335,7 +335,7 @@ def _run_server(args: argparse.Namespace) -> int:
     except (OSError, ValidationError) as e:
         logger.error("Could not load config %s: %s", args.config, e)
         return 1
-    serve_stdio(BelljarServer(config))
+    serve_stdio(BelljarServer(config, user_settings=True))
     return 0
 
 
