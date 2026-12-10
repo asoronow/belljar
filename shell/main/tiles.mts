@@ -1,6 +1,8 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 
+import { isRecord } from "../api.mjs";
+
 import { metaOf, parsePyramid } from "../renderer/pyramid.mjs";
 import { APP_HOST, APP_SCHEME } from "./assets.mjs";
 
@@ -79,7 +81,8 @@ export function parseTileUrl(url: string): TileRequest | null {
 export type TileMeta =
   | { readonly tiles: "none" }
   | { readonly tiles: "unreadable" }
-  | { readonly tiles: "ready"; readonly meta: Record<string, unknown> };
+  | { readonly tiles: "ready"; readonly meta: Record<string, unknown> }
+  | { readonly tiles: "stale"; readonly meta: Record<string, unknown> };
 
 interface Found {
   readonly path: string;
@@ -123,12 +126,40 @@ export async function tileFile(request: TileRequest, knows: (folder: string) => 
   return found !== null && found.size <= TILE_SIZE_LIMIT ? found.path : null;
 }
 
+// A time in nanoseconds is larger than a number holds exactly, so it is read from the text.
+const MTIME_NS = /"mtime_ns"\s*:\s*(\d+)/;
+
+/**
+ * Whether the image the tiles were made of has changed since, by the size
+ * and the time of change the meta records of it, which is how the server
+ * tells. An image that is not there, or of which the meta records neither,
+ * is not known to have changed.
+ */
+async function sourceChanged(folder: string, text: string, meta: unknown): Promise<boolean> {
+  const source = isRecord(meta) ? meta["source"] : null;
+  const recorded = MTIME_NS.exec(text)?.[1];
+  if (!isRecord(source) || recorded === undefined) {
+    return false;
+  }
+  const { path, size_bytes: size } = source;
+  if (typeof path !== "string" || path === "" || path.includes("\0") || typeof size !== "number" || !Number.isSafeInteger(size)) {
+    return false;
+  }
+  try {
+    const found = await stat(isAbsolute(path) ? path : join(folder, path), { bigint: true });
+    return found.size !== BigInt(size) || found.mtimeNs !== BigInt(recorded);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The meta of the tiles of a section, holding only what a viewer reads of
  * one. There is none before the tiles are built and for the moment in which
  * they are being replaced. One that is there and is larger than a meta can
  * be, or is not a meta within the bounds of a pyramid, is unreadable: the
- * tiles are to be built again.
+ * tiles are to be built again. So are those of an image that has changed
+ * since, which are stale.
  */
 export async function readTileMeta(folder: string, stem: string, knows: (folder: string) => boolean): Promise<TileMeta> {
   const found = await fileUnderTiles(folder, stem, ["meta.json"], knows);
@@ -146,8 +177,12 @@ export async function readTileMeta(folder: string, stem: string, knows: (folder:
     return { tiles: "none" };
   }
   try {
-    const pyramid = parsePyramid(JSON.parse(text));
-    return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", meta: metaOf(pyramid) };
+    const meta: unknown = JSON.parse(text);
+    const pyramid = parsePyramid(meta);
+    if (pyramid === null) {
+      return { tiles: "unreadable" };
+    }
+    return { tiles: (await sourceChanged(folder, text, meta)) ? "stale" : "ready", meta: metaOf(pyramid) };
   } catch {
     return { tiles: "unreadable" };
   }

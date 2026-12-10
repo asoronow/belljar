@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -119,6 +119,44 @@ test("a tile of a known project is found, and its meta read as a checked pyramid
     },
   });
   assert.equal(meta.tiles === "ready" && "source" in meta.meta, false, "what a viewer does not read stays behind");
+});
+
+/** The meta of tiles made of an image, with the size and the time of change given as text, as the server writes them. */
+function metaOf(path: string, size: string, mtimeNs: string): string {
+  return JSON.stringify({ ...META, source: { kind: "source", path, size_bytes: 0, mtime_ns: 0 } })
+    .replace('"size_bytes":0', `"size_bytes":${size}`)
+    .replace('"mtime_ns":0', `"mtime_ns":${mtimeNs}`);
+}
+
+test("tiles are stale once the image they were made of changes in size or in time", async () => {
+  const image = join(root, "raw.tif");
+  await writeFile(image, "image");
+  // A time whose nanoseconds a number does not hold exactly.
+  await utimes(image, 1_796_861_626, 1_796_861_626.523);
+  const { size, mtimeNs } = await stat(image, { bigint: true });
+  const answer = async (stem: string, meta: string): Promise<string> => {
+    await section(stem, meta);
+    return (await readTileMeta(project, stem, knowsProject)).tiles;
+  };
+
+  assert.equal(await answer("same", metaOf(image, String(size), String(mtimeNs))), "ready");
+  assert.equal(await answer("touched", metaOf(image, String(size), String(mtimeNs + 1n))), "stale");
+  assert.equal(await answer("grown", metaOf(image, String(size + 1n), String(mtimeNs))), "stale");
+  assert.equal(await answer("gone", metaOf(join(root, "nothing.tif"), "5", "1")), "ready", "an image that is gone cannot be built from again");
+  const stale = await readTileMeta(project, "touched", knowsProject);
+  assert.equal(stale.tiles === "stale" && stale.meta["width"], 1100);
+});
+
+test("an image inside the project is looked for from the folder of the project", async () => {
+  await mkdir(join(project, "max"), { recursive: true });
+  await writeFile(join(project, "max", "s7.tif"), "image");
+  const { size, mtimeNs } = await stat(join(project, "max", "s7.tif"), { bigint: true });
+
+  await section("inside", metaOf("max/s7.tif", String(size), String(mtimeNs)));
+  await section("inside-changed", metaOf("max/s7.tif", String(size), String(mtimeNs - 1n)));
+
+  assert.equal((await readTileMeta(project, "inside", knowsProject)).tiles, "ready");
+  assert.equal((await readTileMeta(project, "inside-changed", knowsProject)).tiles, "stale");
 });
 
 test("nothing is given of a folder the window does not know", async () => {
