@@ -17,6 +17,7 @@ import {
   type RequestId,
   type ServerMethod,
   type ShellMethod,
+  type UpdateStatus,
 } from "../api.mjs";
 import { AGE_RANGES } from "../renderer/ages.mjs";
 import { DEFAULTS_FIELDS } from "../renderer/defaults-model.mjs";
@@ -42,6 +43,14 @@ export interface BridgeTargets {
    * is not run from it, where there is nothing to build.
    */
   readonly environment?: EnvironmentTarget;
+  /** The updates of the app. Left out where it does not look for them. */
+  readonly updates?: UpdatesTarget;
+}
+
+export interface UpdatesTarget {
+  status(): UpdateStatus;
+  check(): Promise<UpdateStatus>;
+  apply(): void;
 }
 
 export interface EnvironmentTarget {
@@ -52,6 +61,7 @@ export interface EnvironmentTarget {
 }
 
 const NOTHING_TO_BUILD: EnvironmentStatus = { state: "ready", problem: null };
+const NO_UPDATE: UpdateStatus = { state: "none" };
 
 /**
  * How long each control method may take to be answered. The server answers
@@ -462,6 +472,14 @@ const settingsReset: ParamsCheck = (params) => {
     : refuse(`keys must each be one of ${SETTING_KEYS}, and none twice`);
 };
 
+const updateCheck: ParamsCheck = (params) => {
+  const check = params["check"];
+  if (unknownField(params, ["check"]) !== null || (check !== undefined && typeof check !== "boolean")) {
+    return refuse("check must be true or false, and the only param");
+  }
+  return { ok: true, params: { check: check === true } };
+};
+
 const chooseFolder: ParamsCheck = (params) => {
   if (unknownField(params, ["purpose"]) !== null || !isFolderPurpose(params["purpose"])) {
     return refuse(`purpose must be one of ${FOLDER_PURPOSES.join(", ")}, and the only param`);
@@ -520,6 +538,8 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "shell.environment": noParams,
   "shell.buildEnvironment": noParams,
   "shell.stopEnvironment": noParams,
+  "shell.update": updateCheck,
+  "shell.applyUpdate": noParams,
 };
 
 function isServerMethod(method: unknown): method is ServerMethod {
@@ -694,6 +714,14 @@ export function createBridge(targets: BridgeTargets): Bridge {
         return { ok: true, result: (await targets.environment?.build()) ?? NOTHING_TO_BUILD };
       case "shell.stopEnvironment":
         targets.environment?.stop();
+        return { ok: true, result: null };
+      case "shell.update":
+        return { ok: true, result: (named["check"] === true ? await targets.updates?.check() : targets.updates?.status()) ?? NO_UPDATE };
+      case "shell.applyUpdate":
+        if ([...running.values()].some((ids) => ids.size > 0)) {
+          return failure({ kind: "refused", code: null, message: "A job is running" });
+        }
+        targets.updates?.apply();
         return { ok: true, result: null };
       case "shell.chooseFolder": {
         const purpose = named["purpose"];
