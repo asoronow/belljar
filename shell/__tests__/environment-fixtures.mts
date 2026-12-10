@@ -72,7 +72,8 @@ export function paxPath(path: string): TarEntry {
  * to the file FAKE_PYTHON_LOG names, makes the folders `-m venv` would, and
  * runs the stand-in server for `-m belljar.server`. FAKE_WHEELS=complete has
  * a dry run of an installation succeed, FAKE_PIP=fails has an installation
- * fail, FAKE_PIP_WAIT has it take that many seconds, and FAKE_SERVER=broken
+ * fail, FAKE_PIP_WAIT has it take that many seconds to fetch its packages and
+ * FAKE_PIP_WRITE_WAIT that many to write them, and FAKE_SERVER=broken
  * has the server end at once.
  */
 export const FAKE_PYTHON = `#!/bin/sh
@@ -86,8 +87,11 @@ case " $* " in
     case " $* " in
       *" --dry-run "*) [ "$FAKE_WHEELS" = "complete" ] || exit 1; exit 0 ;;
     esac
-    if [ "$FAKE_PIP" = "fails" ]; then echo "No matching distribution found" >&2; exit 1; fi
+    if [ "$FAKE_PIP" = "fails" ]; then echo "ERROR: No matching distribution found for torch==9" >&2; exit 1; fi
+    echo "Collecting numpy==2.0.0"
     if [ -n "$FAKE_PIP_WAIT" ]; then sleep "$FAKE_PIP_WAIT"; fi
+    echo "Installing collected packages: numpy"
+    if [ -n "$FAKE_PIP_WRITE_WAIT" ]; then sleep "$FAKE_PIP_WRITE_WAIT"; fi
     ;;
   *" -m belljar.server "*)
     if [ "$FAKE_SERVER" = "broken" ]; then echo "ModuleNotFoundError" >&2; exit 3; fi

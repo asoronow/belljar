@@ -1,5 +1,5 @@
 import type { ShellApi } from "../api.mjs";
-import { actionBanner, noteBanner, panel } from "./components.mjs";
+import { actionBanner, noteBanner, panel, setupNeededBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { parseSettings, parseStatus, projectMeta } from "./projects-model.mjs";
@@ -14,6 +14,8 @@ const NOT_READ = "The project could not be read";
 export interface ProjectScreen extends Screen {
   /** Show the project of a folder, asking the server for it. */
   open(folder: string): void;
+  /** Tell whether the app lacks something it needs to run: no step is run until it has it. */
+  setupNeeded(needed: boolean): void;
 }
 
 /** One project: its name, what was said of its images, how far each step is, and its sections. */
@@ -24,6 +26,7 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
   /** The folder on screen, while the screen is in the window. */
   let current: string | null = null;
   let loaded = false;
+  let lacking = false;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Project");
   const meta = el("p", { class: "screen__meta" });
@@ -105,7 +108,9 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
                 },
               },
             })
-          : noteBanner("fail", failureSentence(counted.error, NOT_READ)),
+          : lacking
+            ? setupNeededBanner()
+            : noteBanner("fail", failureSentence(counted.error, NOT_READ)),
       );
       // Asking again would be refused again: the folder becomes known on the Projects screen.
       loaded = counted.error.kind === "unknown-folder";
@@ -139,6 +144,10 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
     heading,
     open: (folder) => {
       void load(folder);
+    },
+    setupNeeded: (needed) => {
+      lacking = needed;
+      controls.setupNeeded(needed);
     },
     hidden: () => {
       asked += 1;

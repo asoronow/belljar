@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { BUILD_STAGES } from "../api.mjs";
 import {
   INITIAL_SETUP,
   fetchSucceeded,
   formatBytes,
+  formatElapsed,
   fractionOf,
+  missingParts,
+  parseBuild,
+  planOf,
   parseAtlasFiles,
   parseEnvironment,
   parseModelFiles,
@@ -28,13 +33,14 @@ const MODELS = {
 };
 
 function row(label: string, ready: boolean): FileRow {
-  return { key: label, label, ready, sizeBytes: 1 };
+  return { key: label, label, ready, sizeBytes: 2_000_000 };
 }
 
 function ready(change: Partial<SetupState> = {}): SetupState {
   return {
     ...INITIAL_SETUP,
     server: "ready",
+    environment: { state: "ready", problem: null },
     models: [row("Section finder", true), row("Feature model", true)],
     atlas: [row("Atlas labels", true), row("Atlas image", true)],
     system: { gpu: true, freeBytes: 412e9 },
@@ -235,14 +241,15 @@ test("without a gpu the tile warns that runs will be slow, and nothing is asked 
 test("one missing file is named in the banner, which offers to fetch it", () => {
   const view = viewOf(ready({ atlas: [row("Atlas labels", true), row("Atlas image", false)] }));
 
-  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch", label: "Download", waiting: false });
+  assert.deepEqual(view.banner, { kind: "action", text: "Setup is needed · 2 MB to download", action: "setup", label: "Set up", waiting: false });
   assert.deepEqual(view.summary, { tone: "fail", icon: "alert", word: "1 FILE MISSING" });
+  assert.equal(view.needed, true);
 });
 
 test("several missing files are counted", () => {
-  const view = viewOf(ready({ models: [row("Section finder", false), row("Feature model", false)] }));
+  const view = viewOf(ready({ models: [row("Section finder", false), { ...row("Feature model", false), sizeBytes: null }] }));
 
-  assert.deepEqual(view.banner, { kind: "action", text: "2 files are missing", action: "fetch", label: "Download", waiting: false });
+  assert.deepEqual(view.banner, { kind: "action", text: "Setup is needed", action: "setup", label: "Set up", waiting: false }, "a size that is not all known is not told");
   assert.equal(view.summary.word, "2 FILES MISSING");
 });
 
@@ -253,27 +260,29 @@ test("only after a fetch that failed does the banner say so and offer to try aga
   assert.deepEqual(one.banner, {
     kind: "action",
     text: "Atlas image did not download",
-    action: "fetch",
-    label: "Try again",
+    action: "setup",
+    label: "Retry",
     waiting: false,
   });
-  assert.deepEqual(two.banner, { kind: "action", text: "2 files did not download", action: "fetch", label: "Try again", waiting: false });
+  assert.deepEqual(two.banner, { kind: "action", text: "2 files did not download", action: "setup", label: "Retry", waiting: false });
 });
 
 test("files asked for behind another download keep their banner, whose action waits and cannot be taken again", () => {
   const view = viewOf(ready({ fetchQueued: true, atlas: [row("Atlas image", false)] }));
 
-  assert.deepEqual(view.banner, { kind: "action", text: "Atlas image is missing", action: "fetch", label: "Download", waiting: true });
+  assert.deepEqual(view.banner, { kind: "action", text: "Setup is needed · 2 MB to download", action: "setup", label: "Set up", waiting: true });
 });
 
-test("while files are fetched the banner shows the progress and carries no action", () => {
+test("while files are fetched the banner shows the progress of the whole run, and how long a part that tells nothing has run", () => {
   const missing = [row("Section finder", false)];
 
   const models = viewOf(ready({ models: missing, activity: { group: "models", reported: true, fraction: 0.4 } }));
-  assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", fraction: 0.4, cancel: null });
+  assert.deepEqual(models.banner, { kind: "progress", text: "Downloading the models", detail: "", fraction: 0.4, cancel: "offered" });
+  const second = viewOf(ready({ models: missing, run: ["atlas", "models"], activity: { group: "models", reported: true, fraction: 0.5 } }));
+  assert.equal(second.banner?.kind === "progress" && second.banner.fraction, 0.75);
   assert.equal(models.summary.word, "DOWNLOADING");
-  const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", reported: false, fraction: null } }));
-  assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", fraction: null, cancel: null });
+  const atlas = viewOf(ready({ atlas: missing, activity: { group: "atlas", reported: false, fraction: null }, since: 1000, heard: 1000, now: 66_000 }));
+  assert.deepEqual(atlas.banner, { kind: "progress", text: "Preparing the atlas", detail: "1:05", fraction: null, cancel: "offered" });
   assert.deepEqual(atlas.summary, { tone: "run", icon: "busy", word: "PREPARING" });
 });
 
@@ -312,18 +321,25 @@ test("the environment tile and the banner tell how the build stands, with the on
 
   const needed = ready({ ...down, environment: { state: "needed", problem: null } });
   assert.deepEqual(tileOf(needed), ["NEEDS YOU", "warn"]);
-  assert.deepEqual(viewOf(needed).banner, { kind: "action", text: "The environment needs to be built", action: "build", label: "Build environment", waiting: false });
+  assert.deepEqual(viewOf(needed).banner, { kind: "action", text: "Setup is needed", action: "setup", label: "Set up", waiting: false });
+  assert.equal(viewOf(needed).needed, true);
   assert.deepEqual(viewOf(needed).summary, { tone: "warn", icon: "alert", word: "NEEDS YOU" });
 
-  const building = ready({ ...down, environment: { state: "building", problem: null }, buildFraction: 0.3 });
+  const building = ready({ ...down, environment: { state: "building", problem: null }, build: { stage: "install", counted: { done: 3, of: 12 }, fraction: 0.5 } });
   assert.deepEqual(tileOf(building), ["BUILDING", "run"]);
-  assert.deepEqual(viewOf(building).banner, { kind: "progress", text: "Building the environment", fraction: 0.3, cancel: "offered" });
-  assert.deepEqual(viewOf({ ...building, buildStopping: true }).banner, { kind: "progress", text: "Building the environment", fraction: 0.3, cancel: "stopping" });
+  assert.deepEqual(viewOf(building).banner, { kind: "progress", text: "Installing packages", detail: "3 of 12", fraction: 0.5, cancel: "offered" });
+  assert.deepEqual(viewOf({ ...building, stopping: true }).banner, { kind: "progress", text: "Installing packages", detail: "3 of 12", fraction: 0.5, cancel: "stopping" });
+  for (const stage of BUILD_STAGES) {
+    const told = viewOf({ ...building, build: { stage, counted: null, fraction: 0.5 }, now: 5000 }).banner;
+    assert.ok(told?.kind === "progress" && told.text !== "" && told.detail === "0:05" && told.fraction === null, `${stage} is named, and shown by how long it has run`);
+  }
   assert.equal(viewOf(building).summary.word, "BUILDING");
 
   const failed = ready({ ...down, environment: { state: "failed", problem: "build" } });
   assert.deepEqual(tileOf(failed), ["FAILED", "fail"]);
-  assert.deepEqual(viewOf(failed).banner, { kind: "action", text: "The environment could not be built", action: "build", label: "Try again", waiting: false });
+  assert.deepEqual(viewOf(failed).banner, { kind: "action", text: "The environment could not be built", action: "setup", label: "Retry", waiting: false });
+  const told = viewOf(ready({ ...down, environment: { state: "failed", problem: "build", reason: "Python could not be set up" } })).banner;
+  assert.equal(told?.text, "Python could not be set up");
   assert.equal(viewOf(failed).summary.word, "NOT READY");
   const download = viewOf(ready({ ...down, environment: { state: "failed", problem: "download" } })).banner;
   assert.equal(download?.text, "The environment could not be downloaded");
@@ -344,9 +360,40 @@ test("an environment that is ready, or cannot be built while the server runs, le
   assert.equal(stopped.banner?.kind === "action" && stopped.banner.action, "restart");
 });
 
+test("what is missing is told part by part, and is not known before the environment and its server have told", () => {
+  const down = { server: "failed", models: null, atlas: null } as const;
+  const lacking = ready({ atlas: [row("Atlas image", false)], models: [row("Nuclei", false)] });
+
+  assert.deepEqual(missingParts(ready()), []);
+  assert.deepEqual(missingParts(lacking), ["atlas", "models"]);
+  assert.deepEqual(planOf(lacking), ["atlas", "models"]);
+  assert.deepEqual(missingParts(ready({ models: [row("Nuclei", false)] })), ["models"]);
+  for (const state of ["needed", "failed"] as const) {
+    const unbuilt = ready({ ...down, environment: { state, problem: null } });
+    assert.deepEqual(missingParts(unbuilt), ["environment"]);
+    assert.deepEqual(planOf(unbuilt), ["environment", "atlas", "models"], "what the environment will find missing is planned for");
+  }
+  assert.equal(missingParts(ready({ environment: null })), null);
+  assert.equal(missingParts(ready({ server: "starting" })), null);
+  assert.equal(missingParts(ready({ models: null })), null);
+
+  assert.equal(viewOf(ready()).needed, false);
+  assert.equal(viewOf(ready({ server: "starting", models: null })).needed, null);
+  assert.equal(viewOf(ready({ server: "failed" })).needed, true, "a server that did not start is told of on Setup");
+});
+
+test("a report of a build names its stage and what the stage counts, and one that names none is not taken", () => {
+  assert.deepEqual(parseBuild({ current: 250, total: 1000, message: "download 5 20" }), { stage: "download", counted: { done: 5, of: 20 }, fraction: 0.25 });
+  assert.deepEqual(parseBuild({ current: 900, total: 1000, message: "verify" }), { stage: "verify", counted: null, fraction: 0.9 });
+  assert.equal(parseBuild({ current: 0, total: 0, message: "" }), null);
+  assert.equal(parseBuild({ current: 1, total: 2, message: "compile 1 2" }), null);
+  assert.equal(formatElapsed(754_999), "12:34");
+});
+
 test("only an answer that tells a state of the environment is taken as one", () => {
   assert.deepEqual(parseEnvironment({ state: "failed", problem: "download" }), { state: "failed", problem: "download" });
-  assert.deepEqual(parseEnvironment({ state: "needed", problem: "other" }), { state: "needed", problem: null });
+  assert.deepEqual(parseEnvironment({ state: "needed", problem: "other", reason: 4 }), { state: "needed", problem: null });
+  assert.deepEqual(parseEnvironment({ state: "failed", problem: "build", reason: "Why" }), { state: "failed", problem: "build", reason: "Why" });
   for (const bad of [null, "ready", {}, { state: "done" }]) {
     assert.equal(parseEnvironment(bad), null);
   }

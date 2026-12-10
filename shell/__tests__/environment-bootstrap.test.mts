@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
 
 import type { EnvironmentStatus } from "../api.mjs";
-import { createBootstrap, type Bootstrap } from "../main/environment/bootstrap.mjs";
+import { createBootstrap, packagesAfter, packagesIn, type Bootstrap, type BuildProgress } from "../main/environment/bootstrap.mjs";
 import { hasNvidia } from "../main/environment/gpu.mjs";
 import { currentPython, layoutOf, readState } from "../main/environment/layout.mjs";
 import type { Manifest } from "../main/environment/manifest.mjs";
@@ -92,11 +92,11 @@ async function scene(archive: Buffer = ARCHIVE): Promise<Scene> {
 test("an environment is built step by step and becomes the one the server runs from", { skip: !POSIX }, async () => {
   const made = await scene();
   const bootstrap = made.bootstrap();
-  const told: (number | null)[] = [];
+  const told: BuildProgress[] = [];
 
   assert.deepEqual(await bootstrap.status(), { state: "needed", problem: null });
   assert.equal(currentPython(made.home, "linux"), null);
-  const building = bootstrap.build((fraction) => told.push(fraction));
+  const building = bootstrap.build((progress) => told.push(progress));
   assert.deepEqual(await bootstrap.status(), { state: "building", problem: null });
   assert.deepEqual(await building, READY);
 
@@ -116,15 +116,18 @@ test("an environment is built step by step and becomes the one the server runs f
     calls.map((call) => call.replaceAll(root, "<root>").replace(/ -r .*$/, " -r <lock>")),
     [
       "-I -m venv <root>/1/env",
-      "-m pip --isolated install --no-input --disable-pip-version-check --require-hashes --only-binary :all: -r <lock>",
+      "-m pip --isolated install --no-input --disable-pip-version-check --progress-bar raw --require-hashes --only-binary :all: -r <lock>",
       "-m belljar.server",
     ],
   );
-  assert.equal(told[0], 0);
-  assert.equal(told.at(-1), 1);
-  assert.ok(told.includes(null), "the installation cannot tell how far it is");
-  const numbers = told.filter((fraction) => fraction !== null);
-  assert.deepEqual(numbers, [...numbers].sort((a, b) => a - b));
+  assert.deepEqual(told[0], { stage: "download", counted: null, fraction: 0 });
+  assert.deepEqual(told.at(-1), { stage: "switch", counted: null, fraction: 1 });
+  assert.deepEqual([...new Set(told.map((progress) => progress.stage))], ["download", "unpack", "create", "install", "verify", "switch"]);
+  const fractions = told.map((progress) => progress.fraction);
+  assert.deepEqual(fractions, [...fractions].sort((a, b) => a - b));
+  assert.ok(told.some((progress) => progress.stage === "download" && progress.counted?.of === ARCHIVE.length), "the download counts its bytes");
+  const installing = told.filter((progress) => progress.stage === "install").map((progress) => progress.counted);
+  assert.deepEqual(installing, [null, { done: 0, of: 1 }, { done: 1, of: 1 }, null], "the install counts its packages, then writes them");
 
   const command = serverCommand({ platform: "linux", homeDir: made.home, appRoot: "/app", env: {}, allowOverrides: false, builtPython: currentPython(made.home, "linux") });
   assert.equal(command.command, python);
@@ -179,24 +182,32 @@ test("a folder of wheels that lacks one is passed over", { skip: !POSIX }, async
   assert.doesNotMatch(installs[1] ?? "", /--no-index/);
 });
 
+test("the packages of an install are counted from the list, less those pip leaves out for this machine", () => {
+  const of = packagesIn("# made by a tool\nnumpy==2.0.0 \\\n    --hash=sha256:00\ncolorama==0.4.6 ; sys_platform == 'win32' \\\n    --hash=sha256:11\ntorch[opt]==2.9.0\n");
+  const lines = ["Ignoring colorama: markers 'sys_platform == \"win32\"' don't match your environment", "Collecting numpy==2.0.0", "  Downloading numpy.whl (5 MB)", "Progress 10 of 20", "Collecting torch==2.9.0", "Collecting more"];
+
+  assert.equal(of, 3);
+  assert.deepEqual(lines.reduce(packagesAfter, { done: 0, of }), { done: 2, of: 2 });
+});
+
 test("an archive that is not the one of the manifest is refused before anything is unpacked", { skip: !POSIX }, async () => {
   const made = await scene();
   const bootstrap = made.bootstrap(manifestOf(ARCHIVE, { sha256: "0".repeat(64) }));
 
-  assert.deepEqual(await bootstrap.build(), { state: "failed", problem: "download" });
+  assert.partialDeepStrictEqual(await bootstrap.build(), { state: "failed", problem: "download" });
 
   const state = await readState(layoutOf(made.home));
   assert.deepEqual([state.steps, state.lastError?.step, state.lastError?.reason], [[], "download", "mismatch"]);
   assert.deepEqual(await readdir(join(made.home, ".belljar", "environment", "1")), []);
   assert.deepEqual(await made.calls(), []);
-  assert.deepEqual(await bootstrap.status(), { state: "failed", problem: "download" });
+  assert.deepEqual(await bootstrap.status(), { state: "failed", problem: "download", reason: "The download is not the file that was expected" });
 });
 
 test("an archive that would write outside its folder fails the build and leaves nothing", { skip: !POSIX }, async () => {
   const archive = interpreterArchive([{ name: "python/../../../escaped", data: "x" }]);
   const made = await scene(archive);
 
-  assert.deepEqual(await made.bootstrap(manifestOf(archive)).build(), { state: "failed", problem: "build" });
+  assert.partialDeepStrictEqual(await made.bootstrap(manifestOf(archive)).build(), { state: "failed", problem: "build" });
 
   const state = await readState(layoutOf(made.home));
   assert.deepEqual([state.steps, state.lastError?.step, state.lastError?.reason], [["download"], "unpack", "archive"]);
@@ -210,7 +221,11 @@ test("a failed installation is taken up at the installation, with what was done 
   const bootstrap = made.bootstrap();
   made.env["FAKE_PIP"] = "fails";
 
-  assert.deepEqual(await bootstrap.build(), { state: "failed", problem: "build" });
+  assert.deepEqual(await bootstrap.build(), {
+    state: "failed",
+    problem: "build",
+    reason: "The packages could not be installed: No matching distribution found for torch==9",
+  });
   const failed = await readState(layoutOf(made.home));
   assert.deepEqual([failed.steps, failed.lastError?.step, failed.lastError?.reason], [["download", "unpack", "create"], "install", "command"]);
   assert.match(failed.lastError?.detail ?? "", /No matching distribution found/);
@@ -230,7 +245,7 @@ test("an environment whose server does not answer is not switched to", { skip: !
   const made = await scene();
   made.env["FAKE_SERVER"] = "broken";
 
-  assert.deepEqual(await made.bootstrap().build(), { state: "failed", problem: "build" });
+  assert.partialDeepStrictEqual(await made.bootstrap().build(), { state: "failed", problem: "build" });
 
   const state = await readState(layoutOf(made.home));
   assert.deepEqual([state.steps.at(-1), state.lastError?.step, state.lastError?.reason], ["install", "verify", "verify"]);
@@ -245,7 +260,7 @@ test("a new version that fails leaves the working one in use, and one that build
 
   made.env["FAKE_PIP"] = "fails";
   assert.deepEqual(await next.status(), { state: "needed", problem: null });
-  assert.deepEqual(await next.build(), { state: "failed", problem: "build" });
+  assert.partialDeepStrictEqual(await next.build(), { state: "failed", problem: "build" });
   assert.equal(currentPython(made.home, "linux"), first);
 
   delete made.env["FAKE_PIP"];
@@ -293,7 +308,7 @@ test("a list of packages that was changed is not installed", { skip: !POSIX }, a
   const made = await scene();
   await writeFile(join(made.home, "..", "locks", "default.txt"), `${LOCK_TEXT}evil==1.0\n`);
 
-  assert.deepEqual(await made.bootstrap().build(), { state: "failed", problem: "build" });
+  assert.partialDeepStrictEqual(await made.bootstrap().build(), { state: "failed", problem: "build" });
 
   assert.equal((await readState(layoutOf(made.home))).lastError?.reason, "mismatch");
   assert.equal((await made.calls()).some((call) => call.includes("-m pip")), false);
@@ -304,7 +319,7 @@ test("a download that fails is told as one, and the next build takes it up", { s
   const bootstrap = made.bootstrap();
   made.server.cutAfter = 300;
 
-  assert.deepEqual(await bootstrap.build(), { state: "failed", problem: "download" });
+  assert.partialDeepStrictEqual(await bootstrap.build(), { state: "failed", problem: "download" });
   assert.deepEqual(await bootstrap.build(), READY);
 
   assert.match(made.server.requests[1]?.[1] ?? "", /^bytes=\d+-$/);

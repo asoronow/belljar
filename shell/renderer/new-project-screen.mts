@@ -1,5 +1,5 @@
 import type { FolderPurpose, LegacySource, ShellApi } from "../api.mjs";
-import { actionBanner, button, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
+import { actionBanner, button, choiceGroup, noteBanner, progressBanner, setupNeededBanner, type ProgressBanner } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import {
@@ -39,8 +39,14 @@ interface FolderField {
  * it then takes those folders too, and shows what was not brought in before
  * the project is opened.
  */
-export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: string) => void): Screen {
+export interface NewProjectScreen extends Screen {
+  /** Tell whether the app lacks something it needs to run: a project cannot be made until it has it. */
+  setupNeeded(needed: boolean): void;
+}
+
+export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: string) => void): NewProjectScreen {
   let form: NewProjectForm = EMPTY_FORM;
+  let lacking = false;
   /** The folders of an older version chosen so far; null while a new project is made. */
   let legacy: LegacyFolders | null = null;
   let imported: { readonly folder: string; readonly left: NotImported } | null = null;
@@ -250,7 +256,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   function render(): void {
     const need = needOf(form);
     const busy = creating !== null || imported !== null;
-    const locked = need !== null || busy;
+    const locked = need !== null || busy || lacking;
     const hadFocus = bannerSlot.contains(document.activeElement);
     const importing = legacy !== null;
 
@@ -299,6 +305,8 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
           ),
         ),
       );
+    } else if (lacking) {
+      tell("setup", setupNeededBanner);
     } else if (failure !== null) {
       const message = failure;
       tell(`failure:${message}`, () => noteBanner("fail", message));
@@ -365,7 +373,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   async function createProject(): Promise<void> {
     const method = legacy === null ? "project.create" : "project.import_legacy";
     const params = legacy === null ? createParams(form) : importParams(form, legacy);
-    if (params === null || creating !== null || imported !== null) {
+    if (params === null || creating !== null || imported !== null || lacking) {
       return;
     }
     running = method;
@@ -416,5 +424,14 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   });
   render();
 
-  return { element, heading };
+  return {
+    element,
+    heading,
+    setupNeeded(needed) {
+      if (lacking !== needed) {
+        lacking = needed;
+        render();
+      }
+    },
+  };
 }

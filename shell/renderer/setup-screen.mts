@@ -31,9 +31,11 @@ export interface Screen {
 
 /**
  * The Setup screen. It follows the state of the server by itself, and tells
- * `onSummary` the one-word state of the whole system each time that changes.
+ * `onSummary` the one-word state of the whole system each time that changes,
+ * with whether the app lacks something it needs to run: null while that is
+ * being found out.
  */
-export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => void): Screen {
+export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark, needed: boolean | null) => void): Screen {
   let running: ProgressBanner | null = null;
   let runningCancel: string | null = null;
   let asked: string | null = null;
@@ -63,16 +65,20 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
   );
 
   const act: Readonly<Record<BannerAction, () => void>> = {
-    fetch: () => {
-      controller.fetchFiles();
+    setup: () => {
+      controller.setUp();
     },
     restart: () => {
       controller.restartServer();
     },
-    build: () => {
-      controller.buildEnvironment();
-    },
   };
+  const cancel = {
+    label: "Cancel",
+    variant: "quiet",
+    onPress: () => {
+      controller.stop();
+    },
+  } as const;
 
   function renderBanner(banner: ReturnType<typeof viewOf>["banner"]): void {
     const hadFocus = bannerSlot.contains(document.activeElement);
@@ -84,19 +90,33 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
       asked = null;
       if (running === null || runningCancel !== banner.cancel) {
         runningCancel = banner.cancel;
-        running =
-          banner.cancel === "offered"
-            ? progressBanner({
-                label: "Cancel",
-                variant: "quiet",
-                onPress: () => {
-                  controller.stopBuild();
-                },
-              })
-            : progressBanner();
+        running = banner.cancel === "offered" ? progressBanner(cancel) : progressBanner();
         bannerSlot.replaceChildren(running.element);
       }
-      running.update(banner.cancel === "stopping" ? "Cancelling" : banner.text, banner.fraction);
+      if (banner.cancel === "stopping") {
+        running.update("Cancelling", null);
+      } else {
+        running.update(banner.text, banner.fraction, banner.detail);
+      }
+    } else if (banner.kind === "stalled") {
+      running = null;
+      if (asked !== banner.text) {
+        asked = banner.text;
+        bannerSlot.replaceChildren(
+          actionBanner({
+            tone: "warn",
+            text: banner.text,
+            action: {
+              label: "Retry",
+              variant: "primary",
+              onPress: () => {
+                controller.retry();
+              },
+            },
+            secondary: cancel,
+          }),
+        );
+      }
     } else if (banner.kind === "note") {
       running = null;
       if (asked !== banner.text) {
@@ -112,7 +132,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
         asked = asking;
         bannerSlot.replaceChildren(
           actionBanner({
-            tone: banner.action === "build" && banner.label !== "Try again" ? "warn" : "fail",
+            tone: banner.label === "Set up" ? "warn" : "fail",
             text: banner.text,
             action: { label: banner.label, variant: "primary", onPress: act[banner.action] },
             ...(banner.waiting ? { waiting: WAITING } : {}),
@@ -135,7 +155,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
     if (atlasesPanel.render(controller.rows())) {
       heading.focus();
     }
-    onSummary(view.summary);
+    onSummary(view.summary, view.needed);
   }
 
   let made = false;
@@ -150,6 +170,10 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
   });
   made = true;
   render();
+  // What runs is seen to move, or to have stalled, by the time that passes.
+  window.setInterval(() => {
+    controller.tick();
+  }, 1000);
 
   return { element, heading };
 }

@@ -79,6 +79,8 @@ export interface ActionBannerOptions {
   readonly tone: keyof typeof BANNER_ICONS;
   readonly text: string;
   readonly action: ButtonOptions;
+  /** A way out beside the action, shown after it and never as the primary one. */
+  readonly secondary?: ButtonOptions;
   /** Set when the action was taken and waits its turn: the mark is shown and the button cannot be pressed. */
   readonly waiting?: Mark;
 }
@@ -94,7 +96,23 @@ export function actionBanner(options: ActionBannerOptions): HTMLElement {
     el("span", { class: "banner__text" }, options.text),
     options.waiting === undefined ? null : statusMark(options.waiting, "bare"),
     action,
+    options.secondary === undefined ? null : button(options.secondary),
   );
+}
+
+/** What a screen shows in place of its own action while the app lacks something it needs to run. */
+export function setupNeededBanner(): HTMLElement {
+  return actionBanner({
+    tone: "warn",
+    text: "Setup is needed",
+    action: {
+      label: "Open Setup",
+      variant: "primary",
+      onPress: () => {
+        window.location.hash = "#setup";
+      },
+    },
+  });
 }
 
 /** A banner that tells one thing and offers nothing: what it asks for is done elsewhere on the screen. */
@@ -148,12 +166,13 @@ export function choiceGroup<Value extends string>(
 export interface ProgressBanner {
   readonly element: HTMLElement;
   /** Show a share of the work from 0 to 1, or null for work whose share cannot be told. */
-  update(text: string, fraction: number | null): void;
+  update(text: string, fraction: number | null, detail?: string): void;
 }
 
 export function progressBanner(action?: ButtonOptions): ProgressBanner {
   // The figure is left to the bar, so that a reader is not told each percent.
   const text = el("span", { class: "banner__text" });
+  const detail = el("span", { class: "banner__detail" });
   const percent = el("span", { class: "banner__percent", "aria-hidden": "true" });
   const bar = el("progress", { class: "banner__bar", max: "1", "aria-label": "Progress" });
   const element = el(
@@ -161,15 +180,19 @@ export function progressBanner(action?: ButtonOptions): ProgressBanner {
     { class: "banner", "data-tone": "run" },
     icon("busy", 18),
     text,
+    detail,
     percent,
     action === undefined ? null : button(action),
     bar,
   );
   return {
     element,
-    update(label, fraction) {
+    update(label, fraction, said = "") {
       if (text.textContent !== label) {
         text.textContent = label;
+      }
+      if (detail.textContent !== said) {
+        detail.textContent = said;
       }
       if (fraction === null) {
         bar.removeAttribute("value");

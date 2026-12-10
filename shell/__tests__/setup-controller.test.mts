@@ -5,7 +5,7 @@ import { afterEach, test } from "node:test";
 import type { InvokeOutcome, Progress, ShellApi } from "../api.mjs";
 import type { AgeRange } from "../renderer/ages.mjs";
 import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
-import { viewOf } from "../renderer/setup-model.mjs";
+import { STALL_MS, viewOf } from "../renderer/setup-model.mjs";
 import { harness, watcher, type Harness } from "./setup-harness.mjs";
 
 const open: Harness[] = [];
@@ -25,7 +25,7 @@ interface Setup {
   until(holds: () => boolean, what: string): Promise<void>;
 }
 
-function follow(shell: ShellApi): Omit<Setup, "made"> {
+function follow(shell: ShellApi, now?: () => number): Omit<Setup, "made"> {
   const watch = watcher();
   const seen: Record<string, string[]> = {};
   let controller: SetupController | null = null;
@@ -38,7 +38,7 @@ function follow(shell: ShellApi): Omit<Setup, "made"> {
     }
     watch.changed();
   };
-  const created = createSetupController(shell, { onChange: note });
+  const created = createSetupController(shell, { onChange: note, ...(now === undefined ? {} : { now }) });
   controller = created;
   note();
   return {
@@ -90,8 +90,8 @@ test("the files of the banner are fetched before the atlases that wait, and its 
 
   controller.atlasAction("p4_6", "download");
   controller.atlasAction("p7_10", "download");
-  controller.fetchFiles();
-  controller.fetchFiles();
+  controller.setUp();
+  controller.setUp();
 
   const waiting = banner();
   assert.ok(waiting?.kind === "action" && waiting.waiting, "the banner keeps its action, which waits");
@@ -139,6 +139,28 @@ test("a server that ends during a download fails that row, and the one that wait
   assert.equal(controller.rows().find((row) => row.range === "p4_6")?.action?.kind, "retry");
 });
 
+test("a setup fetches what is missing a part at a time, the atlas first, and stops at the part that fails", async () => {
+  const lacking = { FAKE_SERVER_MISSING: "averaged_nissl_10,chaosdruid,ankou" };
+  const { made, controller, until } = await setup(lacking);
+  assert.equal(viewOf(controller.state()).needed, true);
+
+  controller.setUp();
+  assert.deepEqual(controller.state().run, ["atlas", "models"]);
+  await until(() => controller.state().run === null, "the end of the setup");
+
+  assert.deepEqual(made.fetches, ["atlas.fetch", "models.fetch"]);
+  assert.equal(made.mostAtOnce(), 1);
+  assert.deepEqual([viewOf(controller.state()).banner, viewOf(controller.state()).needed], [null, false]);
+
+  const failing = await setup({ ...lacking, FAKE_SERVER_FETCH_FAILS: "1" });
+  failing.controller.setUp();
+  await failing.until(() => failing.controller.state().run === null, "the end of the setup that fails");
+
+  assert.deepEqual(failing.made.fetches, ["atlas.fetch"]);
+  const banner = viewOf(failing.controller.state()).banner;
+  assert.deepEqual(banner, { kind: "action", text: "3 files did not download", action: "setup", label: "Retry", waiting: false });
+});
+
 /** A shell without a server behind it, whose fetches end as the test says. */
 function scripted(fetch: (method: string, range: unknown) => Promise<InvokeOutcome>): ShellApi {
   const present = new Set<unknown>(["adult"]);
@@ -160,6 +182,7 @@ function scripted(fetch: (method: string, range: unknown) => Promise<InvokeOutco
         "atlas.status": status(),
         "models.status": { files: [{ name: "sam_vit_b", state: "missing", size: 1 }] },
         "system.status": { gpu: { available: false }, disk: { free_bytes: 1 } },
+        "shell.environment": { state: "ready", problem: null },
       };
       return { ok: true, result: results[method] ?? null };
     },
@@ -192,67 +215,173 @@ test("a fetch of the files whose request is rejected ends as one that failed, an
   );
   await until(() => controller.state().system !== null, "the first answers");
 
-  controller.fetchFiles();
+  controller.setUp();
   await until(() => controller.state().fetchFailed, "the end of the fetch");
 
   const banner = viewOf(controller.state()).banner;
   assert.equal(controller.state().activity, null);
-  assert.ok(banner?.kind === "action" && banner.label === "Try again" && !banner.waiting);
+  assert.ok(banner?.kind === "action" && banner.label === "Retry" && !banner.waiting);
+  assert.equal(controller.state().run, null);
   rejects = false;
-  controller.fetchFiles();
+  controller.setUp();
   await until(() => controller.state().activity !== null, "the second fetch");
   await until(() => controller.state().activity === null, "the end of the second fetch");
   assert.equal(controller.state().fetchFailed, false);
 });
 
-test("a build is asked for once, shows its progress, can be stopped, and ends as the shell says", async () => {
+/** A shell whose environment is to be built, and whose server starts once the test says the build ended well. */
+function unbuilt(): {
+  readonly shell: ShellApi;
+  readonly asked: string[];
+  report(message: string, current: number): void;
+  /** End the build that runs as the shell would: a build that ended well has the server running. */
+  end(state: "ready" | "needed" | "failed", reason?: string): void;
+} {
   const asked: string[] = [];
+  const missing = new Set(["averaged_nissl_10", "sam_vit_b"]);
   let report: (progress: Progress) => void = () => undefined;
+  let serve: (status: "ready") => void = () => undefined;
   let end: (outcome: InvokeOutcome) => void = () => undefined;
-  const shell: ShellApi = {
-    invoke(method) {
-      asked.push(method);
-      if (method === "shell.environment") {
-        return Promise.resolve({ ok: true, result: { state: "needed", problem: null } });
-      }
-      if (method === "shell.buildEnvironment") {
-        return new Promise((resolve) => {
-          end = resolve;
-        });
-      }
-      return Promise.resolve({ ok: true, result: null });
+  let environment: Record<string, unknown> = { state: "needed", problem: null };
+  const files = (name: string): Record<string, unknown> => ({
+    success: true,
+    files: [{ name, state: missing.has(name) ? "missing" : "verified", size: 2_000_000, cache_built: !missing.has(name) }],
+    age_ranges: [],
+  });
+  return {
+    asked,
+    shell: {
+      invoke(method) {
+        asked.push(method);
+        if (method === "shell.buildEnvironment") {
+          return new Promise((resolve) => {
+            end = resolve;
+          });
+        }
+        const group = method.startsWith("atlas.") ? "averaged_nissl_10" : "sam_vit_b";
+        if (method.endsWith(".fetch")) {
+          missing.delete(group);
+        }
+        const results: Partial<Record<string, unknown>> = {
+          "shell.environment": environment,
+          "atlas.status": files(group),
+          "atlas.fetch": files(group),
+          "models.status": files(group),
+          "models.fetch": files(group),
+          "system.status": { gpu: { available: false }, disk: { free_bytes: 1 } },
+        };
+        return Promise.resolve({ ok: true, result: results[method] ?? null });
+      },
+      onProgress(listener) {
+        report = listener;
+        return () => undefined;
+      },
+      onServerState(listener) {
+        listener("failed");
+        serve = listener;
+        return () => undefined;
+      },
     },
-    onProgress(listener) {
-      report = listener;
-      return () => undefined;
+    report(message, current) {
+      report({ id: 0, method: "shell.buildEnvironment", current, total: 1000, message, section: null, etaSeconds: null, started: false });
     },
-    onServerState(listener) {
-      listener("failed");
-      return () => undefined;
+    end(state, reason) {
+      environment = { state, problem: state === "failed" ? "build" : null, ...(reason === undefined ? {} : { reason }) };
+      if (state === "ready") {
+        serve("ready");
+      }
+      end({ ok: true, result: environment });
     },
   };
-  const controller = createSetupController(shell, { onChange: () => undefined });
-  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null, started: false });
-  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("one setup builds the environment, then fetches the atlas, then the models, and tells each stage", async () => {
+  const made = unbuilt();
+  let clock = 1000;
+  const { controller, until } = follow(made.shell, () => clock);
+  const line = (): unknown => {
+    const banner = viewOf(controller.state()).banner;
+    return banner?.kind === "progress" ? [banner.text, banner.detail, banner.fraction] : banner?.kind;
+  };
   await settled();
-  assert.deepEqual(controller.state().environment, { state: "needed", problem: null });
+  assert.equal(viewOf(controller.state()).needed, true);
 
-  report(progress(500, 1000));
-  assert.equal(controller.state().buildFraction, null, "no build runs yet");
-  controller.buildEnvironment();
-  controller.buildEnvironment();
-  report(progress(250, 1000));
-  assert.deepEqual([controller.state().environment?.state, controller.state().buildFraction], ["building", 0.25]);
-  report(progress(0, 0));
-  assert.equal(controller.state().buildFraction, null);
+  made.report("install 1 4", 500);
+  assert.equal(controller.state().build, null, "no build runs yet");
+  controller.setUp();
+  controller.setUp();
+  assert.deepEqual(line(), ["Starting", "0:00", null]);
+  made.report("download 11000000 22000000", 375);
+  assert.deepEqual(line(), ["Downloading", "11 MB of 22 MB", 0.125]);
+  made.report("unpack", 250);
+  clock += 7000;
+  controller.tick();
+  assert.deepEqual(line(), ["Unpacking", "0:07", null]);
+  made.report("install 53 106", 750);
+  assert.deepEqual(line(), ["Installing packages", "53 of 106", 0.25]);
 
-  controller.stopBuild();
-  controller.stopBuild();
-  assert.equal(controller.state().buildStopping, true);
-  end({ ok: true, result: { state: "failed", problem: "download" } });
+  made.end("ready");
+  await until(() => controller.state().run === null, "the end of the setup");
+
+  assert.deepEqual(made.asked.filter((method) => method.endsWith(".fetch") || method === "shell.buildEnvironment"), ["shell.buildEnvironment", "atlas.fetch", "models.fetch"]);
+  const done = viewOf(controller.state());
+  assert.deepEqual([done.banner, done.needed, done.summary.word], [null, false, "SYSTEM READY"]);
+});
+
+test("a build that tells nothing for too long has stalled, and a retry stops it and takes it up again", async () => {
+  const made = unbuilt();
+  let clock = 0;
+  const { controller } = follow(made.shell, () => clock);
+  await settled();
+  controller.setUp();
+  made.report("install 53 106", 600);
+
+  clock += STALL_MS;
+  controller.tick();
+  assert.equal(viewOf(controller.state()).banner?.kind, "progress");
+  clock += 1;
+  controller.tick();
+  assert.deepEqual(viewOf(controller.state()).banner, { kind: "stalled", text: "Setup has stalled" });
+  assert.equal(viewOf(controller.state()).summary.word, "STALLED");
+  made.report("install 54 106", 610);
+  assert.equal(viewOf(controller.state()).banner?.kind, "progress", "a build that is heard of again has not stalled");
+
+  controller.retry();
+  controller.retry();
+  const stopping = viewOf(controller.state()).banner;
+  assert.ok(stopping?.kind === "progress" && stopping.cancel === "stopping");
+  made.end("needed");
   await settled();
 
-  assert.deepEqual(controller.state().environment, { state: "failed", problem: "download" });
-  assert.equal(controller.state().buildStopping, false);
-  assert.deepEqual(asked.filter((method) => method.startsWith("shell.")), ["shell.environment", "shell.buildEnvironment", "shell.stopEnvironment"]);
+  assert.equal(controller.state().environment?.state, "building");
+  assert.deepEqual(made.asked.filter((method) => method.startsWith("shell.")), ["shell.environment", "shell.buildEnvironment", "shell.stopEnvironment", "shell.buildEnvironment"]);
+});
+
+test("a build that fails ends the setup with its reason, and one that is stopped leaves it to be asked for again", async () => {
+  const made = unbuilt();
+  const { controller } = follow(made.shell);
+  await settled();
+
+  controller.setUp();
+  made.end("failed", "The packages could not be installed: No matching distribution found for torch==9");
+  await settled();
+  assert.deepEqual(viewOf(controller.state()).banner, {
+    kind: "action",
+    text: "The packages could not be installed: No matching distribution found for torch==9",
+    action: "setup",
+    label: "Retry",
+    waiting: false,
+  });
+
+  controller.setUp();
+  controller.stop();
+  controller.stop();
+  made.end("needed");
+  await settled();
+  assert.deepEqual(viewOf(controller.state()).banner, { kind: "action", text: "Setup is needed", action: "setup", label: "Set up", waiting: false });
+  assert.deepEqual([controller.state().run, controller.state().stopping], [null, false]);
+  assert.equal(made.asked.filter((method) => method === "shell.stopEnvironment").length, 1);
+  assert.equal(made.asked.some((method) => method.endsWith(".fetch")), false);
 });

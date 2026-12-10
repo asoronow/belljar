@@ -1,4 +1,4 @@
-import type { EnvironmentStatus, InvokeOutcome, ServerStatus } from "../api.mjs";
+import type { BuildStage, EnvironmentStatus, InvokeOutcome, ServerStatus } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
@@ -29,14 +29,37 @@ export interface Activity {
   readonly fraction: number | null;
 }
 
+/** The parts of a setup, in the order they are done. */
+export const PARTS = ["environment", "atlas", "models"] as const;
+export type Part = (typeof PARTS)[number];
+
+/** How far a build of the environment is, as its last report told. */
+export interface BuildProgress {
+  readonly stage: BuildStage;
+  /** What the stage counts, done and in all: bytes of its download, packages of its install. */
+  readonly counted: { readonly done: number; readonly of: number } | null;
+  /** The share of the whole build done, from 0 to 1. */
+  readonly fraction: number | null;
+}
+
+/** How long what runs may tell nothing before it is taken to have stalled. */
+export const STALL_MS = 180_000;
+
 export interface SetupState {
   readonly server: ServerStatus;
   /** How the environment the app builds stands; null until it has been asked. */
   readonly environment: EnvironmentStatus | null;
-  /** The share of a build done, from 0 to 1; null while it cannot be told. */
-  readonly buildFraction: number | null;
-  /** Whether the build that runs was asked to stop. */
-  readonly buildStopping: boolean;
+  /** What the build that runs last reported; null until it has. */
+  readonly build: BuildProgress | null;
+  /** Whether what runs was asked to stop. */
+  readonly stopping: boolean;
+  /** The parts the setup that runs set out to do; null while none runs. */
+  readonly run: readonly Part[] | null;
+  /** The time, in milliseconds, as the screen last knew it. */
+  readonly now: number;
+  /** When what runs last told anything, and when the stage it is at began. */
+  readonly heard: number;
+  readonly since: number;
   readonly models: readonly FileRow[] | null;
   readonly atlas: readonly FileRow[] | null;
   readonly system: SystemKnowledge;
@@ -50,8 +73,12 @@ export interface SetupState {
 export const INITIAL_SETUP: SetupState = {
   server: "starting",
   environment: null,
-  buildFraction: null,
-  buildStopping: false,
+  build: null,
+  stopping: false,
+  run: null,
+  now: 0,
+  heard: 0,
+  since: 0,
   models: null,
   atlas: null,
   system: null,
@@ -73,7 +100,7 @@ export interface Tile {
   readonly tone: Tone;
 }
 
-export type BannerAction = "fetch" | "restart" | "build";
+export type BannerAction = "setup" | "restart";
 
 export type Banner =
   | {
@@ -86,15 +113,22 @@ export type Banner =
     }
   | {
       readonly kind: "progress";
+      /** The stage of what runs, in fixed words. */
       readonly text: string;
+      /** How far the stage is by what it counts, or how long it has run when it counts nothing. */
+      readonly detail: string;
       readonly fraction: number | null;
       /** Whether what runs can be stopped from the banner: "stopping" once that was asked. */
       readonly cancel: "offered" | "stopping" | null;
     }
+  /** What runs has told nothing for too long: it can be started again, or stopped. */
+  | { readonly kind: "stalled"; readonly text: string }
   | { readonly kind: "note"; readonly text: string };
 
 export interface SetupView {
   readonly banner: Banner | null;
+  /** Whether the app lacks something it needs to run; null while that is being found out. */
+  readonly needed: boolean | null;
   readonly tiles: readonly Tile[];
   readonly files: readonly FileRow[];
   readonly summary: Mark;
@@ -216,7 +250,75 @@ export function parseEnvironment(result: unknown): EnvironmentStatus | null {
   if (state !== "ready" && state !== "needed" && state !== "building" && state !== "failed" && state !== "unavailable") {
     return null;
   }
-  return { state, problem: problem === "download" || problem === "build" ? problem : null };
+  const { reason } = result;
+  return {
+    state,
+    problem: problem === "download" || problem === "build" ? problem : null,
+    ...(typeof reason === "string" && reason !== "" ? { reason } : {}),
+  };
+}
+
+/** What a report of a build tells; null when it names no stage. */
+export function parseBuild(report: { readonly current: number; readonly total: number; readonly message: string }): BuildProgress | null {
+  const [stage, done, of] = report.message.split(" ");
+  if (!isStage(stage)) {
+    return null;
+  }
+  const counted = done === undefined || of === undefined ? null : { done: Number(done), of: Number(of) };
+  return {
+    stage,
+    counted: counted !== null && Number.isFinite(counted.done) && counted.of > 0 ? counted : null,
+    fraction: fractionOf(report.current, report.total),
+  };
+}
+
+const STAGE_LABELS: Readonly<Record<BuildStage, string>> = {
+  download: "Downloading",
+  unpack: "Unpacking",
+  create: "Preparing",
+  install: "Installing packages",
+  verify: "Checking",
+  switch: "Checking",
+};
+
+function isStage(name: string | undefined): name is BuildStage {
+  return name !== undefined && Object.hasOwn(STAGE_LABELS, name);
+}
+
+/** A length of time as minutes and seconds, "0:07" or "12:40". */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+/** The parts that are missing, as far as is known: the files cannot be told of before the environment runs. */
+export function missingParts(state: SetupState): Part[] | null {
+  const environment = state.environment?.state;
+  if (environment === undefined) {
+    return null;
+  }
+  if (environment === "needed" || environment === "failed" || environment === "building") {
+    return ["environment"];
+  }
+  if (state.server !== "ready" || state.models === null || state.atlas === null) {
+    return null;
+  }
+  return PARTS.filter((part) => part !== "environment" && missingIn(state[part]).length > 0);
+}
+
+/** The parts a setup asked for now would set out to do; none when nothing can be done yet. */
+export function planOf(state: SetupState): Part[] {
+  const missing = missingParts(state) ?? [];
+  // What the environment will find missing cannot be known before it runs: the whole of it is planned.
+  return missing.includes("environment") ? [...PARTS] : missing;
+}
+
+function needed(state: SetupState): boolean | null {
+  if (isDown(state.server) && state.environment !== null && state.environment.state !== "building") {
+    return true;
+  }
+  const missing = missingParts(state);
+  return missing === null ? null : missing.length > 0 || state.run !== null;
 }
 
 function isDown(server: ServerStatus): boolean {
@@ -269,25 +371,71 @@ function diskTile(system: SystemKnowledge): Tile {
   return { label: "FREE DISK", value: free === null ? "—" : formatBytes(free), note: "", tone: "plain" };
 }
 
+/** The share of the whole setup done, from the share done of the part it is at. */
+function overall(state: SetupState, part: Part, share: number | null): number | null {
+  const parts = state.run ?? [part];
+  const at = parts.indexOf(part);
+  return share === null || at < 0 ? share : (at + share) / parts.length;
+}
+
+/** What runs, as one line: the stage in fixed words, and how far it is or how long it has run. */
+function running(state: SetupState): { readonly text: string; readonly detail: string; readonly fraction: number | null } | null {
+  const elapsed = formatElapsed(state.now - state.since);
+  if (state.environment?.state === "building") {
+    const build = state.build;
+    if (build === null) {
+      return { text: "Starting", detail: elapsed, fraction: null };
+    }
+    if (build.counted === null) {
+      return { text: STAGE_LABELS[build.stage], detail: elapsed, fraction: null };
+    }
+    const { done, of } = build.counted;
+    return {
+      text: STAGE_LABELS[build.stage],
+      detail: build.stage === "download" ? `${formatBytes(done)} of ${formatBytes(of)}` : `${String(done)} of ${String(of)}`,
+      fraction: overall(state, "environment", build.fraction),
+    };
+  }
+  if (state.activity !== null) {
+    const { group, fraction } = state.activity;
+    return {
+      text: group === "models" ? "Downloading the models" : "Preparing the atlas",
+      detail: fraction === null ? elapsed : "",
+      fraction: overall(state, group, fraction),
+    };
+  }
+  // A run whose files wait behind another download is told by the action it took, which waits.
+  return state.run === null || state.fetchQueued ? null : { text: "Starting", detail: elapsed, fraction: null };
+}
+
+function isStalled(state: SetupState): boolean {
+  return running(state) !== null && !state.stopping && state.now - state.heard > STALL_MS;
+}
+
+function progress(state: SetupState): Banner | null {
+  const line = running(state);
+  if (line === null) {
+    return null;
+  }
+  return isStalled(state) ? { kind: "stalled", text: "Setup has stalled" } : { kind: "progress", ...line, cancel: state.stopping ? "stopping" : "offered" };
+}
+
+const SETUP_NEEDED = "Setup is needed";
+
 function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   switch (state.environment?.state) {
     case "building":
-      return {
-        kind: "progress",
-        text: "Building the environment",
-        fraction: state.buildFraction,
-        cancel: state.buildStopping ? "stopping" : "offered",
-      };
+      return progress(state);
     case "failed":
       return {
         kind: "action",
-        text: state.environment.problem === "download" ? "The environment could not be downloaded" : "The environment could not be built",
-        action: "build",
-        label: "Try again",
+        text: state.environment.reason ?? (state.environment.problem === "download" ? "The environment could not be downloaded" : "The environment could not be built"),
+        action: "setup",
+        label: "Retry",
         waiting: false,
       };
     case "needed":
-      return { kind: "action", text: "The environment needs to be built", action: "build", label: "Build environment", waiting: false };
+      return { kind: "action", text: SETUP_NEEDED, action: "setup", label: "Set up", waiting: false };
     case "unavailable":
       if (isDown(state.server)) {
         return { kind: "note", text: "The environment cannot be built on this computer yet" };
@@ -300,31 +448,34 @@ function banner(state: SetupState, missing: readonly FileRow[]): Banner | null {
   if (isDown(state.server)) {
     return { kind: "action", text: "The environment did not start", action: "restart", label: "Try again", waiting: false };
   }
-  if (state.activity !== null) {
-    return {
-      kind: "progress",
-      text: state.activity.group === "models" ? "Downloading the models" : "Preparing the atlas",
-      fraction: state.activity.fraction,
-      cancel: null,
-    };
+  const line = progress(state);
+  if (line !== null) {
+    return line;
   }
   if (state.server !== "ready" || missing.length === 0) {
     return null;
   }
-  const [only] = missing;
-  const what = missing.length === 1 && only !== undefined ? only.label : `${String(missing.length)} files`;
-  const happened = state.fetchFailed ? "did not download" : missing.length === 1 ? "is missing" : "are missing";
-  // "Try again" is for what has been tried: before the first fetch the action is a download.
+  if (state.fetchFailed) {
+    const [only] = missing;
+    const what = missing.length === 1 && only !== undefined ? only.label : `${String(missing.length)} files`;
+    return { kind: "action", text: `${what} did not download`, action: "setup", label: "Retry", waiting: state.fetchQueued };
+  }
+  // Told before it is asked for: what is missing is downloaded only once the action is taken.
+  const sizes = missing.map((row) => row.sizeBytes);
+  const size = sizes.reduce<number | null>((sum, bytes) => (sum === null || bytes === null ? null : sum + bytes), 0);
   return {
     kind: "action",
-    text: `${what} ${happened}`,
-    action: "fetch",
-    label: state.fetchFailed ? "Try again" : "Download",
+    text: size === null || size === 0 ? SETUP_NEEDED : `${SETUP_NEEDED} · ${formatBytes(size)} to download`,
+    action: "setup",
+    label: "Set up",
     waiting: state.fetchQueued,
   };
 }
 
 function summary(state: SetupState, missing: readonly FileRow[]): Mark {
+  if (isStalled(state)) {
+    return { tone: "warn", icon: "alert", word: "STALLED" };
+  }
   if (state.environment?.state === "building") {
     return { tone: "run", icon: "busy", word: "BUILDING" };
   }
@@ -356,6 +507,7 @@ export function viewOf(state: SetupState): SetupView {
   const missing = missingIn(files);
   return {
     banner: banner(state, missing),
+    needed: needed(state),
     tiles: [environmentTile(state.server, state.environment), gpuTile(state.system), diskTile(state.system)],
     files,
     summary: summary(state, missing),

@@ -92,25 +92,38 @@ function start(root: HTMLElement, given: ShellApi): void {
   const positions = createPositionsScreen(shell, keeper);
   const alignment = createAlignmentScreen(shell, keeper);
   let shownRoute: Route | null = null;
+  /** Whether the app has been found to have what it needs, or to lack some of it. */
+  let setupKnown = false;
+  const newProject = createNewProjectScreen(shell, (folder) => {
+    void keeper.keep(folder);
+    // A creation the user walked away from does not pull them back: the Projects screen
+    // tells of it instead.
+    if (shownRoute === "new-project") {
+      window.location.hash = projectHash(folder);
+    } else {
+      projects.created(folder, shownRoute === "projects");
+    }
+  });
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
-    "new-project": createNewProjectScreen(shell, (folder) => {
-      void keeper.keep(folder);
-      // A creation the user walked away from does not pull them back: the Projects screen
-      // tells of it instead.
-      if (shownRoute === "new-project") {
-        window.location.hash = projectHash(folder);
-      } else {
-        projects.created(folder, shownRoute === "projects");
-      }
-    }),
+    "new-project": newProject,
     project,
     section,
     positions,
     alignment,
-    setup: createSetupScreen(shell, (mark) => {
+    setup: createSetupScreen(shell, (mark, needed) => {
       if (summary.textContent !== mark.word) {
         summary.replaceChildren(statusMark(mark, "bare"));
+      }
+      newProject.setupNeeded(needed === true);
+      project.setupNeeded(needed === true);
+      // Only the screen the app opened on gives way to Setup, and only once: the user is not
+      // taken from where they went since.
+      if (!setupKnown && needed !== null) {
+        setupKnown = true;
+        if (needed && shownRoute === "projects" && window.location.hash === "") {
+          window.location.hash = "#setup";
+        }
       }
     }),
     guide: createGuideScreen(),
