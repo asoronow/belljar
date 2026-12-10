@@ -2,9 +2,11 @@
 
 What the tile builder writes for a few small images, and the levels it gives
 images of a few sizes, are kept in a file that the tests of the shell read
-too. A change to what the builder writes fails here until the file is written
-again, and the shell is then tested against the new metas. Write it again by
-running this test with ``BELLJAR_WRITE_FIXTURES=1``.
+too, with what the server answers of the tiles of a project whose sections
+have tiles in every state. A change to what the builder writes, or to that
+answer, fails here until the file is written again, and the shell is then
+tested against the new one. Write it again by running this test with
+``BELLJAR_WRITE_FIXTURES=1``.
 """
 
 from __future__ import annotations
@@ -17,8 +19,19 @@ from typing import Any
 import numpy as np
 import tifffile
 
+from belljar.config import BelljarConfig
+from belljar.io.project import Project
 from belljar.pipeline.progress import NoProgress
-from belljar.viewer.tiles import META_FILE, TILE_SIZE, TileSource, build_section, level_sizes
+from belljar.server import BelljarServer
+from belljar.viewer.tiles import (
+    META_FILE,
+    TILE_SIZE,
+    TileSource,
+    build_section,
+    build_tiles,
+    level_sizes,
+)
+from tests.server_client import Client
 
 FIXTURE = Path(__file__).parents[2] / "shell" / "__tests__" / "fixtures" / "tiles-contract.json"
 
@@ -44,10 +57,28 @@ def _meta(project: Path, width: int, height: int, channels: int) -> dict[str, An
     return meta
 
 
+def _tiles_status(tmp_path: Path) -> dict[str, Any]:
+    """What ``view.tiles_status`` answers of sections whose tiles stand in every way."""
+    raw = tmp_path / "status" / "raw"
+    raw.mkdir(parents=True)
+    stems = ("s_current", "s_none", "s_stale", "s_unreadable")
+    for stem in stems:
+        tifffile.imwrite(raw / f"{stem}.tif", np.full((4, 4), 7, dtype=np.uint16))
+    project = Project.create(tmp_path / "status" / "brain", raw)
+    build_tiles(project, ["s_current", "s_stale", "s_unreadable"], NoProgress())
+    tifffile.imwrite(raw / "s_stale.tif", np.full((4, 5), 7, dtype=np.uint16))
+    (project.tiles_folder("s_unreadable") / META_FILE).write_text("{", encoding="utf-8")
+    with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
+        answer = client.call("view.tiles_status", {"folder": str(project.folder)})
+    result: dict[str, Any] = answer["result"]
+    return result
+
+
 def _contract(tmp_path: Path) -> dict[str, Any]:
     project = tmp_path / "brain"
     return {
         "tile_size": TILE_SIZE,
+        "tiles_status": _tiles_status(tmp_path),
         "metas": [_meta(project, *shape) for shape in BUILT],
         "levels": [
             {

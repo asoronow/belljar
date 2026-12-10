@@ -132,6 +132,19 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     "output_unrecorded", "section": str | null, "step": str | null, "path":
     str}]}``. ``section`` is null for an output that all the sections of a
     step share, which is reported once.
+``view.tiles_status``
+    Params ``{"folder": str, "sections": [str]}``, the sections optional;
+    tells how the display tiles of the sections named, or of every section
+    of the project, stand: ``{"sections": [{"section": stem, "tiles":
+    "none" | "current" | "stale" | "unreadable"}]}``, in the order asked
+    for. ``"current"`` tiles are those ``view.build_tiles`` would pass over:
+    made of the best image the section has, as its file stands now,
+    wherever that file is. ``"stale"`` ones were made of another image, or
+    of that image before it changed, or have lost a tile the window starts
+    from, or belong to a section with no image left; ``"unreadable"`` ones
+    have a ``meta.json`` that does not say what they were made of. Per
+    section one small file is read and, where there are tiles, a handful
+    of files are looked up; no image is opened.
 ``cancel``
     Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
     that job was queued or running, ``{"cancelled": false}`` otherwise. A
@@ -670,6 +683,7 @@ class BelljarServer:
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
         self.register_job("view.build_tiles", _view_build_tiles)
+        self.register_control("view.tiles_status", _view_tiles_status)
         self.register_view("view.atlas_slice", self._view_atlas_slice)
         self.register_view("view.region_at", self._view_region_at)
         for step_name in STEP_NAMES:
@@ -1535,6 +1549,15 @@ def _view_build_tiles(params: Any) -> JobRun:
             return build_tiles(Project.open(request.folder), request.sections, progress)
 
     return run
+
+
+def _view_tiles_status(params: Any) -> dict[str, Any]:
+    request = _project_request(_BuildTilesParams, "view.tiles_status", params)
+    from belljar.viewer.tile_status import tiles_status
+
+    with _project_errors():
+        status = tiles_status(Project.open(request.folder), request.sections)
+    return {"sections": [{"section": stem, "tiles": tiles} for stem, tiles in status.items()]}
 
 
 def _project_open(params: Any) -> dict[str, Any]:

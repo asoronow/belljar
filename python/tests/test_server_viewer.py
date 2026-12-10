@@ -623,6 +623,59 @@ class TestOneAtlas:
         assert len(atlas.made) == 1
 
 
+class TestTilesStatus:
+    def test_every_section_is_told_of_in_the_order_of_the_project(
+        self, client: Client, folder: Path, images: Path
+    ) -> None:
+        client.call("view.build_tiles", {"folder": str(folder), "sections": ["s1", "s2"]})
+        tifffile.imwrite(images / "s2.tif", np.ones((40, 61), dtype=np.uint16))
+
+        answer = client.call("view.tiles_status", {"folder": str(folder)})
+
+        assert answer["result"] == {
+            "sections": [
+                {"section": "s1", "tiles": "current"},
+                {"section": "s2", "tiles": "stale"},
+                {"section": "s3", "tiles": "none"},
+            ]
+        }
+
+    def test_sections_named_are_told_of_and_no_other(self, client: Client, folder: Path) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(folder), "sections": ["s3"]})
+
+        assert answer["result"] == {"sections": [{"section": "s3", "tiles": "none"}]}
+
+    def test_it_is_answered_while_a_job_runs(
+        self, server: BelljarServer, client: Client, folder: Path
+    ) -> None:
+        job = HeldJob()
+        server.register_job("test.job", job.accept)
+        job_id = client.request("test.job")
+        job.wait_until_held()
+
+        answer = client.call("view.tiles_status", {"folder": str(folder)})
+        job.release.set()
+
+        assert len(answer["result"]["sections"]) == 3
+        assert client.response()["id"] == job_id
+
+    @pytest.mark.parametrize(
+        "params",
+        [{"sections": ["nowhere"]}, {"folder": "relative"}, {"sections": "s1"}, {"more": 1}],
+    )
+    def test_params_that_do_not_fit_are_refused(
+        self, client: Client, folder: Path, params: dict[str, Any]
+    ) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(folder), **params})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+
+    def test_folder_that_holds_no_project_is_refused(self, client: Client, tmp_path: Path) -> None:
+        answer = client.call("view.tiles_status", {"folder": str(tmp_path / "nowhere")})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+
+
 class TestBuildTiles:
     def test_tiles_of_every_section_are_built_with_a_notification_before_each(
         self, client: Client, folder: Path

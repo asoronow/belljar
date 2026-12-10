@@ -24,6 +24,7 @@ import tifffile as tiff
 
 import belljar
 from belljar.atlas import files as atlas_files
+from belljar.io.project import Project
 from belljar.pipeline import max_projection
 from belljar.registration import weights
 from belljar.server import (
@@ -1339,6 +1340,33 @@ class TestProcess:
         assert before["result"] == []
         assert isinstance(status["result"]["gpu"]["available"], bool)
         assert after["result"] == ["torch"]
+
+    def test_tiles_status_imports_none_of_the_heavy_libraries(
+        self, launcher: list[str], tmp_path: Path
+    ) -> None:
+        tiff.imwrite(tmp_path / "s1.tif", np.zeros((8, 8), dtype=np.uint8))
+        project = Project.create(tmp_path / "project", tmp_path)
+        requests = [
+            ("view.tiles_status", {"folder": str(project.folder)}),
+            ("test.loaded", {"names": [*HEAVY_MODULES, "numpy", "tifffile", "belljar.atlas"]}),
+            ("shutdown", None),
+        ]
+        done = subprocess.run(
+            launcher,
+            input="".join(
+                _request_line(index, method, params)
+                for index, (method, params) in enumerate(requests)
+            ),
+            capture_output=True,
+            text=True,
+            env=_environment(),
+            timeout=120,
+        )
+
+        assert done.returncode == 0, done.stderr
+        status, loaded, _ = (json.loads(line) for line in done.stdout.splitlines())
+        assert status["result"] == {"sections": [{"section": "s1", "tiles": "none"}]}
+        assert loaded["result"] == []
 
     def test_importing_the_server_imports_none_of_the_heavy_libraries(self) -> None:
         listing = (

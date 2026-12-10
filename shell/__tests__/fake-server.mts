@@ -495,6 +495,32 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
   }
 }
 
+// FAKE_SERVER_TILES_STATE names sections whose tiles are told of otherwise than by the files
+// that are there, as "s2:stale,s3:unreadable".
+const TILES_STATES: readonly string[] = ["none", "current", "stale", "unreadable"];
+const tilesStated = new Map(
+  (env["FAKE_SERVER_TILES_STATE"] ?? "")
+    .split(",")
+    .map((entry) => entry.split(":"))
+    .flatMap(([stem, state]): [string, string][] => (stem !== undefined && state !== undefined && TILES_STATES.includes(state) ? [[stem, state]] : [])),
+);
+
+/** How the tiles of the sections stand, as `view.tiles_status` of the real server answers. */
+function tilesStatus(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): void {
+  const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
+  const unknown = wanted.find((stem) => !all.includes(stem));
+  if (unknown !== undefined) {
+    refuse(id, `the project has no section '${unknown}'`);
+    return;
+  }
+  const sections = wanted.map((stem) => ({
+    section: stem,
+    tiles: tilesStated.get(stem) ?? (existsSync(join(folder, "tiles", stem, "meta.json")) ? "current" : "none"),
+  }));
+  send({ jsonrpc: "2.0", id, result: { sections } });
+}
+
 const SLICE_SIZE = { width: 228, height: 160 };
 /** The query of each method that waits to be run; a newer one takes its place. */
 const waiting = new Map<string, { readonly id: unknown; readonly timer: NodeJS.Timeout }>();
@@ -568,6 +594,13 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       const found = projectAt(id, params);
       if (found !== null) {
         void buildTiles(id, ...found, params);
+      }
+      break;
+    }
+    case "view.tiles_status": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        tilesStatus(id, ...found, params);
       }
       break;
     }
