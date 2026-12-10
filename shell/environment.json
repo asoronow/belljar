@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "version": "1",
-  "published": false,
+  "published": true,
   "platforms": {
     "darwin-arm64": {
       "interpreter": {
