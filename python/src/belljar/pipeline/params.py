@@ -274,7 +274,20 @@ class SharpenProjectParams(ProjectStepParams):
     amount: float = 2.0
 
 
-class EstimateProjectParams(ProjectStepParams):
+class _WholeProjectParams(ProjectStepParams):
+    """What a step that works on all sections of a project together is asked for.
+
+    Its table holds every section, so it is never run for some of them.
+    """
+
+    @field_validator("sections")
+    @classmethod
+    def _no_sections(cls, sections: list[str] | None) -> None:
+        if sections is not None:
+            raise ValueError("this step runs for the whole project and takes no sections")
+
+
+class EstimateProjectParams(_WholeProjectParams):
     model_path: Path | None = None
     gcs_model_uri: str | None = None
     uncertainty: bool = False
@@ -300,7 +313,7 @@ class DetectProjectParams(ProjectStepParams):
     model_path: Path
 
 
-class CountProjectParams(ProjectStepParams, _CountOptions):
+class CountProjectParams(_WholeProjectParams, _CountOptions):
     """What the count step is asked for in a project.
 
     Attributes:

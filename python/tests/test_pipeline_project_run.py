@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from belljar.atlas import files as atlas_files
 from belljar.cli import main
@@ -248,6 +249,11 @@ class TestWholeProject:
 
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
+
+    @pytest.mark.parametrize("name", ["estimate", "count"])
+    def test_step_of_the_whole_project_takes_no_sections(self, stacks: Path, name: str) -> None:
+        with pytest.raises(ValidationError, match="whole project"):
+            project_params_model(name).model_validate({"project": stacks, "sections": ["s1"]})
 
     def test_count_writes_one_table_of_the_sections_that_have_their_files(
         self, stacks: Path
