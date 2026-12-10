@@ -1,8 +1,10 @@
 // A stand-in for the Python server, speaking the same frames. What it does out of the
 // ordinary is chosen through FAKE_SERVER_* variables, so one script serves every test.
-import { closeSync, existsSync } from "node:fs";
+import { closeSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { isRecord } from "../api.mjs";
 import { syntheticOutlines, syntheticReference, writeSyntheticTiles, type SyntheticSection } from "./synthetic-pyramid.mjs";
 
 const env = process.env;
@@ -43,8 +45,32 @@ function modelsStatus(): Record<string, unknown> {
   return { files: [file("sam_vit_b", 375_042_383), file("dinov2_vit_s14", 88_240_510)] };
 }
 
+// FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
+// FAKE_SERVER_ATLAS_FAILS lists those whose download fails. The download of a young atlas
+// reports no progress, as that of the real server reports none, unless
+// FAKE_SERVER_ATLAS_PROGRESS is 1.
+// The age ranges are those the real server told of, as the contract fixture keeps them.
+const atlasContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "atlas-contract.json"), "utf8"));
+const AGE_RANGES: readonly (readonly [string, string, string])[] = (
+  isRecord(atlasContract) && Array.isArray(atlasContract["age_ranges"]) ? atlasContract["age_ranges"] : []
+).flatMap((told: unknown): [string, string, string][] =>
+  isRecord(told) ? [[String(told["age_range"]), String(told["ages"]), String(told["atlas_name"])]] : [],
+);
+const namedAtlases = (env["FAKE_SERVER_ATLASES"] ?? "").split(",").filter((name) => name !== "");
+const youngAtlases = new Set(namedAtlases.includes("all") ? AGE_RANGES.map(([range]) => range) : namedAtlases);
+const atlasReports = env["FAKE_SERVER_ATLAS_PROGRESS"] === "1";
+const failingAtlases = new Set((env["FAKE_SERVER_ATLAS_FAILS"] ?? "").split(",").filter((name) => name !== ""));
+
 function atlasStatus(): Record<string, unknown> {
+  const adultHere = !missing.has("annotation_10") && !missing.has("averaged_nissl_10");
   return {
+    age_range: "adult",
+    age_ranges: AGE_RANGES.map(([range, ages, atlas]) => ({
+      age_range: range,
+      ages,
+      atlas_name: atlas,
+      on_disk: range === "adult" ? adultHere : youngAtlases.has(range),
+    })),
     files: [
       file("annotation_10", 69_514_309, { cache_built: !missing.has("annotation_10") }),
       file("averaged_nissl_10", 479_037_095, { cache_built: !missing.has("averaged_nissl_10") }),
@@ -69,6 +95,135 @@ async function fetchFiles(id: unknown, names: readonly string[], status: () => R
   }
   const errors = fetchFails ? wanted.map((name) => `${name} could not be downloaded`) : [];
   send({ jsonrpc: "2.0", id, result: { success: errors.length === 0, errors, ...status() } });
+}
+
+// The settings of the server. Its defaults are those the real server answered with, as the
+// contract fixture keeps them. FAKE_SERVER_SETTINGS=none makes the methods unknown, as on a
+// server from before it kept any; FAKE_SERVER_SETTINGS_STATUS sets how the file was found;
+// FAKE_SERVER_SETTINGS_REFUSE names a field every change of which is refused;
+// FAKE_SERVER_SETTINGS_VALUES holds what the user set already, as {"section": {"field": value}}.
+type SettingValue = number | boolean | string;
+const settingsContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "settings-contract.json"), "utf8"));
+const settingsFresh = isRecord(settingsContract) && isRecord(settingsContract["fresh"]) ? settingsContract["fresh"]["result"] : null;
+const SETTINGS_DEFAULTS: Readonly<Record<string, unknown>> = isRecord(settingsFresh) && isRecord(settingsFresh["defaults"]) ? settingsFresh["defaults"] : {};
+const settingsKept = env["FAKE_SERVER_SETTINGS"] !== "none";
+const settingsRefused = env["FAKE_SERVER_SETTINGS_REFUSE"];
+const SETTINGS_PROBLEMS: Readonly<Record<string, string>> = {
+  unreadable: "The settings file cannot be read ([Errno 13] Permission denied: '/home/user/.belljar/settings.json')",
+  malformed: "The settings file is not JSON (Expecting property name enclosed in double quotes: line 1 column 2 (char 1))",
+  newer_version: "The settings file was written by a newer version of Belljar (schema 2, and this version reads schema 1)",
+  invalid: "The settings file holds settings this version does not take, which are left out: detection.tile: Extra inputs are not permitted",
+};
+let settingsStatus = env["FAKE_SERVER_SETTINGS_STATUS"] ?? "missing";
+const settingsValues: Record<string, Record<string, SettingValue>> = {};
+
+function defaultOf(section: string, field: string): unknown {
+  const fields = SETTINGS_DEFAULTS[section];
+  return isRecord(fields) ? fields[field] : undefined;
+}
+
+function keepSetting(section: string, field: string, value: SettingValue): void {
+  settingsValues[section] = { ...settingsValues[section], [field]: value };
+  settingsStatus = "ok";
+}
+
+const settingsMade: unknown = JSON.parse(env["FAKE_SERVER_SETTINGS_VALUES"] ?? "{}");
+for (const [section, fields] of Object.entries(isRecord(settingsMade) ? settingsMade : {})) {
+  for (const [field, value] of Object.entries(isRecord(fields) ? fields : {})) {
+    if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
+      keepSetting(section, field, value);
+    }
+  }
+}
+
+function settingsAnswer(): Record<string, unknown> {
+  const problem = SETTINGS_PROBLEMS[settingsStatus];
+  return {
+    values: settingsValues,
+    defaults: SETTINGS_DEFAULTS,
+    path: "/home/user/.belljar/settings.json",
+    status: settingsStatus,
+    problem: problem === undefined ? null : `${problem}. The defaults are used in their place.`,
+  };
+}
+
+/** What is wrong with a value, as the server words it, or null. */
+function settingProblem(key: string, value: unknown): string | null {
+  const [section = "", field = ""] = key.split(".");
+  const initial = defaultOf(section, field);
+  if (initial === undefined) {
+    return "Extra inputs are not permitted";
+  }
+  if (key === settingsRefused) {
+    return "Value error, this machine cannot use that value";
+  }
+  if (typeof initial === "boolean") {
+    return typeof value === "boolean" ? null : "Input should be a valid boolean";
+  }
+  if (typeof initial !== "number") {
+    return typeof value === typeof initial ? null : "Input should be a valid string";
+  }
+  if (typeof value !== "number") {
+    return "Input should be a valid number";
+  }
+  if (key === "detection.confidence_threshold") {
+    return value < 0 ? "Input should be greater than or equal to 0" : value > 1 ? "Input should be less than or equal to 1" : null;
+  }
+  if (Number.isInteger(initial) && !Number.isInteger(value)) {
+    return "Input should be a valid integer, got a number with a fractional part";
+  }
+  return key === "align.torch_threads" && value < 1 ? "Input should be greater than or equal to 1" : null;
+}
+
+function setSettings(id: unknown, params: Record<string, unknown>): void {
+  const values = params["values"];
+  const changes: [string, string, SettingValue][] = [];
+  const problems: string[] = [];
+  for (const [section, fields] of Object.entries(isRecord(values) ? values : {})) {
+    for (const [field, value] of Object.entries(isRecord(fields) ? fields : {})) {
+      const problem = settingProblem(`${section}.${field}`, value);
+      if (problem !== null) {
+        problems.push(`${section}.${field}: ${problem}`);
+      } else if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
+        changes.push([section, field, value]);
+      }
+    }
+  }
+  // Nothing changes when anything is refused.
+  if (problems.length > 0) {
+    refuse(id, `Invalid params for settings.set: ${problems.join("; ")}`);
+    return;
+  }
+  for (const [section, field, value] of changes) {
+    keepSetting(section, field, value);
+  }
+  settingsStatus = "ok";
+  send({ jsonrpc: "2.0", id, result: settingsAnswer() });
+}
+
+function resetSettings(id: unknown, params: Record<string, unknown>): void {
+  const all = Object.entries(settingsValues).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+  const keys = Array.isArray(params["keys"]) ? params["keys"].map(String) : all;
+  const unknown = keys.filter((key) => {
+    const [section = "", field = ""] = key.split(".");
+    return defaultOf(section, field) === undefined;
+  });
+  if (unknown.length > 0) {
+    refuse(id, `Invalid params for settings.reset: ${unknown.map((key) => `${key}: no such setting`).join("; ")}`);
+    return;
+  }
+  for (const key of keys) {
+    const [section = "", field = ""] = key.split(".");
+    const { [field]: _taken, ...left } = settingsValues[section] ?? {};
+    if (Object.keys(left).length > 0) {
+      settingsValues[section] = left;
+    } else {
+      // An object left empty goes with its last setting.
+      Reflect.deleteProperty(settingsValues, section);
+    }
+  }
+  settingsStatus = "ok";
+  send({ jsonrpc: "2.0", id, result: settingsAnswer() });
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
@@ -166,6 +321,34 @@ const runningJobs = new Set<unknown>();
 
 function refuse(id: unknown, message: string): void {
   send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
+}
+
+/** Make the atlas of a young age range ready: a download that can be stopped. */
+async function fetchAtlas(id: unknown, range: string): Promise<void> {
+  runningJobs.add(id);
+  try {
+    for (let step = 0; step <= 4 && !youngAtlases.has(range); step++) {
+      if (cancelled.has(id)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
+        return;
+      }
+      if (atlasReports) {
+        progress(id, step * 25, 100, `Downloading ${range}`);
+      }
+      await delay(fetchStepMs);
+    }
+    const failed = failingAtlases.has(range);
+    if (!failed) {
+      youngAtlases.add(range);
+    }
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: { success: !failed, errors: failed ? [`The atlas of ${range} could not be downloaded`] : [], ...atlasStatus(), age_range: range },
+    });
+  } finally {
+    runningJobs.delete(id);
+  }
 }
 
 /** The project of a folder, or null once the request was refused for there being none to read. */
@@ -419,7 +602,26 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14"], modelsStatus);
       break;
     case "atlas.fetch":
-      void fetchFiles(id, ["annotation_10", "averaged_nissl_10"], atlasStatus);
+      if (params["age_range"] === undefined || params["age_range"] === "adult") {
+        void fetchFiles(id, ["annotation_10", "averaged_nissl_10"], atlasStatus);
+      } else if (AGE_RANGES.some(([range]) => range === params["age_range"])) {
+        void fetchAtlas(id, String(params["age_range"]));
+      } else {
+        refuse(id, "Invalid params for atlas.fetch: atlas.age_range: Input should be an age range");
+      }
+      break;
+    case "settings.get":
+    case "settings.set":
+    case "settings.reset":
+      if (!settingsKept) {
+        send({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${method}` } });
+      } else if (method === "settings.get") {
+        result(settingsAnswer());
+      } else if (method === "settings.set") {
+        setSettings(id, params);
+      } else {
+        resetSettings(id, params);
+      }
       break;
     case "test.echo":
       result(params);

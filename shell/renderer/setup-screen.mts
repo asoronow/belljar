@@ -1,25 +1,12 @@
 import type { ShellApi } from "../api.mjs";
+import { createAtlasesPanel } from "./atlases-panel.mjs";
 import { actionBanner, panel, progressBanner, statusMark, tile, type ProgressBanner } from "./components.mjs";
+import { createDefaultsPanel } from "./defaults-panel.mjs";
 import { el } from "./dom.mjs";
-import {
-  INITIAL_SETUP,
-  fetchSucceeded,
-  formatBytes,
-  fractionOf,
-  missingIn,
-  parseAtlasFiles,
-  parseModelFiles,
-  systemAfter,
-  viewOf,
-  type BannerAction,
-  type FileGroup,
-  type FileRow,
-  type Mark,
-  type SetupState,
-} from "./setup-model.mjs";
+import { createSetupController } from "./setup-controller.mjs";
+import { formatBytes, viewOf, type BannerAction, type FileRow, type Mark } from "./setup-model.mjs";
 
-const FETCH_METHODS = { models: "models.fetch", atlas: "atlas.fetch" } as const;
-const FETCH_ORDER: readonly FileGroup[] = ["models", "atlas"];
+const WAITING: Mark = { tone: "plain", icon: "half", word: "WAITING" };
 
 function fileRow(row: FileRow): HTMLElement {
   return el(
@@ -47,7 +34,6 @@ export interface Screen {
  * `onSummary` the one-word state of the whole system each time that changes.
  */
 export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => void): Screen {
-  let state: SetupState = INITIAL_SETUP;
   let running: ProgressBanner | null = null;
   let asked: string | null = null;
 
@@ -57,21 +43,30 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const tiles = el("dl", { class: "tiles" });
   const files = el("ul", { class: "file-list" });
+  const atlasesPanel = createAtlasesPanel((range, action) => {
+    controller.atlasAction(range, action);
+  });
+  const defaultsPanel = createDefaultsPanel(shell);
   const element = el(
     "div",
     { class: "screen" },
     heading,
     bannerSlot,
     tiles,
-    panel({ heading: "MODELS AND ADULT ATLAS", headingId: "setup-files" }, files),
+    el(
+      "div",
+      { class: "setup-columns" },
+      el("div", { class: "setup-columns__main" }, panel({ heading: "MODELS AND ADULT ATLAS", headingId: "setup-files" }, files), atlasesPanel.element),
+      defaultsPanel.element,
+    ),
   );
 
   const act: Readonly<Record<BannerAction, () => void>> = {
     fetch: () => {
-      void fetchMissing();
+      controller.fetchFiles();
     },
     restart: () => {
-      void shell.invoke("shell.restartServer");
+      controller.restartServer();
     },
   };
 
@@ -92,7 +87,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
       running = null;
       // Built again only when it says something else, so that the button keeps the focus and
       // the same words are not read out twice.
-      const asking = `${banner.action}:${banner.label}:${banner.text}`;
+      const asking = `${banner.action}:${banner.label}:${banner.text}:${String(banner.waiting)}`;
       if (asked !== asking) {
         asked = asking;
         bannerSlot.replaceChildren(
@@ -100,6 +95,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
             tone: "fail",
             text: banner.text,
             action: { label: banner.label, variant: "primary", onPress: act[banner.action] },
+            ...(banner.waiting ? { waiting: WAITING } : {}),
           }),
         );
       }
@@ -111,70 +107,28 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark) => vo
   }
 
   function render(): void {
-    const view = viewOf(state);
+    const view = viewOf(controller.state());
     renderBanner(view.banner);
     tiles.replaceChildren(...view.tiles.map(tile));
     files.replaceChildren(...view.files.map(fileRow));
+    // The button that was pressed is gone; the focus goes to the top of the screen, not nowhere.
+    if (atlasesPanel.render(controller.rows())) {
+      heading.focus();
+    }
     onSummary(view.summary);
   }
 
-  function set(change: Partial<SetupState>): void {
-    state = { ...state, ...change };
-    render();
-  }
-
-  async function loadSystem(): Promise<void> {
-    const outcome = await shell.invoke("system.status");
-    set({ system: systemAfter(outcome, state.system) });
-  }
-
-  async function load(): Promise<void> {
-    const [models, atlas] = await Promise.all([shell.invoke("models.status"), shell.invoke("atlas.status")]);
-    set({
-      models: models.ok ? parseModelFiles(models.result) : state.models,
-      atlas: atlas.ok ? parseAtlasFiles(atlas.result) : state.atlas,
-    });
-    // Asked last: the first answer takes the server a few seconds, during which it reads nothing else.
-    await loadSystem();
-  }
-
-  async function fetchMissing(): Promise<void> {
-    if (state.activity !== null) {
-      return;
-    }
-    let failed = false;
-    for (const group of FETCH_ORDER) {
-      if (missingIn(state[group]).length === 0) {
-        continue;
+  let made = false;
+  const controller = createSetupController(shell, {
+    onChange: () => {
+      // The server may tell its state while the controller is still being made.
+      if (made) {
+        render();
       }
-      set({ activity: { group, fraction: null }, fetchFailed: false });
-      const outcome = await shell.invoke(FETCH_METHODS[group]);
-      if (!outcome.ok) {
-        failed = true;
-        continue;
-      }
-      const rows = group === "models" ? parseModelFiles(outcome.result) : parseAtlasFiles(outcome.result);
-      if (rows !== null) {
-        set({ [group]: rows });
-      }
-      failed ||= !fetchSucceeded(outcome.result);
-    }
-    set({ activity: null, fetchFailed: failed });
-    await loadSystem();
-  }
-
-  shell.onServerState((server) => {
-    set({ server });
-    if (server === "ready") {
-      void load();
-    }
+    },
+    onReady: () => defaultsPanel.load(),
   });
-  shell.onProgress((progress) => {
-    const activity = state.activity;
-    if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {
-      set({ activity: { group: activity.group, fraction: fractionOf(progress.current, progress.total) } });
-    }
-  });
+  made = true;
   render();
 
   return { element, heading };

@@ -16,6 +16,8 @@ import {
   type ServerMethod,
   type ShellMethod,
 } from "../api.mjs";
+import { AGE_RANGES } from "../renderer/ages.mjs";
+import { DEFAULTS_FIELDS } from "../renderer/defaults-model.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
 import { isStem, type TileMeta } from "./tiles.mjs";
 
@@ -47,6 +49,9 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "atlas.status": 30_000,
   "system.status": 120_000,
   "projects.recent": 30_000,
+  "settings.get": 30_000,
+  "settings.set": 30_000,
+  "settings.reset": 30_000,
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
@@ -64,7 +69,7 @@ type Checked =
 
 type ParamsCheck = (params: Params) => Checked;
 
-const AGES = ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"];
+const AGES: readonly string[] = AGE_RANGES;
 const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
 const HEMISPHERES = ["both", "one"];
 const NAME_LIMIT = 200;
@@ -241,6 +246,75 @@ const tileMeta: ParamsCheck = (params) => {
     : refuse("stem must be the name of a section");
 };
 
+/** With no param the atlas of the settings is made ready; `age_range` names another by the age it is for. */
+const atlasFetch: ParamsCheck = (params) => {
+  if (unknownField(params, ["age_range"]) !== null) {
+    return refuse("age_range is the only param of this method");
+  }
+  const range = params["age_range"];
+  if (range === undefined) {
+    return { ok: true, params: undefined };
+  }
+  return typeof range === "string" && AGES.includes(range)
+    ? { ok: true, params: { age_range: range } }
+    : refuse(`age_range must be one of ${AGES.join(", ")}`);
+};
+
+/** The settings the window may change: those its Setup screen shows, each by its section and its field. */
+const SETTINGS = new Map(DEFAULTS_FIELDS.map((field) => [field.key, field]));
+const SETTING_KEYS = [...SETTINGS.keys()].join(", ");
+
+function isValueOf(key: string, value: unknown): boolean {
+  const field = SETTINGS.get(key);
+  if (field === undefined) {
+    return false;
+  }
+  if (field.kind === "toggle") {
+    return typeof value === "boolean";
+  }
+  return isFiniteNumber(value) && (!field.whole || Number.isInteger(value));
+}
+
+const settingsSet: ParamsCheck = (params) => {
+  const values = params["values"];
+  if (unknownField(params, ["values"]) !== null || !isRecord(values)) {
+    return refuse("values must be an object of sections, and the only param");
+  }
+  const passed: Record<string, Record<string, unknown>> = {};
+  let count = 0;
+  for (const [section, fields] of Object.entries(values)) {
+    if (!isRecord(fields)) {
+      return refuse(`${section} must be an object of named values`);
+    }
+    const kept: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(fields)) {
+      const key = `${section}.${name}`;
+      if (!SETTINGS.has(key)) {
+        return refuse(`${key} is not a setting of the window, which are ${SETTING_KEYS}`);
+      }
+      if (!isValueOf(key, value)) {
+        return refuse(`${key} is of another type than the setting takes`);
+      }
+      kept[name] = value;
+      count += 1;
+    }
+    passed[section] = kept;
+  }
+  return count === 0 ? refuse("values must hold a setting") : { ok: true, params: { values: passed } };
+};
+
+/** A reset names its settings: one of everything would take what the window does not show as well. */
+const settingsReset: ParamsCheck = (params) => {
+  const keys = params["keys"];
+  if (unknownField(params, ["keys"]) !== null || !Array.isArray(keys) || keys.length === 0) {
+    return refuse("keys must be a list of settings, and the only param");
+  }
+  const named = keys.filter((key): key is string => typeof key === "string" && SETTINGS.has(key));
+  return named.length === keys.length && new Set(named).size === named.length
+    ? { ok: true, params: { keys: named } }
+    : refuse(`keys must each be one of ${SETTING_KEYS}, and none twice`);
+};
+
 const chooseFolder: ParamsCheck = (params) => {
   if (unknownField(params, ["purpose"]) !== null || !isFolderPurpose(params["purpose"])) {
     return refuse(`purpose must be one of ${FOLDER_PURPOSES.join(", ")}, and the only param`);
@@ -266,7 +340,7 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "atlas.status": noParams,
   "system.status": noParams,
   "models.fetch": noParams,
-  "atlas.fetch": noParams,
+  "atlas.fetch": atlasFetch,
   "projects.recent": noParams,
   "projects.forget": folderOnly,
   "project.open": folderAndSections,
@@ -275,6 +349,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "view.build_tiles": buildTiles,
   "view.atlas_slice": atlasSlice,
   "view.region_at": regionAt,
+  "settings.get": noParams,
+  "settings.set": settingsSet,
+  "settings.reset": settingsReset,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
