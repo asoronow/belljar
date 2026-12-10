@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import type { InvokeOutcome, ShellApi } from "../api.mjs";
+import type { InvokeOutcome, Progress, ShellApi } from "../api.mjs";
 import type { AgeRange } from "../renderer/ages.mjs";
 import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
 import { viewOf } from "../renderer/setup-model.mjs";
@@ -203,4 +203,56 @@ test("a fetch of the files whose request is rejected ends as one that failed, an
   await until(() => controller.state().activity !== null, "the second fetch");
   await until(() => controller.state().activity === null, "the end of the second fetch");
   assert.equal(controller.state().fetchFailed, false);
+});
+
+test("a build is asked for once, shows its progress, can be stopped, and ends as the shell says", async () => {
+  const asked: string[] = [];
+  let report: (progress: Progress) => void = () => undefined;
+  let end: (outcome: InvokeOutcome) => void = () => undefined;
+  const shell: ShellApi = {
+    invoke(method) {
+      asked.push(method);
+      if (method === "shell.environment") {
+        return Promise.resolve({ ok: true, result: { state: "needed", problem: null } });
+      }
+      if (method === "shell.buildEnvironment") {
+        return new Promise((resolve) => {
+          end = resolve;
+        });
+      }
+      return Promise.resolve({ ok: true, result: null });
+    },
+    onProgress(listener) {
+      report = listener;
+      return () => undefined;
+    },
+    onServerState(listener) {
+      listener("failed");
+      return () => undefined;
+    },
+  };
+  const controller = createSetupController(shell, { onChange: () => undefined });
+  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null });
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+  await settled();
+  assert.deepEqual(controller.state().environment, { state: "needed", problem: null });
+
+  report(progress(500, 1000));
+  assert.equal(controller.state().buildFraction, null, "no build runs yet");
+  controller.buildEnvironment();
+  controller.buildEnvironment();
+  report(progress(250, 1000));
+  assert.deepEqual([controller.state().environment?.state, controller.state().buildFraction], ["building", 0.25]);
+  report(progress(0, 0));
+  assert.equal(controller.state().buildFraction, null);
+
+  controller.stopBuild();
+  controller.stopBuild();
+  assert.equal(controller.state().buildStopping, true);
+  end({ ok: true, result: { state: "failed", problem: "download" } });
+  await settled();
+
+  assert.deepEqual(controller.state().environment, { state: "failed", problem: "download" });
+  assert.equal(controller.state().buildStopping, false);
+  assert.deepEqual(asked.filter((method) => method.startsWith("shell.")), ["shell.environment", "shell.buildEnvironment", "shell.stopEnvironment"]);
 });

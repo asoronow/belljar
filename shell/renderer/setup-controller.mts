@@ -20,6 +20,7 @@ import {
   fractionOf,
   missingIn,
   parseAtlasFiles,
+  parseEnvironment,
   parseModelFiles,
   systemAfter,
   type FileGroup,
@@ -28,6 +29,7 @@ import {
 
 const FETCH_METHODS = { models: "models.fetch", atlas: "atlas.fetch" } as const;
 const FETCH_ORDER: readonly FileGroup[] = ["models", "atlas"];
+const BUILD_METHOD = "shell.buildEnvironment";
 
 export interface SetupHooks {
   /** Called each time what the screen shows may have changed. */
@@ -45,6 +47,9 @@ export interface SetupController {
   fetchFiles(): void;
   atlasAction(range: AgeRange, action: RowAction): void;
   restartServer(): void;
+  /** Build the environment, or take up the build that failed or was stopped. */
+  buildEnvironment(): void;
+  stopBuild(): void;
 }
 
 /**
@@ -184,6 +189,15 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     return { serverReady: state.server === "ready", adult };
   }
 
+  async function askEnvironment(method: "shell.environment" | "shell.buildEnvironment"): Promise<void> {
+    const outcome = await invoke(method);
+    const told = outcome.ok ? parseEnvironment(outcome.result) : null;
+    if (told !== null) {
+      set({ environment: told, buildStopping: false, ...(told.state === "building" ? {} : { buildFraction: null }) });
+    }
+  }
+
+  void askEnvironment("shell.environment");
   shell.onServerState((server) => {
     set({ server });
     if (server === "ready") {
@@ -192,7 +206,11 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
   });
   shell.onProgress((progress) => {
     const activity = state.activity;
-    if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {
+    if (progress.method === BUILD_METHOD) {
+      if (state.environment?.state === "building") {
+        set({ buildFraction: fractionOf(progress.current, progress.total) });
+      }
+    } else if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {
       set({ activity: { group: activity.group, reported: true, fraction: fractionOf(progress.current, progress.total) } });
     } else if (activity === null && atlases.running !== null && progress.method === FETCH_METHODS.atlas) {
       tell({ type: "progress", fraction: fractionOf(progress.current, progress.total) });
@@ -221,6 +239,18 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     },
     restartServer() {
       void invoke("shell.restartServer");
+    },
+    buildEnvironment() {
+      if (state.environment?.state !== "building") {
+        set({ environment: { state: "building", problem: null }, buildFraction: null, buildStopping: false });
+        void askEnvironment(BUILD_METHOD);
+      }
+    },
+    stopBuild() {
+      if (state.environment?.state === "building" && !state.buildStopping) {
+        set({ buildStopping: true });
+        void invoke("shell.stopEnvironment");
+      }
     },
   };
 }

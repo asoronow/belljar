@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
 
@@ -76,9 +76,12 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
   if (isOverridden(process.env, wiring.allowOverrides)) {
     return null;
   }
+  // A checkout can be pointed at a manifest and an address of its own, to try a build without the bucket.
+  const manifestPath = (wiring.allowOverrides ? process.env["BELLJAR_ENVIRONMENT_MANIFEST"] : undefined) ?? MANIFEST;
+  const baseUrl = (wiring.allowOverrides ? process.env["BELLJAR_ENVIRONMENT_URL"] : undefined) ?? ENVIRONMENT_URL;
   let manifest: ReturnType<typeof parseManifest>;
   try {
-    manifest = parseManifest(JSON.parse(readFileSync(MANIFEST, "utf8")));
+    manifest = parseManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
   } catch {
     manifest = null;
   }
@@ -91,8 +94,8 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     arch: process.arch,
     appRoot: wiring.appRoot,
     manifest,
-    locksDir: LOCKS,
-    baseUrl: ENVIRONMENT_URL,
+    locksDir: manifestPath === MANIFEST ? LOCKS : join(dirname(manifestPath), "environment"),
+    baseUrl,
     env: process.env,
     hasNvidia: () => hasNvidia(process.platform, process.env),
   });
