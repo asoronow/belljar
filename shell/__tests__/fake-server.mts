@@ -594,7 +594,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       break;
     case "system.status":
       result({
-        gpu: { available: hasGpu, name: hasGpu ? "Test GPU" : null },
+        gpu: { available: hasGpu, kind: hasGpu ? "cuda" : null, name: hasGpu ? "Test GPU" : null },
         disk: { path: "/data", free_bytes: 412e9 },
       });
       break;

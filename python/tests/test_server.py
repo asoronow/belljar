@@ -6,6 +6,7 @@ How the server reads, queues, cancels and shuts down is in
 
 import dataclasses
 import shutil
+import subprocess
 import sys
 import types
 from collections.abc import Iterator
@@ -17,6 +18,7 @@ from belljar.atlas.files import AtlasFile
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.registration.device import preferred_device
 from belljar.registration.weights import WeightFile
 from belljar.server import BelljarServer
 from belljar.types import PositionAtlas, StepResult
@@ -348,13 +350,31 @@ class TestAlign:
         }
 
 
-def _torch(*, cuda: bool, name: str = "") -> types.ModuleType:
+def _torch(*, cuda: bool, name: str = "", mps: bool = False) -> types.ModuleType:
     """A stand-in for torch that has only what telling of a GPU takes."""
     torch = types.ModuleType("torch")
     torch.cuda = types.SimpleNamespace(
         is_available=lambda: cuda, get_device_name=lambda index: name
     )
+    torch.backends = types.SimpleNamespace(mps=types.SimpleNamespace(is_available=lambda: mps))
     return torch
+
+
+NO_GPU = {"available": False, "kind": None, "name": None}
+
+
+def _sysctl(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[list[str]]:
+    """Answer the question for the chip's name; an exception given is raised instead."""
+    asked: list[list[str]] = []
+
+    def run(command: list[str], **options: object) -> object:
+        asked.append(command)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return asked
 
 
 class TestSystemStatus:
@@ -369,6 +389,7 @@ class TestSystemStatus:
 
         assert client.call("system.status")["result"]["gpu"] == {
             "available": True,
+            "kind": "cuda",
             "name": "Tesla T4",
         }
 
@@ -377,25 +398,82 @@ class TestSystemStatus:
     ) -> None:
         monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False))
 
-        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+        assert client.call("system.status")["result"]["gpu"] == NO_GPU
 
-    def test_another_accelerator_is_not_a_gpu(
+    def test_apple_gpu_is_reported_with_the_name_of_its_chip(
         self, client: Client, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        torch = _torch(cuda=False)
-        torch.backends = types.SimpleNamespace(
-            mps=types.SimpleNamespace(is_available=lambda: True)
-        )
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False, mps=True))
+        told = subprocess.CompletedProcess([], 0, stdout="Apple M2 Pro\n", stderr="")
+        asked = _sysctl(monkeypatch, told)
+
+        assert client.call("system.status")["result"]["gpu"] == {
+            "available": True,
+            "kind": "mps",
+            "name": "Apple M2 Pro",
+        }
+        assert asked == [["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"]]
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            subprocess.CompletedProcess([], 0, stdout="Intel(R) Core(TM) i9\n", stderr=""),
+            subprocess.CompletedProcess([], 1, stdout="Apple M2\n", stderr="unknown oid"),
+            subprocess.TimeoutExpired("sysctl", 2),
+            FileNotFoundError("sysctl"),
+        ],
+        ids=["intel", "failed", "hung", "absent"],
+    )
+    def test_apple_gpu_whose_chip_is_not_told_has_a_general_name(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch, answer: object
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=False, mps=True))
+        _sysctl(monkeypatch, answer)
+
+        assert client.call("system.status")["result"]["gpu"] == {
+            "available": True,
+            "kind": "mps",
+            "name": "Apple GPU",
+        }
+
+    @pytest.mark.parametrize(
+        ("mps", "cuda", "kind"),
+        [(True, True, "mps"), (True, False, "mps"), (False, True, "cuda"), (False, False, None)],
+    )
+    def test_gpu_told_of_is_the_device_the_registration_models_pick(
+        self,
+        client: Client,
+        monkeypatch: pytest.MonkeyPatch,
+        mps: bool,
+        cuda: bool,
+        kind: str | None,
+    ) -> None:
+        monkeypatch.setitem(sys.modules, "torch", _torch(cuda=cuda, name="T4", mps=mps))
+        _sysctl(monkeypatch, FileNotFoundError("sysctl"))
+
+        gpu = client.call("system.status")["result"]["gpu"]
+
+        assert gpu["kind"] == kind
+        assert (kind or "cpu") == preferred_device()
+
+    def test_backend_that_raises_when_asked_is_no_gpu_and_no_error(
+        self, client: Client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def raises() -> bool:
+            raise RuntimeError("MPS backend out of order")
+
+        torch = _torch(cuda=True, name="Tesla T4")
+        torch.backends.mps.is_available = raises
         monkeypatch.setitem(sys.modules, "torch", torch)
 
-        assert client.call("system.status")["result"]["gpu"]["available"] is False
+        assert client.call("system.status")["result"]["gpu"] == NO_GPU
 
     def test_torch_that_cannot_be_imported_is_no_gpu_and_no_error(
         self, client: Client, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setitem(sys.modules, "torch", None)
 
-        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+        assert client.call("system.status")["result"]["gpu"] == NO_GPU
 
     def test_torch_whose_import_fails_in_a_library_is_no_gpu_and_no_error(
         self, client: Client, monkeypatch: pytest.MonkeyPatch
@@ -410,7 +488,7 @@ class TestSystemStatus:
 
         response = client.call("system.status")
 
-        assert response["result"]["gpu"] == {"available": False, "name": None}
+        assert response["result"]["gpu"] == NO_GPU
         assert isinstance(response["result"]["disk"]["free_bytes"], int)
 
     @pytest.mark.parametrize("failing", ["is_available", "get_device_name"])
@@ -424,7 +502,7 @@ class TestSystemStatus:
         setattr(torch.cuda, failing, raises)
         monkeypatch.setitem(sys.modules, "torch", torch)
 
-        assert client.call("system.status")["result"]["gpu"] == {"available": False, "name": None}
+        assert client.call("system.status")["result"]["gpu"] == NO_GPU
 
     def test_free_space_is_that_of_the_nearest_directory_that_exists(
         self, client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -468,9 +546,7 @@ class TestSystemStatus:
 
 
 class TestInvalidRequest:
-    def test_non_string_method_is_invalid_request_and_server_survives(
-        self, client: Client
-    ) -> None:
+    def test_non_string_method_is_invalid_request_and_server_survives(self, client: Client) -> None:
         refused = client.exchange({"jsonrpc": "2.0", "id": 1, "method": ["x"]})
         request_id = client.request("ping")
 

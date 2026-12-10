@@ -82,10 +82,15 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     ``atlas.status`` also tells for every age range whether its atlas is on
     this machine.
 ``system.status``
-    What the machine offers a run: ``{"gpu": {"available": bool, "name": str |
-    null}, "disk": {"path": str, "free_bytes": int | null}}``. Only a CUDA
-    device counts as a GPU. The first request imports torch, which takes a
-    few seconds during which no other request is read; no model is loaded.
+    What the machine offers a run: ``{"gpu": {"available": bool, "kind":
+    "cuda" | "mps" | null, "name": str | null}, "disk": {"path": str,
+    "free_bytes": int | null}}``. The GPU told of is the device the
+    registration models pick for themselves: the Apple GPU when torch can use
+    it (``"mps"``), then a CUDA device, and none when they would run on the
+    CPU. ``name`` is that of the CUDA device, or of the Apple chip when the
+    system tells it and ``"Apple GPU"`` otherwise. The first request imports
+    torch, which takes a few seconds during which no other request is read;
+    no model is loaded.
     ``free_bytes`` is the space left on the volume that holds the data
     directory, and null when that cannot be told.
 ``project.open``
@@ -935,7 +940,7 @@ class BelljarServer:
 
     def _system_status(self, params: Any = None) -> dict[str, Any]:
         """Report whether a CUDA GPU is there, and the space left for the data directory."""
-        return {"gpu": _cuda_gpu(), "disk": _free_disk(self.config.home_dir)}
+        return {"gpu": _gpu(), "disk": _free_disk(self.config.home_dir)}
 
     def _project_open(self, params: Any) -> dict[str, Any]:
         opened = _project_open(params)
@@ -1277,8 +1282,8 @@ def _atlas_status(config: BelljarConfig) -> dict[str, Any]:
     }
 
 
-def _cuda_gpu() -> dict[str, Any]:
-    """Describe the first CUDA device, or say that there is none.
+def _gpu() -> dict[str, Any]:
+    """Describe the GPU the registration models pick, or say that there is none.
 
     An installation whose torch cannot be imported, or whose driver fails
     when asked, has no GPU to run on either, so every such failure is
@@ -1286,13 +1291,47 @@ def _cuda_gpu() -> dict[str, Any]:
     that does not load (an ``OSError``), a driver that raises.
     """
     try:
-        import torch
+        from belljar.registration.device import preferred_device
 
-        if torch.cuda.is_available():
-            return {"available": True, "name": str(torch.cuda.get_device_name(0))}
+        kind = preferred_device()
+        if kind == "cuda":
+            import torch
+
+            return {
+                "available": True,
+                "kind": kind,
+                "name": str(torch.cuda.get_device_name(0)),
+            }
+        if kind == "mps":
+            return {"available": True, "kind": kind, "name": _apple_gpu_name()}
     except Exception as error:
         logger.warning("No GPU can be told of (%s: %s)", type(error).__name__, error)
-    return {"available": False, "name": None}
+    return {"available": False, "kind": None, "name": None}
+
+
+_APPLE_GPU = "Apple GPU"
+_CHIP_NAME_SECONDS = 2
+
+
+def _apple_gpu_name() -> str:
+    """The name of the Apple chip, whose GPU it is; a general name when it is not told."""
+    import subprocess
+
+    try:
+        told = subprocess.run(
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            timeout=_CHIP_NAME_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return _APPLE_GPU
+    chip = told.stdout.strip()
+    # An Intel Mac names its processor here, which is not the GPU that torch runs on.
+    if told.returncode != 0 or not chip.startswith("Apple "):
+        return _APPLE_GPU
+    return chip
 
 
 def _free_disk(directory: Path) -> dict[str, Any]:
