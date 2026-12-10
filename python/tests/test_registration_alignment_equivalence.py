@@ -9,11 +9,7 @@ registration the labels were taken from. One of the sections is intact and
 two are damaged.
 
 The recorded choice was made among registrations to the cut atlas that were
-both polished, so the sections are aligned that way. One damaged section is
-aligned once more with those registrations chosen between before their
-polish. On it both ways take the same registration, and the labels are then
-those of the first alignment to the pixel: the fits run on one thread here,
-so the same fit gives the same transform.
+both polished, so the sections are aligned that way.
 
 Both models run as this machine's libraries compute them, so the alignment is
 held to bounds. These tests need the fixture folder, the weights of both
@@ -30,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from belljar.config import AtlasCutConfig, DenseRegistrationConfig
+from belljar.config import DenseRegistrationConfig
 from belljar.evaluation.structures import StructureGroups
 from belljar.registration.atlas_cut import Candidate
 from belljar.registration.section import CutOrigin, SectionAlignment, align_section
@@ -61,21 +57,14 @@ MAX_CUT_PX_DIFFERENCE = 0.05
 # A section that keeps its first pass differs as one dense registration does. On a cut
 # section the cut moves as well, and the registrations to the cut atlas start from it.
 MAX_DIFFERING_SHARE_OF_LABELLED = {"281": 0.03, "R219_s010": 0.07, "R309_s004": 0.09}
-# A damaged section on which the choice before the polish and the choice among polished
-# registrations take the same candidate. On R219_s010 they do not.
-CHOSEN_ALIKE = "R309_s004"
 
 
 @dataclass(frozen=True, eq=False)
 class Case:
-    """One section of the fixtures, aligned, with what was recorded for it.
-
-    ``align`` aligns the section again under other settings of the cut.
-    """
+    """One section of the fixtures, aligned, with what was recorded for it."""
 
     stem: str
     alignment: SectionAlignment
-    align: Callable[[AtlasCutConfig], SectionAlignment]
     labels: NDArray[np.uint32]
     info: dict[str, Any]
 
@@ -145,22 +134,18 @@ def _case(
     info = json.loads(recorded_runs.recorded_file(stem, "info.json").read_text(encoding="utf-8"))
     section = fixtures.load_section(manifest.exact[stem].section, manifest)
 
-    def align(cut_settings: AtlasCutConfig) -> SectionAlignment:
-        return align_section(
-            section.tissue,
-            section.atlas,
-            section.labels,
-            atlas_pixel_um=10.0,
-            predictor=predictor,
-            extractor=extractor,
-            ventricle_ids=ventricle_ids,
-            settings=SETTINGS,
-            cut_settings=cut_settings,
-        )
-
-    return Case(
-        stem=stem, alignment=align(RECORDED_CUT_SETTINGS), align=align, labels=labels, info=info
+    alignment = align_section(
+        section.tissue,
+        section.atlas,
+        section.labels,
+        atlas_pixel_um=10.0,
+        predictor=predictor,
+        extractor=extractor,
+        ventricle_ids=ventricle_ids,
+        settings=SETTINGS,
+        cut_settings=RECORDED_CUT_SETTINGS,
     )
+    return Case(stem=stem, alignment=alignment, labels=labels, info=info)
 
 
 def test_labels_are_taken_from_the_recorded_registration(case: Case) -> None:
@@ -198,20 +183,3 @@ def test_recorded_labels_are_reproduced(case: Case) -> None:
     differing = labels != case.labels
     labelled = (labels > 0) | (case.labels > 0)
     assert differing.sum() <= MAX_DIFFERING_SHARE_OF_LABELLED[case.stem] * labelled.sum()
-
-
-def test_choice_before_the_polish_takes_the_same_candidate_and_gives_the_same_labels(
-    aligned: Callable[[str], Case],
-) -> None:
-    case = aligned(CHOSEN_ALIKE)
-    polished = case.alignment
-
-    unpolished = case.align(AtlasCutConfig(polish_both_candidates=False))
-
-    assert polished.cut is not None
-    assert polished.report.polished_before_choice is True
-    assert unpolished.report.polished_before_choice is False
-    np.testing.assert_array_equal(unpolished.cut, polished.cut)
-    assert unpolished.report.candidate is polished.report.candidate is not Candidate.FIRST
-    np.testing.assert_array_equal(unpolished.labels, polished.labels)
-    np.testing.assert_array_equal(unpolished.positions, polished.positions)

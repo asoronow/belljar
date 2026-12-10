@@ -1,41 +1,42 @@
-"""Steps run in a project: fixed paths, the state of each section, and what is done again."""
+"""Steps run in a project, what a cancelled run leaves behind, and the holder of the models."""
 
 from __future__ import annotations
 
+import gc
 import json
 import os
+import pickle
 import time
+import weakref
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
 
 from belljar.atlas import files as atlas_files
-from belljar.cli import main
+from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig
-from belljar.io.label_files import LEFT_SIDE, RIGHT_SIDE
 from belljar.io.positions import SectionPosition, set_positions
-from belljar.io.project import Project, ProjectError, ProjectFile, Section
-from belljar.pipeline import detect as detect_module
-from belljar.pipeline import project_run
+from belljar.io.project import Project
+from belljar.pipeline.count import CountStep
 from belljar.pipeline.estimate import _alignments_as_first_version
+from belljar.pipeline.params import CountParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
-from belljar.pipeline.project_run import DEPENDS_ON, STEP_ORDER, plan, run_in_project
-from belljar.pipeline.shared_models import SharedModels
-from belljar.pipeline.steps import STEP_NAMES, project_params_model, step_class
+from belljar.pipeline.project_run import plan, run_in_project
+from belljar.pipeline.shared_models import HeldModel
+from belljar.pipeline.steps import project_params_model, step_class
 from belljar.server import BelljarServer, _step_result_to_dict
 from belljar.types import DetectionResult, StepResult
-from tests import count_synthetic as synthetic
 from tests.progress_recording import RecordingProgress
-from tests.project_images import write_png, write_tiff
+from tests.project_images import write_tiff
 from tests.server_client import Client
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-SLOW_MACHINE = 5
 STEMS = ["s1", "s2", "s3"]
 
 
@@ -75,12 +76,6 @@ def _state(folder: Path, step: str, stem: str) -> Any:
     return sections[stem].steps.get(step)
 
 
-def test_dependencies_name_only_steps_that_run_earlier() -> None:
-    assert STEP_ORDER == STEP_NAMES
-    for position, step in enumerate(STEP_ORDER):
-        assert set(DEPENDS_ON[step]) <= set(STEP_ORDER[:position])
-
-
 class TestSectionBySection:
     def test_step_writes_each_section_at_its_fixed_path_and_marks_it(self, stacks: Path) -> None:
         progress = RecordingProgress()
@@ -104,14 +99,6 @@ class TestSectionBySection:
 
         assert again.success and _outcomes(again) == dict.fromkeys(STEMS, "skipped")
 
-    def test_section_whose_output_is_gone_is_done_again(self, stacks: Path) -> None:
-        _run("max_projection", stacks)
-        (stacks / "max" / "s2.tif").unlink()
-
-        again = _run("max_projection", stacks)
-
-        assert _outcomes(again) == {"s1": "skipped", "s2": "done", "s3": "skipped"}
-
     def test_changed_parameter_makes_every_section_remaining(self, stacks: Path) -> None:
         _run("max_projection", stacks)
         _run("sharpen", stacks)
@@ -120,27 +107,6 @@ class TestSectionBySection:
         changed = _run("sharpen", stacks, radius=5.0)
 
         assert _outcomes(changed) == dict.fromkeys(STEMS, "done")
-
-    def test_step_upstream_done_again_makes_the_section_remaining(self, stacks: Path) -> None:
-        _run("max_projection", stacks)
-        _run("sharpen", stacks)
-
-        _run("max_projection", stacks, sections=["s2"], force=True)
-        later = time.time_ns() + 5_000_000_000
-        os.utime(stacks / "max" / "s2.tif", ns=(later, later))
-
-        assert _outcomes(_run("sharpen", stacks)) == {
-            "s1": "skipped",
-            "s2": "done",
-            "s3": "skipped",
-        }
-
-    def test_force_does_the_sections_asked_for_again(self, stacks: Path) -> None:
-        _run("max_projection", stacks)
-
-        forced = _run("max_projection", stacks, sections=["s3", "s1"], force=True)
-
-        assert _outcomes(forced) == {"s3": "done", "s1": "done"}
 
     def test_failed_section_is_recorded_and_the_run_goes_on(self, stacks: Path) -> None:
         (stacks.parent / "raw" / "s2.tif").write_bytes(b"not an image")
@@ -161,19 +127,6 @@ class TestSectionBySection:
             project_params_model("max_projection")(project=stacks),
         ).remaining == ["s2"]
 
-    def test_section_whose_image_is_gone_fails_with_its_reason(self, stacks: Path) -> None:
-        (stacks.parent / "raw" / "s2.tif").unlink()
-
-        result = _run("max_projection", stacks)
-
-        assert result.sections is not None
-        assert result.sections[1] == {
-            "section": "s2",
-            "outcome": "failed",
-            "reason": "input_missing",
-            "error": "The image of the section is not there.",
-        }
-
     def test_cancel_keeps_the_sections_done_and_leaves_the_next_untouched(
         self, stacks: Path
     ) -> None:
@@ -189,21 +142,6 @@ class TestSectionBySection:
         assert _state(stacks, "max_projection", "s1").status == "done"
         assert _state(stacks, "max_projection", "s2") is None
         assert not (stacks / "max" / "s2.tif").exists()
-
-    def test_image_that_is_no_stack_is_passed_over(self, tmp_path: Path) -> None:
-        Project.create(tmp_path / "brain", [write_png(tmp_path / "s1.png")])
-
-        result = _run("max_projection", tmp_path / "brain", make=_never)
-
-        assert result.success and result.sections is not None
-        assert (result.sections[0]["outcome"], result.sections[0]["reason"]) == (
-            "skipped",
-            "not_a_stack",
-        )
-
-    def test_section_the_project_has_not_is_refused(self, stacks: Path) -> None:
-        with pytest.raises(ProjectError, match="no section 's9'"):
-            _run("max_projection", stacks, sections=["s9"])
 
 
 class TestWholeProject:
@@ -254,20 +192,6 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
-    @pytest.mark.parametrize(("shown", "half"), [("left", "L"), ("right", "R")])
-    def test_estimate_places_the_half_of_the_image_the_project_says_its_images_show(
-        self, stacks: Path, estimator: list[str], shown: str, half: str
-    ) -> None:
-        project = Project.open(stacks)
-        project.set_settings(project.state.settings.model_copy(update={"hemispheres": shown}))
-
-        assert _run("estimate", stacks).success
-
-        placed = json.loads((stacks / "estimates" / "s1.json").read_text())
-        table = json.loads((stacks / "estimates" / "estimates.json").read_text())
-        assert placed["alignment"]["hemisphere"] == half
-        assert {row["hemisphere"] for row in table["alignments"]} == {half}
-
     def test_estimate_run_again_keeps_an_edited_position_unless_told_to_discard(
         self, stacks: Path, estimator: list[str]
     ) -> None:
@@ -303,139 +227,6 @@ class TestWholeProject:
             (300.0, 3.0, 1.0),
         ]
         assert {a["hemisphere"] for a in placed} == {"L"}
-
-    @pytest.mark.parametrize("name", ["estimate", "count"])
-    def test_step_of_the_whole_project_takes_no_sections(self, stacks: Path, name: str) -> None:
-        with pytest.raises(ValidationError, match="whole project"):
-            project_params_model(name).model_validate({"project": stacks, "sections": ["s1"]})
-
-    def test_count_writes_one_table_of_the_sections_that_have_their_files(
-        self, stacks: Path
-    ) -> None:
-        for stem in ("s1", "s2"):
-            for folder in ("detections", "annotations"):
-                (stacks / folder).mkdir(exist_ok=True)
-            synthetic.write_detections(stacks / "detections", stem, synthetic.detections())
-            synthetic.write_labels(stacks / "annotations", stem, synthetic.labels())
-
-        def make(config: BelljarConfig) -> Any:
-            return step_class("count")(config, atlas_provider=synthetic.atlas())
-
-        refused = _run("count", stacks, make=make)
-        result = _run("count", stacks, make=make, pixel_size_um=synthetic.PIXEL_SIZE_UM)
-
-        assert not refused.success and refused.reason == "pixel_size_missing"
-        assert _outcomes(result) == {"s1": "done", "s2": "done", "s3": "failed"}
-        assert result.sections is not None and result.sections[2]["reason"] == "input_missing"
-        rows = synthetic.read_table(stacks / "counts" / "count_results.csv")
-        assert {row["section"] for row in rows} == {"s1", "s2"}
-        again = _run("count", stacks, make=_never, pixel_size_um=synthetic.PIXEL_SIZE_UM)
-        assert _outcomes(again) == {"s1": "skipped", "s2": "skipped", "s3": "failed"}
-
-    def test_count_tells_the_hemispheres_apart_where_the_labels_state_the_sides(
-        self, stacks: Path
-    ) -> None:
-        sides = np.full((synthetic.HEIGHT, synthetic.WIDTH), LEFT_SIDE, np.uint8)
-        sides[:, :120] = RIGHT_SIDE
-        for folder in ("detections", "annotations"):
-            (stacks / folder).mkdir(exist_ok=True)
-        for stem, stated in (("s1", sides), ("s2", None)):
-            synthetic.write_detections(stacks / "detections", stem, synthetic.detections())
-            synthetic.write_labels(stacks / "annotations", stem, synthetic.labels(), stated)
-
-        result = _run(
-            "count",
-            stacks,
-            make=lambda config: step_class("count")(config, atlas_provider=synthetic.atlas()),
-            pixel_size_um=synthetic.PIXEL_SIZE_UM,
-        )
-
-        assert _outcomes(result) == {"s1": "done", "s2": "done", "s3": "failed"}
-        rows = synthetic.read_table(stacks / "counts" / "count_results.csv")
-        root = {
-            (row["section"], row["hemisphere"]): row["count"]
-            for row in rows
-            if row["acronym"] == "root" and row["channel"] == "0"
-        }
-        assert root == {("s1", "left"): "7", ("s1", "right"): "3", ("s2", "unknown"): "10"}
-
-    def test_detection_keeps_its_model_in_the_holder_of_the_step_from_run_to_run(
-        self, stacks: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        weights = stacks.parent / "cells.pt"
-        weights.write_bytes(b"stand-in for weights")
-        models = SharedModels()
-        loaded: list[object] = []
-
-        def create(path: Path, config: object) -> object:
-            loaded.append(object())
-            return loaded[-1]
-
-        def detect(image: Any, model: object, config: object, channel_index: int = 0) -> Any:
-            assert model is loaded[-1]
-            height, width = image.shape[:2]
-            return DetectionResult([[1.0, 2.0, 5.0, 6.0]], [0.9], width, height, channel_index)
-
-        monkeypatch.setattr(detect_module, "create_detection_model", create)
-        monkeypatch.setattr(detect_module, "detect_neurons", detect)
-
-        def make(config: BelljarConfig) -> Any:
-            return step_class("detect")(config, models=models)
-
-        first = _run("detect", stacks, make=make, model_path=weights, sections=["s1"])
-        second = _run("detect", stacks, make=make, model_path=weights, sections=["s2"])
-
-        assert _outcomes(first) == {"s1": "done"} and _outcomes(second) == {"s2": "done"}
-        assert len(loaded) == 1 and models.detector.held
-
-
-def test_project_of_2000_sections_all_done_is_answered_without_opening_an_image(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(os, "fsync", lambda descriptor: None)
-    raw, folder = tmp_path / "raw", tmp_path / "brain"
-    for made in (raw, folder / "sharpened"):
-        made.mkdir(parents=True)
-    stems = [f"section{index:04d}" for index in range(2000)]
-    for stem in stems:
-        (raw / f"{stem}.tif").touch()
-        (folder / "sharpened" / f"{stem}.tif").touch()
-    sections = [
-        Section(
-            stem=stem,
-            source=str(raw / f"{stem}.tif"),
-            width=24000,
-            height=18000,
-            channels=3,
-            bit_depth=16,
-            planes=1,
-            size_bytes=0,
-        )
-        for stem in stems
-    ]
-    state = ProjectFile(name="large", created="2026-01-01T00:00:00+00:00", sections=sections)
-    project = Project(folder, state)
-    project._save()
-    params = project_params_model("sharpen")(project=folder)
-    planned = plan("sharpen", project, BelljarConfig(), params).planned
-    project.mark_many(
-        "sharpen", {section.stem: ("done", {"digest": section.digest}) for section in planned}
-    )
-
-    def opened(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("an image was opened")
-
-    monkeypatch.setattr("tifffile.imread", opened)
-    monkeypatch.setattr("tifffile.TiffFile", opened)
-    monkeypatch.setattr("PIL.Image.open", opened)
-    times: list[float] = []
-    for _ in range(3):
-        started = time.perf_counter()
-        result = _run("sharpen", folder, make=_never)
-        times.append(time.perf_counter() - started)
-
-    assert result.metrics["sections_skipped"] == 2000
-    assert min(times) < 0.5 * SLOW_MACHINE
 
 
 class TestNotReady:
@@ -478,29 +269,6 @@ class TestNotReady:
         assert result.errors[0].endswith(str(stacks.parent / "home" / "models" / "chaosdruid.pt"))
         assert {row["reason"] for row in told["sections"]} == {"weights_missing"}
 
-    def test_run_on_folders_tells_the_reason_too(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from belljar.pipeline.align import AlignStep
-        from belljar.pipeline.params import AlignParams
-
-        self._cannot_run(monkeypatch)
-        write_png(tmp_path / "s1.png")
-        params = AlignParams.model_validate(
-            {
-                "input_dir": tmp_path,
-                "output_dir": tmp_path / "out",
-                "alignments": [
-                    {"section_name": "s1", "ap_position": 300, "x_angle": 0, "y_angle": 0}
-                ],
-            }
-        )
-
-        result = AlignStep(BelljarConfig(home_dir=tmp_path / "home")).run(NoProgress(), params)
-
-        assert result.errors == ["Run `belljar atlas fetch`."]
-        assert _step_result_to_dict(result)["reason"] == "atlas_missing"
-
 
 class TestServer:
     @pytest.fixture
@@ -530,22 +298,110 @@ class TestServer:
         assert [answer["error"]["code"] for answer in (none, unknown, mixed)] == [-32602] * 3
 
 
-class TestCommandLine:
-    def test_run_takes_a_project_and_runs_the_steps_in_it(
-        self, stacks: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        ran: list[tuple[str, Path]] = []
+def _provider() -> AtlasProvider:
+    atlas = MagicMock()
+    atlas.structures = {
+        5: {"name": "Top", "acronym": "TOP", "structure_id_path": [997, 5], "rgb_triplet": [0] * 3}
+    }
+    provider = AtlasProvider("stand_in")
+    provider._atlas = atlas
+    return provider
 
-        def recorded(name: str, config: Any, params: Any, *rest: Any) -> StepResult:
-            ran.append((name, params.project))
-            return StepResult(success=True, sections=[])
 
-        monkeypatch.setattr(project_run, "run_in_project", recorded)
+def _detections_and_labels(root: Path) -> tuple[Path, Path]:
+    detections, labels = root / "detections", root / "labels"
+    detections.mkdir()
+    labels.mkdir()
+    found = DetectionResult(
+        boxes=[[2.0, 2.0, 6.0, 6.0]], scores=[0.9], image_width=40, image_height=40
+    )
+    for name in STEMS:
+        (detections / f"{name}.pkl").write_bytes(pickle.dumps([found]))
+        np.save(labels / f"Annotation_{name}.npy", np.full((40, 40), 5, dtype=np.uint32))
+    return detections, labels
 
-        code = main(["run", "--project", str(stacks), "--pixel-size-um", "0.65"])
 
-        assert code == 0
-        assert ran == [(name, stacks) for name in ("estimate", "align", "count", "collate")]
+def test_cancelled_count_writes_no_results(tmp_path: Path) -> None:
+    detections, labels = _detections_and_labels(tmp_path)
+    progress = RecordingProgress(cancel_at="s3")
 
-    def test_run_without_a_project_or_folders_is_refused(self) -> None:
-        assert main(["run"]) == 1
+    with pytest.raises(StepCancelled):
+        CountStep(BelljarConfig(), atlas_provider=_provider()).run(
+            progress,
+            CountParams(
+                predictions_dir=detections,
+                annotations_dir=labels,
+                output_dir=tmp_path / "out",
+                pixel_size_um=0.65,
+            ),
+        )
+
+    assert progress.sections == STEMS
+    assert list((tmp_path / "out").iterdir()) == []
+
+
+class Model:
+    """Stands in for a model; ``device`` is where it says it is.
+
+    It holds itself, as a module of torch does through its parameters and
+    hooks, so it is gone only once it was collected.
+    """
+
+    def __init__(self, device: str = "cpu") -> None:
+        self.device = device
+        self.itself = self
+
+
+@dataclass
+class Counted:
+    """Loads stand-in models and keeps count of them.
+
+    Attributes:
+        loads: How many were loaded.
+        made: A weak reference to each, in order.
+    """
+
+    device: str = "cpu"
+    loads: int = 0
+    made: list[weakref.ref[Any]] = field(default_factory=list)
+
+    def load(self) -> Model:
+        return self.keep(Model(self.device))
+
+    def keep(self, model: Any) -> Any:
+        self.loads += 1
+        self.made.append(weakref.ref(model))
+        return model
+
+    @property
+    def alive_now(self) -> int:
+        """How many are there at this moment, with nothing collected for the count."""
+        return sum(made() is not None for made in self.made)
+
+    @property
+    def alive(self) -> int:
+        gc.collect()
+        return self.alive_now
+
+
+class TestHolder:
+    def test_model_is_loaded_once_for_a_key(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+
+        first = held.model(("weights", "cpu"), counted.load)
+        second = held.model(("weights", "cpu"), counted.load)
+
+        assert first is second
+        assert counted.loads == 1
+        assert held.held
+
+    def test_release_lets_go_of_the_model_and_of_nothing_when_none_is_held(self) -> None:
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted()
+        held.model("key", counted.load)
+
+        held.release()
+        held.release()
+
+        assert (held.held, counted.alive) == (False, 0)

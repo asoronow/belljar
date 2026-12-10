@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
     from numpy.typing import NDArray
 
@@ -268,28 +268,6 @@ def load_section(key: str, manifest: RegistrationManifest | None = None) -> Fixt
             tear=_tear(row) if row["set"] == TORN else None,
             manifest_row=row,
         )
-
-
-def iter_sections(set_name: str) -> Iterator[FixtureSection]:
-    """Iterate over the sections of one set, in manifest order.
-
-    The manifest is read and the set name checked when this is called; each
-    section's arrays are loaded as the iterator reaches it.
-
-    Args:
-        set_name: ``"allen"``, ``"torn"`` or a brain name, as in the manifest
-            rows' ``set``.
-
-    Raises:
-        FileNotFoundError: If the fixtures folder is missing.
-        ValueError: If no section belongs to ``set_name``.
-    """
-    manifest = load_manifest()
-    keys = [key for key, row in manifest.sections.items() if row["set"] == set_name]
-    if not keys:
-        known = ", ".join(manifest.set_names)
-        raise ValueError(f"no sections in set {set_name!r}; the manifest has: {known}")
-    return (load_section(key, manifest) for key in keys)
 
 
 def load_exact_labels(stem: str) -> NDArray[np.uint32]:

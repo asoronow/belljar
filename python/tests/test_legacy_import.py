@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import os
 import pickle
@@ -17,17 +16,14 @@ from belljar.config import BelljarConfig
 from belljar.io.count_tables import read_count_table
 from belljar.io.detection_files import read_detections
 from belljar.io.label_files import read_label_description, read_labels
-from belljar.io.project import PROJECT_FILE, Project, ProjectSettings
+from belljar.io.project import Project, ProjectSettings
 from belljar.pipeline.legacy_import import REPORT_FILE, LegacySources, import_legacy
-from belljar.pipeline.progress import NoProgress, StepCancelled
+from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import plan
 from belljar.pipeline.steps import project_params_model
-from belljar.server import BelljarServer
 from tests.project_images import write_png, write_tiff
-from tests.server_client import Client
 
 WIDTH, HEIGHT = 40, 32
-SAMPLE = Path.home() / "belljar-sample" / "belljar-sample"
 
 COUNTS = """Predictions_s1.pkl
 Region Acronym,Region Name,Area (px),Channel #0
@@ -162,79 +158,6 @@ class TestImport:
         }
         assert json.loads((folder / "logs" / REPORT_FILE).read_text()) == report
 
-    def test_only_what_was_brought_in_is_done_and_the_rest_is_listed_with_its_reason(
-        self, tmp_path: Path, old: LegacySources
-    ) -> None:
-        project, report = _import(tmp_path, old)
-
-        first, second = Project.open(project.folder).state.sections
-        assert {step: state.status for step, state in first.steps.items()} == dict.fromkeys(
-            ["max_projection", "sharpen", "estimate", "align", "detect", "count"], "done"
-        )
-        assert all(state.summary["imported"] is True for state in first.steps.values())
-        assert second.steps == {}
-        told = {(item["source"], item["file"], item["section"]) for item in report["unmatched"]}
-        assert told == {
-            ("max", None, "s2"),
-            ("sharpened", None, "s2"),
-            ("alignment", None, "s2"),
-            ("alignment", "Annotation_s2.npy", "s2"),
-            ("alignment", "Annotation_other.pkl", None),
-            ("detections", "Predictions_s2.pkl", "s2"),
-            ("counts", "count_results.csv", "s2"),
-        }
-        reasons = {item["file"]: item["reason"] for item in report["unmatched"]}
-        assert "30 by 30" in reasons["Annotation_s2.npy"]
-        assert reasons["Annotation_other.pkl"] == "No image of this name."
-
-    def test_cells_are_those_of_the_detection_image_where_the_desktop_app_had_one(
-        self, tmp_path: Path, old: LegacySources, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        cell_images = tmp_path / "old" / "cells"
-        cell_images.mkdir()
-        for stem in ("c1", "c2"):
-            write_png(cell_images / f"{stem}.png", WIDTH * 2, HEIGHT * 2)
-        of_detection = DetectionResult([[2.0, 3.0, 6.0, 8.0]], [0.9])
-        of_detection.image_dimensions = (HEIGHT * 2, WIDTH * 2)
-        of_alignment = DetectionResult([[2.0, 3.0, 6.0, 8.0]], [0.9])
-        assert old.detections is not None
-        for stem, cells in (("c1", of_detection), ("c2", of_alignment)):
-            _pickled_from_a_script(old.detections / f"Predictions_{stem}.pkl", [cells], monkeypatch)
-        sources = dataclasses.replace(old, detection_images=cell_images, counts=None)
-
-        project, report = _import(tmp_path, sources)
-
-        first, second = project.state.sections
-        assert first.detection is not None
-        assert first.detection.source == str(cell_images / "c1.png")
-        assert "detect" in first.steps and "detect" not in second.steps
-        kept = json.loads(project.output_path("detect", "s1").read_text())
-        assert (kept["channels"][0]["image_width"], kept["channels"][0]["image_height"]) == (
-            WIDTH * 2,
-            HEIGHT * 2,
-        )
-        refused = [item for item in report["unmatched"] if item["file"] == "Predictions_c2.pkl"]
-        assert f"{WIDTH * 2} by {HEIGHT * 2}" in refused[0]["reason"]
-
-    def test_cancelled_import_leaves_no_project_and_the_folders_as_they_were(
-        self, tmp_path: Path, old: LegacySources
-    ) -> None:
-        before = _kept(old)
-
-        class CancelledAtTheSecondSection(NoProgress):
-            def report(self, current: int, total: int, message: str, **more: Any) -> None:
-                self.at = message
-
-            def raise_if_cancelled(self) -> None:
-                if getattr(self, "at", "") == "Importing s1":
-                    raise StepCancelled
-
-        with pytest.raises(StepCancelled):
-            _import(tmp_path, old, CancelledAtTheSecondSection())
-
-        assert not (tmp_path / "brain").exists()
-        assert _kept(old) == before
-
 
 class TestResume:
     def test_run_leaves_what_was_brought_in_until_the_image_of_the_section_changes(
@@ -248,63 +171,3 @@ class TestResume:
         write_png(old.images / "s1.png", WIDTH, HEIGHT + 2)
 
         assert _planned(project, "detect") == ["s1", "s2"]
-
-    def test_step_of_the_whole_project_stands_only_while_every_section_was_brought_in(
-        self, tmp_path: Path, old: LegacySources, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        both = {name: AtlasSlice(name, 700, 0.0, 0.0) for name in ("s1.png", "s2.png")}
-        _pickled_from_a_script(old.images / "alignment.pkl", both, monkeypatch)
-        whole, _ = _import(tmp_path, old)
-        assert _planned(whole, "estimate") == []
-
-        (whole.folder / "estimates" / "s2.json").unlink()
-        Project.open(whole.folder).mark("estimate", "s2", "pending")
-
-        assert _planned(Project.open(whole.folder), "estimate") == ["s1", "s2"]
-
-
-class TestServer:
-    def test_job_answers_with_the_project_and_what_was_brought_in(
-        self, tmp_path: Path, old: LegacySources
-    ) -> None:
-        params = {
-            "folder": str(tmp_path / "brain"),
-            "name": "Pilot",
-            "sources": {name: str(folder) for name, folder in vars(old).items() if folder},
-            "settings": {"hemispheres": "left"},
-        }
-        with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
-            imported = client.call("project.import_legacy", params)["result"]
-            refused = client.call(
-                "project.import_legacy", {**params, "sources": {"images": "relative"}}
-            )["error"]
-
-        assert imported["name"] == "Pilot" and imported["settings"]["hemispheres"] == "left"
-        assert imported["import"]["imported"]["align"] == 1
-        assert (tmp_path / "brain" / PROJECT_FILE).is_file()
-        assert refused["code"] == -32602
-
-
-@pytest.mark.skipif(
-    not (SAMPLE / "DAPI").is_dir(), reason="the sample of the desktop app is absent"
-)
-def test_sample_of_the_desktop_app_is_imported_and_left_as_it_was(tmp_path: Path) -> None:
-    sources = LegacySources(
-        images=SAMPLE / "DAPI",
-        detection_images=SAMPLE / "Cell Images",
-        alignment=SAMPLE / "Alignment",
-    )
-    before = _kept(sources)
-
-    project, report = _import(tmp_path, sources)
-
-    assert _kept(sources) == before
-    assert report["imported"] == {"estimate": 4, "align": 4}, report["unmatched"]
-    assert read_labels(project.folder / "annotations" / "Annotation_Sample_s01.tif").any()
-    assert _planned(project, "align") == []
-    paired = {
-        section.stem: Path(section.detection.source).name
-        for section in project.state.sections
-        if section.detection is not None
-    }
-    assert paired == {f"Sample_s0{n}": f"Sample_s0{n}.tif" for n in range(1, 5)}

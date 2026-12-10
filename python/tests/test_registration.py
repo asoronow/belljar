@@ -1,54 +1,203 @@
-"""Tests for registration quality metrics and preprocessing."""
+"""The small parts of the registration, each on inputs whose answer is known in closed form."""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+import SimpleITK as sitk
+import torch
+from torch.nn import functional
 
-from belljar.registration.preprocessing import nearest_index, resize_nearest_neighbor
+from belljar.registration.features import reduce_pair
+from belljar.registration.field import optimise_field
+from belljar.registration.labels import (
+    dense_map,
+    resample_labels,
+    sample_labels,
+)
+from belljar.registration.outline import outline_affine
+from tests import registration_synthetic as synthetic
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 
-class TestResizeNearestNeighbor:
-    def test_pixel_takes_the_label_its_centre_falls_on(self) -> None:
-        image = np.array([[1, 2], [3, 4]], dtype=np.uint32)
+@pytest.fixture(scope="module")
+def pair() -> synthetic.SyntheticPair:
+    return synthetic.synthetic_pair(bend=False)
 
-        result = resize_nearest_neighbor(image, (6, 4))
 
-        assert result.dtype == np.uint32
-        np.testing.assert_array_equal(
-            result,
-            [[1, 1, 1, 2, 2, 2], [1, 1, 1, 2, 2, 2], [3, 3, 3, 4, 4, 4], [3, 3, 3, 4, 4, 4]],
-        )
+def test_known_affine_is_recovered_from_the_two_masks(pair: synthetic.SyntheticPair) -> None:
+    transform = outline_affine(pair.mask, pair.atlas_labels > 0, threads=1)
 
-    def test_smaller_image_reads_the_pixel_under_each_centre(self) -> None:
-        image = np.arange(100, dtype=np.uint32).reshape(10, 10)
+    rows, columns = synthetic.landmarks(pair.mask)
+    found = dense_map(transform, pair.mask.shape)[rows, columns]
+    error = np.linalg.norm(found - pair.atlas_positions[rows, columns], axis=-1)
+    assert len(rows) > 50
+    assert error.mean() < 1.0
+    matrix, _ = synthetic.affine_parameters()
+    np.testing.assert_allclose(transform.GetMatrix(), matrix, atol=0.02)
 
-        result = resize_nearest_neighbor(image, (5, 2))
 
-        np.testing.assert_array_equal(result, [[21, 23, 25, 27, 29], [71, 73, 75, 77, 79]])
+ROWS, COLUMNS = 48, 60
+FULL = np.ones((ROWS, COLUMNS), bool)
 
-    @pytest.mark.parametrize(("size", "source"), [(600, 30), (601, 30), (7, 3), (5, 5)])
-    def test_larger_image_reads_every_pixel_and_each_as_often_as_the_next(
-        self, size: int, source: int
-    ) -> None:
-        read = nearest_index(size, source)
+CELL = 2 / (COLUMNS - 1)
+THIRD_OF_A_CELL = CELL / 3
 
-        assert read[0] == 0 and read[-1] == source - 1 and (np.diff(read) >= 0).all()
-        times = np.bincount(read, minlength=source)
-        assert times.max() - times.min() <= 1
-        np.testing.assert_array_equal(read, np.floor((np.arange(size) + 0.5) * source / size))
 
-    @pytest.mark.parametrize("size", [(600, 400), (1200, 80), (30, 20), (20, 10)])
-    def test_pixels_are_those_opencv_reads_by_the_centre_of_a_pixel(
-        self, size: tuple[int, int]
-    ) -> None:
-        import cv2
+def _positions(rows: int = ROWS, columns: int = COLUMNS) -> torch.Tensor:
+    """Normalised (x, y) of every cell, of shape (1, rows, columns, 2), corners at -1 and 1."""
+    return functional.affine_grid(torch.eye(2, 3)[None], (1, 1, rows, columns), align_corners=True)
 
-        labels = np.random.default_rng(0).integers(0, 255, (40, 60)).astype(np.uint8)
 
-        ours = resize_nearest_neighbor(labels, size)
+def _pattern(positions: torch.Tensor) -> torch.Tensor:
+    """A smooth feature map evaluated at the given positions: unit vectors that vary everywhere."""
+    x, y = positions[..., 0], positions[..., 1]
+    waves = [
+        torch.sin(2.0 * x + 0.3),
+        torch.cos(2.5 * y - 0.2),
+        torch.sin(1.7 * (x + y)),
+        torch.cos(2.2 * (x - y) + 0.5),
+        torch.sin(3.1 * x * y + 0.1),
+        torch.cos(1.3 * x - 2.9 * y),
+    ]
+    return functional.normalize(torch.stack(waves, dim=1), dim=1)
 
-        np.testing.assert_array_equal(
-            ours, cv2.resize(labels, size, interpolation=cv2.INTER_NEAREST_EXACT)
-        )
+
+def _bend(positions: torch.Tensor) -> torch.Tensor:
+    """A smooth displacement, in normalised units, of at most 0.08 along either axis."""
+    x, y = positions[..., 0], positions[..., 1]
+    return torch.stack(
+        [0.08 * torch.sin(math.pi * y / 2), 0.06 * torch.cos(math.pi * x / 2) * y], dim=-1
+    )
+
+
+def _resample(field: torch.Tensor) -> torch.Tensor:
+    """The control grid at the resolution of the feature maps, as (1, rows, columns, 2)."""
+    return functional.interpolate(
+        field, (ROWS, COLUMNS), mode="bicubic", align_corners=True
+    ).permute(0, 2, 3, 1)
+
+
+def test_known_smooth_displacement_is_recovered() -> None:
+    positions = _positions()
+    true = _bend(positions)
+    atlas = _pattern(positions)
+    tissue = _pattern(positions + true)
+
+    field = optimise_field(tissue, atlas, FULL, FULL, outline_weight=0.0)
+
+    assert field.shape == (1, 2, 17, 17)
+    assert not field.requires_grad
+    error = (_resample(field) - true).norm(dim=-1)
+    assert error.mean() < THIRD_OF_A_CELL
+    assert true.norm(dim=-1).mean() > 0.04
+
+
+def test_identical_feature_maps_need_no_displacement() -> None:
+    features = _pattern(_positions())
+
+    field = optimise_field(features, features, FULL, FULL)
+
+    assert field.abs().max() < CELL / 10
+
+
+def _random_pair(seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+    generator = torch.Generator().manual_seed(seed)
+    mixing = torch.randn(40, 40, generator=generator)
+    first = torch.einsum("dc,nchw->ndhw", mixing, torch.randn(1, 40, 9, 7, generator=generator))
+    second = torch.einsum("dc,nchw->ndhw", mixing, torch.randn(1, 40, 6, 8, generator=generator))
+    return first, second
+
+
+def test_reduced_features_are_unit_vectors_with_the_asked_number_of_components() -> None:
+    first, second = _random_pair()
+
+    reduced_first, reduced_second = reduce_pair(first, second, components=24)
+
+    assert reduced_first.shape == (1, 24, 9, 7)
+    assert reduced_second.shape == (1, 24, 6, 8)
+    assert reduced_first.dtype == torch.float32
+    torch.testing.assert_close(reduced_first.norm(dim=1), torch.ones(1, 9, 7))
+    torch.testing.assert_close(reduced_second.norm(dim=1), torch.ones(1, 6, 8))
+
+
+TISSUE_SHAPE = (120, 150)
+ATLAS_SHAPE = (90, 100)
+
+DISC_CENTRE = (52.0, 44.0)
+DISC_RADIUS = 25.0
+DISC_ID = 484682520
+
+SCALE = 0.7
+ANGLE = math.radians(12.0)
+TRANSLATION = (4.5, -3.25)
+
+LARGE_IDS = (2**24 + 1, 2**24 + 2, 2**24 + 3, 484682520, 2**32 - 1)
+
+
+def _similarity() -> sitk.AffineTransform:
+    """Tissue point -> atlas point: a rotation by ``ANGLE``, scaled by ``SCALE``, then shifted."""
+    transform = sitk.AffineTransform(2)
+    cos, sin = SCALE * math.cos(ANGLE), SCALE * math.sin(ANGLE)
+    transform.SetMatrix([cos, -sin, sin, cos])
+    transform.SetTranslation(TRANSLATION)
+    return transform
+
+
+def _atlas_points(shape: tuple[int, int]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Where the similarity sends every tissue pixel, worked out by hand."""
+    y, x = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float64)
+    cos, sin = SCALE * math.cos(ANGLE), SCALE * math.sin(ANGLE)
+    return cos * x - sin * y + TRANSLATION[0], sin * x + cos * y + TRANSLATION[1]
+
+
+def _disc_labels() -> NDArray[np.uint32]:
+    y, x = np.mgrid[0 : ATLAS_SHAPE[0], 0 : ATLAS_SHAPE[1]]
+    inside = np.hypot(x - DISC_CENTRE[0], y - DISC_CENTRE[1]) < DISC_RADIUS
+    return np.where(inside, DISC_ID, 0).astype(np.uint32)
+
+
+def test_resampled_boundary_lies_within_a_pixel_of_the_analytic_one() -> None:
+    resampled = resample_labels(_disc_labels(), _similarity(), TISSUE_SHAPE)
+
+    atlas_x, atlas_y = _atlas_points(TISSUE_SHAPE)
+    # A similarity scales every length by SCALE, so a distance in the atlas divided by SCALE is
+    # the distance in the tissue.
+    signed_distance = (
+        np.hypot(atlas_x - DISC_CENTRE[0], atlas_y - DISC_CENTRE[1]) - DISC_RADIUS
+    ) / SCALE
+    clear = np.abs(signed_distance) > 1.0
+
+    assert resampled.shape == TISSUE_SHAPE
+    assert resampled.dtype == np.uint32
+    assert set(np.unique(resampled)) == {0, DISC_ID}
+    assert (signed_distance < -1.0).sum() > 1000
+    np.testing.assert_array_equal(resampled[clear] == DISC_ID, signed_distance[clear] < 0)
+
+
+def test_resampling_keeps_ids_a_float_cannot_hold() -> None:
+    labels = np.array(LARGE_IDS, np.uint32).reshape(1, -1).repeat(4, axis=0)
+
+    resampled = resample_labels(labels, sitk.Transform(2, sitk.sitkIdentity), labels.shape)
+
+    np.testing.assert_array_equal(resampled, labels)
+
+
+def test_sampling_rounds_to_the_nearest_atlas_pixel_and_zeroes_what_falls_outside() -> None:
+    labels = np.array([[11, 12, 13], [21, 22, 23]], np.uint32)
+    positions = np.array(
+        [[[0.4, 0.4], [1.6, 0.6], [2.4, 1.4]], [[-0.6, 0.0], [3.0, 1.0], [1.0, 2.0]]],
+        np.float32,
+    )
+
+    sampled = sample_labels(labels, positions)
+
+    np.testing.assert_array_equal(sampled, [[11, 23, 23], [0, 0, 0]])
 
 
 def _blob_image(size: int) -> np.ndarray:
@@ -75,36 +224,6 @@ def _shift(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
     h, w = image.shape
     shifted[dy:, dx:] = image[: h - dy, : w - dx]
     return shifted
-
-
-class TestComputeRegistrationQuality:
-    """Tests for compute_registration_quality."""
-
-    def test_identical_images_score_high(self) -> None:
-        import SimpleITK as sitk
-
-        from belljar.registration.metrics import compute_registration_quality
-
-        image = sitk.GetImageFromArray(_blob_image(64))
-        metrics = compute_registration_quality(image, image)
-
-        assert metrics.mutual_information > 0
-        assert metrics.normalized_cross_correlation == pytest.approx(1.0, abs=1e-6)
-
-    def test_shifted_copy_scores_lower(self) -> None:
-        import SimpleITK as sitk
-
-        from belljar.registration.metrics import compute_registration_quality
-
-        array = _blob_image(64)
-        fixed = sitk.GetImageFromArray(array)
-        shifted = sitk.GetImageFromArray(_shift(array, 10, 0))
-
-        aligned = compute_registration_quality(fixed, fixed)
-        misaligned = compute_registration_quality(fixed, shifted)
-
-        assert misaligned.mutual_information < aligned.mutual_information
-        assert misaligned.normalized_cross_correlation < aligned.normalized_cross_correlation
 
 
 class TestMultimodalRegistrationKnownAnswer:
