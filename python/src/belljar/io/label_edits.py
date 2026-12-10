@@ -1,0 +1,188 @@
+"""What a person changed of the labels of a section after it was aligned.
+
+The labels the align step writes are never rewritten. The changes are kept
+beside them, per section, at a fixed path of the project,
+``review/labels/<stem>.json``::
+
+    {"version": 1,
+     "edits": [{"kind": "erase", "polygon": [[x, y], ...]},
+               {"kind": "repaint", "region": 315, "polygon": [[x, y], ...]}]}
+
+A polygon is given in pixels of the label map of the section, which are the
+pixels of the image it was aligned from. The edits are applied in the order
+they are listed: the pixels inside an erased polygon count as outside the
+brain, those inside a repainted one as the region it names. A section with no
+file has no edits.
+
+:func:`effective_labels` is what the count step and the review screen read,
+so that what is shown is what is counted.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from belljar.io.atomic import written_whole
+from belljar.io.project import ProjectError, project_lock
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+    from belljar.io.project import Project
+
+__all__ = [
+    "EDITS_LIMIT",
+    "VERTICES_LIMIT",
+    "LabelEdit",
+    "apply_label_edits",
+    "effective_labels",
+    "label_edits_path",
+    "read_label_edits",
+    "set_label_edits",
+]
+
+EDITS_LIMIT = 200
+VERTICES_LIMIT = 500
+_VERSION = 1
+
+_Point = Annotated[list[float], Field(min_length=2, max_length=2)]
+
+
+class LabelEdit(BaseModel):
+    """One change to the labels of a section.
+
+    Attributes:
+        kind: ``"erase"`` puts the pixels of the polygon outside the brain;
+            ``"repaint"`` gives them to a region.
+        polygon: The corners of the area, as ``[x, y]`` in pixels of the
+            label map.
+        region: The structure id a repainted area is given; None for an
+            erased one.
+    """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    kind: Literal["erase", "repaint"]
+    polygon: list[_Point] = Field(min_length=3, max_length=VERTICES_LIMIT)
+    region: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _region_goes_with_repaint(self) -> LabelEdit:
+        if (self.kind == "repaint") != (self.region is not None):
+            raise ValueError("a repainted area names a region, and an erased one names none")
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        described: dict[str, Any] = {"kind": self.kind, "polygon": self.polygon}
+        if self.region is not None:
+            described["region"] = self.region
+        return described
+
+
+def label_edits_path(project: Project, stem: str) -> Path:
+    """Where the edits of the labels of a section are kept."""
+    return project.folder / "review" / "labels" / f"{stem}.json"
+
+
+def read_label_edits(project: Project, stem: str) -> list[LabelEdit]:
+    """The edits of the labels of a section, in the order they apply; none without a file.
+
+    Raises:
+        ProjectError: If the file is there and cannot be read as edits.
+    """
+    path = label_edits_path(project, stem)
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as error:
+        raise ProjectError(f"{path} cannot be read: {error}") from error
+    edits = content.get("edits") if isinstance(content, dict) else None
+    if not isinstance(edits, list) or len(edits) > EDITS_LIMIT:
+        raise ProjectError(f"{path} does not hold the edits of a section")
+    try:
+        return [LabelEdit.model_validate(edit) for edit in edits]
+    except ValidationError as error:
+        raise ProjectError(f"{path} does not hold the edits of a section: {error}") from error
+
+
+def set_label_edits(
+    project: Project,
+    stem: str,
+    edits: Sequence[LabelEdit],
+    *,
+    shape: tuple[int, int],
+    regions: Collection[int],
+) -> None:
+    """Replace the edits of the labels of a section.
+
+    The file is written whole, and the history of the project gets one line.
+
+    Args:
+        project: The project.
+        stem: The section.
+        edits: The edits, in the order they apply.
+        shape: Height and width of the label map of the section.
+        regions: The structure ids of the atlas of the project.
+
+    Raises:
+        ValueError: If there are more edits than a section may have, a corner
+            lies outside the label map, or a region is not one of the atlas.
+    """
+    if len(edits) > EDITS_LIMIT:
+        raise ValueError(f"a section has at most {EDITS_LIMIT} edits")
+    height, width = shape
+    for index, edit in enumerate(edits):
+        if any(not (0 <= x <= width and 0 <= y <= height) for x, y in edit.polygon):
+            raise ValueError(
+                f"edit {index} has a corner outside the labels, which are "
+                f"{width} by {height} pixels"
+            )
+        if edit.region is not None and edit.region not in regions:
+            raise ValueError(
+                f"edit {index} names the region {edit.region}, which the atlas has not"
+            )
+    with project_lock(project.folder):
+        path = label_edits_path(project, stem)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        content = {"version": _VERSION, "edits": [edit.to_dict() for edit in edits]}
+        with written_whole(path) as part:
+            part.write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8")
+        project.record("review", of="labels", section=stem, edits=len(edits))
+
+
+def apply_label_edits(labels: NDArray[Any], edits: Sequence[LabelEdit]) -> NDArray[Any]:
+    """The labels with the edits applied in order; the array given is left as it is."""
+    if not edits:
+        return labels
+    # Imported here: the server reads this module to answer methods that open no image.
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    edited = labels.copy()
+    height, width = edited.shape[:2]
+    for edit in edits:
+        mask = Image.new("1", (width, height), 0)
+        ImageDraw.Draw(mask).polygon([(x, y) for x, y in edit.polygon], fill=1, outline=1)
+        edited[np.asarray(mask, dtype=bool)] = edit.region or 0
+    return edited
+
+
+def effective_labels(project: Project, stem: str) -> NDArray[Any]:
+    """The labels of a section as they are counted and shown: those of the align step, edited.
+
+    Raises:
+        ProjectError: If the edits of the section cannot be read.
+        OSError: If the labels cannot be read.
+        ValueError: If the file of the labels does not hold an array.
+    """
+    from belljar.pipeline.count import load_annotation
+
+    labels = load_annotation(project.output_path("align", stem))
+    return apply_label_edits(labels, read_label_edits(project, stem))

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from belljar.io.label_edits import label_edits_path
 from belljar.io.project import Project, ProjectError
 from belljar.io.review import read_alignment_review
 from belljar.pipeline.not_ready import not_ready
@@ -384,7 +385,11 @@ def plan(
             continue
         try:
             inputs = _inputs(step_name, project, by_stem[stem], params)
-            read[stem] = (inputs, [_identity(what, path) for what, path in inputs.items()])
+            identities: list[Any] = [_identity(what, path) for what, path in inputs.items()]
+            if step_name == "count":
+                # The labels are counted as a person edited them.
+                identities.append(_file_identity(label_edits_path(project, stem)))
+            read[stem] = (inputs, identities)
         except _NoInput as missing:
             outcome: Outcome = "failed" if missing.failure else "skipped"
             run.outcomes[stem] = (outcome, missing.reason, str(missing))

@@ -341,5 +341,35 @@
     "width": 8,
     "height": 6,
     "outlines_png": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAD+Bd/7AAAAGUlEQVR4nGNgQAL/////j8wHASZ0gcGoAADf5AQHkX9IRQAAAABJRU5ErkJggg=="
+  },
+  "review.labels.set": {
+    "section": "s1",
+    "width": 8,
+    "height": 6,
+    "edits": [
+      {
+        "kind": "erase",
+        "polygon": [
+          [
+            4.0,
+            0.0
+          ],
+          [
+            8.0,
+            0.0
+          ],
+          [
+            8.0,
+            3.0
+          ],
+          [
+            4.0,
+            3.0
+          ]
+        ]
+      }
+    ],
+    "edits_limit": 200,
+    "vertices_limit": 500
   }
 }

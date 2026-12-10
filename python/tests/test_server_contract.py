@@ -139,6 +139,14 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         "review.alignment.set", {**stacked, "sections": {"s1": "accepted", "s3": "flagged"}}
     )
     answers["view.label_outlines"] = result("view.label_outlines", {**stacked, "section": "s1"})
+    answers["review.labels.set"] = result(
+        "review.labels.set",
+        {
+            **stacked,
+            "section": "s1",
+            "edits": [{"kind": "erase", "polygon": [[4, 0], [8, 0], [8, 3], [4, 3]]}],
+        },
+    )
     # The recent projects name a folder by its real path, the project by the path given.
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))
 

@@ -82,6 +82,7 @@ from belljar.io.count_tables import (
 )
 from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
+from belljar.io.label_edits import effective_labels
 from belljar.io.label_files import read_label_description, read_labels
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
@@ -700,7 +701,7 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
             try:
                 predictions = load_predictions(planned.inputs["detections"])
-                annotation = load_annotation(planned.inputs["annotation"])
+                annotation = effective_labels(run.project, planned.stem)
                 check_one_image(
                     planned.inputs["detections"],
                     predictions,

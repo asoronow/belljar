@@ -149,6 +149,23 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     reviewed, adds one line to the history and answers as
     ``review.positions.get``. A section without an estimate or named twice,
     or a value out of its range, is answered with -32602.
+``review.labels.get``, ``review.labels.set``
+    The edits a person made to the labels of an aligned section, as
+    :mod:`belljar.io.label_edits` keeps them. Params ``{"project": str,
+    "section": str}``, and for ``set`` also ``"edits"``, the whole list
+    that takes the place of the one kept: ``[{"kind": "erase" |
+    "repaint", "polygon": [[x, y], ...], "region": int}]``, the region
+    for a repainted area only. Both answer ``{"section": str, "width":
+    int, "height": int, "edits": [...], "edits_limit": int,
+    "vertices_limit": int}``, the size being that of the label map the
+    polygons are given in. Too many edits or corners, a corner outside
+    the label map and a region the atlas has not are answered with
+    -32602. ``view.label_outlines`` and ``view.label_at`` answer of the
+    labels with these edits applied, as the count step reads them.
+``view.regions``
+    Params ``{"project": str}``; the regions of the atlas of the project,
+    ``{"regions": [{"id": int, "acronym": str, "name": str}]}``, by
+    acronym.
 ``view.tiles_status``
     Params ``{"folder": str, "sections": [str]}``, the sections optional;
     tells how the display tiles of the sections named, or of every section
@@ -372,6 +389,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 
 from belljar.config import BelljarConfig
 from belljar.io import recent_projects
+from belljar.io.label_edits import LabelEdit
 from belljar.io.positions import SectionPosition, get_positions, set_positions
 from belljar.io.project import (
     STEPS,
@@ -705,7 +723,7 @@ class BelljarServer:
         self._steps_config: BelljarConfig | None = None
         # Only the viewer thread reads or writes this one.
         self._atlas_view: AtlasView | None = None
-        self._labels_read: tuple[tuple[str, int], NDArray[Any]] | None = None
+        self._labels_read: tuple[tuple[str, int, int], NDArray[Any]] | None = None
 
         self.register_control("ping", self._ping)
         self.register_control("config.get", self._get_config)
@@ -735,6 +753,9 @@ class BelljarServer:
         self.register_view("view.region_at", self._view_region_at)
         self.register_view("view.label_outlines", self._view_label_outlines)
         self.register_view("view.label_at", self._view_label_at)
+        self.register_view("view.regions", self._view_regions)
+        self.register_view("review.labels.get", self._review_labels_get)
+        self.register_view("review.labels.set", self._review_labels_set)
         self.register_control("review.alignment.get", _review_alignment_get)
         self.register_control("review.alignment.set", _review_alignment_set)
         for step_name in STEP_NAMES:
@@ -977,18 +998,83 @@ class BelljarServer:
         request = _project_request(_LabelAtParams, "view.label_at", params)
         return lambda: self._label_at(request)
 
+    def _view_regions(self, params: Any) -> ViewRun:
+        request = _project_request(_ReviewParams, "view.regions", params)
+        return lambda: self._regions(request)
+
+    def _review_labels_get(self, params: Any) -> ViewRun:
+        request = _project_request(_LabelParams, "review.labels.get", params)
+        return lambda: self._label_edits(request)
+
+    def _review_labels_set(self, params: Any) -> ViewRun:
+        request = _project_request(_LabelEditsSetParams, "review.labels.set", params)
+        return lambda: self._set_label_edits(request)
+
+    def _structures(self, project: Project) -> dict[int, dict[str, Any]]:
+        config = self.config.with_age_range(project.state.settings.age)
+        return self._atlas.provider(config).structure_map
+
+    def _regions(self, request: _ReviewParams) -> dict[str, Any]:
+        with _project_errors():
+            project = Project.open(request.project)
+        regions = [
+            {"id": structure_id, "acronym": entry["acronym"], "name": entry["name"]}
+            for structure_id, entry in self._structures(project).items()
+            if structure_id > 0
+        ]
+        return {"regions": sorted(regions, key=lambda region: region["acronym"].lower())}
+
+    def _label_edits(self, request: _LabelParams) -> dict[str, Any]:
+        from belljar.io.label_edits import EDITS_LIMIT, VERTICES_LIMIT, read_label_edits
+
+        project, labels = self._labels(request)
+        height, width = labels.shape[:2]
+        with _project_errors():
+            edits = read_label_edits(project, request.section)
+        return {
+            "section": request.section,
+            "width": width,
+            "height": height,
+            "edits": [edit.to_dict() for edit in edits],
+            "edits_limit": EDITS_LIMIT,
+            "vertices_limit": VERTICES_LIMIT,
+        }
+
+    def _set_label_edits(self, request: _LabelEditsSetParams) -> dict[str, Any]:
+        from belljar.io.label_edits import set_label_edits
+
+        project, labels = self._labels(request)
+        height, width = labels.shape[:2]
+        # The atlas is loaded only when a region has to be looked up in it.
+        repainted = any(edit.region is not None for edit in request.edits)
+        try:
+            with _project_errors():
+                set_label_edits(
+                    project,
+                    request.section,
+                    request.edits,
+                    shape=(height, width),
+                    regions=self._structures(project).keys() if repainted else (),
+                )
+        except ValueError as error:
+            raise InvalidParams(str(error)) from error
+        return self._label_edits(request)
+
     def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
-        """The labels the align step wrote for a section, read once while the file is the same."""
-        from belljar.pipeline.count import load_annotation
+        """The labels of a section as they are counted, read once while their files are the same."""
+        from belljar.io.label_edits import effective_labels, label_edits_path
 
         with _project_errors():
             project = Project.open(request.project)
             if not project.is_done("align", request.section):
                 raise InvalidParams(f"the section {request.section} is not aligned")
         path = project.output_path("align", request.section)
-        key = (str(path), path.stat().st_mtime_ns)
+        edits = label_edits_path(project, request.section)
+        edited = edits.stat().st_mtime_ns if edits.is_file() else 0
+        key = (str(path), path.stat().st_mtime_ns, edited)
         if self._labels_read is None or self._labels_read[0] != key:
-            self._labels_read = (key, load_annotation(path))
+            with _project_errors():
+                self._labels_read = (key, effective_labels(project, request.section))
         return project, self._labels_read[1]
 
     def _label_outlines(self, request: _LabelOutlinesParams) -> dict[str, Any]:
@@ -1011,9 +1097,7 @@ class BelljarServer:
                 f"{width} by {height} pixels"
             )
         structure_id = int(labels[request.y, request.x])
-        config = self.config.with_age_range(project.state.settings.age)
-        structures = self._atlas.provider(config).structure_map
-        entry = structures.get(structure_id) if structure_id else None
+        entry = self._structures(project).get(structure_id) if structure_id else None
         return {
             "id": structure_id,
             "acronym": None if entry is None else entry["acronym"],
@@ -1590,6 +1674,10 @@ class _ReviewSetParams(_ReviewParams):
 
 class _LabelParams(_ReviewParams):
     section: str
+
+
+class _LabelEditsSetParams(_LabelParams):
+    edits: list[LabelEdit]
 
 
 class _LabelOutlinesParams(_LabelParams):
