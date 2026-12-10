@@ -1,4 +1,6 @@
+import type { LegacySource } from "../api.mjs";
 import type { AgeRange } from "./ages.mjs";
+import { isRecord } from "./json.mjs";
 
 export interface Choice<Value extends string> {
   readonly value: Value;
@@ -15,8 +17,9 @@ export const AGE_CHOICES = [
 ] as const satisfies readonly Choice<AgeRange>[];
 
 export const HEMISPHERE_CHOICES = [
-  { value: "one", label: "One hemisphere" },
-  { value: "both", label: "Both" },
+  { value: "whole", label: "Whole section" },
+  { value: "left", label: "Left half" },
+  { value: "right", label: "Right half" },
 ] as const satisfies readonly Choice<string>[];
 
 export const IMAGE_TYPE_CHOICES = [
@@ -44,7 +47,7 @@ export const EMPTY_FORM: NewProjectForm = {
   folder: null,
   age: "adult",
   pixelSize: "",
-  hemispheres: "both",
+  hemispheres: "whole",
   imageType: "auto",
 };
 
@@ -117,6 +120,71 @@ export function createParams(form: NewProjectForm): CreateParams | null {
       hemispheres: form.hemispheres,
     },
   };
+}
+
+export const LEGACY_FOLDERS = [
+  { source: "max", label: "Max projections" },
+  { source: "sharpened", label: "Sharpened images" },
+  { source: "alignment", label: "Alignment" },
+  { source: "detections", label: "Detections" },
+  { source: "counts", label: "Counts" },
+] as const satisfies readonly { readonly source: LegacySource; readonly label: string }[];
+
+/** The folders of an older version that were chosen, by what they hold. */
+export type LegacyFolders = Readonly<Partial<Record<LegacySource, string>>>;
+
+export interface ImportParams {
+  readonly [name: string]: unknown;
+  readonly folder: string;
+  readonly sources: LegacyFolders & { readonly images: string };
+  readonly settings: CreateParams["settings"];
+}
+
+/** The params of `project.import_legacy` for a form that needs nothing more, or null. */
+export function importParams(form: NewProjectForm, folders: LegacyFolders): ImportParams | null {
+  const create = createParams(form);
+  if (create === null) {
+    return null;
+  }
+  return { folder: create.folder, sources: { ...folders, images: create.images }, settings: create.settings };
+}
+
+export function importingText(current: number, total: number, message: string): string {
+  if (total <= 0) {
+    return "Reading the images";
+  }
+  const verb = message.startsWith("Importing") ? "Importing section" : "Reading image";
+  return `${verb} ${String(Math.min(current + 1, total))} of ${String(total)}`;
+}
+
+export interface NotImported {
+  /** The first of what was not brought in, each as a line. */
+  readonly lines: readonly string[];
+  /** How many more there are than the lines say. */
+  readonly more: number;
+}
+
+const NOT_IMPORTED_SHOWN = 5;
+
+/** What an import says it did not bring in, from the answer of `project.import_legacy`. */
+export function notImportedOf(result: unknown): NotImported {
+  const report = isRecord(result) ? result["import"] : null;
+  const unmatched = isRecord(report) && Array.isArray(report["unmatched"]) ? report["unmatched"] : [];
+  const lines: string[] = [];
+  for (const item of unmatched) {
+    if (!isRecord(item) || typeof item["reason"] !== "string" || typeof item["source"] !== "string") {
+      continue;
+    }
+    const { file, section, source, reason } = item;
+    const label = LEGACY_FOLDERS.find((folder) => folder.source === source)?.label ?? source;
+    const what = typeof file === "string" ? file : typeof section === "string" ? `${section}, ${label.toLowerCase()}` : label;
+    lines.push(`${what}: ${reason}`);
+  }
+  return { lines: lines.slice(0, NOT_IMPORTED_SHOWN), more: Math.max(0, lines.length - NOT_IMPORTED_SHOWN) };
+}
+
+export function notImportedText(count: number): string {
+  return count === 1 ? "Imported. 1 item was not brought in" : `Imported. ${String(count)} items were not brought in`;
 }
 
 export function creatingText(current: number, total: number): string {

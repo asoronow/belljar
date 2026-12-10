@@ -246,20 +246,20 @@ test("the strip gives each step its done count and a mark", () => {
 
 test("the meta line tells the sections and the settings in words", () => {
   const settings = parseSettings({
-    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
   });
 
-  assert.equal(projectMeta(status([]), settings), "10 sections · P7-10 · 0.65 µm / px · One hemisphere · Fluorescence");
+  assert.equal(projectMeta(status([]), settings), "10 sections · P7-10 · 0.65 µm / px · Left halves of the image · Fluorescence");
 });
 
 test("the meta line says when the pixel size is not set", () => {
   const settings = parseSettings({
-    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" },
+    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
   });
 
   assert.equal(
     projectMeta(status([]), settings),
-    "10 sections · Adult · Pixel size not set · Both hemispheres · Automatic image type",
+    "10 sections · Adult · Pixel size not set · Whole sections · Automatic image type",
   );
   assert.equal(projectMeta(status([]), null), "10 sections");
 });

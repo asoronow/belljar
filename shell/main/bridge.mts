@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import {
   FOLDER_PURPOSES,
   JOB_METHODS,
+  LEGACY_SOURCES,
   SERVER_METHODS,
   SHELL_METHODS,
   STEP_METHODS,
@@ -90,6 +91,9 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "review.alignment.set": 30_000,
   "view.label_outlines": 120_000,
   "view.label_at": 120_000,
+  "review.labels.get": 120_000,
+  "review.labels.set": 120_000,
+  "view.regions": 120_000,
 };
 
 /**
@@ -104,9 +108,9 @@ type ParamsCheck = (params: Params) => Checked;
 
 const AGES: readonly string[] = AGE_RANGES;
 const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
-const HEMISPHERES = ["both", "one"];
+const HEMISPHERES = ["whole", "left", "right"];
 const NAME_LIMIT = 200;
-const SLICE_HEMISPHERES = ["W", "L"];
+const SLICE_HEMISPHERES = ["W", "L", "R"];
 const TILT_MODELS = ["rotation", "linear"];
 const SLICE_SIZES = [16, 8192] as const;
 const SECTIONS_LIMIT = 10_000;
@@ -177,6 +181,32 @@ function settingsProblem(settings: Record<string, unknown>): string | null {
   return null;
 }
 
+/** Check the name and the settings a project is made with, and put them among the params passed on. */
+function nameAndSettingsProblem(params: Params, passed: Record<string, unknown>): string | null {
+  const name = params["name"];
+  if (name !== undefined) {
+    if (typeof name !== "string" || name.trim() === "") {
+      return "name must be a word or more";
+    }
+    if (name.trim().length > NAME_LIMIT) {
+      return `name must be ${String(NAME_LIMIT)} characters at most`;
+    }
+    passed["name"] = name.trim();
+  }
+  const settings = params["settings"];
+  if (settings !== undefined) {
+    if (!isRecord(settings)) {
+      return "settings must be an object of named values";
+    }
+    const wrong = settingsProblem(settings);
+    if (wrong !== null) {
+      return wrong;
+    }
+    passed["settings"] = { ...settings };
+  }
+  return null;
+}
+
 const projectCreate: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "images", "name", "settings"]);
   if (problem !== null) {
@@ -186,28 +216,40 @@ const projectCreate: ParamsCheck = (params) => {
     return refuse("images must be the absolute path of a folder");
   }
   const passed: Record<string, unknown> = { folder: params["folder"], images: params["images"] };
-  const name = params["name"];
-  if (name !== undefined) {
-    if (typeof name !== "string" || name.trim() === "") {
-      return refuse("name must be a word or more");
-    }
-    if (name.trim().length > NAME_LIMIT) {
-      return refuse(`name must be ${String(NAME_LIMIT)} characters at most`);
-    }
-    passed["name"] = name.trim();
+  const wrong = nameAndSettingsProblem(params, passed);
+  return wrong === null ? { ok: true, params: passed } : refuse(wrong);
+};
+
+const projectImportLegacy: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "sources", "name", "settings"]);
+  if (problem !== null) {
+    return refuse(problem);
   }
-  const settings = params["settings"];
-  if (settings !== undefined) {
-    if (!isRecord(settings)) {
-      return refuse("settings must be an object of named values");
-    }
-    const wrong = settingsProblem(settings);
-    if (wrong !== null) {
-      return refuse(wrong);
-    }
-    passed["settings"] = { ...settings };
+  const sources = params["sources"];
+  if (!isRecord(sources)) {
+    return refuse("sources must be an object of folders");
   }
-  return { ok: true, params: passed };
+  const extra = unknownField(sources, ["images", ...LEGACY_SOURCES]);
+  if (extra !== null) {
+    return refuse(`${extra} is not a folder of an older version`);
+  }
+  if (!isAbsolutePath(sources["images"])) {
+    return refuse("sources.images must be the absolute path of a folder");
+  }
+  const folders: Record<string, string> = { images: sources["images"] };
+  for (const source of LEGACY_SOURCES) {
+    const given = sources[source];
+    if (given === undefined) {
+      continue;
+    }
+    if (!isAbsolutePath(given)) {
+      return refuse(`sources.${source} must be the absolute path of a folder`);
+    }
+    folders[source] = given;
+  }
+  const passed: Record<string, unknown> = { folder: params["folder"], sources: folders };
+  const wrong = nameAndSettingsProblem(params, passed);
+  return wrong === null ? { ok: true, params: passed } : refuse(wrong);
 };
 
 const buildTiles: ParamsCheck = (params) => {
@@ -327,6 +369,49 @@ const labelAt: ParamsCheck = (params) => labelParams(params, ["x", "y"]);
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
+
+const labelsGet: ParamsCheck = (params) => labelParams(params, []);
+
+const EDITS_LIMIT = 200;
+const VERTICES_LIMIT = 500;
+
+/** One edit of the labels of a section as it is passed on, or null when it is not written as one. */
+function labelEdit(edit: unknown): Record<string, unknown> | null {
+  if (!isRecord(edit) || unknownField(edit, ["kind", "polygon", "region"]) !== null) {
+    return null;
+  }
+  const { kind, polygon, region } = edit;
+  if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > VERTICES_LIMIT) {
+    return null;
+  }
+  const corners: [number, number][] = [];
+  for (const corner of polygon) {
+    const [x, y]: unknown[] = Array.isArray(corner) ? corner : [];
+    if (!Array.isArray(corner) || corner.length !== 2 || !isFiniteNumber(x) || !isFiniteNumber(y)) {
+      return null;
+    }
+    corners.push([x, y]);
+  }
+  if (kind === "erase" && region === undefined) {
+    return { kind, polygon: corners };
+  }
+  return kind === "repaint" && typeof region === "number" && Number.isInteger(region) && region > 0
+    ? { kind, polygon: corners, region }
+    : null;
+}
+
+const labelsSet: ParamsCheck = (params) => {
+  const { edits, ...rest } = params;
+  const checked = labelParams(rest, []);
+  if (!checked.ok) {
+    return checked;
+  }
+  const passed = Array.isArray(edits) && edits.length <= EDITS_LIMIT ? edits.map(labelEdit) : null;
+  if (passed === null || passed.includes(null)) {
+    return refuse("edits must be a list of erased and repainted polygons");
+  }
+  return { ok: true, params: { ...checked.params, edits: passed } };
+};
 
 /** The cut of the atlas a query names, as it is passed on, or what is wrong with it. */
 function sliceParams(params: Params, more: readonly string[]): Checked {
@@ -511,6 +596,7 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "project.open": folderAndSections,
   "project.status": folderAndSections,
   "project.create": projectCreate,
+  "project.import_legacy": projectImportLegacy,
   "view.build_tiles": buildTiles,
   "view.tiles_status": buildTiles,
   "view.atlas_slice": atlasSlice,
@@ -531,6 +617,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "review.alignment.set": reviewSet,
   "view.label_outlines": labelOutlines,
   "view.label_at": labelAt,
+  "review.labels.get": labelsGet,
+  "review.labels.set": labelsSet,
+  "view.regions": reviewGet,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
@@ -585,6 +674,9 @@ const IN_PROJECT_METHODS: readonly ServerMethod[] = [
   "review.alignment.set",
   "view.label_outlines",
   "view.label_at",
+  "review.labels.get",
+  "review.labels.set",
+  "view.regions",
 ];
 
 const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";
@@ -623,7 +715,8 @@ export function createBridge(targets: BridgeTargets): Bridge {
     }
     // The server answers with the folder as it keeps it, which can be spelled otherwise
     // than the one that was chosen.
-    const folder = method === "project.create" || method === "project.open" ? folderOf(result) : null;
+    const made = method === "project.create" || method === "project.import_legacy";
+    const folder = made || method === "project.open" ? folderOf(result) : null;
     if (folder !== null) {
       listed.add(folder);
     }
@@ -641,6 +734,15 @@ export function createBridge(targets: BridgeTargets): Bridge {
       }
       const images = params?.["images"];
       return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
+    }
+    if (method === "project.import_legacy") {
+      if (typeof folder !== "string" || !chosen.has(folder)) {
+        return "folder is not one chosen in this window";
+      }
+      const sources = params?.["sources"];
+      const given = isRecord(sources) ? Object.entries(sources) : [];
+      const strange = given.find(([, source]) => typeof source !== "string" || !chosen.has(source));
+      return strange === undefined ? null : `sources.${strange[0]} is not a folder chosen in this window`;
     }
     if (STEP_METHODS.some((step) => step === method) || IN_PROJECT_METHODS.includes(method)) {
       const project = params?.["project"];

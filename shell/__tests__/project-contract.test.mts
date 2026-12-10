@@ -8,7 +8,7 @@ import { afterEach, test } from "node:test";
 
 import { isRecord, type Progress } from "../api.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
-import { creatingText } from "../renderer/new-project-model.mjs";
+import { creatingText, notImportedOf } from "../renderer/new-project-model.mjs";
 import { parseRecent, parseSettings, parseStatus, projectMeta, rowOf, stripOf } from "../renderer/projects-model.mjs";
 import { parseSections } from "../renderer/section-model.mjs";
 
@@ -67,7 +67,7 @@ test("the project the server opens without its sections gives the meta line", as
   assert.equal(opened["folder"], "/fixture/brain");
   assert.equal(
     projectMeta(status, parseSettings(opened)),
-    "3 sections · Adult · Pixel size not set · Both hemispheres · Automatic image type",
+    "3 sections · Adult · Pixel size not set · Whole sections · Automatic image type",
   );
 });
 
@@ -79,6 +79,20 @@ test("the project the server creates lists its sections by the size of their ima
     { stem: "s2", meta: "8 × 6", state: "empty" },
     { stem: "s3", meta: "8 × 6", state: "empty" },
   ]);
+});
+
+test("what the server did not bring in of an older version is read from its answer", async () => {
+  const imported = (await answers())["project.import_legacy"];
+
+  assert.equal(parseSections(imported, 6)?.length, 3);
+  assert.deepEqual(notImportedOf(imported), {
+    lines: [
+      "other.tif: No image of this name.",
+      "s2, max projections: No file for this section.",
+      "s3, max projections: No file for this section.",
+    ],
+    more: 0,
+  });
 });
 
 test("the progress of a creation counts the images read, and ends at their count", async () => {

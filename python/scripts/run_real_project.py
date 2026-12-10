@@ -162,7 +162,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work", type=Path, required=True, help="Folder everything is kept in")
     parser.add_argument("--pixel-size", type=float, default=None, help="Micrometres per pixel")
     parser.add_argument(
-        "--hemispheres", choices=["both", "one"], default="both", help="What a section holds"
+        "--hemispheres",
+        choices=["whole", "left", "right"],
+        default="whole",
+        help="What an image shows: a whole section, or the half on its left or on its right",
     )
     parser.add_argument(
         "--steps", nargs="+", default=[*STEPS, *AGAIN], choices=[*STEPS, *AGAIN], help="What to run"

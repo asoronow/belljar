@@ -12,5 +12,5 @@ Section images stained with DAPI or Nissl, named and ordered as described in [Ge
 
 | Option | What it does |
 | --- | --- |
-| Hemispheres | Whether the images are sections with both hemispheres or a single hemisphere. |
+| Each image shows | A whole section, the left half or the right half, as it lies in the image. |
 | Section spacing | Optional. The spacing between your sections in microns, which assists the prediction. |

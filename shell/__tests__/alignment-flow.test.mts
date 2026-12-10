@@ -21,6 +21,17 @@ import {
   reviewSummary,
   type ReviewSection,
 } from "../renderer/alignment-model.mjs";
+import {
+  closed,
+  editText,
+  isDirty,
+  parseLabelEdits,
+  parseRegions,
+  regionNamed,
+  saveParams,
+  toLabels,
+  type LabelEdit,
+} from "../renderer/label-edits-model.mjs";
 import { parseStatus } from "../renderer/projects-model.mjs";
 import { rowsOf } from "../renderer/run-model.mjs";
 
@@ -149,6 +160,59 @@ test("the stand-in answers the review and the outlines in the shape the real ser
   assert.deepEqual(shapeOf(set.result), shapeOf(read["review.alignment.set"]));
   assert.deepEqual(shapeOf(drawn.result), shapeOf(read["view.label_outlines"]));
   assert.ok(parseReview(read["review.alignment.set"]) !== null && parseOutlines(read["view.label_outlines"]) !== null);
+});
+
+test("an area drawn on a section is kept as an edit of its labels, in the shape the real server answers", async () => {
+  const bridge = await shell();
+  const read: unknown = JSON.parse(await readFile(FIXTURE, "utf8"));
+  assert.ok(isRecord(read));
+  const section = { project: FOLDER, section: "s1" };
+  const listed = await bridge("view.regions", { project: FOLDER });
+  const regions = listed.ok ? parseRegions(listed.result) : null;
+  const before = await bridge("review.labels.get", section);
+  const kept = before.ok ? parseLabelEdits(before.result) : null;
+  assert.ok(regions !== null && kept !== null);
+  const corners = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 9000 }].map((corner) => toLabels(corner, { width: 4000, height: 4400 }, kept.size));
+
+  assert.deepEqual(corners, [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 220 }]);
+  assert.equal(regionNamed(regions, "th")?.id, 549);
+  assert.equal(regionNamed(regions, "TH · Thalamus")?.id, 549);
+  assert.equal(regionNamed(regions, "hippocampal formation")?.id, 1089);
+  assert.equal(regionNamed(regions, "cortex"), null);
+  assert.equal(closed("erase", corners.slice(0, 2), null, kept.verticesLimit), null);
+  assert.equal(closed("repaint", corners, null, kept.verticesLimit), null);
+  const edits: LabelEdit[] = [];
+  for (const edit of [closed("erase", corners, null, kept.verticesLimit), closed("repaint", corners, regionNamed(regions, "TH"), kept.verticesLimit)]) {
+    assert.ok(edit !== null);
+    edits.push(edit);
+  }
+  assert.deepEqual(edits.map((edit) => editText(edit, regions)), ["Erase", "Repaint · TH"]);
+  assert.equal(isDirty(kept.edits, edits), true);
+
+  const saved = await bridge("review.labels.set", saveParams(FOLDER, "s1", edits));
+  const again = await bridge("review.labels.get", section);
+
+  assert.ok(saved.ok && again.ok);
+  assert.deepEqual(parseLabelEdits(again.result)?.edits, edits);
+  assert.equal(isDirty(parseLabelEdits(saved.result)?.edits ?? [], edits), false);
+  assert.deepEqual(shapeOf(saved.result), shapeOf(read["review.labels.set"]));
+  assert.ok(parseLabelEdits(read["review.labels.set"]) !== null);
+});
+
+test("an edit that is not an erased or a repainted polygon does not reach the server", async () => {
+  const bridge = await shell();
+  const triangle = [[0, 0], [10, 0], [10, 10]];
+  const refused = async (edit: Record<string, unknown>): Promise<string | null> => {
+    const outcome = await bridge("review.labels.set", { project: FOLDER, section: "s1", edits: [edit] });
+    return outcome.ok ? null : outcome.error.kind;
+  };
+
+  assert.equal(await refused({ kind: "erase", polygon: triangle.slice(0, 2) }), "refused");
+  assert.equal(await refused({ kind: "erase", polygon: triangle, region: 315 }), "refused");
+  assert.equal(await refused({ kind: "repaint", polygon: triangle }), "refused");
+  assert.equal(await refused({ kind: "repaint", polygon: [[0, 0], [10, "0"], [10, 10]], region: 315 }), "refused");
+  assert.equal(await refused({ kind: "repaint", polygon: triangle, region: 315, note: "x" }), "refused");
+  assert.equal(await refused({ kind: "repaint", polygon: triangle, region: 315 }), null);
 });
 
 test("a review is asked only of a project the window was shown, in params the bridge knows", async () => {

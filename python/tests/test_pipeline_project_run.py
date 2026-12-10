@@ -15,9 +15,11 @@ from belljar.atlas import files as atlas_files
 from belljar.cli import main
 from belljar.config import BelljarConfig
 from belljar.io.label_files import LEFT_SIDE, RIGHT_SIDE
+from belljar.io.positions import SectionPosition, set_positions
 from belljar.io.project import Project, ProjectError, ProjectFile, Section
 from belljar.pipeline import detect as detect_module
 from belljar.pipeline import project_run
+from belljar.pipeline.estimate import _alignments_as_first_version
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.pipeline.project_run import DEPENDS_ON, STEP_ORDER, plan, run_in_project
 from belljar.pipeline.shared_models import SharedModels
@@ -252,18 +254,55 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
-    def test_estimate_places_left_halves_in_a_project_of_single_hemispheres(
-        self, stacks: Path, estimator: list[str]
+    @pytest.mark.parametrize(("shown", "half"), [("left", "L"), ("right", "R")])
+    def test_estimate_places_the_half_of_the_image_the_project_says_its_images_show(
+        self, stacks: Path, estimator: list[str], shown: str, half: str
     ) -> None:
         project = Project.open(stacks)
-        project.set_settings(project.state.settings.model_copy(update={"hemispheres": "one"}))
+        project.set_settings(project.state.settings.model_copy(update={"hemispheres": shown}))
 
         assert _run("estimate", stacks).success
 
         placed = json.loads((stacks / "estimates" / "s1.json").read_text())
         table = json.loads((stacks / "estimates" / "estimates.json").read_text())
-        assert placed["alignment"]["hemisphere"] == "L"
-        assert {row["hemisphere"] for row in table["alignments"]} == {"L"}
+        assert placed["alignment"]["hemisphere"] == half
+        assert {row["hemisphere"] for row in table["alignments"]} == {half}
+
+    def test_estimate_run_again_keeps_an_edited_position_unless_told_to_discard(
+        self, stacks: Path, estimator: list[str]
+    ) -> None:
+        _run("estimate", stacks)
+        moved = SectionPosition(
+            section="s2", ap=555.0, angle_x=1.0, angle_y=0.0, angles_linked=False
+        )
+        set_positions(Project.open(stacks), [moved])
+
+        def plane() -> float:
+            placed = json.loads((stacks / "estimates" / "s2.json").read_text())
+            return float(placed["alignment"]["ap_position"])
+
+        kept = _run("estimate", stacks, force=True)
+        held = plane()
+        discarded = _run("estimate", stacks, force=True, discard_edits=True)
+
+        assert held == 555.0 and kept.metrics["positions_kept"] == 1
+        assert "1 edited position is kept: s2" in kept.warnings
+        assert plane() != 555.0 and discarded.metrics["positions_kept"] == 0
+        assert json.loads((stacks / "estimates" / "review.json").read_text())["edited"] == []
+
+    def test_first_version_estimator_keeps_each_plane_and_shares_the_mean_angles(self) -> None:
+        said = [
+            {"section_name": "a", "z_position": 700.0, "x_angle": 2.0, "y_angle": -1.0},
+            {"section_name": "b", "z_position": 300.0, "x_angle": 4.0, "y_angle": 3.0},
+        ]
+
+        placed = _alignments_as_first_version(said, "L")
+
+        assert [(a["ap_position"], a["x_angle"], a["y_angle"]) for a in placed] == [
+            (700.0, 3.0, 1.0),
+            (300.0, 3.0, 1.0),
+        ]
+        assert {a["hemisphere"] for a in placed} == {"L"}
 
     @pytest.mark.parametrize("name", ["estimate", "count"])
     def test_step_of_the_whole_project_takes_no_sections(self, stacks: Path, name: str) -> None:

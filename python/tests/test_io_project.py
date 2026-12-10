@@ -139,9 +139,15 @@ class TestCreate:
         assert Project.create(tmp_path / "cohort 3", images).state.name == "cohort 3"
         assert Project.create(tmp_path / "p", images, name="Pilot").state.name == "Pilot"
 
-    def test_settings_default_to_an_adult_brain_of_both_hemispheres(self, project: Project) -> None:
+    @pytest.mark.parametrize(("earlier", "now"), [("both", "whole"), ("one", "left")])
+    def test_hemispheres_as_an_earlier_project_states_them_mean_what_they_meant(
+        self, earlier: str, now: str
+    ) -> None:
+        assert ProjectSettings.model_validate({"hemispheres": earlier}).hemispheres == now
+
+    def test_settings_default_to_an_adult_brain_shown_whole(self, project: Project) -> None:
         assert project.state.settings == ProjectSettings(
-            pixel_size_um=None, age="adult", image_type="auto", hemispheres="both"
+            pixel_size_um=None, age="adult", image_type="auto", hemispheres="whole"
         )
 
     def test_settings_given_are_kept(self, tmp_path: Path, images: Path) -> None:
@@ -149,7 +155,7 @@ class TestCreate:
             pixel_size_um=0.65,
             age="p11_17",
             image_type="brightfield",
-            hemispheres="one",
+            hemispheres="left",
         )
 
         Project.create(tmp_path / "p", images, settings=settings)
@@ -1495,14 +1501,14 @@ class TestSettings:
     def test_settings_are_replaced_and_the_history_takes_what_changed(
         self, project: Project
     ) -> None:
-        project.set_settings(ProjectSettings(pixel_size_um=0.65, hemispheres="one"))
+        project.set_settings(ProjectSettings(pixel_size_um=0.65, hemispheres="left"))
 
         assert Project.open(project.folder).state.settings == ProjectSettings(
-            pixel_size_um=0.65, hemispheres="one"
+            pixel_size_um=0.65, hemispheres="left"
         )
         assert _history(project.folder)[-1]["changed"] == {
             "pixel_size_um": {"from": None, "to": 0.65},
-            "hemispheres": {"from": "both", "to": "one"},
+            "hemispheres": {"from": "whole", "to": "left"},
         }
 
     def test_settings_as_they_stand_write_nothing(self, project: Project) -> None:
@@ -1516,7 +1522,7 @@ class TestSettings:
             {"pixel_size_um": 0},
             {"pixel_size_um": float("inf")},
             {"image_type": "darkfield"},
-            {"hemispheres": "left"},
+            {"hemispheres": "middle"},
             {"age": "young"},
             {"age": "p1_3"},
             {"age": {"min_days": 4, "max_days": 14}},

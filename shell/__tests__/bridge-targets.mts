@@ -74,7 +74,9 @@ export async function bridgeWithChosen(server: BridgeTargets & Recorded, folders
 
 /** Carry out one request through a bridge in which the folders the params name were chosen. */
 export async function invokeChosen(server: BridgeTargets & Recorded, method: unknown, params: unknown): Promise<InvokeOutcome> {
-  const named = typeof params === "object" && params !== null ? Object.values(params) : [];
+  const given: unknown[] = typeof params === "object" && params !== null ? Object.values(params) : [];
+  // The folders of an older version are named one level down.
+  const named = given.flatMap((value) => (typeof value === "object" && value !== null ? Object.values(value) : [value]));
   const folders = named.filter((value): value is string => typeof value === "string" && value.startsWith("/"));
   return (await bridgeWithChosen(server, folders))(method, params);
 }

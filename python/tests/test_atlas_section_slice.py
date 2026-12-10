@@ -157,9 +157,9 @@ class TestHemisphere:
         np.testing.assert_array_equal(left.reference, of_the_half.reference)
 
     def test_unknown_hemisphere_is_refused(self, atlas: ArrayAtlas) -> None:
-        assert HEMISPHERES == ("W", "L")
-        with pytest.raises(ValueError, match="s0 names the hemisphere 'R'.*W, L"):
-            slice_for_alignment(atlas, _alignment(hemisphere="R"))
+        assert HEMISPHERES == ("W", "L", "R")
+        with pytest.raises(ValueError, match="s0 names the hemisphere 'X'.*W, L, R"):
+            slice_for_alignment(atlas, _alignment(hemisphere="X"))
 
 
 class TestRegion:

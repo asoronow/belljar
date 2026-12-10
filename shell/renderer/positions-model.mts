@@ -180,7 +180,7 @@ export function sliceParams(position: Position): Record<string, unknown> {
     angle_x: position.angleX,
     angle_y: position.angleY,
     max_size: SLICE_SIZE,
-    ...(position.hemisphere === "W" || position.hemisphere === "L" ? { hemisphere: position.hemisphere } : {}),
+    ...(position.hemisphere === "W" || position.hemisphere === "L" || position.hemisphere === "R" ? { hemisphere: position.hemisphere } : {}),
     ...(position.tiltModel === "rotation" || position.tiltModel === "linear" ? { tilt_model: position.tiltModel } : {}),
   };
 }

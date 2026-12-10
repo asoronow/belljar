@@ -2,6 +2,7 @@
 
 import json
 import pickle
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -27,7 +28,7 @@ from belljar.types import ADULT_POSITION_ATLAS, PositionAtlas, SliceAlignment
 
 
 @dataclass
-class DesktopAppSlice:
+class AtlasSlice:
     """What the desktop app pickles for one section of an alignment."""
 
     section_name: str
@@ -387,11 +388,14 @@ class TestSliceAlignmentRows:
             )
 
     def test_alignment_migrated_from_the_desktop_app_is_stated_in_the_linear_model(
-        self, tmp_path: Path
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # The desktop app pickled its slices from a script run directly.
+        monkeypatch.setattr(AtlasSlice, "__module__", "__main__")
+        monkeypatch.setattr(sys.modules["__main__"], "AtlasSlice", AtlasSlice, raising=False)
         pickled = tmp_path / "alignment.pkl"
         with open(pickled, "wb") as file:
-            pickle.dump({"s0.png": DesktopAppSlice("s0.png", 713, -0.05, 0.0, "C", "L")}, file)
+            pickle.dump({"s0.png": AtlasSlice("s0.png", 713, -0.05, 0.0, "C", "L")}, file)
 
         migrated = migrate_pickle_alignment(pickled)
 
