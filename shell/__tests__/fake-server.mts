@@ -314,6 +314,9 @@ const buildFails = env["FAKE_SERVER_BUILD_FAILS"] === "1";
 const buildStepMs = Number(env["FAKE_SERVER_BUILD_STEP_MS"] ?? "0");
 const sliceMs = Number(env["FAKE_SERVER_SLICE_MS"] ?? "0");
 const recentFails = env["FAKE_SERVER_RECENT_FAILS"] === "1";
+// FAKE_SERVER_BROKEN names the methods, with commas between, that end in an error inside the
+// server, answered as the real one answers an exception it did not expect.
+const brokenMethods = new Set((env["FAKE_SERVER_BROKEN"] ?? "").split(",").filter((name) => name !== ""));
 const createStepMs = Number(env["FAKE_SERVER_CREATE_STEP_MS"] ?? "0");
 const createImages = Number(env["FAKE_SERVER_CREATE_IMAGES"] ?? "3");
 const cancelled = new Set<unknown>();
@@ -360,7 +363,7 @@ function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeP
   }
   const project = projects.get(folder);
   if (project === undefined || project.missing) {
-    refuse(id, `${folder} holds no project`);
+    refuse(id, `${folder} holds no project: there is no project.json`);
     return null;
   }
   if (project.unreadable) {
@@ -536,6 +539,18 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
   const result = (value: unknown): void => {
     send({ jsonrpc: "2.0", id, result: value });
   };
+  if (typeof method === "string" && brokenMethods.has(method)) {
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32603,
+        message: "No module named 'brainglobe_atlasapi'",
+        data: { type: "ModuleNotFoundError", traceback: "Traceback (most recent call last):\n  ..." },
+      },
+    });
+    return;
+  }
   switch (method) {
     case "projects.recent":
       if (recentFails) {

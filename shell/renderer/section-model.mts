@@ -190,6 +190,8 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
   return `Sections: ${parts.length === 0 ? "none" : parts.join(", ")}`;
 }
 
+export const NOT_BUILT = "The tiles could not be built";
+
 /**
  * What building the tiles of one section came to: null when they are built,
  * or the reason they are not. An answer that names the section nowhere is a
@@ -197,26 +199,16 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
  */
 export function buildFailure(result: unknown, stem: string): string | null {
   if (!isRecord(result)) {
-    return "The tiles could not be built";
+    return NOT_BUILT;
   }
   const failed = Array.isArray(result["failed"]) ? result["failed"] : [];
   for (const entry of failed) {
     if (isRecord(entry) && entry["section"] === stem) {
-      return typeof entry["error"] === "string" && entry["error"] !== "" ? entry["error"] : "The tiles could not be built";
+      return typeof entry["error"] === "string" && entry["error"] !== "" ? entry["error"] : NOT_BUILT;
     }
   }
   const done = [result["built"], result["current"]].some((list) => Array.isArray(list) && list.includes(stem));
-  return done ? null : "The tiles could not be built";
-}
-
-const INTERNAL_ERROR = -32603;
-
-/**
- * What is said of a build the server could not carry out. An error inside
- * the server is worded for its log, so a fixed sentence stands for it.
- */
-export function buildError(error: { readonly code: number | null; readonly message: string }): string {
-  return error.code === INTERNAL_ERROR ? "The tiles could not be built" : error.message;
+  return done ? null : NOT_BUILT;
 }
 
 /**

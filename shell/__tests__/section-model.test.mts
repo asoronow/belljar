@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  buildError,
   buildFailure,
   buildFraction,
   cellText,
@@ -200,10 +199,4 @@ test("the answer of the tiles of a section is none, ready with its pyramid, or u
   ]) {
     assert.deepEqual(tilesAnswer(answer), { tiles: "unreadable" }, JSON.stringify(answer));
   }
-});
-
-test("an error inside the server is told of a build in fixed words, a refusal in its own", () => {
-  assert.equal(buildError({ code: -32603, message: "No module named 'brainglobe_atlasapi'" }), "The tiles could not be built");
-  assert.equal(buildError({ code: -32602, message: "the project has no section 's9'" }), "the project has no section 's9'");
-  assert.equal(buildError({ code: null, message: "The server is not running" }), "The server is not running");
 });

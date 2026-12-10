@@ -1,8 +1,9 @@
 import type { InvokeOutcome, ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
+import { failureSentence } from "./failure.mjs";
 import { projectHash } from "./projects-model.mjs";
-import { buildError, buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
+import { NOT_BUILT, buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import {
   TINTS,
@@ -217,7 +218,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
         showUnknown();
       } else {
         stage.hidden = true;
-        banner(noteBanner("fail", outcome.error.message));
+        banner(noteBanner("fail", failureSentence(outcome.error, "The tiles cannot be read")));
       }
       return;
     }
@@ -267,7 +268,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     building = null;
     if (!outcome.ok) {
       if (!isSuperseded(outcome)) {
-        showFailure(buildError(outcome.error));
+        showFailure(failureSentence(outcome.error, NOT_BUILT));
       } else if (stopped.has(keyOf(folder, stem))) {
         showMissing("Building stopped");
       } else {

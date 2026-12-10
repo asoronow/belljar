@@ -7,6 +7,7 @@ import { afterEach, test } from "node:test";
 import type { Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
+import { failureSentence } from "../renderer/failure.mjs";
 import { parseRecent, parseStatus, rowOf } from "../renderer/projects-model.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
@@ -143,6 +144,19 @@ test("a folder without a project is refused in the words of the server", async (
 
   assert.deepEqual(outcome, {
     ok: false,
-    error: { kind: "failed", code: -32602, message: "/data/nothing holds no project" },
+    error: { kind: "failed", code: -32602, message: "/data/nothing holds no project: there is no project.json" },
   });
+});
+
+test("an error inside the server reaches no screen in the words of its log", async () => {
+  const broken = ["projects.recent", "project.open", "project.status", "projects.forget", "project.create"] as const;
+  const { bridge } = await shell({ FAKE_SERVER_BROKEN: broken.join(",") });
+  const params = { folder: "/data/brain-7", images: "/data/raw" };
+
+  for (const method of broken) {
+    const outcome = await bridge(method, method === "projects.recent" ? undefined : method === "project.create" ? params : { folder: params.folder });
+
+    assert.deepEqual(outcome, { ok: false, error: { kind: "failed", code: -32603, message: "No module named 'brainglobe_atlasapi'" } }, method);
+    assert.equal(outcome.ok || failureSentence(outcome.error, "The project could not be read"), "The project could not be read");
+  }
 });
