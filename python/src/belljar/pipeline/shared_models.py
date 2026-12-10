@@ -7,6 +7,11 @@ decides what the loader returns. A run that asks under the same key gets the
 same object; a run that asks under another gets a model loaded anew, and the
 one before is let go first, so that the two are never in memory together.
 
+A run that fails lets go of the models it used, so that a model a fault of
+its backend left in an unknown state is not handed to the next run. A run
+that is cancelled keeps them: it stopped between two sections, where the
+models are as they are between any two.
+
 A step that is given no holder has one of its own, which lasts as long as the
 step does: a command that runs one step and ends loads each model once, as it
 would without a holder.

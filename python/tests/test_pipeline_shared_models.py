@@ -602,9 +602,72 @@ class TestAlignStep:
 
         assert failed.success is False
         assert "feature model of the dense registration could not be loaded" in failed.errors[0]
-        assert (models.segmentation.held, models.features.held) == (True, False)
+        assert (models.segmentation.held, models.features.held) == (False, False)
+        assert loaders.alive == (0, 0)
 
         assert _align(models, home, ["intact"]).success
+        assert loaders.loads == (2, 1)
+
+    def test_run_that_aligns_no_section_lets_its_models_go(
+        self, loaders: Loaders, home: Path
+    ) -> None:
+        models = SharedModels()
+        assert _align(models, home, ["intact"]).success
+
+        failed = _align(models, home, ["blank"])
+
+        assert failed.success is False
+        assert (models.segmentation.held, models.features.held) == (False, False)
+        assert _align(models, home, ["intact"]).success
+        assert loaders.loads == (2, 2)
+
+    def test_run_in_which_one_section_fails_and_another_is_aligned_keeps_its_models(
+        self, loaders: Loaders, home: Path
+    ) -> None:
+        models = SharedModels()
+
+        result = _align(models, home, ["blank", "intact"])
+
+        assert result.success
+        assert result.metrics["sections_processed"] == 1
+        assert (models.segmentation.held, models.features.held) == (True, True)
+
+    def test_run_that_ends_in_an_error_lets_its_models_go(
+        self, loaders: Loaders, home: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        models = SharedModels()
+        assert _align(models, home, ["intact"]).success
+
+        class Fault(RuntimeError):
+            pass
+
+        def faulty(self: object, *args: object, **kwargs: object) -> None:
+            raise Fault("the backend gave up")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(RecordingProgress, "report", faulty)
+            with pytest.raises(Fault):
+                _align(models, home, ["intact"], RecordingProgress())
+
+        assert (models.segmentation.held, models.features.held) == (False, False)
+        assert loaders.alive == (0, 0)
+        assert _align(models, home, ["intact"]).success
+        assert loaders.loads == (2, 2)
+
+    def test_run_that_fails_before_it_takes_its_models_leaves_those_held(
+        self, loaders: Loaders, home: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+        assert _align(models, home, ["intact"]).success
+        (tmp_path / "empty").mkdir()
+        step = AlignStep(world.config(home), atlas_provider=world.atlas(), models=models)
+
+        failed = step.run(
+            NoProgress(), world.params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
+        )
+
+        assert failed.errors == ["No image files found in input directory"]
+        assert (models.segmentation.held, models.features.held) == (True, True)
         assert loaders.loads == (1, 1)
 
     def test_cancelled_run_leaves_its_models_to_the_next(
@@ -758,6 +821,51 @@ class TestEstimateStep:
         first = predictor.predict_slice_position(image, model, config, cpu)
         again = predictor.predict_slice_position(image, model, config, cpu)
         assert first["z_position"] == again["z_position"]
+
+    def test_run_that_estimates_no_section_lets_the_estimator_go(
+        self,
+        counted: Counted,
+        images: Path,
+        checkpoint: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        models = SharedModels()
+        assert self._estimate(models, images, checkpoint, tmp_path / "out").success
+
+        def faulty(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("the backend gave up")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(estimate_module, "predict_slice_position", faulty)
+            failed = self._estimate(models, images, checkpoint, tmp_path / "out")
+
+        assert failed.errors == ["All estimations failed"]
+        assert not models.estimator.held
+        assert self._estimate(models, images, checkpoint, tmp_path / "out").success
+        assert counted.loads == 2
+
+    def test_run_that_ends_in_an_error_lets_the_estimator_go(
+        self,
+        counted: Counted,
+        images: Path,
+        checkpoint: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        models = SharedModels()
+        assert self._estimate(models, images, checkpoint, tmp_path / "out").success
+
+        def faulty(*args: object, **kwargs: object) -> None:
+            raise OSError("the disk is gone")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(estimate_module, "integrate_angles", faulty)
+            with pytest.raises(OSError, match="the disk is gone"):
+                self._estimate(models, images, checkpoint, tmp_path / "out")
+
+        assert not models.estimator.held
+        assert counted.alive == 0
 
 
 def _sections(metrics: dict[str, Any]) -> list[dict[str, Any]]:
