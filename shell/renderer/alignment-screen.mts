@@ -1,4 +1,4 @@
-import type { ShellApi } from "../api.mjs";
+import type { InvokeOutcome, Params, ShellApi } from "../api.mjs";
 import {
   acceptAll,
   labelPixel,
@@ -19,6 +19,7 @@ import { actionBanner, button, noteBanner, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { createLabelEditor } from "./label-editor.mjs";
+import { createThumbnails } from "./review-thumbnails.mjs";
 import { projectHash } from "./projects-model.mjs";
 import { positionsHash } from "./run-model.mjs";
 import { tilesAnswer } from "./section-model.mjs";
@@ -78,6 +79,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     saved: () => {
       if (folder !== null && selected !== null) {
         void drawOutlines(folder, selected, asked);
+        thumbnails.refresh(selected);
       }
     },
     changed: () => {
@@ -114,6 +116,51 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     stage,
   );
 
+  /**
+   * The outlines asked for and not yet answered. The server gives up a
+   * request for outlines that waits when another comes in, so they are asked
+   * for one at a time: those of the section in the viewer before those of
+   * the thumbnails.
+   */
+  const waiting: { readonly params: Params; answer(outcome: InvokeOutcome | null): void; readonly small: boolean }[] = [];
+  let answering = false;
+
+  async function answerOutlines(): Promise<void> {
+    if (answering) {
+      return;
+    }
+    answering = true;
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      next.answer(await shell.invoke("view.label_outlines", next.params));
+    }
+    answering = false;
+  }
+
+  function askOutlines(at: string, stem: string, maxSize: number, small: boolean): Promise<InvokeOutcome | null> {
+    return new Promise((answer) => {
+      const asking = { params: { project: at, section: stem, max_size: maxSize }, answer, small };
+      if (small) {
+        waiting.push(asking);
+      } else {
+        waiting.unshift(asking);
+      }
+      void answerOutlines();
+    });
+  }
+
+  /** Give up the outlines of thumbnails that are not asked of the server yet. */
+  function dropThumbnailOutlines(): void {
+    for (const asking of waiting.splice(0)) {
+      if (asking.small) {
+        asking.answer(null);
+      } else {
+        waiting.push(asking);
+      }
+    }
+  }
+
+  const thumbnails = createThumbnails(shell, strip, (at, stem, maxSize) => askOutlines(at, stem, maxSize, true));
+
   function current(): ReviewSection | null {
     return sections.find((section) => section.stem === selected) ?? null;
   }
@@ -131,6 +178,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
             "data-tone": reviewMark(section).tone,
             "aria-pressed": section.stem === selected ? "true" : "false",
           },
+          thumbnails.of(section.stem, section.aligned),
           statusMark(reviewMark(section), "bare"),
           el("span", { class: "review-strip__name" }, section.stem),
         );
@@ -224,8 +272,8 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
 
   /** Ask for the outlines of the labels of a section as they are counted, and lay them over it. */
   async function drawOutlines(at: string, stem: string, mine: number): Promise<void> {
-    const drawn = await shell.invoke("view.label_outlines", { project: at, section: stem, max_size: OUTLINES_SIZE });
-    const told = drawn.ok ? parseOutlines(drawn.result) : null;
+    const drawn = await askOutlines(at, stem, OUTLINES_SIZE, false);
+    const told = drawn?.ok === true ? parseOutlines(drawn.result) : null;
     if (mine !== asked) {
       return;
     }
@@ -250,6 +298,11 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   }
 
   keeper.onSettled(showAgain);
+  keeper.onSettled((of, stem) => {
+    if (of === folder) {
+      thumbnails.refresh(stem);
+    }
+  });
   keeper.onChange((of) => {
     showAgain(of, null);
   });
@@ -287,6 +340,8 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   async function load(at: string): Promise<void> {
     const mine = ++asked;
     folder = at;
+    dropThumbnailOutlines();
+    thumbnails.open(at);
     sections = [];
     selected = null;
     stage.hidden = true;
@@ -376,6 +431,8 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       asked += 1;
       folder = null;
       outlines = null;
+      dropThumbnailOutlines();
+      thumbnails.open(null);
       editor.show(null);
       viewer.setSource(null);
       viewer.setOverlay(OUTLINES, null);
