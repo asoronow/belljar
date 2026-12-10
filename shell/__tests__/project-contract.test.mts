@@ -85,8 +85,10 @@ test("the progress of a creation counts the images read, and ends at their count
   const told = (await answers())["project.create progress"];
   assert.ok(Array.isArray(told));
 
+  const [start, ...reports] = told;
+  assert.ok(isRecord(start) && start["started"] === true && start["total"] === 0);
   assert.deepEqual(
-    told.map((frame: unknown) => (isRecord(frame) && typeof frame["current"] === "number" ? creatingText(frame["current"], 3) : null)),
+    reports.map((frame: unknown) => (isRecord(frame) && typeof frame["current"] === "number" ? creatingText(frame["current"], 3) : null)),
     ["Reading image 1 of 3", "Reading image 2 of 3", "Reading image 3 of 3", "Reading image 3 of 3"],
   );
 });

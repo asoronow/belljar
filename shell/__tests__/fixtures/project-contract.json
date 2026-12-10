@@ -114,6 +114,14 @@
   "project.create progress": [
     {
       "current": 0,
+      "total": 0,
+      "message": "Started",
+      "section": null,
+      "eta_seconds": null,
+      "started": true
+    },
+    {
+      "current": 0,
       "total": 3,
       "message": "Reading s1.png",
       "section": "s1",

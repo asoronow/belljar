@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -13,9 +17,10 @@ import pytest
 import tifffile
 from PIL import Image
 
-from belljar.io.project import Project, ProjectError
+from belljar.io.project import Project, ProjectError, Section
 from belljar.pipeline.progress import NoProgress, StepCancelled
-from belljar.viewer import tiles
+from belljar.viewer import tile_status, tiles
+from belljar.viewer.tile_status import tiles_status
 from belljar.viewer.tiles import (
     META_FILE,
     TILE_SIZE,
@@ -30,10 +35,9 @@ from belljar.viewer.tiles import (
     to_display,
 )
 from tests.progress_recording import RecordingProgress
+from tests.project_images import write_png
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from numpy.typing import NDArray
 
 
@@ -427,6 +431,151 @@ class TestBestImage:
             best_image(project, project.state.sections[0])
 
 
+def _write_tiff_layout(path: Path, layout: str) -> None:
+    rng = np.random.default_rng(3)
+
+    def pixels(*shape: int) -> NDArray[np.uint16]:
+        return rng.integers(1, 60000, shape, dtype=np.uint16)
+
+    if layout == "plane":
+        tifffile.imwrite(path, pixels(20, 30))
+    elif layout == "channels as pages":
+        tifffile.imwrite(path, pixels(3, 20, 30), metadata={"axes": "CYX"})
+    elif layout == "planes of channels":
+        tifffile.imwrite(path, pixels(4, 3, 20, 30), imagej=True, metadata={"axes": "ZCYX"})
+    elif layout == "ome channels":
+        tifffile.imwrite(path, pixels(2, 20, 30), ome=True, metadata={"axes": "CYX"})
+    elif layout == "planes":
+        tifffile.imwrite(path, pixels(5, 20, 30), metadata={"axes": "ZYX"})
+    elif layout == "samples":
+        tifffile.imwrite(path, pixels(20, 30, 3), photometric="rgb")
+    elif layout == "stack without axes":
+        tifffile.imwrite(path, pixels(6, 20, 30), metadata=None)
+    elif layout == "pages of their own":
+        with tifffile.TiffWriter(path) as writer:
+            for _ in range(4):
+                writer.write(pixels(20, 30, 3), contiguous=False, photometric="rgb")
+    else:
+        raise AssertionError(layout)
+
+
+class TestProjectAgrees:
+    @pytest.mark.parametrize(
+        ("layout", "channels", "planes"),
+        [
+            ("plane", 1, 1),
+            ("channels as pages", 3, 1),
+            ("planes of channels", 3, 4),
+            ("ome channels", 2, 1),
+            ("planes", 1, 5),
+            ("samples", 3, 1),
+            ("stack without axes", 1, 6),
+            ("pages of their own", 3, 1),
+        ],
+    )
+    def test_section_of_a_tiff_records_the_channels_its_tiles_have(
+        self, tmp_path: Path, layout: str, channels: int, planes: int
+    ) -> None:
+        name = "a.ome.tif" if layout.startswith("ome") else "a.tif"
+        _write_tiff_layout(tmp_path / name, layout)
+
+        created = Project.create(tmp_path / "p", [tmp_path / name])
+        section = created.state.sections[0]
+        build_tiles(created, None, NoProgress())
+
+        assert (section.channels, section.planes) == (channels, planes)
+        assert len(read_channels(tmp_path / name)) == channels
+        meta = json.loads((created.tiles_folder("a") / META_FILE).read_text("utf-8"))
+        assert meta["channels"] == section.channels
+        assert (meta["width"], meta["height"]) == (section.width, section.height)
+
+    @pytest.mark.parametrize(
+        ("mode", "suffix", "channels"),
+        [
+            ("L", "png", 1),
+            ("LA", "png", 3),
+            ("RGB", "png", 3),
+            ("RGBA", "png", 3),
+            ("P", "png", 3),
+            ("I;16", "png", 1),
+            ("1", "png", 1),
+            ("L", "jpg", 1),
+            ("RGB", "jpg", 3),
+            ("CMYK", "jpg", 3),
+        ],
+    )
+    def test_section_of_a_png_or_a_jpeg_records_the_channels_its_tiles_have(
+        self, tmp_path: Path, mode: str, suffix: str, channels: int
+    ) -> None:
+        image = tmp_path / f"a.{suffix}"
+        Image.new(mode, (30, 20), 1).save(image)
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert (section.channels, section.planes) == (channels, 1)
+        assert len(read_channels(image)) == channels
+
+    @pytest.mark.parametrize("layout", ["time", "alpha"])
+    def test_tiff_its_tiles_are_not_made_of_is_a_section_by_its_pages(
+        self, tmp_path: Path, layout: str
+    ) -> None:
+        image = tmp_path / "a.tif"
+        if layout == "time":
+            pixels = np.ones((2, 3, 20, 30), dtype=np.uint16)
+            tifffile.imwrite(image, pixels, imagej=True, metadata={"axes": "TCYX"})
+        else:
+            pixels = np.ones((20, 30, 4), dtype=np.uint8)
+            tifffile.imwrite(image, pixels, photometric="rgb", extrasamples=["unassalpha"])
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        with pytest.raises(ValueError, match=r"axes|alpha"):
+            read_channels(image)
+        assert (section.channels, section.planes) == ((1, 6) if layout == "time" else (4, 1))
+
+
+class TestImports:
+    def test_importing_the_module_and_building_imports_no_atlas_and_no_torch(
+        self, project: Project
+    ) -> None:
+        script = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from belljar.viewer import tiles\n"
+            "imported = sorted(sys.modules)\n"
+            "from belljar.io.project import Project\n"
+            "from belljar.pipeline.progress import NoProgress\n"
+            "report = tiles.build_tiles(Project.open(Path(sys.argv[1])), None, NoProgress())\n"
+            "after = sorted(sys.modules)\n"
+            "print(json.dumps({'report': report, 'imported': imported, 'after': after}))\n"
+        )
+        source = str(Path(tiles.__file__).parents[2])
+        inherited = os.environ.get("PYTHONPATH")
+        path = source if inherited is None else os.pathsep.join([source, inherited])
+
+        done = subprocess.run(
+            [sys.executable, "-c", script, str(project.folder)],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": path},
+            timeout=120,
+            check=False,
+        )
+
+        assert done.returncode == 0, done.stderr
+        told = json.loads(done.stdout)
+        assert told["report"]["built"] == ["s1", "s2", "s3"]
+        for modules in (told["imported"], told["after"]):
+            heavy = [
+                name
+                for name in modules
+                if name.split(".")[0] in {"torch", "brainglobe_atlasapi"}
+                or name == "belljar.atlas"
+                or name.startswith("belljar.atlas.")
+            ]
+            assert heavy == []
+
+
 class TestBuildTiles:
     def test_new_project_has_a_tiles_folder(self, project: Project) -> None:
         assert (project.folder / "tiles").is_dir()
@@ -735,3 +884,155 @@ class TestAppearsWhole:
         assert [
             path for path in listed if not path.startswith(tiles_folder + os.sep + ".s1.")
         ] == []
+
+
+def _bare_tiles(project: Project, stem: str, source: Path, channels: int = 1) -> None:
+    """Tiles that say they were made of ``source`` as it stands, with only their first tiles."""
+    folder = project.tiles_folder(stem)
+    stat = source.stat()
+    for channel in range(channels):
+        (folder / str(channel) / "0").mkdir(parents=True)
+        (folder / str(channel) / "0" / "0_0.png").write_bytes(b"")
+    meta = {
+        "version": 1,
+        "source": {
+            "kind": "source",
+            "path": tile_status.recorded_path(source, folder),
+            "size_bytes": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+        },
+        "width": 1,
+        "height": 1,
+        "channels": channels,
+        "dtype": "uint16",
+        "tile_size": TILE_SIZE,
+        "levels": [{"width": 1, "height": 1}],
+        "display_range": [[0.0, 1.0]] * channels,
+    }
+    (folder / META_FILE).write_text(json.dumps(meta), encoding="utf-8")
+
+
+class TestTilesStatus:
+    def test_section_without_tiles_has_none_and_one_built_has_current_ones(
+        self, project: Project
+    ) -> None:
+        build_tiles(project, ["s2"], NoProgress())
+
+        assert tiles_status(project, None) == {"s1": "none", "s2": "current", "s3": "none"}
+
+    def test_sections_named_are_told_of_in_the_order_asked_for(self, project: Project) -> None:
+        assert list(tiles_status(project, ["s3", "s1"])) == ["s3", "s1"]
+
+    def test_section_the_project_lacks_is_refused(self, project: Project) -> None:
+        with pytest.raises(ProjectError, match="nowhere"):
+            tiles_status(project, ["s1", "nowhere"])
+
+    def test_tiles_of_an_image_that_changed_outside_the_project_are_stale(
+        self, project: Project, images: Path
+    ) -> None:
+        build_tiles(project, None, NoProgress())
+        assert project.folder not in (images / "s1.tif").parents
+        tifffile.imwrite(images / "s1.tif", _textured(40, 61, np.uint16))
+
+        assert tiles_status(project, None) == {"s1": "stale", "s2": "current", "s3": "current"}
+
+    def test_tiles_are_stale_once_a_step_has_left_a_better_image(self, project: Project) -> None:
+        build_tiles(project, None, NoProgress())
+        projected = project.output_path("max_projection", "s1")
+        projected.parent.mkdir(parents=True, exist_ok=True)
+        tifffile.imwrite(projected, _textured(40, 60, np.uint16))
+
+        assert tiles_status(project, ["s1"]) == {"s1": "stale"}
+
+    def test_tiles_that_lost_their_first_tile_are_stale(self, project: Project) -> None:
+        build_tiles(project, ["s1"], NoProgress())
+        (project.tiles_folder("s1") / "0" / "0" / "0_0.png").unlink()
+
+        assert tiles_status(project, ["s1"]) == {"s1": "stale"}
+
+    def test_tiles_of_a_section_with_no_image_left_are_stale(
+        self, project: Project, images: Path
+    ) -> None:
+        build_tiles(project, ["s1"], NoProgress())
+        (images / "s1.tif").unlink()
+
+        assert tiles_status(project, ["s1"]) == {"s1": "stale"}
+
+    @pytest.mark.parametrize(
+        "written",
+        [b"{", b"[]", b"{}", b'{"version": 1}', b"\xff\xfe", b'{"source": null}'],
+    )
+    def test_tiles_whose_meta_does_not_say_what_they_are_of_are_unreadable(
+        self, project: Project, written: bytes
+    ) -> None:
+        build_tiles(project, ["s1"], NoProgress())
+        (project.tiles_folder("s1") / META_FILE).write_bytes(written)
+
+        assert tiles_status(project, ["s1"]) == {"s1": "unreadable"}
+        assert not is_current(project.tiles_folder("s1"), best_image(project, _first(project)))
+
+    def test_meta_that_is_a_folder_is_unreadable(self, project: Project) -> None:
+        (project.tiles_folder("s1") / META_FILE).mkdir(parents=True)
+
+        assert tiles_status(project, ["s1"]) == {"s1": "unreadable"}
+
+    def test_state_is_that_by_which_a_build_passes_a_section_over(
+        self, project: Project, images: Path
+    ) -> None:
+        build_tiles(project, None, NoProgress())
+        tifffile.imwrite(images / "s2.tif", _textured(40, 61, np.uint16))
+        (project.tiles_folder("s3") / META_FILE).write_text("{", encoding="utf-8")
+        status = tiles_status(project, None)
+
+        report = build_tiles(project, None, NoProgress())
+
+        assert report["current"] == [stem for stem, tiles in status.items() if tiles == "current"]
+        assert report["built"] == ["s2", "s3"]
+        assert set(tiles_status(project, None).values()) == {"current"}
+
+    def test_2000_sections_are_told_of_with_a_few_lookups_each_and_no_image_opened(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sections = 2000
+        raw = tmp_path / "raw"
+        raw.mkdir()
+        sources = [raw / f"s{index:04d}.png" for index in range(sections)]
+        for source in sources:
+            write_png(source)
+        project = Project.create(tmp_path / "project", sources)
+        stems = [section.stem for section in project.state.sections]
+        for stem, source in zip(stems[: sections // 2], sources, strict=False):
+            _bare_tiles(project, stem, source)
+        reads: list[Path] = []
+        lookups: list[Path] = []
+        read_text, stat = Path.read_text, Path.stat
+
+        def counting_read(path: Path, *args: Any, **options: Any) -> str:
+            reads.append(path)
+            return read_text(path, *args, **options)
+
+        def counting_stat(path: Path, *args: Any, **options: Any) -> os.stat_result:
+            lookups.append(path)
+            return stat(path, *args, **options)
+
+        def opened(*args: object, **options: object) -> None:
+            raise AssertionError("an image was opened")
+
+        monkeypatch.setattr(Path, "read_text", counting_read)
+        monkeypatch.setattr(Path, "stat", counting_stat)
+        monkeypatch.setattr(tifffile, "TiffFile", opened)
+        monkeypatch.setattr(cv2, "imdecode", opened)
+
+        started = time.perf_counter()
+        status = tiles_status(project, None)
+        taken = time.perf_counter() - started
+
+        assert list(status.values()) == ["current"] * (sections // 2) + ["none"] * (sections // 2)
+        assert len(reads) == sections
+        assert all(path.name == META_FILE for path in reads)
+        assert len(lookups) <= 5 * (sections // 2)
+        assert taken < 1.0
+
+
+def _first(project: Project) -> Section:
+    return project.state.sections[0]

@@ -51,24 +51,31 @@ import logging
 import math
 import os
 import shutil
-from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 import tifffile
 
-from belljar.io.formats import is_tiff
+from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
 from belljar.io.project import ProjectError
-from belljar.pipeline.max_projection import KNOWN_AXES, UNLABELED_AXES
+from belljar.viewer.tile_status import (
+    META_FILE,
+    TILE_SIZE,
+    VERSION,
+    TileSource,
+    best_image,
+    is_current,
+    recorded_path,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from belljar.io.project import Project, Section
+    from belljar.io.project import Project
     from belljar.pipeline.progress import Progress
 
 __all__ = [
@@ -85,49 +92,11 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-VERSION = 1
-TILE_SIZE = 512
-META_FILE = "meta.json"
-
-SourceKind = Literal["sharpened", "max", "source"]
-
 _RANGE_PERCENTILES = (0.5, 99.8)
 _RANGE_SAMPLE_SIDE = 2048
 # Rows converted to grey levels at a time: what the conversion holds beside the image and the
 # level stays within a few tens of megabytes however large the section is.
 _STRIP_ROWS = 256
-
-
-@dataclass(frozen=True)
-class TileSource:
-    """The image the tiles of a section are made of.
-
-    Attributes:
-        kind: Which image of the section it is.
-        path: Its file.
-    """
-
-    kind: SourceKind
-    path: Path
-
-
-def best_image(project: Project, section: Section) -> TileSource:
-    """The image of a section there is most to see in: sharpened, else projected, else as read.
-
-    Each is looked for by its path.
-
-    Raises:
-        FileNotFoundError: If none of the three is there.
-    """
-    candidates = (
-        TileSource("sharpened", project.output_path("sharpen", section.stem)),
-        TileSource("max", project.output_path("max_projection", section.stem)),
-        TileSource("source", Path(section.source)),
-    )
-    for candidate in candidates:
-        if candidate.path.is_file():
-            return candidate
-    raise FileNotFoundError(f"no image of the section {section.stem} is there: {section.source}")
 
 
 def level_sizes(width: int, height: int) -> list[tuple[int, int]]:
@@ -268,41 +237,6 @@ def to_display(channel: NDArray[Any], low: float, high: float) -> NDArray[np.uin
     return shown
 
 
-def is_current(folder: Path, source: TileSource) -> bool:
-    """Whether the tiles in ``folder`` were made of ``source`` as its file stands now.
-
-    They were when ``meta.json`` says so and the first tile of every channel
-    is there, each looked up by its path.
-    """
-    try:
-        meta = json.loads((folder / META_FILE).read_text(encoding="utf-8"))
-        made_of = meta["source"]
-        stat = source.path.stat()
-        return (
-            meta["version"] == VERSION
-            and meta["tile_size"] == TILE_SIZE
-            and made_of["kind"] == source.kind
-            and made_of["path"] == _recorded_path(source.path, folder)
-            and made_of["size_bytes"] == stat.st_size
-            and made_of["mtime_ns"] == stat.st_mtime_ns
-            and all(
-                (folder / str(channel) / "0" / "0_0.png").is_file()
-                for channel in range(meta["channels"])
-            )
-        )
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
-def _recorded_path(path: Path, folder: Path) -> str:
-    """How the ``meta.json`` of the tiles in ``folder`` names the source at ``path``."""
-    project_folder = folder.parent.parent
-    try:
-        return path.relative_to(project_folder).as_posix()
-    except ValueError:
-        return str(path)
-
-
 def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[str, Any]:
     """Build the tiles of one section and put them in place whole.
 
@@ -328,7 +262,7 @@ def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[
         shutil.rmtree(leftover, ignore_errors=True)
     try:
         building.mkdir()
-        meta = _write_pyramid(building, source, _recorded_path(source.path, folder), progress)
+        meta = _write_pyramid(building, source, recorded_path(source.path, folder), progress)
         _put_in_place(building, folder)
     except BaseException:
         shutil.rmtree(building, ignore_errors=True)

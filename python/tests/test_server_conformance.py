@@ -23,9 +23,13 @@ import pytest
 import tifffile as tiff
 
 import belljar
+from belljar.atlas import files as atlas_files
+from belljar.io.project import Project
 from belljar.pipeline import max_projection
+from belljar.registration import weights
 from belljar.server import (
     ETA_WINDOW,
+    INTERNAL_ERROR,
     BelljarServer,
     InvalidParams,
     SectionEta,
@@ -544,7 +548,7 @@ class TestReaderAndWorker:
         assert not frames.second_writer.is_set()
         parsed = frames.parsed()
         assert parsed[0]["method"] == "progress"
-        assert sorted(frame["id"] for frame in parsed[1:]) == ["job", "ping"]
+        assert sorted(frame["id"] for frame in parsed if "id" in frame) == ["job", "ping"]
 
 
 class _HeldMidLine(_Lines):
@@ -584,7 +588,165 @@ class _HeldMidLine(_Lines):
         return len(text)
 
 
+class TestNotReady:
+    """What is answered when a request finds an atlas or a weight file not ready."""
+
+    @staticmethod
+    def _answer(server: BelljarServer, client: Client, error: Exception) -> dict[str, Any]:
+        def raises(progress: Progress) -> None:
+            raise error
+
+        server.register_job("test.raises", lambda params: raises)
+        answer = client.call("test.raises")["error"]
+        assert answer["code"] == INTERNAL_ERROR
+        assert answer["data"]["type"] == type(error).__name__
+        assert answer["data"]["detail"] == str(error)
+        assert "belljar " not in answer["message"] and "`" not in answer["message"]
+        return answer
+
+    def test_missing_weight_file_is_told_in_a_sentence_with_its_reason(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        error = weights.WeightsUnavailableError(
+            "sam_vit_b.pth is not in /m. Run `belljar models fetch`.", weights.SAM_VIT_B
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == (
+            f"The model {weights.SAM_VIT_B.title} is not ready on this machine."
+        )
+        assert (answer["data"]["reason"], answer["data"]["file"]) == (
+            "weights_missing",
+            "sam_vit_b",
+        )
+
+    def test_weight_file_that_is_another_is_told_as_a_mismatch(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        error = weights.WeightsMismatchError(
+            "/m/sam_vit_b.pth is not the registered file. Run `belljar models fetch`.",
+            weights.SAM_VIT_B,
+            None,
+            3,
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == (
+            f"The file of the model {weights.SAM_VIT_B.title} is not the one Belljar expects."
+        )
+        assert answer["data"]["reason"] == "weights_mismatch"
+
+    @pytest.mark.parametrize("missing", [True, False])
+    def test_file_of_the_adult_atlas_is_told_with_its_age_range(
+        self, server: BelljarServer, client: Client, missing: bool
+    ) -> None:
+        file = atlas_files.ANNOTATION_2022
+        error: Exception = (
+            atlas_files.AtlasFileUnavailableError("Run `belljar atlas fetch`.", file)
+            if missing
+            else atlas_files.AtlasFileMismatchError("Run `belljar atlas fetch`.", file, None, 3)
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["data"]["reason"] == ("atlas_missing" if missing else "atlas_mismatch")
+        assert (answer["data"]["age_range"], answer["data"]["file"]) == ("adult", file.name)
+        assert "adult" in answer["message"]
+
+    def test_brainglobe_atlas_of_no_age_range_is_told_by_its_name(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        from belljar.atlas.provider import AtlasUnavailableError
+
+        error = AtlasUnavailableError("Run belljar atlas fetch under ...", "kim_mouse_25um")
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == "The atlas kim_mouse_25um is not ready on this machine."
+        assert answer["data"]["reason"] == "atlas_missing"
+        assert (answer["data"]["age_range"], answer["data"]["atlas_name"]) == (
+            None,
+            "kim_mouse_25um",
+        )
+
+    def test_any_other_error_keeps_its_message_and_has_no_reason(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        def raises(progress: Progress) -> None:
+            raise OSError("the disk is full")
+
+        server.register_job("test.raises", lambda params: raises)
+
+        answer = client.call("test.raises")["error"]
+
+        assert answer["message"] == "the disk is full"
+        assert sorted(answer["data"]) == ["traceback", "type"]
+
+
 class TestProgress:
+    def test_job_tells_that_it_was_taken_up_before_anything_else_of_it(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        server.register_job("test.silent", lambda params: lambda progress: "done")
+        request_id = client.request("test.silent")
+
+        assert [client.read() for _ in range(2)] == [
+            {
+                "jsonrpc": "2.0",
+                "method": "progress",
+                "params": {
+                    "id": request_id,
+                    "current": 0,
+                    "total": 0,
+                    "message": "Started",
+                    "section": None,
+                    "eta_seconds": None,
+                    "started": True,
+                },
+            },
+            _result(request_id, "done"),
+        ]
+
+    def test_queued_job_tells_nothing_until_the_job_before_it_is_over(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        first = _held(server, "test.first")
+        server.register_job("test.second", lambda params: lambda progress: "done")
+        first_id = client.request("test.first")
+        first.wait_until_held()
+        second_id = client.request("test.second")
+        client.call("ping")
+
+        queued = client.starts(second_id)
+        first.release.set()
+        answers = [client.response(), client.response()]
+
+        assert queued == []
+        assert [answer["id"] for answer in answers] == [first_id, second_id]
+        assert len(client.starts(first_id)) == len(client.starts(second_id)) == 1
+        methods = [sent.get("params", {}).get("id") for sent in client.notifications]
+        assert methods.index(second_id) > methods.index(first_id)
+
+    def test_job_cancelled_while_queued_never_tells_that_it_was_taken_up(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        first = _held(server, "test.first")
+        second = _held(server, "test.second")
+        client.request("test.first")
+        first.wait_until_held()
+        second_id = client.request("test.second")
+
+        client.request("cancel", {"id": second_id})
+        dropped = sorted(client.response()["id"] for _ in range(2))
+        first.release.set()
+        client.response()
+        client.call("ping")
+
+        assert second_id in dropped
+        assert client.starts(second_id) == [] and second.ran is False
+
     def test_notifications_carry_the_id_and_precede_the_response(
         self, server: BelljarServer, client: Client
     ) -> None:
@@ -596,7 +758,20 @@ class TestProgress:
         server.register_job("test.reporting", lambda params: reporting)
         request_id = client.request("test.reporting")
 
-        assert [client.read() for _ in range(3)] == [
+        assert [client.read() for _ in range(4)] == [
+            {
+                "jsonrpc": "2.0",
+                "method": "progress",
+                "params": {
+                    "id": request_id,
+                    "current": 0,
+                    "total": 0,
+                    "message": "Started",
+                    "section": None,
+                    "eta_seconds": None,
+                    "started": True,
+                },
+            },
             {
                 "jsonrpc": "2.0",
                 "method": "progress",
@@ -864,7 +1039,7 @@ class TestCancel:
         server = BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))
         with Client(server) as client:
             job_id = client.request("models.fetch")
-            reported = [client.read()["params"]["current"] for _ in range(2)]
+            reported = [client.read()["params"]["current"] for _ in range(3)][1:]
 
             cancelled = client.call("cancel", {"id": job_id})
             weights_source.release.set()
@@ -1074,9 +1249,10 @@ class TestProcess:
         assert [frame.get("method", "response") for frame in frames] == [
             "progress",
             "progress",
+            "progress",
             "response",
         ]
-        assert frames[2] == _result(1, "quiet on the frames")
+        assert frames[3] == _result(1, "quiet on the frames")
         assert after_the_job == [json.dumps(_result(2, "pong"))]
         for stray in (
             "a line printed by a handler",
@@ -1131,9 +1307,10 @@ class TestProcess:
         ]
         of_the_file_atlas = answers["atlas.status", 6]["result"]
         assert of_the_file_atlas["atlas_name"] == "allen_ccfv3_2022_10um"
-        assert [
-            (file["state"], file["cache_built"]) for file in of_the_file_atlas["files"]
-        ] == [("missing", False), ("missing", False)]
+        assert [(file["state"], file["cache_built"]) for file in of_the_file_atlas["files"]] == [
+            ("missing", False),
+            ("missing", False),
+        ]
         assert answers["atlas.status", 8]["result"]["files"] == []
         assert answers["test.loaded", 10]["result"] == ["json"]
 
@@ -1163,6 +1340,33 @@ class TestProcess:
         assert before["result"] == []
         assert isinstance(status["result"]["gpu"]["available"], bool)
         assert after["result"] == ["torch"]
+
+    def test_tiles_status_imports_none_of_the_heavy_libraries(
+        self, launcher: list[str], tmp_path: Path
+    ) -> None:
+        tiff.imwrite(tmp_path / "s1.tif", np.zeros((8, 8), dtype=np.uint8))
+        project = Project.create(tmp_path / "project", tmp_path)
+        requests = [
+            ("view.tiles_status", {"folder": str(project.folder)}),
+            ("test.loaded", {"names": [*HEAVY_MODULES, "numpy", "tifffile", "belljar.atlas"]}),
+            ("shutdown", None),
+        ]
+        done = subprocess.run(
+            launcher,
+            input="".join(
+                _request_line(index, method, params)
+                for index, (method, params) in enumerate(requests)
+            ),
+            capture_output=True,
+            text=True,
+            env=_environment(),
+            timeout=120,
+        )
+
+        assert done.returncode == 0, done.stderr
+        status, loaded, _ = (json.loads(line) for line in done.stdout.splitlines())
+        assert status["result"] == {"sections": [{"section": "s1", "tiles": "none"}]}
+        assert loaded["result"] == []
 
     def test_importing_the_server_imports_none_of_the_heavy_libraries(self) -> None:
         listing = (
