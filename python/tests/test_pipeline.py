@@ -11,6 +11,7 @@ import tifffile as tiff
 
 from belljar.config import BelljarConfig
 from belljar.io.formats import check_unique_stems, list_images, list_tiffs
+from belljar.io.label_files import LabelDescription, encode_label_file
 from belljar.pipeline.count import load_annotation
 from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
 from belljar.pipeline.params import MaxProjectionParams, SharpenParams
@@ -265,6 +266,15 @@ class TestLoadAnnotation:
     LABELS = np.array([[0, 5], [2**24 + 1, 6]], dtype=np.uint32)
 
     def test_reads_the_file_of_the_align_step(self, tmp_path: Path) -> None:
+        described = LabelDescription("allen_ccfv3_2022_10um", None, 2, 2, "W")
+        (tmp_path / "Annotation_s01.tif").write_bytes(encode_label_file(self.LABELS, described))
+
+        labels = load_annotation(tmp_path / "Annotation_s01.tif")
+
+        np.testing.assert_array_equal(labels, self.LABELS)
+        assert labels.dtype == np.uint32
+
+    def test_reads_the_array_file_of_an_earlier_version(self, tmp_path: Path) -> None:
         np.save(tmp_path / "Annotation_s01.npy", self.LABELS)
 
         labels = load_annotation(tmp_path / "Annotation_s01.npy")

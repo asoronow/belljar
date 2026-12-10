@@ -24,14 +24,44 @@ not.
 Grid
 ----
 Areas are counted in pixels of the image the cells were detected on. The
-labels are brought to the width and height the prediction file states by
-nearest-neighbour resampling before anything is counted.
+labels may be made on a smaller copy of that image, so a pixel of the image
+has the label of the pixel of the labels its centre falls in: with a pixel
+``i`` reaching from ``i`` to ``i + 1`` and its centre at ``i + 0.5``, column
+``i`` of an image ``W`` wide reads column ``floor((i + 0.5) * w / W)`` of
+labels ``w`` wide, and rows likewise. The cell is looked up by the pixel its
+centre is on, and the area of a label is the number of image pixels that
+read it; the labels are never laid out at the size of the image.
+
+The labels and the cells of a section have to be of one image, and a section
+whose files are not is left out with a warning that names both. Two sizes
+are of one image when the smaller is the larger at one scale, each of its
+sides less than a pixel from the scaled side, as rounding or cutting off the
+fraction leaves it. The size of the image of the cells is held against the
+one a label file states for the image it was made for, and the labels
+themselves against that stated size; labels whose file states none, as the
+files of earlier versions do not, are held against the image of the cells.
+Labels less than 16 pixels wide or high are not the labels of a section.
+
+Labels read from an ``.npy`` file that is older than files the align step
+writes for the section, found beside it, are counted with a warning that
+names the files: a later alignment did not replace them.
+
+Files read
+----------
+The cells of a section are read from ``<section>.json``, which
+:mod:`belljar.io.detection_files` describes, and its labels from
+``Annotation_<section>.tif``, which :mod:`belljar.io.label_files` describes.
+Where a section has no such file, the one an earlier version wrote is read:
+``<section>.pkl`` for the cells, and ``Annotation_<section>.npy`` or the
+``Annotation_<section>.pkl`` of the desktop app for the labels. A pickle is
+read through :mod:`belljar.io.restricted_pickle`, which runs nothing the
+file names and refuses a file that names anything but arrays and the
+detections of this package.
 """
 
 from __future__ import annotations
 
 import logging
-import pickle
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -50,10 +80,13 @@ from belljar.io.count_tables import (
     write_colocalization_table,
     write_count_table,
 )
+from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
+from belljar.io.label_files import read_label_description, read_labels
+from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams, CountProjectParams, expect
-from belljar.registration.preprocessing import resize_nearest_neighbor
+from belljar.pipeline.section_alignment import SectionFiles
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
@@ -74,8 +107,18 @@ COLOCALIZATION_NAME = "colocalization.csv"
 # Output prefixes written by the v1 detection and alignment scripts.
 _SECTION_PREFIXES = ("Predictions_", "Annotation_")
 
+# The extensions a section's file may have, the one this version writes first: of two files
+# of one section, the first listed is read.
+_PREDICTION_SUFFIXES = (".json", ".pkl")
+_ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
+
 _LABELS_LISTED = 10
 _FAILURES_LISTED = 3
+
+_ANNOTATION_PREFIX = "Annotation_"
+_MIN_LABEL_SIDE = 16
+# Pixels of the labels gone through at once where their areas are counted.
+_BAND_PIXELS = 1 << 22
 
 
 class SectionPairingError(ValueError):
@@ -98,24 +141,32 @@ def _section_stem(path: Path) -> str:
 
 
 def _files_by_stem(directory: Path, suffixes: tuple[str, ...], label: str) -> dict[str, Path]:
+    """The file of each section in a directory, of the extension listed first among its files.
+
+    Raises:
+        SectionPairingError: If a section has two files of that extension.
+    """
+    found: dict[str, dict[str, list[Path]]] = {}
+    for path in sorted(directory.iterdir()):
+        suffix = path.suffix.lower()
+        if suffix in suffixes:
+            found.setdefault(_section_stem(path), {}).setdefault(suffix, []).append(path)
     by_stem: dict[str, Path] = {}
-    for path in directory.iterdir():
-        if path.suffix.lower() not in suffixes:
-            continue
-        stem = _section_stem(path)
-        existing = by_stem.get(stem)
-        if existing is not None:
+    for stem, by_suffix in found.items():
+        files = by_suffix[min(by_suffix, key=suffixes.index)]
+        if len(files) > 1:
             raise SectionPairingError(
-                f"Duplicate {label} files for section '{stem}': {existing.name} and {path.name}"
+                f"Duplicate {label} files for section '{stem}': "
+                + " and ".join(path.name for path in files)
             )
-        by_stem[stem] = path
+        by_stem[stem] = files[0]
     return by_stem
 
 
 def pair_section_files(
     predictions_dir: Path, annotations_dir: Path
 ) -> list[tuple[str, Path, Path]]:
-    """Match prediction pickles to annotation files by section stem.
+    """Match prediction files to annotation files by section stem.
 
     Returns (stem, prediction_path, annotation_path) tuples sorted by stem.
 
@@ -123,8 +174,8 @@ def pair_section_files(
         SectionPairingError: if any file on either side has no partner; the
             message names every unmatched stem.
     """
-    predictions = _files_by_stem(predictions_dir, (".pkl",), "prediction")
-    annotations = _files_by_stem(annotations_dir, (".pkl", ".npy"), "annotation")
+    predictions = _files_by_stem(predictions_dir, _PREDICTION_SUFFIXES, "prediction")
+    annotations = _files_by_stem(annotations_dir, _ANNOTATION_SUFFIXES, "annotation")
 
     only_predictions = sorted(set(predictions) - set(annotations))
     only_annotations = sorted(set(annotations) - set(predictions))
@@ -147,18 +198,142 @@ def load_annotation(path: Path) -> NDArray:
     """Read the labels of a section from its annotation file.
 
     Args:
-        path: ``Annotation_<section>.npy`` as the align step writes it, or
-            ``Annotation_<section>.pkl`` as the desktop app does. A pickle
-            runs code when it is read, so only a file the app wrote belongs
-            here.
+        path: ``Annotation_<section>.tif`` as the align step writes it,
+            ``Annotation_<section>.npy`` as an earlier version did, or
+            ``Annotation_<section>.pkl`` as the desktop app does.
 
     Returns:
         One atlas structure id per pixel.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If a ``.pkl`` file
+            names anything but an array; nothing it names has been run.
+        ValueError: If the file does not hold an array.
+        OSError: If the file cannot be read.
     """
-    if path.suffix.lower() == ".npy":
-        return np.load(str(path))
-    with open(path, "rb") as f:
-        return pickle.load(f)
+    suffix = path.suffix.lower()
+    if suffix == ".tif":
+        return read_labels(path)
+    if suffix == ".npy":
+        return np.load(str(path), allow_pickle=False)
+    held = load_restricted(path)
+    if not isinstance(held, np.ndarray) or held.dtype == object:
+        raise ValueError(f"{path.name} does not hold an array of structure ids")
+    return held
+
+
+def check_one_image(
+    predictions: Path,
+    detections: Sequence[DetectionResult],
+    annotations: Path,
+    annotation: NDArray,
+) -> None:
+    """Check that the labels and the cells of a section are of one image.
+
+    Args:
+        predictions: The file the cells were read from.
+        detections: The cells of each channel.
+        annotations: The file the labels were read from.
+        annotation: The labels.
+
+    Raises:
+        ValueError: If the labels are no image of at least 16 pixels a
+            side, or the labels, the image a label file states and the
+            image of the cells are not of one image as the module tells it.
+            Channels that do not state one image size are left to
+            :func:`count_section`.
+    """
+    if annotation.ndim != 2 or min(annotation.shape) < _MIN_LABEL_SIDE:
+        raise ValueError(
+            f"{annotations.name} holds an array of shape {annotation.shape}, where the labels "
+            f"of a section, at least {_MIN_LABEL_SIDE} pixels a side, are expected"
+        )
+    sizes = {(detection.image_width, detection.image_height) for detection in detections}
+    if len(sizes) != 1:
+        return
+    image = next(iter(sizes))
+    rows, columns = annotation.shape
+    described = (
+        read_label_description(annotations) if annotations.suffix.lower() == ".tif" else None
+    )
+    if described is None:
+        made_for = (columns, rows)
+        of_labels = f"is {columns} by {rows} pixels"
+    else:
+        made_for = (described.source_width, described.source_height)
+        of_labels = f"was made for an image of {made_for[0]} by {made_for[1]} pixels"
+        if not _one_image((columns, rows), made_for):
+            raise ValueError(
+                f"{annotations.name} holds labels of {columns} by {rows} pixels and {of_labels}, "
+                "which is of another shape"
+            )
+    if not _one_image(made_for, image):
+        raise ValueError(
+            f"{annotations.name} {of_labels} and {predictions.name} holds the cells of an "
+            f"image of {image[0]} by {image[1]}, which is of another shape: they are not of the "
+            "same image"
+        )
+
+
+def _one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
+    """Whether two sizes, each a width and a height, are one image at two scales.
+
+    The smaller is the larger at a scale ``f`` when each of its sides is
+    less than a pixel from the scaled side: ``|w - W * f| < 1`` and
+    ``|h - H * f| < 1`` for one ``f``, which holds when the ranges of ``f``
+    the two sides allow overlap.
+    """
+    (w, h), (W, H) = sorted((one, other), key=lambda size: size[0] * size[1])  # noqa: N806
+    return (w - 1) * H < (h + 1) * W and (h - 1) * W < (w + 1) * H
+
+
+def stale_array_labels(annotations: Path) -> list[str]:
+    """Files of a later alignment beside the ``.npy`` labels of a section.
+
+    The align step removes the ``.npy`` labels an earlier version left of a
+    section once it has written the section whole, so such labels beside
+    newer files of the step are not the labels of that alignment.
+
+    Args:
+        annotations: The file the labels of a section were read from.
+
+    Returns:
+        Names of the files the align step writes for the section that are
+        in the same directory and were written after ``annotations``; empty
+        for a file that is no ``Annotation_<section>.npy``.
+    """
+    stem = annotations.stem
+    if annotations.suffix.lower() != ".npy" or not stem.startswith(_ANNOTATION_PREFIX):
+        return []
+    try:
+        files = SectionFiles(annotations.parent, stem[len(_ANNOTATION_PREFIX) :])
+    except ValueError:
+        return []
+    written = annotations.stat().st_mtime_ns
+    return sorted(
+        path.name
+        for path in files.paths.values()
+        if path.is_file() and path.stat().st_mtime_ns > written
+    )
+
+
+def load_predictions(path: Path) -> list[DetectionResult]:
+    """Read the cells of a section from its prediction file.
+
+    Args:
+        path: ``<section>.json`` as the detect step writes it, or
+            ``<section>.pkl`` as an earlier version did.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If a ``.pkl`` file
+            names anything but the detections of this package; nothing it
+            names has been run.
+        ValueError: If the file does not hold the detections of an image.
+        OSError: If the file cannot be read.
+    """
+    if path.suffix.lower() == ".pkl":
+        return read_detection_pickle(path)
+    return read_detections(path)
 
 
 @dataclass
@@ -236,12 +411,21 @@ def count_section(
     if len(sizes) != 1:
         stated = ", ".join(f"{width}x{height}" for width, height in sorted(sizes)) or "none"
         raise ValueError(f"the channels do not state one image size: {stated}")
-    labels = resize_nearest_neighbor(annotation, next(iter(sizes)))
+    if annotation.ndim != 2 or annotation.dtype.kind not in "ui":
+        raise ValueError(
+            f"the labels are an array of {annotation.dtype} with shape {annotation.shape}, "
+            "where one whole number per pixel is expected"
+        )
+    width, height = next(iter(sizes))
+    row_read = _label_index(height, annotation.shape[0])
+    column_read = _label_index(width, annotation.shape[1])
 
-    present, pixels = np.unique(labels, return_counts=True)
-    area = _rolled_up(dict(zip(present.tolist(), pixels.tolist(), strict=True)), hierarchy)
+    area = _rolled_up(_pixels_per_label(annotation, row_read, column_read), hierarchy)
     boxes = [as_boxes(detection.boxes) for detection in detections]
-    cells = [_rolled_up(_cells_per_label(channel, labels), hierarchy) for channel in boxes]
+    cells = [
+        _rolled_up(_cells_per_label(channel, annotation, row_read, column_read), hierarchy)
+        for channel in boxes
+    ]
 
     square_um = pixel_size_um**2
     rows = [
@@ -315,15 +499,58 @@ def count_section(
     )
 
 
-def _cells_per_label(boxes: NDArray[np.float64], labels: NDArray) -> dict[int, int]:
+def _label_index(image_side: int, label_side: int) -> NDArray[np.intp]:
+    """The row or column of the labels each row or column of the image reads.
+
+    The pixel ``i`` of the image has its centre at ``i + 0.5``, which falls
+    in the pixel ``floor((i + 0.5) * label_side / image_side)`` of the
+    labels; computed in whole numbers.
+    """
+    pixels = np.arange(image_side, dtype=np.int64)
+    return ((2 * pixels + 1) * label_side // (2 * image_side)).astype(np.intp)
+
+
+def _pixels_per_label(
+    labels: NDArray, row_read: NDArray[np.intp], column_read: NDArray[np.intp]
+) -> dict[int, int]:
+    """Label -> pixels of the image that read it.
+
+    A pixel of the labels is read by as many pixels of the image as rows of
+    the image read its row times columns that read its column. The labels
+    are gone through a band of rows at a time, so that nothing of the size
+    of the image, and little beside the labels themselves, is held.
+    """
+    row_reads = np.bincount(row_read, minlength=labels.shape[0])
+    column_reads = np.bincount(column_read, minlength=labels.shape[1]).astype(np.float64)
+    per_label: dict[int, int] = {}
+    band = max(1, _BAND_PIXELS // labels.shape[1])
+    for top in range(0, labels.shape[0], band):
+        present, position = np.unique(labels[top : top + band], return_inverse=True)
+        reads = np.outer(row_reads[top : top + band], column_reads)
+        # Sums of whole numbers below 2**53, which a float holds exactly.
+        pixels = np.bincount(position.ravel(), weights=reads.ravel(), minlength=len(present))
+        for label, number in zip(present.tolist(), pixels.tolist(), strict=True):
+            if number:
+                per_label[label] = per_label.get(label, 0) + int(number)
+    return per_label
+
+
+def _cells_per_label(
+    boxes: NDArray[np.float64],
+    labels: NDArray,
+    row_read: NDArray[np.intp],
+    column_read: NDArray[np.intp],
+) -> dict[int, int]:
     """Label under the centre of each box -> cells.
 
     A centre that is not on the image, as the module tells it, is on label 0.
     """
     centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
     columns, rows = centres[:, 0], centres[:, 1]
-    on_image = (columns >= 0) & (columns < labels.shape[1]) & (rows >= 0) & (rows < labels.shape[0])
-    under = labels[rows[on_image].astype(np.intp), columns[on_image].astype(np.intp)]
+    on_image = (columns >= 0) & (columns < len(column_read)) & (rows >= 0) & (rows < len(row_read))
+    under = labels[
+        row_read[rows[on_image].astype(np.intp)], column_read[columns[on_image].astype(np.intp)]
+    ]
     present, cells = np.unique(under, return_counts=True)
     per_label = dict(zip(present.tolist(), cells.tolist(), strict=True))
     off_image = int(len(boxes) - on_image.sum())
@@ -387,12 +614,14 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(i, total, f"Counting {section_name}", section=section_name)
 
             try:
-                with open(pred_path, "rb") as f:
-                    predictions: list[DetectionResult] = pickle.load(f)
+                detections = load_predictions(pred_path)
+                annotation = load_annotation(ann_path)
+                check_one_image(pred_path, detections, ann_path, annotation)
+                newer = stale_array_labels(ann_path)
                 counts = count_section(
                     section_name,
-                    predictions,
-                    load_annotation(ann_path),
+                    detections,
+                    annotation,
                     hierarchy,
                     params.pixel_size_um,
                     params.colocalization_method,
@@ -404,6 +633,11 @@ class CountStep(PipelineStep[CountParams]):
                 logger.exception("Counting failed for %s", section_name)
                 continue
             counted.append(counts)
+            if newer:
+                warnings.append(
+                    f"{section_name}: {ann_path.name} is older than {', '.join(newer)} beside it; "
+                    "the labels counted are not those of the alignment that wrote those files"
+                )
             if counts.unnamed_labels:
                 warnings.append(_unnamed_warning(section_name, counts))
 
@@ -465,12 +699,18 @@ class CountStep(PipelineStep[CountParams]):
             progress.raise_if_cancelled()
             progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
             try:
-                with open(planned.inputs["detections"], "rb") as f:
-                    predictions: list[DetectionResult] = pickle.load(f)
+                predictions = load_predictions(planned.inputs["detections"])
+                annotation = load_annotation(planned.inputs["annotation"])
+                check_one_image(
+                    planned.inputs["detections"],
+                    predictions,
+                    planned.inputs["annotation"],
+                    annotation,
+                )
                 counts = count_section(
                     planned.stem,
                     predictions,
-                    load_annotation(planned.inputs["annotation"]),
+                    annotation,
                     hierarchy,
                     pixel_size_um,
                     asked.colocalization_method,

@@ -15,6 +15,7 @@ import pytest
 from belljar.atlas.intensity import rescale_slice
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import AlignConfig, BelljarConfig
+from belljar.io.label_files import read_labels
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
@@ -102,14 +103,14 @@ class TestAlignThenCount:
             f"{prefix}_{stem}.{ext}"
             for stem in STEMS
             for prefix, ext in [
-                ("Annotation", "npy"),
+                ("Annotation", "tif"),
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
                 ("Report", "json"),
             ]
         )
-        labels = np.load(aligned / "Annotation_sec_a.npy")
+        labels = read_labels(aligned / "Annotation_sec_a.tif")
         assert labels.dtype == np.uint32
         assert labels.shape == (256, 256)
         assert set(np.unique(labels)) <= {0, 1, 2, 3}
@@ -140,7 +141,7 @@ class TestAlignThenCount:
         )
 
         assert result.success, result.errors
-        labels = np.load(aligned / f"Annotation_{STEMS[0]}.npy")
+        labels = read_labels(aligned / f"Annotation_{STEMS[0]}.tif")
         red_green_blue = cv2.imread(str(aligned / f"Label_{STEMS[0]}.png"))[..., ::-1]
         composite = cv2.imread(str(aligned / f"Composite_{STEMS[0]}.png"))[..., ::-1]
         for structure_id, colour in ((1, (255, 0, 0)), (2, (0, 255, 0)), (3, (0, 0, 255))):

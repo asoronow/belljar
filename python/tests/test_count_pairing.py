@@ -85,3 +85,48 @@ def test_pair_section_files_ignores_suffix_case(tmp_path):
     pairs = pair_section_files(pred_dir, ann_dir)
 
     assert [(stem, p.name, a.name) for stem, p, a in pairs] == [("s01", "s01.PKL", "s01.NPY")]
+
+
+def test_pair_section_files_pairs_the_files_the_steps_write(tmp_path):
+    pred_dir = _touch(tmp_path / "pred", ["s01.json", "s02.json"])
+    ann_dir = _touch(tmp_path / "ann", ["Annotation_s01.tif", "Annotation_s02.tif"])
+
+    pairs = pair_section_files(pred_dir, ann_dir)
+
+    assert [(stem, p.name, a.name) for stem, p, a in pairs] == [
+        ("s01", "s01.json", "Annotation_s01.tif"),
+        ("s02", "s02.json", "Annotation_s02.tif"),
+    ]
+
+
+def test_pair_section_files_takes_the_file_of_this_version_before_an_earlier_one(tmp_path):
+    pred_dir = _touch(tmp_path / "pred", ["s01.pkl", "s01.json", "Predictions_s02.pkl"])
+    ann_dir = _touch(
+        tmp_path / "ann",
+        ["Annotation_s01.pkl", "Annotation_s01.npy", "Annotation_s01.tif"]
+        + ["Annotation_s02.pkl", "Annotation_s02.npy"],
+    )
+
+    pairs = pair_section_files(pred_dir, ann_dir)
+
+    assert [(stem, p.name, a.name) for stem, p, a in pairs] == [
+        ("s01", "s01.json", "Annotation_s01.tif"),
+        ("s02", "Predictions_s02.pkl", "Annotation_s02.npy"),
+    ]
+
+
+def test_pair_section_files_passes_over_earlier_files_beside_one_of_this_version(tmp_path):
+    pred_dir = _touch(tmp_path / "pred", ["Predictions_foo.pkl", "foo.pkl", "foo.json"])
+    ann_dir = _touch(tmp_path / "ann", ["Annotation_foo.tif"])
+
+    ((_, prediction, _),) = pair_section_files(pred_dir, ann_dir)
+
+    assert prediction.name == "foo.json"
+
+
+def test_pair_section_files_rejects_two_files_of_this_version_for_one_section(tmp_path):
+    pred_dir = _touch(tmp_path / "pred", ["foo.json", "foo.ome.json", "foo.pkl"])
+    ann_dir = _touch(tmp_path / "ann", ["Annotation_foo.tif"])
+
+    with pytest.raises(SectionPairingError, match="foo.json and foo.ome.json"):
+        pair_section_files(pred_dir, ann_dir)

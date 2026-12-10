@@ -196,6 +196,18 @@ class TestCountUsesProviderStructureMap:
         assert "BOT,Bottom" in csv_text
 
 
+class TestAlignPixelSize:
+    BASE = {"input_dir": "/i", "output_dir": "/o", "alignments": []}
+
+    def test_pixel_size_need_not_be_given(self) -> None:
+        assert AlignParams.model_validate(self.BASE).pixel_size_um is None
+
+    @pytest.mark.parametrize("size", [0, -0.65, float("nan"), float("inf")])
+    def test_pixel_size_that_is_no_length_is_refused(self, size: float) -> None:
+        with pytest.raises(ValidationError, match="pixel_size_um"):
+            AlignParams.model_validate({**self.BASE, "pixel_size_um": size})
+
+
 class TestPositionsAtlas:
     BASE = {"input_dir": "/i", "output_dir": "/o", "alignments": []}
 
