@@ -18,7 +18,6 @@ import SimpleITK as sitk
 from belljar.config import RegistrationConfig
 from belljar.registration.metrics import compute_registration_quality
 from belljar.registration.preprocessing import (
-    apply_layer_intensity_adjustments,
     match_histograms,
     preprocess_for_registration,
     resize_nearest_neighbor,
@@ -151,8 +150,13 @@ def register_to_atlas(
     label: NDArray,
     structure_map: dict,
     config: RegistrationConfig | None = None,
-) -> tuple[NDArray, NDArray, NDArray, RegistrationMetrics]:
+    sides: NDArray[np.uint8] | None = None,
+) -> tuple[NDArray, NDArray, NDArray, RegistrationMetrics, NDArray[np.uint8] | None]:
     """Register a tissue section to an atlas slice.
+
+    The images are resized to the processing resolution and back with the
+    centre of a pixel at its half, the grey ones between pixels and the
+    labels and sides by the pixel a centre falls on.
 
     Args:
         tissue: Tissue image (grayscale uint8).
@@ -160,9 +164,13 @@ def register_to_atlas(
         label: Annotation slice (uint32 region IDs).
         structure_map: Region ID -> metadata dict.
         config: Registration configuration.
+        sides: The side of the atlas of every pixel of ``label``, carried
+            onto the section as the labels are.
 
     Returns:
-        Tuple of (warped_labels, warped_atlas, color_label, metrics).
+        Tuple of (warped_labels, warped_atlas, color_label, metrics,
+        warped_sides); the last is None without ``sides``, and zero where
+        a pixel of the section maps to no place in the slice.
     """
     if config is None:
         config = RegistrationConfig()
@@ -173,14 +181,6 @@ def register_to_atlas(
     tissue_resized = cv2.resize(tissue, (res, res))
     section_resized = cv2.resize(section, (res, res))
     label_resized = resize_nearest_neighbor(label, (res, res))
-
-    # Apply layer-specific intensity adjustments (vectorized)
-    section_resized = apply_layer_intensity_adjustments(
-        section_resized,
-        label_resized,
-        structure_map,
-        config.layer_intensity_adjustments,
-    )
 
     fixed = sitk.GetImageFromArray(tissue_resized, isVector=False)
     moving = sitk.GetImageFromArray(section_resized, isVector=False)
@@ -207,6 +207,14 @@ def register_to_atlas(
     resampler.SetInterpolator(sitk.sitkNearestNeighbor)
     resampler.SetOutputPixelType(sitk.sitkUInt32)
     resampled_label = resampler.Execute(label_sitk)
+    resampled_sides = None
+    if sides is not None:
+        resampler.SetOutputPixelType(sitk.sitkUInt8)
+        resampled_sides = sitk.GetArrayFromImage(
+            resampler.Execute(
+                sitk.GetImageFromArray(resize_nearest_neighbor(sides, (res, res)), isVector=False)
+            )
+        )
 
     # Apply transform to atlas (linear interpolation)
     resampler.SetInterpolator(sitk.sitkLinear)
@@ -236,5 +244,7 @@ def register_to_atlas(
     color_label = cv2.resize(color_label, original_size)
     color_label = cv2.cvtColor(color_label, cv2.COLOR_BGR2RGB)
     resampled_label_array = resize_nearest_neighbor(resampled_label_array, original_size)
+    if resampled_sides is not None:
+        resampled_sides = resize_nearest_neighbor(resampled_sides, original_size)
 
-    return resampled_label_array, resampled_atlas_array, color_label, metrics
+    return resampled_label_array, resampled_atlas_array, color_label, metrics, resampled_sides

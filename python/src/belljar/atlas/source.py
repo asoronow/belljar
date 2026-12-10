@@ -119,6 +119,29 @@ class AtlasSource(ABC):
         return first, last
 
     @cached_property
+    def mirror_plane(self) -> float:
+        """Where the plane between the two sides of the atlas lies, in columns.
+
+        Found from the annotation as :mod:`belljar.atlas.sides` tells, once
+        for the atlas.
+
+        Raises:
+            ValueError: If no plane holds a label.
+        """
+        # Imported where it is used: this module is read by a server that has yet to
+        # load numpy.
+        from belljar.atlas.sides import mirror_plane
+
+        return mirror_plane(self.annotation, self.labelled_planes)
+
+    def hemisphere_sides(self, hemisphere: str = "W") -> NDArray[np.uint8]:
+        """The side of each column of the volume of one hemisphere."""
+        from belljar.atlas.sides import side_of_columns
+
+        sides = side_of_columns(self.shape[2], self.mirror_plane)
+        return sides[: self.shape[2] // 2] if hemisphere == "L" else sides
+
+    @cached_property
     def positions(self) -> PositionAtlas:
         """This atlas as the one positions are counted in: its planes and where its brain lies.
 

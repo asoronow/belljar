@@ -42,7 +42,7 @@ npm install
 npm start
 ```
 
-`npm start` opens the app. On its first start the Setup screen offers to build the Python environment the app runs its analysis in; nothing else needs installing by hand. `npm run package` builds the app for your machine into `out/`.
+`npm start` opens the app. On its first start the Setup screen offers to build the Python environment the app runs its analysis in; nothing else needs installing by hand. `npm run make` builds the installer for your machine into `out/make` (a DMG and ZIP on macOS, a Squirrel installer on Windows, a deb on Linux). `npm run release` does the same, lays out the files of the update feed in `out/release` and prints the `gcloud storage cp` commands that publish them; it uploads nothing.
 
 # How to work with annotations
 

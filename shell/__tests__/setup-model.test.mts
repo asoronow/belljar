@@ -21,6 +21,9 @@ const MODELS = {
   files: [
     { name: "sam_vit_b", title: "Segment Anything ViT-B", state: "verified", size: 375_042_383 },
     { name: "dinov2_vit_s14", title: "DINOv2 ViT-S/14", state: "missing", size: 88_240_510 },
+    { name: "predictor", state: "verified", size: 170_879_492 },
+    { name: "chaosdruid", state: "missing", size: 87_655_273 },
+    { name: "ankou", state: "missing", size: 136_759_145 },
   ],
 };
 
@@ -43,6 +46,9 @@ test("weight files are listed under plain names, ready when they are on disk", (
   assert.deepEqual(parseModelFiles(MODELS), [
     { key: "models:sam_vit_b", label: "Section finder", ready: true, sizeBytes: 375_042_383 },
     { key: "models:dinov2_vit_s14", label: "Feature model", ready: false, sizeBytes: 88_240_510 },
+    { key: "models:predictor", label: "Position estimator", ready: true, sizeBytes: 170_879_492 },
+    { key: "models:chaosdruid", label: "Cell bodies", ready: false, sizeBytes: 87_655_273 },
+    { key: "models:ankou", label: "Nuclei", ready: false, sizeBytes: 136_759_145 },
   ]);
 });
 

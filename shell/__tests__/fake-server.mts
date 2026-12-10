@@ -51,7 +51,15 @@ function file(name: string, size: number, extra: Record<string, unknown> = {}): 
 }
 
 function modelsStatus(): Record<string, unknown> {
-  return { files: [file("sam_vit_b", 375_042_383), file("dinov2_vit_s14", 88_240_510)] };
+  return {
+    files: [
+      file("sam_vit_b", 375_042_383),
+      file("dinov2_vit_s14", 88_240_510),
+      file("predictor", 170_879_492),
+      file("chaosdruid", 87_655_273),
+      file("ankou", 136_759_145),
+    ],
+  };
 }
 
 // FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
@@ -937,7 +945,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       });
       break;
     case "models.fetch":
-      void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14"], modelsStatus);
+      void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14", "predictor", "chaosdruid", "ankou"], modelsStatus);
       break;
     case "atlas.fetch":
       if (params["age_range"] === undefined || params["age_range"] === "adult") {

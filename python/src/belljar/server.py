@@ -1055,7 +1055,10 @@ class BelljarServer:
             raise InvalidParams(str(error)) from error
 
     def _models_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the registration's weight files as they stand, without hashing any.
+        """Report the model files as they stand, without hashing any.
+
+        They are the weights of the registration, then the position
+        estimator and the two cell detectors.
 
         Each file's ``state`` is ``verified``, ``unverified``, ``wrong_size``
         or ``missing``.
@@ -1073,11 +1076,11 @@ class BelljarServer:
         config = self.config
 
         def run(progress: Progress) -> dict[str, Any]:
+            from belljar.io.model_files import model_files
             from belljar.io.verified_files import ensure_files
-            from belljar.registration import weights
 
             errors = ensure_files(
-                weights.REGISTRATION_WEIGHTS,
+                model_files(),
                 config.models_dir,
                 progress=download_progress(progress),
             )
@@ -1416,15 +1419,14 @@ def _claim_stdout() -> TextIO:
 
 
 def _models_status(config: BelljarConfig) -> dict[str, Any]:
+    from belljar.io.model_files import model_files
     from belljar.io.verified_files import file_status
-    from belljar.registration import weights
 
     models_dir = config.models_dir
     return {
         "models_dir": str(models_dir),
         "files": [
-            _file_status_to_dict(file_status(file, models_dir))
-            for file in weights.REGISTRATION_WEIGHTS
+            _file_status_to_dict(file_status(file, models_dir)) for file in model_files()
         ],
     }
 
