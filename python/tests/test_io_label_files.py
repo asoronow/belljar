@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import tracemalloc
+import zlib
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -178,6 +180,117 @@ class TestLabels:
         with pytest.raises(ValueError, match="states an image of 50 by 40 pixels"):
             read_labels(path)
 
+    @pytest.mark.parametrize(
+        "written",
+        [
+            {"compression": "lzw"},
+            {"compression": "zstd"},
+            {"compression": "packbits"},
+            {"compression": "zlib", "predictor": True},
+        ],
+        ids=["lzw", "zstd", "packbits", "predictor"],
+    )
+    def test_image_stored_another_way_than_a_label_file_is_refused_by_its_tags(
+        self, tmp_path: Path, written: dict[str, Any]
+    ) -> None:
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", _labels(64, 64), **written)
+
+        with pytest.raises(ValueError, match="Annotation_s1.tif is not a label file"):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    def test_jpeg_image_is_refused(self, tmp_path: Path) -> None:
+        grey = np.zeros((64, 64), np.uint8)
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", grey, compression="jpeg")
+
+        with pytest.raises(ValueError, match="Annotation_s1.tif is not a label file"):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    @pytest.mark.parametrize("compression", [None, "zlib"])
+    def test_tile_of_more_pixels_than_a_tile_may_hold_is_refused_by_its_tags(
+        self, tmp_path: Path, compression: str | None
+    ) -> None:
+        tifffile.imwrite(
+            tmp_path / "Annotation_s1.tif",
+            np.zeros((16, 16), np.uint32),
+            tile=(2064, 2064),
+            compression=compression,
+        )
+
+        with pytest.raises(ValueError, match="in tiles or strips of 2064 by 2064 pixels"):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    def test_compressed_strip_of_more_pixels_than_one_may_hold_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(label_files, "_MAX_SEGMENT_PIXELS", 64 * 16 - 1)
+        tifffile.imwrite(
+            tmp_path / "Annotation_s1.tif", _labels(64, 64), compression="zlib", rowsperstrip=16
+        )
+
+        with pytest.raises(ValueError, match="in tiles or strips of 64 by 16 pixels"):
+            read_labels(tmp_path / "Annotation_s1.tif")
+
+    @pytest.mark.parametrize("order", ["<", ">"])
+    @pytest.mark.parametrize(
+        "written",
+        [
+            {},
+            {"rowsperstrip": 7},
+            {"tile": (16, 32)},
+            {"compression": "zlib"},
+            {"compression": "zlib", "rowsperstrip": 7},
+            {"compression": "zlib", "tile": (32, 16)},
+            {"compression": "adobe_deflate", "tile": (16, 16)},
+        ],
+        ids=["one strip", "strips", "tiles", "deflate", "deflate strips", "deflate tiles", "adobe"],
+    )
+    def test_every_layout_a_label_file_may_have_is_read_as_tifffile_reads_it(
+        self, tmp_path: Path, order: str, written: dict[str, Any]
+    ) -> None:
+        labels = _labels(45, 70)
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", labels, byteorder=order, **written)
+
+        read = read_labels(tmp_path / "Annotation_s1.tif")
+
+        assert read.dtype == np.dtype("=u4") and read.flags.writeable
+        np.testing.assert_array_equal(read, labels)
+        np.testing.assert_array_equal(read, tifffile.imread(tmp_path / "Annotation_s1.tif"))
+
+    def test_image_larger_than_a_strip_may_be_is_read_when_it_is_not_compressed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(label_files, "_MAX_SEGMENT_PIXELS", 16)
+        labels = _labels(45, 70)
+        tifffile.imwrite(tmp_path / "Annotation_s1.tif", labels)
+
+        np.testing.assert_array_equal(read_labels(tmp_path / "Annotation_s1.tif"), labels)
+
+    def test_tile_that_decompresses_to_more_than_its_size_is_refused_at_that_size(
+        self, tmp_path: Path
+    ) -> None:
+        path = _written(tmp_path, np.zeros((512, 512), np.uint32))
+        with tifffile.TiffFile(path) as file:
+            page = file.pages.first
+            offset, length = page.dataoffsets[0], page.databytecounts[0]
+            count = page.tags["TileByteCounts"]
+        bomb = zlib.compress(b"\0" * (1 << 30), 9)
+        whole = bytearray(path.read_bytes())
+        end = len(whole)
+        whole += bomb
+        whole[count.valueoffset : count.valueoffset + 4] = len(bomb).to_bytes(4, "little")
+        offsets = tifffile.TiffFile(path).pages.first.tags["TileOffsets"]
+        whole[offsets.valueoffset : offsets.valueoffset + 4] = end.to_bytes(4, "little")
+        path.write_bytes(whole)
+        assert (offset, length) != (end, len(bomb))
+        tracemalloc.start()
+
+        with pytest.raises(ValueError, match="not of the 1048576 bytes its size calls for"):
+            read_labels(path)
+
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert peak < 16 << 20
+
     def test_file_cut_short_is_refused_by_name(self, tmp_path: Path) -> None:
         path = _written(tmp_path, _labels())
         whole = path.read_bytes()
@@ -276,6 +389,9 @@ class TestDescription:
             (("atlas",), "allen_ccfv3_2022_10um"),
             (("hemisphere",), None),
             (("hemisphere",), ""),
+            (("hemisphere",), "R"),
+            (("pixel_size_um",), 10**400),
+            (("source", "width"), 10**400),
         ],
     )
     def test_value_that_is_not_of_the_type_its_key_states_is_refused(
@@ -320,6 +436,12 @@ class TestDescription:
             {"pixel_size_um": float("inf")},
             {"pixel_size_um": "0.65"},
             {"pixel_size_um": True},
+            {"pixel_size_um": 10**400},
+            {"pixel_size_um": 1_000_001},
+            {"source_width": 10**400},
+            {"hemisphere": "R"},
+            {"hemisphere": "left"},
+            {"hemisphere": ["W"]},
             {"source_width": 0},
             {"source_height": 700.0},
             {"source_width": True},
