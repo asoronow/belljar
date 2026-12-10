@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from belljar.io.atomic import written_whole
 from belljar.io.label_edits import label_edits_path
 from belljar.io.project import Project, ProjectError
 from belljar.io.review import read_alignment_review
@@ -498,6 +499,7 @@ def _settings(
     if isinstance(params, EstimateProjectParams):
         return {
             "estimation": config.estimation.model_dump(mode="json"),
+            "hemispheres": of_the_project.hemispheres,
             "uncertainty": params.uncertainty,
             "model": _file_identity(params.model_path),
             "gcs_model_uri": params.gcs_model_uri,
@@ -547,6 +549,42 @@ def detection_model(config: BelljarConfig, params: DetectProjectParams) -> Path:
 def estimate_file(project: Project, stem: str) -> Path:
     """Where the estimate step leaves what it found of one section."""
     return project.folder / "estimates" / f"{stem}.json"
+
+
+def _edits_file(project: Project) -> Path:
+    return project.folder / "estimates" / "review.json"
+
+
+def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
+    """The alignment of each section whose position a review corrected, as its file holds it."""
+    try:
+        review = json.loads(_edits_file(project).read_text(encoding="utf-8"))
+        stems = [stem for stem in review["edited"] if isinstance(stem, str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    held: dict[str, dict[str, Any]] = {}
+    for stem in stems:
+        try:
+            alignment = json.loads(estimate_file(project, stem).read_text(encoding="utf-8"))[
+                "alignment"
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(alignment, dict):
+            held[stem] = alignment
+    return held
+
+
+def forget_edits(project: Project) -> None:
+    """Mark no section as corrected by a review, for estimates that replace every position."""
+    path = _edits_file(project)
+    try:
+        review = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(review, dict) and review.get("edited"):
+        with written_whole(path) as part:
+            part.write_text(json.dumps({**review, "edited": []}, indent=2), encoding="utf-8")
 
 
 def _given_alignment(params: ProjectStepParams, stem: str) -> bool:

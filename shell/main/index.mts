@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, type OpenDialogOptions } from "electron";
+import { spawn } from "node:child_process";
+
+import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, shell, type OpenDialogOptions } from "electron";
 
 import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
@@ -14,6 +16,7 @@ import { RpcClient } from "./rpc-client.mjs";
 import { isOverridden, serverCommand } from "./server-command.mjs";
 import { createServe } from "./serve.mjs";
 import { readTileMeta } from "./tiles.mjs";
+import { RELEASES_URL, createUpdater, handleSquirrelStartup, squirrelEvent } from "./updates.mjs";
 import { windowPreferences } from "./window.mjs";
 
 const SHELL_ROOT = join(import.meta.dirname, "..");
@@ -25,6 +28,9 @@ const LOCKS = join(SHELL_ROOT, "environment");
 /** Progress is told in thousandths of the whole build. */
 const BUILD_PARTS = 1000;
 const CANCEL_TIME_LIMIT_MS = 30_000;
+// Squirrel still holds the files of the app for a moment after it has installed it.
+const FIRST_UPDATE_CHECK_MS = 15_000;
+const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
   images: { title: "Images folder", buttonLabel: "Choose", properties: ["openDirectory"] },
@@ -137,6 +143,22 @@ export function startShell(): void {
   protocol.registerSchemesAsPrivileged([
     { scheme: APP_SCHEME, privileges: { standard: true, secure: true } },
   ]);
+  if (squirrelEvent(process.platform, process.argv) !== null) {
+    void handleSquirrelStartup({
+      platform: process.platform,
+      argv: process.argv,
+      execPath: process.execPath,
+      run: (command, args) =>
+        new Promise<void>((resolve, reject) => {
+          spawn(command, [...args], { stdio: "ignore" }).once("error", reject).once("close", () => {
+            resolve();
+          });
+        }),
+    }).finally(() => {
+      app.quit();
+    });
+    return;
+  }
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
@@ -187,8 +209,31 @@ export function startShell(): void {
       client.start();
     },
   });
+  // A checkout looks for no updates unless it is pointed at releases of its own.
+  const releasesUrl = app.isPackaged ? RELEASES_URL : process.env["BELLJAR_RELEASES_URL"];
+  const updates =
+    releasesUrl === undefined
+      ? null
+      : createUpdater({
+          platform: process.platform,
+          arch: process.arch,
+          version: app.getVersion(),
+          releasesUrl,
+          background: app.isPackaged && process.platform === "win32" ? autoUpdater : null,
+          open: (url) => {
+            void shell.openExternal(url);
+          },
+          log: (line) => {
+            console.error(line);
+          },
+        });
+  if (updates !== null) {
+    setTimeout(() => void updates.check(), FIRST_UPDATE_CHECK_MS).unref();
+    setInterval(() => void updates.check(), UPDATE_CHECK_EVERY_MS).unref();
+  }
   const bridge = createBridge({
     ...(environment === null ? {} : { environment }),
+    ...(updates === null ? {} : { updates }),
     request: (allowed, named, options) => client.request(allowed, named, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: CANCEL_TIME_LIMIT_MS }),
     restartServer: () => {

@@ -102,10 +102,6 @@ class RegistrationConfig(StrictModel):
     )
     histogram_levels: int = 1024
     histogram_match_points: int = 10
-    layer_intensity_adjustments: dict[str, int] = Field(
-        default={"layer 4": 15, "layer 5": -7},
-        description="Per-layer intensity adjustments applied before registration.",
-    )
 
 
 class ItkExecution(NamedTuple):
@@ -501,7 +497,13 @@ class DetectionConfig(StrictModel):
     overlap_ratio: float = Field(
         default=0.1, ge=0.0, le=0.5, description="Overlap ratio between adjacent tiles"
     )
-    model_name: str = Field(default="ancientwizard.pt", description="Detection model filename")
+    model_name: str = Field(
+        default="chaosdruid.pt",
+        description=(
+            "Detection model filename. The desktop app installs chaosdruid.pt for cell "
+            "bodies and ankou.pt for nuclei."
+        ),
+    )
 
 
 class AtlasConfig(StrictModel):

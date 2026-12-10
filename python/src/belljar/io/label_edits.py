@@ -41,6 +41,7 @@ __all__ = [
     "VERTICES_LIMIT",
     "LabelEdit",
     "apply_label_edits",
+    "effective_label_pages",
     "effective_labels",
     "label_edits_path",
     "read_label_edits",
@@ -157,32 +158,53 @@ def set_label_edits(
         project.record("review", of="labels", section=stem, edits=len(edits))
 
 
-def apply_label_edits(labels: NDArray[Any], edits: Sequence[LabelEdit]) -> NDArray[Any]:
-    """The labels with the edits applied in order; the array given is left as it is."""
+def apply_label_edits(
+    labels: NDArray[Any], edits: Sequence[LabelEdit], sides: NDArray[Any] | None = None
+) -> tuple[NDArray[Any], NDArray[Any] | None]:
+    """The labels, and their sides if any, with the edits applied in order.
+
+    An erased pixel has no side; a repainted one keeps the side of where it
+    is. The arrays given are left as they are.
+    """
     if not edits:
-        return labels
+        return labels, sides
     # Imported here: the server reads this module to answer methods that open no image.
     import numpy as np
     from PIL import Image, ImageDraw
 
+    from belljar.io.label_files import UNKNOWN_SIDE
+
     edited = labels.copy()
+    sided = None if sides is None else sides.copy()
     height, width = edited.shape[:2]
     for edit in edits:
         mask = Image.new("1", (width, height), 0)
         ImageDraw.Draw(mask).polygon([(x, y) for x, y in edit.polygon], fill=1, outline=1)
-        edited[np.asarray(mask, dtype=bool)] = edit.region or 0
-    return edited
+        inside = np.asarray(mask, dtype=bool)
+        edited[inside] = edit.region or 0
+        if sided is not None and edit.region is None:
+            sided[inside] = UNKNOWN_SIDE
+    return edited, sided
 
 
-def effective_labels(project: Project, stem: str) -> NDArray[Any]:
-    """The labels of a section as they are counted and shown: those of the align step, edited.
+def effective_label_pages(project: Project, stem: str) -> tuple[NDArray[Any], NDArray[Any] | None]:
+    """The labels of a section and their sides as they are counted: those of the align step, edited.
+
+    The sides are None for labels that state none.
 
     Raises:
         ProjectError: If the edits of the section cannot be read.
         OSError: If the labels cannot be read.
-        ValueError: If the file of the labels does not hold an array.
+        ValueError: If the file of the labels does not hold what a label file does.
     """
-    from belljar.pipeline.count import load_annotation
+    from belljar.pipeline.count import load_annotation, load_sides
 
-    labels = load_annotation(project.output_path("align", stem))
-    return apply_label_edits(labels, read_label_edits(project, stem))
+    path = project.output_path("align", stem)
+    return apply_label_edits(
+        load_annotation(path), read_label_edits(project, stem), load_sides(path)
+    )
+
+
+def effective_labels(project: Project, stem: str) -> NDArray[Any]:
+    """The labels of a section as they are counted and shown; see :func:`effective_label_pages`."""
+    return effective_label_pages(project, stem)[0]

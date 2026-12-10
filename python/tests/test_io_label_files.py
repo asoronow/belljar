@@ -16,10 +16,15 @@ import tifffile
 from belljar.io import label_files
 from belljar.io.label_files import (
     LABEL_SCHEMA,
+    LABEL_SCHEMA_WITH_SIDES,
+    LEFT_SIDE,
+    RIGHT_SIDE,
+    UNKNOWN_SIDE,
     LabelDescription,
     encode_label_file,
     read_label_description,
     read_labels,
+    read_sides,
 )
 
 if TYPE_CHECKING:
@@ -167,7 +172,15 @@ class TestLabels:
         path = _written(tmp_path, _labels(8, 8))
         tifffile.imwrite(path, np.zeros((8, 8), np.uint32), append=True)
 
-        with pytest.raises(ValueError, match="it holds 2 images"):
+        with pytest.raises(ValueError, match="its image 2 is of uint32"):
+            read_labels(path)
+
+    def test_label_file_with_two_images_added_to_it_is_refused(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels(8, 8))
+        for _ in range(2):
+            tifffile.imwrite(path, np.zeros((8, 8), np.uint8), append=True)
+
+        with pytest.raises(ValueError, match="it holds 3 images"):
             read_labels(path)
 
     def test_image_of_more_pixels_than_a_label_file_may_hold_is_refused_undecoded(
@@ -389,7 +402,7 @@ class TestDescription:
             (("atlas",), "allen_ccfv3_2022_10um"),
             (("hemisphere",), None),
             (("hemisphere",), ""),
-            (("hemisphere",), "R"),
+            (("hemisphere",), "X"),
             (("pixel_size_um",), 10**400),
             (("source", "width"), 10**400),
         ],
@@ -412,7 +425,7 @@ class TestDescription:
         with pytest.raises(ValueError, match="the description of odd.tif is not what a label"):
             read_label_description(tmp_path / "odd.tif")
 
-    @pytest.mark.parametrize("schema", [2, 0, "1", True, 1.0, None])
+    @pytest.mark.parametrize("schema", [3, 0, "1", True, 1.0, None])
     def test_description_of_another_schema_is_refused_by_its_number(
         self, tmp_path: Path, schema: Any
     ) -> None:
@@ -424,7 +437,7 @@ class TestDescription:
             metadata=None,
         )
 
-        with pytest.raises(ValueError, match="this version reads schema 1"):
+        with pytest.raises(ValueError, match="this version reads the schemas 1, 2"):
             read_label_description(tmp_path / "odd.tif")
 
     @pytest.mark.parametrize(
@@ -439,7 +452,7 @@ class TestDescription:
             {"pixel_size_um": 10**400},
             {"pixel_size_um": 1_000_001},
             {"source_width": 10**400},
-            {"hemisphere": "R"},
+            {"hemisphere": "X"},
             {"hemisphere": "left"},
             {"hemisphere": ["W"]},
             {"source_width": 0},
@@ -457,3 +470,78 @@ class TestDescription:
     ) -> None:
         with pytest.raises(ValueError, match=next(iter(change))):
             dataclasses.replace(DESCRIBED, **change)
+
+
+class TestSides:
+    """The second image of a label file: the side of the atlas each pixel maps to."""
+
+    @staticmethod
+    def _sides(height: int = 700, width: int = 1300) -> np.ndarray:
+        sides = np.full((height, width), LEFT_SIDE, np.uint8)
+        sides[:, width // 2 :] = RIGHT_SIDE
+        sides[:5] = UNKNOWN_SIDE
+        return sides
+
+    def test_sides_and_labels_are_read_back_as_they_were_written(self, tmp_path: Path) -> None:
+        path = tmp_path / "Annotation_s1.tif"
+        path.write_bytes(encode_label_file(_labels(), DESCRIBED, self._sides()))
+
+        np.testing.assert_array_equal(read_labels(path), _labels())
+        sides = read_sides(path)
+        assert sides is not None and sides.dtype == np.uint8
+        np.testing.assert_array_equal(sides, self._sides())
+
+    def test_file_is_of_the_schema_of_what_it_holds(self, tmp_path: Path) -> None:
+        with_sides, alone = tmp_path / "sides.tif", tmp_path / "alone.tif"
+        stated = dataclasses.replace(DESCRIBED, schema=LABEL_SCHEMA_WITH_SIDES)
+        with_sides.write_bytes(encode_label_file(_labels(), DESCRIBED, self._sides()))
+        alone.write_bytes(encode_label_file(_labels(), stated))
+
+        assert read_label_description(with_sides) == stated
+        assert read_label_description(alone) == DESCRIBED
+        assert (LABEL_SCHEMA, LABEL_SCHEMA_WITH_SIDES) == (1, 2)
+
+    def test_file_of_the_structure_ids_alone_states_no_sides(self, tmp_path: Path) -> None:
+        assert read_sides(_written(tmp_path, _labels(8, 8))) is None
+
+    def test_sides_are_stored_as_the_labels_are_and_read_by_any_reader(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "Annotation_s1.tif"
+        path.write_bytes(encode_label_file(_labels(), DESCRIBED, self._sides()))
+
+        with tifffile.TiffFile(path) as file:
+            first, second = file.pages
+            assert second.dtype == np.uint8 and second.shape == first.shape
+            assert second.is_tiled and second.compression == first.compression
+            np.testing.assert_array_equal(second.asarray(), self._sides())
+
+    @pytest.mark.parametrize(
+        "sides",
+        [
+            np.zeros((700, 1299), np.uint8),
+            np.zeros((700, 1300), np.uint16),
+            np.full((700, 1300), 3, np.uint8),
+        ],
+        ids=["another shape", "another type", "no side"],
+    )
+    def test_sides_that_are_not_the_sides_of_the_labels_are_not_written(
+        self, sides: np.ndarray
+    ) -> None:
+        with pytest.raises(ValueError, match="the sides of labels with shape"):
+            encode_label_file(_labels(), DESCRIBED, sides)
+
+    def test_second_image_of_another_shape_is_refused(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels(8, 8))
+        tifffile.imwrite(path, np.zeros((8, 9), np.uint8), append=True)
+
+        with pytest.raises(ValueError, match="its second image has shape"):
+            read_sides(path)
+
+    def test_second_image_that_holds_no_side_is_refused(self, tmp_path: Path) -> None:
+        path = _written(tmp_path, _labels(8, 8))
+        tifffile.imwrite(path, np.full((8, 8), 7, np.uint8), append=True)
+
+        with pytest.raises(ValueError, match="its second image holds 7, which is no side"):
+            read_sides(path)
+        np.testing.assert_array_equal(read_labels(path), _labels(8, 8))

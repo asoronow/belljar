@@ -25,7 +25,15 @@ from belljar.evaluation.measures import (
 )
 from belljar.evaluation.structures import StructureGroups
 from belljar.imaging.polarity import Polarity, decide, to_bright_tissue
-from belljar.io.label_files import LabelDescription, read_label_description, read_labels
+from belljar.io.label_files import (
+    LABEL_SCHEMA_WITH_SIDES,
+    LEFT_SIDE,
+    RIGHT_SIDE,
+    LabelDescription,
+    read_label_description,
+    read_labels,
+    read_sides,
+)
 from belljar.pipeline import section_alignment
 from belljar.pipeline.section_alignment import (
     MIN_OUTLINE_DICE,
@@ -138,6 +146,7 @@ class RecordingRegistrar:
         return Registered(
             labels=self.labels,
             atlas_on_section=np.zeros(tissue.shape, np.uint8),
+            sides=np.full(tissue.shape, LEFT_SIDE, np.uint8),
         )
 
 
@@ -437,8 +446,11 @@ class TestClassicalRegistrar:
 
         registered = classical_registrar.register(tissue, atlas_slice)
 
-        ((arguments, (labels, on_section, _, metrics)),) = calls
+        ((arguments, (labels, on_section, _, metrics, sides)),) = calls
         assert arguments[0] is tissue
+        assert arguments[5] is atlas_slice.sides
+        np.testing.assert_array_equal(registered.sides, sides)
+        assert registered.sides.shape == tissue.shape and set(np.unique(sides)) <= {0, 1, 2}
         assert arguments[1] is atlas_slice.reference and arguments[2] is atlas_slice.labels
         assert arguments[3] is atlas.structure_map and arguments[4] is config.registration
         np.testing.assert_array_equal(registered.labels, labels)
@@ -679,8 +691,8 @@ class TestAlign:
     ) -> None:
         aligner, registrar, tissue = scripted
 
-        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
-            aligner.align(tissue, _alignment(hemisphere="R"))
+        with pytest.raises(ValueError, match="names the hemisphere 'X'"):
+            aligner.align(tissue, _alignment(hemisphere="X"))
         assert registrar.slices == []
 
     def test_image_without_a_section_is_not_aligned(
@@ -1118,7 +1130,25 @@ class TestFiles:
             source_height=height,
             hemisphere=torn.alignment.hemisphere,
             pixel_size_um=None,
+            schema=LABEL_SCHEMA_WITH_SIDES,
         )
+
+    def test_label_file_holds_the_side_of_the_atlas_each_pixel_maps_to(
+        self, written: tuple[Path, dict[str, Any]], torn: AlignedSection
+    ) -> None:
+        folder, _ = written
+
+        sides = read_sides(folder / "Annotation_torn.tif")
+
+        assert sides is not None
+        np.testing.assert_array_equal(sides, torn.registered.sides)
+        assert sides.shape == torn.registered.labels.shape
+        whole = torn.alignment.hemisphere == "W"
+        assert set(np.unique(sides).tolist()) - {0} == (
+            {LEFT_SIDE, RIGHT_SIDE} if whole else {LEFT_SIDE}
+        )
+        # Every labelled pixel was read from a place in the atlas, which has a side.
+        assert sides[torn.registered.labels > 0].min() >= LEFT_SIDE
 
     def test_label_file_states_the_pixel_size_it_is_given(
         self, aligner: SectionAligner, intact: AlignedSection
@@ -1474,8 +1504,8 @@ class TestAllOrNone:
         aligner.align_file(slides["intact"], _alignment("s2"), tmp_path)
         assert _names(tmp_path) == sorted([*_file_names("s1"), *_file_names("s2")])
 
-        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
-            aligner.align_file(slides["intact"], _alignment("s1", hemisphere="R"), tmp_path)
+        with pytest.raises(ValueError, match="names the hemisphere 'X'"):
+            aligner.align_file(slides["intact"], _alignment("s1", hemisphere="X"), tmp_path)
 
         assert _names(tmp_path) == _file_names("s2")
 

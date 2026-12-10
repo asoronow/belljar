@@ -1302,9 +1302,8 @@ class TestProcess:
         assert answers["pipeline.validate", 3]["result"]["valid"] is False
         assert answers["pipeline.count", 4]["error"]["code"] == -32602
         assert [file["state"] for file in answers["models.status", 5]["result"]["files"]] == [
-            "missing",
-            "missing",
-        ]
+            "missing"
+        ] * 5
         of_the_file_atlas = answers["atlas.status", 6]["result"]
         assert of_the_file_atlas["atlas_name"] == "allen_ccfv3_2022_10um"
         assert [(file["state"], file["cache_built"]) for file in of_the_file_atlas["files"]] == [

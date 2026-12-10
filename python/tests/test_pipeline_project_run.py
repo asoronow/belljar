@@ -7,19 +7,25 @@ import os
 import time
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
 from belljar.atlas import files as atlas_files
 from belljar.cli import main
 from belljar.config import BelljarConfig
+from belljar.io.label_files import LEFT_SIDE, RIGHT_SIDE
+from belljar.io.positions import SectionPosition, set_positions
 from belljar.io.project import Project, ProjectError, ProjectFile, Section
+from belljar.pipeline import detect as detect_module
 from belljar.pipeline import project_run
+from belljar.pipeline.estimate import _alignments_as_first_version
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.pipeline.project_run import DEPENDS_ON, STEP_ORDER, plan, run_in_project
+from belljar.pipeline.shared_models import SharedModels
 from belljar.pipeline.steps import STEP_NAMES, project_params_model, step_class
 from belljar.server import BelljarServer, _step_result_to_dict
-from belljar.types import StepResult
+from belljar.types import DetectionResult, StepResult
 from tests import count_synthetic as synthetic
 from tests.progress_recording import RecordingProgress
 from tests.project_images import write_png, write_tiff
@@ -248,6 +254,56 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
+    @pytest.mark.parametrize(("shown", "half"), [("left", "L"), ("right", "R")])
+    def test_estimate_places_the_half_of_the_image_the_project_says_its_images_show(
+        self, stacks: Path, estimator: list[str], shown: str, half: str
+    ) -> None:
+        project = Project.open(stacks)
+        project.set_settings(project.state.settings.model_copy(update={"hemispheres": shown}))
+
+        assert _run("estimate", stacks).success
+
+        placed = json.loads((stacks / "estimates" / "s1.json").read_text())
+        table = json.loads((stacks / "estimates" / "estimates.json").read_text())
+        assert placed["alignment"]["hemisphere"] == half
+        assert {row["hemisphere"] for row in table["alignments"]} == {half}
+
+    def test_estimate_run_again_keeps_an_edited_position_unless_told_to_discard(
+        self, stacks: Path, estimator: list[str]
+    ) -> None:
+        _run("estimate", stacks)
+        moved = SectionPosition(
+            section="s2", ap=555.0, angle_x=1.0, angle_y=0.0, angles_linked=False
+        )
+        set_positions(Project.open(stacks), [moved])
+
+        def plane() -> float:
+            placed = json.loads((stacks / "estimates" / "s2.json").read_text())
+            return float(placed["alignment"]["ap_position"])
+
+        kept = _run("estimate", stacks, force=True)
+        held = plane()
+        discarded = _run("estimate", stacks, force=True, discard_edits=True)
+
+        assert held == 555.0 and kept.metrics["positions_kept"] == 1
+        assert "1 edited position is kept: s2" in kept.warnings
+        assert plane() != 555.0 and discarded.metrics["positions_kept"] == 0
+        assert json.loads((stacks / "estimates" / "review.json").read_text())["edited"] == []
+
+    def test_first_version_estimator_keeps_each_plane_and_shares_the_mean_angles(self) -> None:
+        said = [
+            {"section_name": "a", "z_position": 700.0, "x_angle": 2.0, "y_angle": -1.0},
+            {"section_name": "b", "z_position": 300.0, "x_angle": 4.0, "y_angle": 3.0},
+        ]
+
+        placed = _alignments_as_first_version(said, "L")
+
+        assert [(a["ap_position"], a["x_angle"], a["y_angle"]) for a in placed] == [
+            (700.0, 3.0, 1.0),
+            (300.0, 3.0, 1.0),
+        ]
+        assert {a["hemisphere"] for a in placed} == {"L"}
+
     @pytest.mark.parametrize("name", ["estimate", "count"])
     def test_step_of_the_whole_project_takes_no_sections(self, stacks: Path, name: str) -> None:
         with pytest.raises(ValidationError, match="whole project"):
@@ -275,6 +331,62 @@ class TestWholeProject:
         assert {row["section"] for row in rows} == {"s1", "s2"}
         again = _run("count", stacks, make=_never, pixel_size_um=synthetic.PIXEL_SIZE_UM)
         assert _outcomes(again) == {"s1": "skipped", "s2": "skipped", "s3": "failed"}
+
+    def test_count_tells_the_hemispheres_apart_where_the_labels_state_the_sides(
+        self, stacks: Path
+    ) -> None:
+        sides = np.full((synthetic.HEIGHT, synthetic.WIDTH), LEFT_SIDE, np.uint8)
+        sides[:, :120] = RIGHT_SIDE
+        for folder in ("detections", "annotations"):
+            (stacks / folder).mkdir(exist_ok=True)
+        for stem, stated in (("s1", sides), ("s2", None)):
+            synthetic.write_detections(stacks / "detections", stem, synthetic.detections())
+            synthetic.write_labels(stacks / "annotations", stem, synthetic.labels(), stated)
+
+        result = _run(
+            "count",
+            stacks,
+            make=lambda config: step_class("count")(config, atlas_provider=synthetic.atlas()),
+            pixel_size_um=synthetic.PIXEL_SIZE_UM,
+        )
+
+        assert _outcomes(result) == {"s1": "done", "s2": "done", "s3": "failed"}
+        rows = synthetic.read_table(stacks / "counts" / "count_results.csv")
+        root = {
+            (row["section"], row["hemisphere"]): row["count"]
+            for row in rows
+            if row["acronym"] == "root" and row["channel"] == "0"
+        }
+        assert root == {("s1", "left"): "7", ("s1", "right"): "3", ("s2", "unknown"): "10"}
+
+    def test_detection_keeps_its_model_in_the_holder_of_the_step_from_run_to_run(
+        self, stacks: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        weights = stacks.parent / "cells.pt"
+        weights.write_bytes(b"stand-in for weights")
+        models = SharedModels()
+        loaded: list[object] = []
+
+        def create(path: Path, config: object) -> object:
+            loaded.append(object())
+            return loaded[-1]
+
+        def detect(image: Any, model: object, config: object, channel_index: int = 0) -> Any:
+            assert model is loaded[-1]
+            height, width = image.shape[:2]
+            return DetectionResult([[1.0, 2.0, 5.0, 6.0]], [0.9], width, height, channel_index)
+
+        monkeypatch.setattr(detect_module, "create_detection_model", create)
+        monkeypatch.setattr(detect_module, "detect_neurons", detect)
+
+        def make(config: BelljarConfig) -> Any:
+            return step_class("detect")(config, models=models)
+
+        first = _run("detect", stacks, make=make, model_path=weights, sections=["s1"])
+        second = _run("detect", stacks, make=make, model_path=weights, sections=["s2"])
+
+        assert _outcomes(first) == {"s1": "done"} and _outcomes(second) == {"s2": "done"}
+        assert len(loaded) == 1 and models.detector.held
 
 
 def test_project_of_2000_sections_all_done_is_answered_without_opening_an_image(
@@ -363,9 +475,7 @@ class TestNotReady:
         told = _step_result_to_dict(result)
         assert not result.success and told["reason"] == "weights_missing"
         assert told["errors"] == ["The detection model is not ready on this machine."]
-        assert result.errors[0].endswith(
-            str(stacks.parent / "home" / "models" / "ancientwizard.pt")
-        )
+        assert result.errors[0].endswith(str(stacks.parent / "home" / "models" / "chaosdruid.pt"))
         assert {row["reason"] for row in told["sections"]} == {"weights_missing"}
 
     def test_run_on_folders_tells_the_reason_too(

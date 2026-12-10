@@ -1,0 +1,38 @@
+name: Installers
+
+# Builds the installers of a tagged version and keeps them with the run. Nothing is
+# published: a release is made by hand from these files.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  make:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            folder: darwin-arm64
+          - os: windows-latest
+            folder: win32-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: belljar-${{ github.ref_name }}-${{ matrix.folder }}
+          path: |
+            out/make
+            out/release
+          if-no-files-found: error

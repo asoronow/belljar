@@ -279,6 +279,60 @@ def _get_transforms(config: EstimationConfig) -> Callable[[NDArray], torch.Tenso
     ])
 
 
+FIRST_VERSION_PREPROCESSING = "sobel"
+_FIRST_VERSION_SIZE = 256
+_FIRST_VERSION_MEAN = 0.1253
+_FIRST_VERSION_STD = 0.0986
+
+
+def is_first_version(model: nn.Module) -> bool:
+    """Whether a model is the 3-output estimator the desktop app installs."""
+    return isinstance(model, LegacySliceEstimator)
+
+
+def read_as_first_version(path: Path) -> NDArray[Any]:
+    """Read a section image as the first version did for its estimator: 8-bit grey by OpenCV.
+
+    An image OpenCV cannot read is read as every other step reads it and
+    brought to 8 bits.
+    """
+    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if image is not None:
+        return image
+    from belljar.io.formats import read_image
+
+    read = read_image(path, grayscale=True)
+    if read.dtype == np.uint16:
+        read = read / 256
+    return read.astype(np.uint8)
+
+
+def first_version_input(image: NDArray[Any]) -> torch.Tensor:
+    """The tensor the first version fed its estimator for a grey 8-bit image.
+
+    It is what ``predict_sample_slices`` of ``py/map.py`` computes: the image
+    at 256 by 256, blurred, its Sobel edges, scaled to [0, 1] and normalised.
+    The estimator was trained on exactly this and no setting changes it.
+    """
+    image = cv2.resize(image, (_FIRST_VERSION_SIZE, _FIRST_VERSION_SIZE))
+    image = cv2.GaussianBlur(image, (3, 3), sigmaX=0, sigmaY=0)
+    gx = cv2.convertScaleAbs(cv2.Sobel(image, cv2.CV_64F, 1, 0, ksize=3, delta=25))
+    gy = cv2.convertScaleAbs(cv2.Sobel(image, cv2.CV_64F, 0, 1, ksize=3, delta=25))
+    edges = cv2.addWeighted(gx, 0.5, gy, 0.5, 0)
+    tensor = torch.from_numpy(edges).to(torch.float32).div(255).unsqueeze(0)
+    return ((tensor - _FIRST_VERSION_MEAN) / _FIRST_VERSION_STD).unsqueeze(0)
+
+
+def _input_of(image: NDArray, model: nn.Module, config: EstimationConfig) -> torch.Tensor:
+    if not is_first_version(model):
+        return _preprocess_image(image, config)
+    if image.dtype != np.uint8:
+        image = (image / 256 if image.dtype == np.uint16 else image).astype(np.uint8)
+    if image.ndim == 3:
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    return first_version_input(image)
+
+
 def _preprocess_image(
     image: NDArray, config: EstimationConfig
 ) -> torch.Tensor:
@@ -343,7 +397,7 @@ def predict_slice_position(
     if device is None:
         device = _get_device()
 
-    input_tensor = _preprocess_image(image, config).to(device)
+    input_tensor = _input_of(image, model, config).to(device)
 
     model.eval()
     with torch.no_grad():
@@ -402,7 +456,7 @@ def predict_with_uncertainty(
     if device is None:
         device = _get_device()
 
-    input_tensor = _preprocess_image(image, config).to(device)
+    input_tensor = _input_of(image, model, config).to(device)
     n_samples = config.mc_dropout_samples
 
     # Only dropout layers switch to train mode: model.train() would also put
@@ -543,6 +597,10 @@ def load_model(
         )
 
     checkpoint = torch.load(str(model_path), map_location=device, weights_only=False)
+    stated = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else {}
+    if not legacy and "conv1.0.weight" in stated and "fc.weight" in stated:
+        legacy = True
+        model = LegacySliceEstimator()
 
     # Support enriched checkpoint format from train.py
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:

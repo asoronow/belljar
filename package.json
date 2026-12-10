@@ -20,11 +20,8 @@
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
     "start": "electron-forge start",
     "package": "electron-forge package",
-    "make:osx64": "electron-forge make --platform=darwin --arch=x64",
-    "make:win32": "electron-forge make --platform=win32 --arch=x64",
-    "make:linuxarm64": "electron-forge make --platform=linux --arch=arm64",
-    "make:linuxamd64": "electron-forge make --platform=linux --arch=x64",
-    "make:all": "yarn make:osx64 && yarn make:win32 && yarn make:linuxarm64 && yarn make:linuxamd64"
+    "make": "electron-forge make",
+    "release": "npm run compile:shell && node shell/tools/release.mjs"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

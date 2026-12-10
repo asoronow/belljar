@@ -87,7 +87,7 @@ for (const [name, method, params, message] of [
   ["no position", "view.atlas_slice", { angle_x: 0, angle_y: 0 }, "ap must be a number"],
   ["an angle that is no number", "view.atlas_slice", { ...SLICE, angle_x: "1" }, "angle_x must be a number"],
   ["an angle that is not finite", "view.atlas_slice", { ...SLICE, angle_y: Number.NaN }, "angle_y must be a number"],
-  ["a hemisphere it does not know", "view.atlas_slice", { ...SLICE, hemisphere: "R" }, "hemisphere must be one of W, L"],
+  ["a hemisphere it does not know", "view.atlas_slice", { ...SLICE, hemisphere: "X" }, "hemisphere must be one of W, L, R"],
   ["a tilt it does not know", "view.atlas_slice", { ...SLICE, tilt_model: "shear" }, "tilt_model must be one of rotation, linear"],
   ["a size too small", "view.atlas_slice", { ...SLICE, max_size: 15 }, "max_size must be a whole number from 16 to 8192"],
   ["a size too large", "view.atlas_slice", { ...SLICE, max_size: 8193 }, "max_size must be a whole number from 16 to 8192"],

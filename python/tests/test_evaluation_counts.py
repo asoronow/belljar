@@ -120,6 +120,11 @@ def count_results(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempP
     return root / "out" / "count_results.csv"
 
 
+WITHOUT_HEMISPHERE = ",".join(
+    column for column in COUNT_TABLE_COLUMNS if column != "hemisphere"
+)
+"""The header of a table of the count step written before it told the hemispheres apart."""
+
 class TestReadRegionCounts:
     def test_counts_of_the_count_step_are_read_from_its_own_file(
         self, count_results: Path, structure_map: dict[int, dict[str, Any]]
@@ -146,7 +151,7 @@ class TestReadRegionCounts:
     ) -> None:
         table = _write(
             tmp_path / "count_results.csv",
-            ",".join(COUNT_TABLE_COLUMNS) + "\n"
+            WITHOUT_HEMISPHERE + "\n"
             "s1,997,root,root,,0,false,0,4,3600,1521,2629.8\n"
             "s1,997,root,root,,0,false,1,1,3600,1521,657.5\n"
             "s1,5,TOP,Top region,root,1,true,0,4,1200,507,7889.5\n"
@@ -166,7 +171,7 @@ class TestReadRegionCounts:
     ) -> None:
         table = _write(
             tmp_path / "count_results.csv",
-            ",".join(COUNT_TABLE_COLUMNS) + "\ns1,5,TOP,Top region,,1,true,0,,1200,507,\n",
+            WITHOUT_HEMISPHERE + "\ns1,5,TOP,Top region,,1,true,0,,1200,507,\n",
         )
 
         with pytest.raises(CountTableError, match=r"count_results\.csv, line 2: the count ''"):
@@ -512,7 +517,7 @@ class TestCompareCounts:
 
 class TestTotalOfCountsThatIncludeTheRegionsBelow:
     COUNTS = (
-        ",".join(COUNT_TABLE_COLUMNS) + "\n"
+        WITHOUT_HEMISPHERE + "\n"
         "s1,997,root,root,,0,false,0,100,4000,1690,59171.6\n"
         "s1,10,A,Area A,root,1,false,0,60,2400,1014,59171.6\n"
         "s1,11,A1,Area A layer 1,A,2,true,0,30,1200,507,59171.6\n"

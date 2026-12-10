@@ -84,8 +84,9 @@ const IMAGE_TYPE_LABELS: Readonly<Record<string, string>> = {
 };
 
 const HEMISPHERE_LABELS: Readonly<Record<string, string>> = {
-  both: "Both hemispheres",
-  one: "One hemisphere",
+  whole: "Whole sections",
+  left: "Left halves of the image",
+  right: "Right halves of the image",
 };
 
 const MARKS = {

@@ -13,11 +13,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -88,7 +84,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -139,11 +135,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -214,7 +206,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -265,11 +257,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -340,7 +328,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -387,11 +375,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -462,7 +446,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -530,11 +514,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -605,7 +585,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -656,11 +636,7 @@
           "bspline_learning_rate": 0.0001,
           "bspline_grid_size": 10,
           "histogram_levels": 1024,
-          "histogram_match_points": 10,
-          "layer_intensity_adjustments": {
-            "layer 4": 15,
-            "layer 5": -7
-          }
+          "histogram_match_points": 10
         },
         "dense_registration": {
           "feature_long_side": 1260,
@@ -731,7 +707,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",

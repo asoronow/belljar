@@ -84,6 +84,9 @@ export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "vi
  * takes `{folder, stem}` and answers `{tiles: "ready", meta}` with the meta of the
  * tiles of that section, holding only what a viewer reads of one, `{tiles: "none"}`
  * while there is none, or `{tiles: "unreadable"}` when the one there cannot be drawn from.
+ * `shell.update` answers with an `UpdateStatus`, after looking for a newer version
+ * when `{check: true}` is given; `shell.applyUpdate` restarts into an update that is
+ * ready, or opens where a newer version is downloaded, and is refused while a job runs.
  */
 export const SHELL_METHODS = [
   "shell.restartServer",
@@ -93,6 +96,8 @@ export const SHELL_METHODS = [
   "shell.environment",
   "shell.buildEnvironment",
   "shell.stopEnvironment",
+  "shell.update",
+  "shell.applyUpdate",
 ] as const;
 
 /**
@@ -112,6 +117,15 @@ export interface EnvironmentStatus {
   readonly state: EnvironmentState;
   /** Of a failed build, whether it was the download that failed or the building. */
   readonly problem: "download" | "build" | null;
+}
+
+/**
+ * Whether there is a newer version of the app: none that is known of, one
+ * downloaded and ready to restart into, or one available to download by hand.
+ */
+export const UPDATE_STATES = ["none", "ready", "available"] as const;
+export interface UpdateStatus {
+  readonly state: (typeof UPDATE_STATES)[number];
 }
 
 export const BUILD_ENVIRONMENT = "shell.buildEnvironment";

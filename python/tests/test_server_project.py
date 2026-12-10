@@ -26,7 +26,7 @@ DEFAULT_SETTINGS = {
     "pixel_size_um": None,
     "age": "adult",
     "image_type": "auto",
-    "hemispheres": "both",
+    "hemispheres": "whole",
 }
 
 
@@ -138,7 +138,7 @@ class TestCreate:
                     "pixel_size_um": 0.65,
                     "age": "p7_10",
                     "image_type": "fluorescence",
-                    "hemispheres": "one",
+                    "hemispheres": "left",
                 },
             },
         )
@@ -149,7 +149,7 @@ class TestCreate:
             "pixel_size_um": 0.65,
             "age": "p7_10",
             "image_type": "fluorescence",
-            "hemispheres": "one",
+            "hemispheres": "left",
         }
 
     @pytest.mark.parametrize(
@@ -158,7 +158,7 @@ class TestCreate:
             ({"images": None}, "images"),
             ({"folder": None}, "folder"),
             ({"colour": "red"}, "colour"),
-            ({"settings": {"hemispheres": "left"}}, "settings.hemispheres"),
+            ({"settings": {"hemispheres": "middle"}}, "settings.hemispheres"),
             ({"settings": {"atlas": "allen"}}, "settings.atlas"),
             ({"settings": {"pixel_size_um": -1}}, "settings.pixel_size_um"),
         ],
@@ -536,7 +536,7 @@ class TestAbsolutePaths:
         params = {
             "project.create": {"images": str(images)},
             "project.set_order": {"order": ["s10", "s2", "s1"]},
-            "project.set_settings": {"settings": {"hemispheres": "one"}},
+            "project.set_settings": {"settings": {"hemispheres": "left"}},
         }.get(method, {})
         before = (folder / PROJECT_FILE).read_bytes()
 
@@ -585,7 +585,7 @@ class TestLock:
         ("method", "change"),
         [
             ("project.set_order", {"order": ["s10", "s2", "s1"]}),
-            ("project.set_settings", {"settings": {"hemispheres": "one"}}),
+            ("project.set_settings", {"settings": {"hemispheres": "left"}}),
         ],
     )
     def test_change_is_read_and_written_under_the_lock_of_the_folder(

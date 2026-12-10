@@ -3,7 +3,8 @@
 An alignment names a plane through the atlas and what of it the section
 shows. The slice is cut in four steps, in this order:
 
-    hemisphere  The whole atlas, or its left half.
+    hemisphere  The whole atlas, or the half on the left or on the right of a
+                slice as it is shown.
     plane       The reference and the annotation along the plane the position
                 and the angles state, in the tilt model the alignment names.
                 A painted reference is painted from the labels of the plane.
@@ -11,6 +12,10 @@ shows. The slice is cut in four steps, in this order:
                 brightest and darkest tissue.
     region      Everything outside the cerebrum, or inside it, erased from
                 both when the alignment restricts the section to one of them.
+
+The slice also says on which side of the atlas each of its pixels lies, as
+:mod:`belljar.atlas.sides` tells the sides apart: the side of the column of
+the volume the pixel was read from, whatever the region.
 
 The stretch comes before the region mask: the range is that of the whole
 slice, whichever part of it the section shows.
@@ -43,8 +48,12 @@ if TYPE_CHECKING:
 
 __all__ = ["HEMISPHERES", "REGIONS", "AtlasSlice", "slice_for_alignment"]
 
-HEMISPHERES = ("W", "L")
-"""The hemispheres an alignment can name: the whole brain, or its left half."""
+HEMISPHERES = ("W", "L", "R")
+"""What an alignment can name: the whole slice, the half on its left, or the half on its right.
+
+Left and right are those of the slice as it is shown, as
+:mod:`belljar.atlas.sides` tells them apart.
+"""
 
 REGIONS = ("A", "C", "NC")
 """The regions an alignment can name: all of the slice, the cerebrum, or all but the cerebrum."""
@@ -61,11 +70,15 @@ class AtlasSlice:
         labels: Structure id of every pixel of ``reference``; zero outside
             the brain and outside the region the alignment names.
         pixel_um: Size of a pixel of the slice, in micrometres.
+        sides: The side of the atlas every pixel of ``reference`` lies on,
+            as :mod:`belljar.io.label_files` names the sides; unknown where
+            the plane leaves the volume.
     """
 
     reference: NDArray[np.uint8]
     labels: NDArray[np.uint32]
     pixel_um: float
+    sides: NDArray[np.uint8]
 
 
 def slice_for_alignment(
@@ -168,7 +181,10 @@ def slice_for_alignment(
                 f"{position} gives a slice with no structure of the region "
                 f"{alignment.region!r}: it holds no labelled pixel"
             )
-    return AtlasSlice(reference=reference_slice, labels=labels, pixel_um=pixel_um)
+    # A view that repeats the side of each column over the volume, and takes no memory.
+    side_volume = np.broadcast_to(atlas.hemisphere_sides(alignment.hemisphere), annotation.shape)
+    sides = np.asarray(_cut(side_volume, alignment, order=0), dtype=np.uint8)
+    return AtlasSlice(reference=reference_slice, labels=labels, pixel_um=pixel_um, sides=sides)
 
 
 def _cut(volume: NDArray, alignment: SliceAlignment, *, order: int) -> NDArray:

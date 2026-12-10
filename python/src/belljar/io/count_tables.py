@@ -8,7 +8,18 @@ that does not apply as an empty cell, and a truth value as ``true`` or
 ``false``.
 
 ``count_results.csv``, columns ``COUNT_TABLE_COLUMNS``
-    One row per section, region and channel. ``channel`` is the position of
+    One row per section, region, hemisphere and channel. ``hemisphere`` is
+    the side of the atlas the cells and the area map to, named as the
+    image shows it: ``left`` for the side on the left of the image and
+    ``right`` for the side on its right, as :mod:`belljar.atlas.sides`
+    tells them apart, and
+    ``unknown`` for what maps to no place in the atlas and for a section
+    whose labels say nothing of sides. A section whose labels state the
+    sides has a ``left`` and a ``right`` row for every region it lists, and
+    an ``unknown`` row where there is anything to put in it; the rows of a
+    region add up to the region. A row that holds a region whole has an
+    empty ``hemisphere``, as has every row of a table written before the
+    column was there. ``channel`` is the position of
     the channel in the prediction file of the section, from 0. ``count`` and
     ``area_px`` of a region include those of every region below it.
     ``area_px`` is in pixels of the image the cells were detected on,
@@ -37,9 +48,10 @@ reads the section blocks of such a file and says so in ``rollup``.
 from __future__ import annotations
 
 import csv
+import dataclasses
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -48,7 +60,9 @@ if TYPE_CHECKING:
 __all__ = [
     "COLLATED_COLUMNS",
     "COLOCALIZATION_COLUMNS",
+    "ALL_HEMISPHERES",
     "COUNT_TABLE_COLUMNS",
+    "HEMISPHERES",
     "OUTSIDE_ACRONYM",
     "OUTSIDE_ID",
     "OUTSIDE_NAME",
@@ -65,9 +79,23 @@ __all__ = [
     "write_count_table",
 ]
 
+_NumberT = TypeVar("_NumberT", int, float)
+
 _REGION_COLUMNS = ("region_id", "acronym", "name", "parent_acronym", "depth", "is_leaf")
 _MEASURE_COLUMNS = ("count", "area_px", "area_um2", "density_per_mm2")
-COUNT_TABLE_COLUMNS = ("section", *_REGION_COLUMNS, "channel", *_MEASURE_COLUMNS)
+COUNT_TABLE_COLUMNS = (
+    "section",
+    *_REGION_COLUMNS,
+    "hemisphere",
+    "channel",
+    *_MEASURE_COLUMNS,
+)
+HEMISPHERES = ("left", "right", "unknown")
+"""What ``hemisphere`` holds in ``count_results.csv``."""
+
+ALL_HEMISPHERES = ""
+"""The ``hemisphere`` of a row that holds a region whole."""
+
 COLLATED_COLUMNS = (*_REGION_COLUMNS, "channel", "sections", *_MEASURE_COLUMNS, "rollup")
 COLOCALIZATION_COLUMNS = (
     "section",
@@ -130,6 +158,8 @@ class CountRow:
             does not say.
         area_um2: The same area in square micrometres; None where the size of
             a pixel is not known.
+        hemisphere: The side of the atlas the row is of, one of
+            ``HEMISPHERES``; ``ALL_HEMISPHERES`` for a region whole.
     """
 
     section: str
@@ -143,6 +173,7 @@ class CountRow:
     count: int
     area_px: int | None
     area_um2: float | None
+    hemisphere: str = ALL_HEMISPHERES
 
     @property
     def density_per_mm2(self) -> float | None:
@@ -254,6 +285,7 @@ def write_count_table(path: Path, rows: Iterable[CountRow]) -> None:
                 row.parent_acronym,
                 row.depth,
                 row.is_leaf,
+                row.hemisphere,
                 row.channel,
                 row.count,
                 row.area_px,
@@ -317,22 +349,26 @@ def write_colocalization_table(path: Path, rows: Iterable[ColocalizationRow]) ->
 def read_count_table(path: Path) -> CountTable:
     """Read a count file, as the count step writes it or in the layout of earlier versions.
 
-    A file whose first row names the columns of ``COUNT_TABLE_COLUMNS`` is
-    the table of the count step. A file whose first row names a section and
-    whose second starts with ``Region Acronym`` is in the layout of earlier
-    versions.
+    A file whose first row names the columns of ``COUNT_TABLE_COLUMNS``,
+    with or without ``hemisphere``, is the table of the count step. A file
+    whose first row names a section and whose second starts with ``Region
+    Acronym`` is in the layout of earlier versions.
+
+    The rows returned hold each region whole: the rows of the hemispheres
+    of a region are added up into one, in the place of the first of them.
 
     Raises:
         OSError: If the file cannot be read.
         CountTableError: If the file is in neither layout, a cell that has
-            to hold a number does not, a row names no region, or two rows
-            have the same section, region and channel. The message names the
-            file and the line.
+            to hold a number does not, a row names no region or a hemisphere
+            the table does not have, or two rows have the same section,
+            region, hemisphere and channel. The message names the file and
+            the line.
     """
     with path.open(newline="", encoding="utf-8-sig") as file:
         rows = [[cell.strip() for cell in row] for row in csv.reader(file)]
     numbered = [(line, row) for line, row in enumerate(rows, start=1) if any(row)]
-    if numbered and set(COUNT_TABLE_COLUMNS) <= set(numbered[0][1]):
+    if numbered and {*COUNT_TABLE_COLUMNS}.difference(["hemisphere"]) <= set(numbered[0][1]):
         return CountTable(_table_rows(path, numbered), "full")
     if (
         len(numbered) > 1
@@ -369,9 +405,18 @@ def _table_rows(path: Path, numbered: list[tuple[int, list[str]]]) -> tuple[Coun
                 count=_from_zero(_whole(cells["count"], where, "count"), where, "count"),
                 area_px=_whole(cells["area_px"], where, "area_px"),
                 area_um2=_number(cells["area_um2"], where, "area_um2"),
+                hemisphere=_hemisphere(cells["hemisphere"], where),
             ),
         )
     return tuple(read.rows)
+
+
+def _hemisphere(stated: str, where: str) -> str:
+    if stated and stated not in HEMISPHERES:
+        raise CountTableError(
+            f"{where}: hemisphere {stated!r} is none of {', '.join(HEMISPHERES)}"
+        )
+    return stated
 
 
 def _earlier_rows(path: Path, rows: list[list[str]]) -> tuple[CountRow, ...]:
@@ -413,20 +458,47 @@ def _earlier_rows(path: Path, rows: list[list[str]]) -> tuple[CountRow, ...]:
 
 
 class _Rows:
-    """The rows read from one file so far, each of another section, region and channel."""
+    """The rows read from one file so far, the hemispheres of a region added up into one row."""
 
     def __init__(self) -> None:
-        self.rows: list[CountRow] = []
-        self._lines: dict[tuple[str, int | str, int], int] = {}
+        self._lines: dict[tuple[str, int | str, int, str], int] = {}
+        self._whole: dict[tuple[str, int | str, int], CountRow] = {}
+
+    @property
+    def rows(self) -> list[CountRow]:
+        return list(self._whole.values())
 
     def add(self, line: int, where: str, row: CountRow) -> None:
         if row.region_id is None and not row.acronym:
             raise CountTableError(f"{where}: the row names no region")
         region = row.acronym if row.region_id is None else row.region_id
-        first = self._lines.setdefault((row.section, region, row.channel), line)
+        key = (row.section, region, row.channel)
+        whole = self._lines.get((*key, ALL_HEMISPHERES))
+        first = self._lines.setdefault((*key, row.hemisphere), line)
         if first != line:
-            raise CountTableError(f"{where}: line {first} has the same section, region and channel")
-        self.rows.append(row)
+            raise CountTableError(
+                f"{where}: line {first} has the same section, region, hemisphere and channel"
+            )
+        held = self._whole.get(key)
+        if held is None:
+            self._whole[key] = dataclasses.replace(row, hemisphere=ALL_HEMISPHERES)
+        elif whole is not None or row.hemisphere == ALL_HEMISPHERES:
+            raise CountTableError(
+                f"{where}: the section, region and channel have a row without a hemisphere and "
+                "a row with one"
+            )
+        else:
+            self._whole[key] = dataclasses.replace(
+                held,
+                count=held.count + row.count,
+                area_px=_added(held.area_px, row.area_px),
+                area_um2=_added(held.area_um2, row.area_um2),
+            )
+
+
+def _added(one: _NumberT | None, other: _NumberT | None) -> _NumberT | None:
+    """The sum of two cells; empty when either is."""
+    return None if one is None or other is None else one + other
 
 
 def _from_zero(value: int | None, where: str, column: str) -> int:

@@ -11,6 +11,7 @@ import pytest
 from belljar.atlas import factory
 from belljar.config import BelljarConfig
 from belljar.io.label_edits import LabelEdit, apply_label_edits, label_edits_path
+from belljar.io.label_files import RIGHT_SIDE, UNKNOWN_SIDE
 from belljar.io.project import Project
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import run_in_project
@@ -65,13 +66,17 @@ def test_edits_apply_in_order_and_leave_the_labels_given_as_they_were() -> None:
     labels = synthetic.labels()
     edits = [LabelEdit.model_validate(LAYER_1_TO_B), LabelEdit.model_validate(ERASE_B)]
 
-    edited = apply_label_edits(labels, edits)
+    sides = np.full(labels.shape, RIGHT_SIDE, dtype=np.uint8)
+
+    edited, sided = apply_label_edits(labels, edits, sides)
 
     assert np.array_equal(labels, synthetic.labels())
     assert edited[50, 50] == synthetic.AREA_B
     assert edited[50, 225] == 0
     assert edited[50, 125] == synthetic.LAYER_2
-    assert apply_label_edits(labels, []) is labels
+    assert sided is not None and (sided[50, 50], sided[50, 225]) == (RIGHT_SIDE, UNKNOWN_SIDE)
+    assert int(sides.min()) == RIGHT_SIDE
+    assert apply_label_edits(labels, [])[0] is labels
 
 
 def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(

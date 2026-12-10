@@ -10,6 +10,7 @@ import pytest
 
 from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
+from belljar.io import model_files
 from belljar.registration import weights
 from tests import atlas_source
 from tests.weights_source import LocalSource
@@ -127,6 +128,12 @@ def brainglobe(
     monkeypatch.setenv("BRAINGLOBE_CONFIG_DIR", str(root))
     monkeypatch.setattr(brainglobe_atlasapi, "BrainGlobeAtlas", stand_in.load)
     return stand_in
+
+
+@pytest.fixture(autouse=True)
+def no_pipeline_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The estimator and the detectors are large files on the network: no test fetches them."""
+    monkeypatch.setattr(model_files, "PIPELINE_WEIGHTS", ())
 
 
 @pytest.fixture

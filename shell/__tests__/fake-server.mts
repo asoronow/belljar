@@ -51,7 +51,15 @@ function file(name: string, size: number, extra: Record<string, unknown> = {}): 
 }
 
 function modelsStatus(): Record<string, unknown> {
-  return { files: [file("sam_vit_b", 375_042_383), file("dinov2_vit_s14", 88_240_510)] };
+  return {
+    files: [
+      file("sam_vit_b", 375_042_383),
+      file("dinov2_vit_s14", 88_240_510),
+      file("predictor", 170_879_492),
+      file("chaosdruid", 87_655_273),
+      file("ankou", 136_759_145),
+    ],
+  };
 }
 
 // FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
@@ -237,7 +245,7 @@ function resetSettings(id: unknown, params: Record<string, unknown>): void {
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
-const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" };
+const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
 
 interface FakeProject {
   name: string;
@@ -278,7 +286,7 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
               [0, 0],
             ],
-            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
           }),
         ],
         ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],
@@ -971,7 +979,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       });
       break;
     case "models.fetch":
-      void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14"], modelsStatus);
+      void fetchFiles(id, ["sam_vit_b", "dinov2_vit_s14", "predictor", "chaosdruid", "ankou"], modelsStatus);
       break;
     case "atlas.fetch":
       if (params["age_range"] === undefined || params["age_range"] === "adult") {

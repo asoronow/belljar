@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING
 
 import pytest
@@ -56,11 +57,20 @@ class TestWriting:
         write_count_table(tmp_path / "counts.csv", [REGION, OUTSIDE])
 
         assert (tmp_path / "counts.csv").read_text(encoding="utf-8").splitlines() == [
-            "section,region_id,acronym,name,parent_acronym,depth,is_leaf,channel,count,area_px,"
-            "area_um2,density_per_mm2",
-            's1,11,A1,"Area A, layer 1",A,2,true,1,3,10000,4225,710.059171598',
-            "s1,0,outside,Outside tissue,,,,1,2,0,0,",
+            "section,region_id,acronym,name,parent_acronym,depth,is_leaf,hemisphere,channel,"
+            "count,area_px,area_um2,density_per_mm2",
+            's1,11,A1,"Area A, layer 1",A,2,true,,1,3,10000,4225,710.059171598',
+            "s1,0,outside,Outside tissue,,,,,1,2,0,0,",
         ]
+
+    def test_hemisphere_of_a_row_is_written_between_its_region_and_its_channel(
+        self, tmp_path: Path
+    ) -> None:
+        write_count_table(tmp_path / "counts.csv", [dataclasses.replace(REGION, hemisphere="left")])
+
+        assert (tmp_path / "counts.csv").read_text(encoding="utf-8").splitlines()[1] == (
+            's1,11,A1,"Area A, layer 1",A,2,true,left,1,3,10000,4225,710.059171598'
+        )
 
     def test_collated_table_has_the_region_columns_then_the_sums_and_the_rollup(
         self, tmp_path: Path
@@ -222,8 +232,67 @@ class TestReading:
             read_count_table(tmp_path / "counts.csv")
 
         assert str(refused.value) == (
-            "counts.csv, line 5: line 2 has the same section, region and channel"
+            "counts.csv, line 5: line 2 has the same section, region, hemisphere and channel"
         )
+
+    def test_rows_of_the_hemispheres_of_a_region_are_added_up_into_the_region(
+        self, tmp_path: Path
+    ) -> None:
+        left = dataclasses.replace(REGION, hemisphere="left", area_um2=4225.0)
+        right = dataclasses.replace(left, hemisphere="right", count=4, area_px=500, area_um2=211.25)
+        nowhere = dataclasses.replace(left, hemisphere="unknown", count=1, area_px=0, area_um2=0.0)
+        other = dataclasses.replace(left, channel=0, count=9)
+        outside = dataclasses.replace(OUTSIDE, hemisphere="unknown")
+        write_count_table(tmp_path / "counts.csv", [left, other, right, nowhere, outside])
+
+        table = read_count_table(tmp_path / "counts.csv")
+
+        assert table.rows == (
+            dataclasses.replace(REGION, count=8, area_px=10500, area_um2=4436.25),
+            dataclasses.replace(REGION, channel=0, count=9, area_um2=4225.0),
+            OUTSIDE,
+        )
+
+    def test_table_written_before_the_hemispheres_were_told_apart_is_read(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "counts.csv").write_text(
+            "section,region_id,acronym,name,parent_acronym,depth,is_leaf,channel,count,area_px,"
+            "area_um2,density_per_mm2\n"
+            's1,11,A1,"Area A, layer 1",A,2,true,1,3,10000,4225,710.059171598\n',
+            encoding="utf-8",
+        )
+
+        assert read_count_table(tmp_path / "counts.csv").rows == (
+            dataclasses.replace(REGION, area_um2=4225.0),
+        )
+
+    def test_second_row_of_a_hemisphere_of_a_region_is_refused(self, tmp_path: Path) -> None:
+        left = dataclasses.replace(REGION, hemisphere="left")
+        right = dataclasses.replace(REGION, hemisphere="right")
+        write_count_table(tmp_path / "counts.csv", [left, right, left])
+
+        with pytest.raises(
+            CountTableError,
+            match="line 4: line 2 has the same section, region, hemisphere and channel",
+        ):
+            read_count_table(tmp_path / "counts.csv")
+
+    def test_region_with_a_row_whole_and_a_row_of_a_hemisphere_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        write_count_table(
+            tmp_path / "counts.csv", [REGION, dataclasses.replace(REGION, hemisphere="left")]
+        )
+
+        with pytest.raises(CountTableError, match="line 3: .* a row without a hemisphere and"):
+            read_count_table(tmp_path / "counts.csv")
+
+    def test_hemisphere_the_table_does_not_have_is_refused(self, tmp_path: Path) -> None:
+        write_count_table(tmp_path / "counts.csv", [dataclasses.replace(REGION, hemisphere="L")])
+
+        with pytest.raises(CountTableError, match="line 2: hemisphere 'L' is none of left, right"):
+            read_count_table(tmp_path / "counts.csv")
 
     def test_second_row_of_a_region_in_a_block_of_an_earlier_layout_is_refused(
         self, tmp_path: Path

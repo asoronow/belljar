@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Generic, Protocol, TypeVar, runtime_checkable
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable
 
+    from sahi.models.base import DetectionModel
     from torch import nn
 
     from belljar.registration.features import FeatureExtractor
@@ -176,18 +177,21 @@ class SharedModels:
         segmentation: The model that finds a section on its slide.
         features: The feature extractor of the dense registration.
         estimator: The slice position estimator.
+        detector: The cell detection model.
     """
 
     def __init__(self) -> None:
         self.segmentation: HeldModel[PointPromptPredictor] = HeldModel()
         self.features: HeldModel[FeatureExtractor] = HeldModel()
         self.estimator: HeldModel[nn.Module] = HeldModel()
+        self.detector: HeldModel[DetectionModel] = HeldModel()
 
     def release(self) -> None:
         """Let go of every model."""
         self.segmentation.release()
         self.features.release()
         self.estimator.release()
+        self.detector.release()
 
 
 def _device_of(model: object) -> str:

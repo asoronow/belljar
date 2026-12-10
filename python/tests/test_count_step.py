@@ -14,10 +14,15 @@ import tifffile
 from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
-from belljar.io.count_tables import COLOCALIZATION_COLUMNS, COUNT_TABLE_COLUMNS
+from belljar.io.count_tables import (
+    COLOCALIZATION_COLUMNS,
+    COUNT_TABLE_COLUMNS,
+    read_count_table,
+)
 from belljar.io.label_files import LabelDescription, encode_label_file, read_labels
+from belljar.pipeline.collate import CollateStep
 from belljar.pipeline.count import CountStep, check_one_image
-from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CountParams
+from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CollateParams, CountParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.types import DetectionResult, StepResult
 from tests import count_synthetic as synthetic
@@ -74,6 +79,7 @@ class TestTable:
             "parent_acronym",
             "depth",
             "is_leaf",
+            "hemisphere",
             "channel",
             "count",
             "area_px",
@@ -938,3 +944,137 @@ class TestStaleArrayLabels:
         np.save(annotations / "Annotation_s1.npy", synthetic.labels())
 
         assert _run(tmp_path).warnings == []
+
+
+class TestHemispheres:
+    """Cells and areas counted for each side of the atlas the labels state."""
+
+    @staticmethod
+    def _sides(split: int = 120) -> np.ndarray:
+        """Left of column ``split`` on the left, the rest on the right; one corner on no side."""
+        sides = np.full((synthetic.HEIGHT, synthetic.WIDTH), 2, np.uint8)
+        sides[:, :split] = 1
+        sides[:4, 260:] = 0
+        return sides
+
+    @staticmethod
+    def _by_side(rows: list[dict[str, str]], channel: int, column: str) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for row in rows:
+            if row["channel"] == str(channel):
+                found.setdefault(row["acronym"], []).append(f"{row['hemisphere']} {row[column]}")
+        return found
+
+    def _run_with_sides(self, tmp_path: Path, **params: Any) -> list[dict[str, str]]:
+        tmp_path.mkdir(exist_ok=True)
+        synthetic.write_section(tmp_path, "s1")
+        synthetic.write_labels(tmp_path / "aligned", "s1", synthetic.labels(), self._sides())
+        result = _run(tmp_path, **params)
+        assert result.success and result.warnings == []
+        return _counts(tmp_path)
+
+    def test_region_has_a_row_for_each_side_and_one_for_no_side_where_something_is_on_it(
+        self, tmp_path: Path
+    ) -> None:
+        rows = self._run_with_sides(tmp_path, include_layers=True)
+
+        # Layer 1 is left of column 100 and layer 2 from 100 to 150, with its cells at 125.
+        assert self._by_side(rows, 0, "count") == {
+            "root": ["left 3", "right 7"],
+            "A": ["left 3", "right 3"],
+            "A1": ["left 3", "right 0"],
+            "A2": ["left 0", "right 2"],
+            "B": ["left 0", "right 4"],
+            "outside": ["left 0", "right 2", "unknown 0"],
+        }
+        assert self._by_side(rows, 0, "area_px") == {
+            "root": ["left 12000", "right 13000"],
+            "A": ["left 12000", "right 8000"],
+            "A1": ["left 10000", "right 0"],
+            "A2": ["left 2000", "right 3000"],
+            "B": ["left 0", "right 5000"],
+            "outside": ["left 0", "right 4840", "unknown 160"],
+        }
+
+    @pytest.mark.parametrize("include_layers", [True, False])
+    def test_sides_of_a_region_add_up_to_what_the_region_holds_without_them(
+        self, tmp_path: Path, include_layers: bool
+    ) -> None:
+        with_sides = self._run_with_sides(tmp_path / "sides", include_layers=include_layers)
+        (tmp_path / "alone").mkdir()
+        synthetic.write_section(tmp_path / "alone", "s1")
+        assert _run(tmp_path / "alone", include_layers=include_layers).success
+        alone = _counts(tmp_path / "alone")
+
+        assert {row["hemisphere"] for row in alone} == {"unknown"}
+        for column in ("count", "area_px"):
+            added: dict[tuple[str, str], int] = {}
+            for row in with_sides:
+                key = (row["acronym"], row["channel"])
+                added[key] = added.get(key, 0) + int(row[column])
+            assert added == {(row["acronym"], row["channel"]): int(row[column]) for row in alone}
+        whole = read_count_table(tmp_path / "sides" / "out" / "count_results.csv")
+        assert whole == read_count_table(tmp_path / "alone" / "out" / "count_results.csv")
+
+    def test_side_is_read_under_the_centre_of_a_pixel_as_the_label_is(self, tmp_path: Path) -> None:
+        labels = np.full((20, 30), synthetic.AREA_B, np.uint32)
+        sides = np.full((20, 30), 2, np.uint8)
+        sides[:, :15] = 1
+        cells = [
+            DetectionResult(
+                [synthetic.box(299.5, 100.5), synthetic.box(300.5, 100.5)], [0.9, 0.9], 600, 400
+            )
+        ]
+        synthetic.write_section(tmp_path, "s1", cells, labels)
+        synthetic.write_labels(tmp_path / "aligned", "s1", labels, sides)
+
+        assert _run(tmp_path).success
+
+        rows = _counts(tmp_path)
+        assert self._by_side(rows, 0, "count")["B"] == ["left 1", "right 1"]
+        assert self._by_side(rows, 0, "area_px")["B"] == ["left 120000", "right 120000"]
+
+    def test_cell_that_is_not_on_the_image_is_outside_and_on_no_side(self, tmp_path: Path) -> None:
+        cells = [
+            DetectionResult(
+                [synthetic.box(50.0, 10.0), synthetic.box(5000.0, 10.0)],
+                [0.9, 0.9],
+                synthetic.WIDTH,
+                synthetic.HEIGHT,
+            )
+        ]
+        sides = np.ones((synthetic.HEIGHT, synthetic.WIDTH), np.uint8)
+        synthetic.write_section(tmp_path, "s1", cells)
+        synthetic.write_labels(tmp_path / "aligned", "s1", synthetic.labels(), sides)
+
+        assert _run(tmp_path).success
+
+        count = self._by_side(_counts(tmp_path), 0, "count")
+        assert count["outside"] == ["left 0", "right 0", "unknown 1"]
+        assert count["A"] == ["left 1", "right 0"]
+
+    def test_labels_of_an_array_file_are_of_no_known_side(self, tmp_path: Path) -> None:
+        _, annotations = synthetic.write_section(tmp_path, "s1")
+        (annotations / "Annotation_s1.tif").unlink()
+        np.save(annotations / "Annotation_s1.npy", synthetic.labels())
+
+        assert _run(tmp_path).success
+
+        assert {row["hemisphere"] for row in _counts(tmp_path)} == {"unknown"}
+
+    def test_collated_counts_are_those_of_the_regions_whole(self, tmp_path: Path) -> None:
+        self._run_with_sides(tmp_path / "sides")
+        (tmp_path / "alone").mkdir()
+        synthetic.write_section(tmp_path / "alone", "s1")
+        assert _run(tmp_path / "alone").success
+
+        collated = []
+        for root in (tmp_path / "sides", tmp_path / "alone"):
+            result = CollateStep(BelljarConfig(), atlas_provider=synthetic.atlas()).run(
+                NoProgress(),
+                CollateParams(input_csv=root / "out" / "count_results.csv", output_dir=root),
+            )
+            assert result.success, result.errors
+            collated.append((root / "collated_results.csv").read_text())
+
+        assert collated[0] == collated[1]

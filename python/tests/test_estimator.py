@@ -1,6 +1,7 @@
 """Tests for slice position estimator modules."""
 
 import numpy as np
+import pytest
 import torch
 
 from belljar.config import EstimationConfig
@@ -10,11 +11,60 @@ from belljar.estimation.postprocess import (
     regularize_spacing,
 )
 from belljar.estimation.predictor import (
+    LegacySliceEstimator,
     SliceEstimator,
     _preprocess_image,
     anchoring_to_legacy,
+    first_version_input,
     legacy_to_anchoring,
+    predict_slice_position,
 )
+
+
+class _FixedFirstVersion(LegacySliceEstimator):
+    """An estimator of the first version that answers one thing, without its layers."""
+
+    def __init__(self) -> None:
+        torch.nn.Module.__init__(self)
+        self.seen: list[torch.Tensor] = []
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        self.seen.append(x)
+        return torch.tensor([[0.5, 0.25, 0.75]])
+
+
+def _synthetic_section() -> np.ndarray:
+    y, x = np.mgrid[0:300, 0:400]
+    image = ((x * 7 + y * 13) % 256).astype(np.uint8)
+    image[(x - 200) ** 2 + (y - 150) ** 2 < 90**2] = 200
+    return image
+
+
+class TestFirstVersionEstimator:
+    """The installed estimator is fed and read as the desktop app does it.
+
+    The numbers are what lines 566 to 598 of ``py/map.py`` (the Sobel
+    function and the transforms of ``predict_sample_slices``), run as they
+    stand on the same synthetic image, give; that module cannot be imported
+    here, since it opens its viewer.
+    """
+
+    def test_input_is_the_one_the_desktop_app_computes(self) -> None:
+        tensor = first_version_input(_synthetic_section())
+
+        assert tuple(tensor.shape) == (1, 1, 256, 256)
+        assert float(tensor.sum()) == pytest.approx(209281.71875, rel=1e-5)
+        picked = [float(tensor[0, 0, r, c]) for r, c in ((0, 0), (10, 200), (128, 60))]
+        assert picked == pytest.approx([-0.276479, 1.274649, 3.382591], abs=1e-5)
+
+    def test_outputs_become_plane_and_angles_and_no_setting_changes_the_input(self) -> None:
+        model = _FixedFirstVersion()
+        config = EstimationConfig(preprocessing="none", normalization_mean=0.5)
+
+        told = predict_slice_position(_synthetic_section(), model, config, torch.device("cpu"))
+
+        assert (told["z_position"], told["x_angle"], told["y_angle"]) == (662.0, -5.0, 5.0)
+        assert torch.equal(model.seen[0], first_version_input(_synthetic_section()))
 
 
 class TestSliceEstimator:

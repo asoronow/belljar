@@ -103,6 +103,9 @@ export interface SetupView {
 const FILE_LABELS: Readonly<Record<string, string>> = {
   sam_vit_b: "Section finder",
   dinov2_vit_s14: "Feature model",
+  predictor: "Position estimator",
+  chaosdruid: "Cell bodies",
+  ankou: "Nuclei",
   annotation_10: "Atlas labels",
   averaged_nissl_10: "Atlas image",
   atlas_10: "Atlas image",

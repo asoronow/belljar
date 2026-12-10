@@ -27,7 +27,8 @@ Files
 ``Annotation_<section>.tif``
     The labels: one atlas structure id per pixel of the image, uint32, as a
     tiled and compressed TIFF that names its atlas, the size of the image,
-    the hemisphere and, when it was given, the size of a pixel.
+    the hemisphere and, when it was given, the size of a pixel. A second
+    image in it holds the side of the atlas each pixel maps to.
     :mod:`belljar.io.label_files` describes it. A version of this package
     that wrote ``Annotation_<section>.npy`` in its place left a bare array
     of the same ids; such a file is removed once the files of its section
@@ -171,6 +172,7 @@ from belljar.io.atomic import part_path
 from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
 from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
+from belljar.registration.labels import sample_labels
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
 
@@ -268,6 +270,8 @@ class Registered:
     Attributes:
         labels: Atlas labels on the grid of the section image.
         atlas_on_section: The atlas reference slice on the same grid.
+        sides: The side of the atlas each pixel of the section maps to, as
+            :mod:`belljar.io.label_files` names the sides.
         dense: The outcome of the dense registration; None for the classical
             one.
         classical: The quality measures of the classical registration; None
@@ -276,6 +280,7 @@ class Registered:
 
     labels: NDArray[np.uint32]
     atlas_on_section: GreyImage
+    sides: NDArray[np.uint8]
     dense: SectionAlignment | None = None
     classical: RegistrationMetrics | None = None
 
@@ -362,11 +367,20 @@ class DenseRegistrar:
             cut_settings=self._cut_settings,
             refine=self._refine,
         )
+        if alignment.registration.atlas.shape != atlas_slice.sides.shape:
+            raise ValueError(
+                f"the registration maps into an atlas slice of shape "
+                f"{alignment.registration.atlas.shape}, and the slice it was given has shape "
+                f"{atlas_slice.sides.shape}"
+            )
         return Registered(
             labels=alignment.labels,
             # The map points into the atlas slice of the chosen registration, the cut one when
             # the atlas was cut, which is the slice the labels were looked up in.
             atlas_on_section=sample_image(alignment.registration.atlas, alignment.positions),
+            # A cut erases a part of the slice and leaves the rest where it was, so the
+            # sides of the slice are those of the slice the map points into.
+            sides=sample_labels(atlas_slice.sides, alignment.positions),
             dense=alignment,
         )
 
@@ -396,12 +410,18 @@ class ClassicalRegistrar:
 
     def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
         """Register the whole image to the atlas slice by its grey values."""
-        labels, atlas_on_section, _, metrics = register_to_atlas(
-            tissue, atlas_slice.reference, atlas_slice.labels, self._structure_map, self._settings
+        labels, atlas_on_section, _, metrics, sides = register_to_atlas(
+            tissue,
+            atlas_slice.reference,
+            atlas_slice.labels,
+            self._structure_map,
+            self._settings,
+            atlas_slice.sides,
         )
         return Registered(
             labels=np.asarray(labels, dtype=np.uint32),
             atlas_on_section=np.asarray(atlas_on_section, dtype=np.uint8),
+            sides=np.asarray(sides, dtype=np.uint8),
             classical=metrics,
         )
 
@@ -784,7 +804,7 @@ class SectionAligner:
             pixel_size_um=pixel_size_um,
         )
         contents = {
-            _LABELS: encode_label_file(registered.labels, described),
+            _LABELS: encode_label_file(registered.labels, described, registered.sides),
             "Atlas": _png(registered.atlas_on_section),
             "Label": _png(colours),
             "Composite": _png(composite),

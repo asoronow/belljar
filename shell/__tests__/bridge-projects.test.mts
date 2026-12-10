@@ -45,7 +45,7 @@ test("project.create passes on the folders, the name and the settings", async ()
   const params = {
     ...CREATE,
     name: "Brain 6",
-    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
   };
 
   assert.equal((await invokeChosen(server, "project.create", params)).ok, true);
@@ -74,7 +74,7 @@ const REFUSED_CREATIONS: readonly (readonly [string, unknown])[] = [
   ["a pixel size without end", { ...CREATE, settings: { pixel_size_um: Infinity } }],
   ["an age it does not know", { ...CREATE, settings: { age: "p1" } }],
   ["an image type it does not know", { ...CREATE, settings: { image_type: "nissl" } }],
-  ["hemispheres it does not know", { ...CREATE, settings: { hemispheres: "left" } }],
+  ["hemispheres it does not know", { ...CREATE, settings: { hemispheres: "both" } }],
   ["a param it does not know", { ...CREATE, overwrite: true }],
 ];
 
