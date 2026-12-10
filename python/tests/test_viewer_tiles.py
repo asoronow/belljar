@@ -428,6 +428,109 @@ class TestBestImage:
             best_image(project, project.state.sections[0])
 
 
+def _write_tiff_layout(path: Path, layout: str) -> None:
+    rng = np.random.default_rng(3)
+
+    def pixels(*shape: int) -> NDArray[np.uint16]:
+        return rng.integers(1, 60000, shape, dtype=np.uint16)
+
+    if layout == "plane":
+        tifffile.imwrite(path, pixels(20, 30))
+    elif layout == "channels as pages":
+        tifffile.imwrite(path, pixels(3, 20, 30), metadata={"axes": "CYX"})
+    elif layout == "planes of channels":
+        tifffile.imwrite(path, pixels(4, 3, 20, 30), imagej=True, metadata={"axes": "ZCYX"})
+    elif layout == "ome channels":
+        tifffile.imwrite(path, pixels(2, 20, 30), ome=True, metadata={"axes": "CYX"})
+    elif layout == "planes":
+        tifffile.imwrite(path, pixels(5, 20, 30), metadata={"axes": "ZYX"})
+    elif layout == "samples":
+        tifffile.imwrite(path, pixels(20, 30, 3), photometric="rgb")
+    elif layout == "stack without axes":
+        tifffile.imwrite(path, pixels(6, 20, 30), metadata=None)
+    elif layout == "pages of their own":
+        with tifffile.TiffWriter(path) as writer:
+            for _ in range(4):
+                writer.write(pixels(20, 30, 3), contiguous=False, photometric="rgb")
+    else:
+        raise AssertionError(layout)
+
+
+class TestProjectAgrees:
+    @pytest.mark.parametrize(
+        ("layout", "channels", "planes"),
+        [
+            ("plane", 1, 1),
+            ("channels as pages", 3, 1),
+            ("planes of channels", 3, 4),
+            ("ome channels", 2, 1),
+            ("planes", 1, 5),
+            ("samples", 3, 1),
+            ("stack without axes", 1, 6),
+            ("pages of their own", 3, 1),
+        ],
+    )
+    def test_section_of_a_tiff_records_the_channels_its_tiles_have(
+        self, tmp_path: Path, layout: str, channels: int, planes: int
+    ) -> None:
+        name = "a.ome.tif" if layout.startswith("ome") else "a.tif"
+        _write_tiff_layout(tmp_path / name, layout)
+
+        created = Project.create(tmp_path / "p", [tmp_path / name])
+        section = created.state.sections[0]
+        build_tiles(created, None, NoProgress())
+
+        assert (section.channels, section.planes) == (channels, planes)
+        assert len(read_channels(tmp_path / name)) == channels
+        meta = json.loads((created.tiles_folder("a") / META_FILE).read_text("utf-8"))
+        assert meta["channels"] == section.channels
+        assert (meta["width"], meta["height"]) == (section.width, section.height)
+
+    @pytest.mark.parametrize(
+        ("mode", "suffix", "channels"),
+        [
+            ("L", "png", 1),
+            ("LA", "png", 3),
+            ("RGB", "png", 3),
+            ("RGBA", "png", 3),
+            ("P", "png", 3),
+            ("I;16", "png", 1),
+            ("1", "png", 1),
+            ("L", "jpg", 1),
+            ("RGB", "jpg", 3),
+            ("CMYK", "jpg", 3),
+        ],
+    )
+    def test_section_of_a_png_or_a_jpeg_records_the_channels_its_tiles_have(
+        self, tmp_path: Path, mode: str, suffix: str, channels: int
+    ) -> None:
+        image = tmp_path / f"a.{suffix}"
+        Image.new(mode, (30, 20), 1).save(image)
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        assert (section.channels, section.planes) == (channels, 1)
+        assert len(read_channels(image)) == channels
+
+    @pytest.mark.parametrize("layout", ["time", "alpha"])
+    def test_tiff_its_tiles_are_not_made_of_is_a_section_by_its_pages(
+        self, tmp_path: Path, layout: str
+    ) -> None:
+        image = tmp_path / "a.tif"
+        if layout == "time":
+            pixels = np.ones((2, 3, 20, 30), dtype=np.uint16)
+            tifffile.imwrite(image, pixels, imagej=True, metadata={"axes": "TCYX"})
+        else:
+            pixels = np.ones((20, 30, 4), dtype=np.uint8)
+            tifffile.imwrite(image, pixels, photometric="rgb", extrasamples=["unassalpha"])
+
+        section = Project.create(tmp_path / "p", [image]).state.sections[0]
+
+        with pytest.raises(ValueError, match=r"axes|alpha"):
+            read_channels(image)
+        assert (section.channels, section.planes) == ((1, 6) if layout == "time" else (4, 1))
+
+
 class TestImports:
     def test_importing_the_module_and_building_imports_no_atlas_and_no_torch(
         self, project: Project

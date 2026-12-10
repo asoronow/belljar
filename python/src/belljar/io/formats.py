@@ -13,7 +13,7 @@ import numpy as np
 import tifffile as tiff
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -26,6 +26,36 @@ SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", *TIFF_EXTENSIONS}
 # shaped arrays without axes, I for a bare page sequence).
 KNOWN_AXES = frozenset("ZCSYX")
 UNLABELED_AXES = frozenset("QI")
+
+
+def tiff_layout(axes: str, shape: Sequence[int]) -> tuple[int, int] | None:
+    """The channels of a TIFF and the planes of each, from the axes and shape of its series.
+
+    The channels are those of the axis C, or without one the samples of a
+    pixel, and every other axis beside Y and X counts planes, which are
+    projected into one. A file that does not name its axes is one channel, of
+    as many planes as its first and smallest dimension has.
+
+    Returns:
+        The number of channels and of planes per channel; None for a layout
+        that is not read this way: an axis that is none of these, such as
+        time, or dimensions without names that are not a stack of planes.
+    """
+    if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
+        channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
+        channels = 1 if channel_axis is None else shape[axes.index(channel_axis)]
+        planes = 1
+        for axis, size in zip(axes, shape, strict=True):
+            if axis not in ("Y", "X", channel_axis):
+                planes *= size
+        return channels, planes
+    if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
+        return None
+    if len(shape) == 2:
+        return 1, 1
+    if len(shape) == 3 and shape[0] == min(shape):
+        return 1, shape[0]
+    return None
 
 
 def is_supported_image(path: Path) -> bool:
