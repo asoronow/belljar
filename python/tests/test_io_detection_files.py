@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from belljar.io import detection_files
 from belljar.io.detection_files import encode_detections, read_detections
 from belljar.types import DetectionResult
 
@@ -16,7 +17,7 @@ if TYPE_CHECKING:
 
 FOUND = [
     DetectionResult(
-        boxes=[[1.25, 2.0, 3.5, 4.0], [0.1, 0.2, 0.30000000000000004, 1e-9]],
+        boxes=[[1.25, 2.0, 3.5, 4.0], [0.1, 1e-9, 0.30000000000000004, 0.2]],
         scores=[0.9, 1 / 3],
         image_width=12000,
         image_height=9000,
@@ -110,12 +111,25 @@ class TestRefusal:
     @pytest.mark.parametrize(
         ("key", "value", "said"),
         [
-            ("boxes", [[1, 2, 3]], "four edges"),
+            ("boxes", [[1, 2, 3], [1, 2, 3, 4]], "four edges"),
             ("scores", [], "2 boxes and 0 scores"),
             ("image_width", "wide", "no whole number"),
             ("image_width", 12000.5, "no whole number"),
             ("boxes", [[1, 2, 3, "4"], [1, 2, 3, 4]], "no number"),
             ("scores", [True, 0.5], "no number"),
+            ("boxes", {"0": [1, 2, 3, 4]}, "no list"),
+            ("boxes", [[1, 2, 3, 4], 5], "four edges"),
+            ("boxes", [[1, 2, 3, 4], "abcd"], "four edges"),
+            ("scores", "ab", "no list"),
+            ("image_width", 0, "1 to 1000000"),
+            ("image_height", -9000, "1 to 1000000"),
+            ("image_width", 1_000_001, "1 to 1000000"),
+            ("image_height", 10**400, "1 to 1000000"),
+            ("image_width", True, "no whole number"),
+            ("boxes", [[3, 2, 1, 4], [1, 2, 3, 4]], "edges the wrong way round"),
+            ("boxes", [[1, 4, 3, 2], [1, 2, 3, 4]], "edges the wrong way round"),
+            ("confidence_threshold", "0.25", "no number"),
+            ("channel_index", 0.5, "no whole number"),
         ],
     )
     def test_channel_that_does_not_fit_is_refused(
@@ -133,3 +147,84 @@ class TestRefusal:
 
         with pytest.raises(ValueError, match="s1.json holds a channel without 'image_height'"):
             read_detections(_written(tmp_path, stated))
+
+    @pytest.mark.parametrize("number", ["1e999", "-1e999", "NaN", "Infinity", str(10**400)])
+    def test_number_too_large_or_not_one_is_refused_as_any_other_value(
+        self, tmp_path: Path, number: str
+    ) -> None:
+        text = json.dumps(_stated()).replace("1.25", number, 1)
+        assert number in text
+        (tmp_path / "s1.json").write_text(text, encoding="utf-8")
+
+        with pytest.raises(ValueError, match="s1.json holds a channel that is not the detections"):
+            read_detections(tmp_path / "s1.json")
+
+    def test_file_nested_too_deep_to_read_is_refused_as_no_json(self, tmp_path: Path) -> None:
+        (tmp_path / "s1.json").write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+
+        with pytest.raises(ValueError, match="s1.json could not be read as JSON"):
+            read_detections(tmp_path / "s1.json")
+
+    def test_file_that_is_no_text_is_refused_as_no_json(self, tmp_path: Path) -> None:
+        (tmp_path / "s1.json").write_bytes(b"\xff\xfe\x00{")
+
+        with pytest.raises(ValueError, match="s1.json could not be read as JSON"):
+            read_detections(tmp_path / "s1.json")
+
+    def test_shape_of_a_channel_is_checked_before_any_of_its_numbers(self, tmp_path: Path) -> None:
+        stated = _stated()
+        stated["channels"][0]["boxes"] = [["not a number", 2, 3, 4]] * 3
+        stated["channels"][0]["scores"] = [0.5]
+
+        with pytest.raises(ValueError, match="3 boxes and 1 scores"):
+            read_detections(_written(tmp_path, stated))
+
+    def test_more_cells_than_a_channel_may_hold_are_refused_by_their_number(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(detection_files, "_MAX_CELLS", 1)
+
+        with pytest.raises(ValueError, match="2 boxes, where at most 1 are read"):
+            read_detections(_written(tmp_path, _stated()))
+
+    def test_more_channels_than_a_file_may_hold_are_refused(self, tmp_path: Path) -> None:
+        stated = _stated()
+        stated["channels"] = [stated["channels"][1]] * 65
+
+        with pytest.raises(ValueError, match="more than 64 channels"):
+            read_detections(_written(tmp_path, stated))
+
+    def test_file_larger_than_a_detections_file_may_be_is_refused_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _written(tmp_path, _stated())
+        monkeypatch.setattr(detection_files, "_MAX_FILE_BYTES", path.stat().st_size - 1)
+
+        def refuse(*args: object, **kwargs: object) -> str:
+            raise AssertionError("the file was read")
+
+        monkeypatch.setattr(type(path), "read_text", refuse)
+
+        with pytest.raises(ValueError, match="a detections file is at most"):
+            read_detections(path)
+
+
+class TestBoxes:
+    def test_box_partly_or_wholly_off_the_image_is_kept_as_it_is(self, tmp_path: Path) -> None:
+        boxes = [[-5.0, -5.0, 3.0, 3.0], [11990.0, 8990.0, 12010.0, 9010.0], [2e4, 2e4, 3e4, 3e4]]
+        found = DetectionResult(boxes, [0.5, 0.5, 0.5], 12000, 9000)
+        (tmp_path / "s1.json").write_bytes(encode_detections([found]))
+
+        (read,) = read_detections(tmp_path / "s1.json")
+
+        assert read.boxes == boxes
+
+    def test_box_without_width_or_height_is_kept(self, tmp_path: Path) -> None:
+        found = DetectionResult([[4.0, 4.0, 4.0, 4.0]], [0.5], 12000, 9000)
+        (tmp_path / "s1.json").write_bytes(encode_detections([found]))
+
+        assert read_detections(tmp_path / "s1.json")[0].boxes == [[4.0, 4.0, 4.0, 4.0]]
+
+    def test_box_stated_the_wrong_way_round_is_not_written(self) -> None:
+        with pytest.raises(ValueError, match="edges the wrong way round"):
+            encode_detections([DetectionResult([[3.0, 2.0, 1.0, 4.0]], [0.5], 12000, 9000)])

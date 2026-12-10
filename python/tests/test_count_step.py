@@ -616,3 +616,23 @@ class TestFilesOfEarlierVersions:
         result = _run(tmp_path)
 
         assert RAN == [] and result.success is False
+
+
+class TestBoxesThatAreNotBoxes:
+    def test_section_with_a_box_stated_the_wrong_way_round_is_left_out_with_a_warning(
+        self, tmp_path: Path
+    ) -> None:
+        synthetic.write_section(tmp_path, "s1")
+        _, annotations = synthetic.write_section(tmp_path, "s2")
+        stated = json.loads((tmp_path / "detections" / "s1.json").read_text(encoding="utf-8"))
+        left, top, right, bottom = stated["channels"][0]["boxes"][0]
+        stated["channels"][0]["boxes"][0] = [right, top, left, bottom]
+        (tmp_path / "detections" / "s2.json").write_text(json.dumps(stated), encoding="utf-8")
+
+        result = _run(tmp_path)
+
+        assert result.success
+        (warning,) = result.warnings
+        assert warning.startswith("Failed to count s2: s2.json holds a channel that is not")
+        assert "edges the wrong way round" in warning
+        assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
