@@ -420,6 +420,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
       message: isString(params["message"]) ? params["message"] : "",
       section: nullable(params["section"], isString),
       etaSeconds: nullable(params["eta_seconds"], isNumber),
+      started: params["started"] === true,
     });
   }
 

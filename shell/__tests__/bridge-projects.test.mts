@@ -193,7 +193,7 @@ for (const params of [
   { id: 1 },
   { method: "project.create", id: 1 },
   { method: "ping" },
-  { method: "pipeline.align" },
+  { method: "pipeline.validate" },
   { method: 3 },
 ]) {
   test(`cancelling refuses ${JSON.stringify(params)}: a job is named by its method, never by an id`, async () => {

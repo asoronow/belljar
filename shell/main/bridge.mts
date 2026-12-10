@@ -5,6 +5,7 @@ import {
   JOB_METHODS,
   SERVER_METHODS,
   SHELL_METHODS,
+  STEP_METHODS,
   isRecord,
   type Failure,
   type FolderPurpose,
@@ -192,6 +193,35 @@ const buildTiles: ParamsCheck = (params) => {
   return { ok: true, params: { folder: params["folder"], sections: [...sections] } };
 };
 
+/**
+ * A step run in a project: for all its sections, or for those named. The
+ * options of a step are left to the server, which takes them from the project.
+ */
+const stepInProject: ParamsCheck = (params) => {
+  const extra = unknownField(params, ["project", "sections", "force"]);
+  if (extra !== null) {
+    return refuse(`${extra} is not a param of this method`);
+  }
+  if (!isAbsolutePath(params["project"])) {
+    return refuse("project must be an absolute path");
+  }
+  const passed: Record<string, unknown> = { project: params["project"] };
+  const { sections, force } = params;
+  if (sections !== undefined) {
+    if (!Array.isArray(sections) || sections.length === 0 || sections.length > SECTIONS_LIMIT || !sections.every(isStem)) {
+      return refuse("sections must be a list of the names of sections");
+    }
+    passed["sections"] = [...sections];
+  }
+  if (force !== undefined) {
+    if (typeof force !== "boolean") {
+      return refuse("force must be true or false");
+    }
+    passed["force"] = force;
+  }
+  return { ok: true, params: passed };
+};
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -352,6 +382,13 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "settings.get": noParams,
   "settings.set": settingsSet,
   "settings.reset": settingsReset,
+  "pipeline.max_projection": stepInProject,
+  "pipeline.sharpen": stepInProject,
+  "pipeline.estimate": stepInProject,
+  "pipeline.align": stepInProject,
+  "pipeline.detect": stepInProject,
+  "pipeline.count": stepInProject,
+  "pipeline.collate": stepInProject,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
@@ -446,6 +483,10 @@ export function createBridge(targets: BridgeTargets): Bridge {
       }
       const images = params?.["images"];
       return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
+    }
+    if (STEP_METHODS.some((step) => step === method)) {
+      const project = params?.["project"];
+      return typeof project === "string" && knowsFolder(project) ? null : UNKNOWN_FOLDER;
     }
     if (KNOWN_FOLDER_METHODS.includes(method)) {
       return typeof folder === "string" && knowsFolder(folder) ? null : UNKNOWN_FOLDER;

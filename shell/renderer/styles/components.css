@@ -585,9 +585,53 @@
 }
 
 .step__count {
+  min-height: 1.4em;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 13px;
+}
+
+.step .button {
+  margin-top: auto;
+}
+
+.step[data-state="locked"] {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dim);
+}
+
+.step[data-state="locked"] .mark {
+  color: var(--dim);
+}
+
+/* The sections a run failed for */
+
+.failures {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.failures__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--row-line);
+}
+
+.failures__name {
+  color: var(--coral);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.failures__reason {
+  color: var(--muted);
 }
 
 /* Form */
@@ -785,6 +829,12 @@
 .cell-map__cell[data-state="done"] {
   border-color: var(--teal);
   background: var(--teal);
+}
+
+.cell-map__cell[data-state="running"] {
+  border-color: var(--blue);
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
 }
 
 /* Half filled and hatched, so that the states are told apart without the colour. */

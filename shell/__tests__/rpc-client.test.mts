@@ -133,8 +133,8 @@ test("progress notifications are emitted with the method of their request, befor
   events.push(String(await request.result));
 
   assert.deepEqual(events, [
-    { id: request.id, method: "test.progress", current: 0, total: 2, message: "first", section: null, etaSeconds: null },
-    { id: request.id, method: "test.progress", current: 1, total: 2, message: "second", section: "s01", etaSeconds: 1.5 },
+    { id: request.id, method: "test.progress", current: 0, total: 2, message: "first", section: null, etaSeconds: null, started: false },
+    { id: request.id, method: "test.progress", current: 1, total: 2, message: "second", section: "s01", etaSeconds: 1.5, started: false },
     "done",
   ]);
 });
