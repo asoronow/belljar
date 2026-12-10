@@ -128,6 +128,7 @@ def _estimate_params(args: argparse.Namespace) -> StepParams:
         model_path=args.model_path,
         gcs_model_uri=args.gcs_model_uri,
         uncertainty=args.uncertainty,
+        hemisphere=args.hemisphere,
     )
 
 
@@ -850,6 +851,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     est.add_argument(
         "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."
+    )
+    est.add_argument(
+        "--hemisphere",
+        choices=["W", "L"],
+        default="W",
+        help="What the sections hold: the whole brain (W) or its left half (L).",
     )
 
     aln = subparsers.add_parser("align", help="Register tissue sections to atlas.")

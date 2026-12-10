@@ -96,6 +96,7 @@ class EstimateParams(StepParams):
     model_path: Path | None = None
     gcs_model_uri: str | None = None
     uncertainty: bool = False
+    hemisphere: Literal["W", "L"] = "W"
 
     def input_errors(self) -> list[str]:
         errors = _input_dir_errors(self.input_dir)
@@ -292,9 +293,17 @@ class _WholeProjectParams(ProjectStepParams):
 
 
 class EstimateProjectParams(_WholeProjectParams):
+    """What the estimate step is asked for in a project.
+
+    Attributes:
+        discard_edits: Whether the positions a review corrected are replaced
+            by estimates too. They are kept when False.
+    """
+
     model_path: Path | None = None
     gcs_model_uri: str | None = None
     uncertainty: bool = False
+    discard_edits: bool = False
 
 
 class AlignProjectParams(ProjectStepParams):
