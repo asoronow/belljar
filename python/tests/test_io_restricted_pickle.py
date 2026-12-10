@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import contextlib
 import pickle
+import time
+import tracemalloc
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 
+from belljar.io import restricted_pickle
 from belljar.io.detection_files import read_detection_pickle
 from belljar.io.restricted_pickle import ForbiddenPickle, load_restricted
 from belljar.types import DetectionResult
@@ -504,11 +507,119 @@ class TestEveryWayToName:
         with pytest.raises(ForbiddenPickle):
             load_restricted(_held(tmp_path, _stream(protocol, _array((1,), b"\0" * 8, code="O"))))
 
-    def test_pickle_nested_too_deep_to_read_is_refused(self, tmp_path: Path, protocol: int) -> None:
+    def test_pickle_nested_deeper_than_python_recurses_is_read_without_recursing(
+        self, tmp_path: Path, protocol: int
+    ) -> None:
         body = b"(" * 100_000 + b"t" * 100_000 + STOP
 
-        with pytest.raises(ForbiddenPickle):
-            load_restricted(_held(tmp_path, _stream(protocol, body)))
+        held = load_restricted(_held(tmp_path, _stream(protocol, body)))
+
+        depth = 0
+        while held:
+            assert isinstance(held, tuple)
+            (held,) = held
+            depth += 1
+        assert depth == 99_999
+
+
+def _doubling(depth: int) -> bytes:
+    """A pickle of x0 = [], x1 = [x0, x0], and so on: ``2 ** depth`` paths to x0."""
+    body = b"]q\x00"
+    for level in range(1, depth + 1):
+        earlier = b"h" + bytes([level - 1])
+        body += b"](" + earlier + earlier + b"eq" + bytes([level])
+    return body + STOP
+
+
+class TestWhatAFileMayBuild:
+    def test_list_reached_by_a_million_million_paths_is_read_once(self, tmp_path: Path) -> None:
+        path = _held(tmp_path, _doubling(40))
+        assert path.stat().st_size < 400
+        started = time.perf_counter()
+
+        held = load_restricted(path)
+
+        assert time.perf_counter() - started < 0.5
+        for _ in range(40):
+            assert isinstance(held, list) and len(held) == 2 and held[0] is held[1]
+            held = held[0]
+        assert held == []
+
+    def test_list_that_holds_itself_is_read(self, tmp_path: Path) -> None:
+        held = load_restricted(_held(tmp_path, b"]q\x00h\x00a" + STOP))
+
+        assert isinstance(held, list) and held[0] is held
+
+    @pytest.mark.parametrize(
+        ("limit", "value"),
+        [
+            ("_MAX_CONTAINERS", [[], [], [], []]),
+            ("_MAX_CONTAINERS", {"a": (1,), "b": (2,), "c": [3]}),
+            ("_MAX_PLACES", [0, 1, 2, 3]),
+            ("_MAX_PLACES", {"a": 1, "b": 2}),
+            ("_MAX_PLACES", [DetectionResult([], [], 1, 1)]),
+        ],
+    )
+    def test_more_than_a_file_may_build_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, value: object
+    ) -> None:
+        monkeypatch.setattr(restricted_pickle, limit, 3)
+        allowed = {("belljar.types", "DetectionResult"): DetectionResult}
+
+        with pytest.raises(ForbiddenPickle, match="builds more than"):
+            load_restricted(_pickled(tmp_path, value), allowed)
+
+    def test_array_counts_as_one_value_however_large(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(restricted_pickle, "_MAX_PLACES", 3)
+        ids = np.arange(10_000, dtype=np.uint32)
+
+        (read,) = load_restricted(_pickled(tmp_path, [ids]))
+
+        np.testing.assert_array_equal(read, ids)
+
+    @pytest.mark.parametrize(
+        ("protocol", "opcode", "width"),
+        [
+            (1, b"T", 4),
+            (1, b"X", 4),
+            (2, b"\x8b", 4),
+            (3, b"B", 4),
+            (4, b"\x8d", 8),
+            (4, b"\x8e", 8),
+            (4, b"\x95", 8),
+            (5, b"\x96", 8),
+        ],
+        ids=[
+            "BINSTRING",
+            "BINUNICODE",
+            "LONG4",
+            "BINBYTES",
+            "BINUNICODE8",
+            "BINBYTES8",
+            "FRAME",
+            "BYTEARRAY8",
+        ],
+    )
+    @pytest.mark.parametrize("stated", [21, 1 << 30, (1 << 31) - 1, 1 << 40, (1 << 63) - 1])
+    def test_length_stated_past_the_end_of_the_file_is_refused_before_it_is_read(
+        self, tmp_path: Path, protocol: int, opcode: bytes, width: int, stated: int
+    ) -> None:
+        if stated >= 1 << (8 * width - 1):
+            pytest.skip("the opcode cannot state a length this large")
+        header = b"" if protocol < 2 else b"\x80" + bytes([protocol])
+        stream = header + opcode + stated.to_bytes(width, "little")
+        path = _held(tmp_path, stream + b"\0" * (20 - len(stream)))
+        assert path.stat().st_size == 20
+        tracemalloc.start()
+
+        with pytest.raises(ForbiddenPickle, match="states more bytes than the file holds"):
+            load_restricted(path)
+
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert peak < 1 << 20
 
 
 class TestDetectionPickle:
