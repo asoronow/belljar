@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
 from belljar.io.count_tables import COLOCALIZATION_COLUMNS, COUNT_TABLE_COLUMNS
+from belljar.io.label_files import LabelDescription, encode_label_file, read_labels
 from belljar.pipeline.count import CountStep, check_one_image
 from belljar.pipeline.params import IOU_THRESHOLD_FLOOR, CountParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
@@ -648,21 +649,76 @@ class TestOneImage:
     def _cells(width: int, height: int) -> list[DetectionResult]:
         return [DetectionResult([[1.0, 1.0, 3.0, 3.0]], [0.9], width, height)]
 
-    def test_label_file_made_for_an_image_of_another_size_leaves_its_section_out(
+    def test_label_file_made_for_an_image_of_another_shape_leaves_its_section_out(
         self, tmp_path: Path
     ) -> None:
         synthetic.write_section(tmp_path, "s1")
         _, annotations = synthetic.write_section(tmp_path, "s2")
-        synthetic.write_labels(annotations, "s2", synthetic.labels()[::2, ::2])
+        synthetic.write_labels(annotations, "s2", synthetic.labels()[:, ::2])
 
         result = _run(tmp_path)
 
         assert result.success
         assert result.warnings == [
-            "Failed to count s2: Annotation_s2.tif was made for an image of 150 by 50 pixels and "
-            "s2.json holds the cells of one of 300 by 100: they are not of the same image"
+            "Failed to count s2: Annotation_s2.tif was made for an image of 150 by 100 pixels "
+            "and s2.json holds the cells of an image of 300 by 100, which is of another shape: "
+            "they are not of the same image"
         ]
         assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+    def test_label_file_made_on_a_smaller_copy_of_the_image_counts_as_array_labels_do(
+        self, tmp_path: Path
+    ) -> None:
+        coarse = synthetic.labels()[::2, ::2]
+        for name in ("described", "bare"):
+            (tmp_path / name).mkdir()
+            _, annotations = synthetic.write_section(tmp_path / name, "s1", image=coarse)
+        (tmp_path / "bare" / "aligned" / "Annotation_s1.tif").unlink()
+        np.save(tmp_path / "bare" / "aligned" / "Annotation_s1.npy", coarse)
+
+        results = [_run(tmp_path / name) for name in ("described", "bare")]
+
+        assert [result.warnings for result in results] == [[], []]
+        assert (tmp_path / "described" / "out" / "count_results.csv").read_bytes() == (
+            tmp_path / "bare" / "out" / "count_results.csv"
+        ).read_bytes()
+
+    @pytest.mark.parametrize(
+        ("image", "one_image"),
+        [
+            ((12145, 12661), True),
+            ((12145, 12660), True),
+            ((607, 633), True),
+            ((12661, 12145), False),
+            ((12145, 12000), False),
+        ],
+    )
+    def test_size_a_label_file_states_is_held_against_the_image_of_the_cells(
+        self, tmp_path: Path, image: tuple[int, int], one_image: bool
+    ) -> None:
+        labels = synthetic.write_labels(tmp_path, "s1", np.zeros((633, 607), np.uint32))
+        files = (tmp_path / "s1.json", self._cells(*image), labels, read_labels(labels))
+
+        if one_image:
+            check_one_image(*files)
+        else:
+            with pytest.raises(
+                ValueError,
+                match=r"Annotation_s1\.tif was made for an image of 607 by 633 pixels and "
+                rf"s1\.json holds the cells of an image of {image[0]} by {image[1]}",
+            ):
+                check_one_image(*files)
+
+    def test_size_stated_and_not_the_size_of_the_labels_is_the_one_compared(
+        self, tmp_path: Path
+    ) -> None:
+        described = LabelDescription("synthetic_atlas", None, 300, 100, "W")
+        path = tmp_path / "Annotation_s1.tif"
+        path.write_bytes(encode_label_file(np.zeros((40, 40), np.uint32), described))
+
+        check_one_image(tmp_path / "s1.json", self._cells(300, 100), path, read_labels(path))
+        with pytest.raises(ValueError, match="was made for an image of 300 by 100"):
+            check_one_image(tmp_path / "s1.json", self._cells(100, 100), path, read_labels(path))
 
     @pytest.mark.parametrize("shape", [(50, 150), (33, 100), (34, 101), (200, 600), (201, 599)])
     def test_labels_that_state_no_size_are_counted_at_any_scale_of_the_image(

@@ -28,11 +28,13 @@ labels are brought to the width and height the prediction file states by
 nearest-neighbour resampling before anything is counted.
 
 The labels and the cells of a section have to be of one image, and a section
-whose files are not is left out with a warning that names both. A label file
-that states the size of the image it was made for is of the image of the
-cells when the two sizes are equal. Labels that state no size, as the files
-of earlier versions do not, are of that image when their width and height
-are those of the image at one scale, each within a pixel of rounding.
+whose files are not is left out with a warning that names both. Labels may
+be made on a smaller copy of the image the cells were detected on, so the
+two are of one image when the width and height of the one are those of the
+other at one scale, each within a pixel of rounding. The size compared is
+the one a label file states for the image it was made for, and the size of
+the labels themselves where a file states none, as the files of earlier
+versions do not.
 
 Files read
 ----------
@@ -219,10 +221,9 @@ def check_one_image(
         annotation: The labels.
 
     Raises:
-        ValueError: If the label file states another image size than the
-            cells do, or the labels are of another shape than the image of
-            the cells. Channels that do not state one image size are left
-            to :func:`count_section`.
+        ValueError: If the image the labels were made for is of another
+            shape than the image of the cells. Channels that do not state
+            one image size are left to :func:`count_section`.
     """
     sizes = {(detection.image_width, detection.image_height) for detection in detections}
     if len(sizes) != 1 or annotation.ndim != 2:
@@ -231,23 +232,19 @@ def check_one_image(
     described = (
         read_label_description(annotations) if annotations.suffix.lower() == ".tif" else None
     )
-    if described is not None and (described.source_width, described.source_height) != (
-        width,
-        height,
-    ):
-        raise ValueError(
-            f"{annotations.name} was made for an image of {described.source_width} by "
-            f"{described.source_height} pixels and {predictions.name} holds the cells of one of "
-            f"{width} by {height}: they are not of the same image"
-        )
-    rows, columns = annotation.shape
+    if described is None:
+        rows, columns = annotation.shape
+        of_labels = f"is {columns} by {rows} pixels"
+    else:
+        columns, rows = described.source_width, described.source_height
+        of_labels = f"was made for an image of {columns} by {rows} pixels"
     # Two sizes are one image at two scales when each side of the smaller is the scaled side
     # of the larger within a pixel: |columns/width - rows/height| <= 1/width + 1/height.
     if abs(columns * height - rows * width) > max(width + height, columns + rows):
         raise ValueError(
-            f"{annotations.name} is {columns} by {rows} pixels and {predictions.name} holds the "
-            f"cells of an image of {width} by {height}, which is of another shape: they are "
-            "not of the same image"
+            f"{annotations.name} {of_labels} and {predictions.name} holds the cells of an "
+            f"image of {width} by {height}, which is of another shape: they are not of the "
+            "same image"
         )
 
 
