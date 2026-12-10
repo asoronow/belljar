@@ -65,6 +65,7 @@ __all__ = [
     "DETECTIONS_FORMAT",
     "DETECTIONS_SCHEMA",
     "encode_detections",
+    "read_desktop_detection_pickle",
     "read_detection_pickle",
     "read_detections",
 ]
@@ -139,6 +140,63 @@ def read_detection_pickle(path: Path) -> list[DetectionResult]:
     if not isinstance(held, list) or not all(isinstance(item, DetectionResult) for item in held):
         raise ValueError(f"{path.name} does not hold the detections of an image")
     return _all_checked([_stated(item) for item in held], path.name)
+
+
+class _DesktopDetections:
+    """What the desktop app pickled the cells of a channel as; it takes any attribute."""
+
+
+_DESKTOP_PICKLED_AS: dict[tuple[str, str], type] = {
+    ("__main__", "DetectionResult"): _DesktopDetections
+}
+
+
+def read_desktop_detection_pickle(path: Path, image_size: tuple[int, int]) -> list[DetectionResult]:
+    """The cells of each channel of an image, from a ``Predictions_`` file of the desktop app.
+
+    The desktop app kept the two sides of the image in either order, so the
+    image the file is of has to be known.
+
+    Args:
+        path: The file.
+        image_size: Width and height of the image of the section.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If the file names
+            anything but the class the desktop app kept detections in and
+            what numpy rebuilds its values with. Nothing it names has been run.
+        ValueError: If what it holds is not the detections of that image.
+        OSError: If the file cannot be read.
+    """
+    _check_size(path)
+    held = load_restricted(path, _DESKTOP_PICKLED_AS)
+    if not isinstance(held, list) or not all(isinstance(item, _DesktopDetections) for item in held):
+        raise ValueError(f"{path.name} does not hold the detections of an image")
+    width, height = image_size
+    channels: list[dict[str, object]] = []
+    for index, item in enumerate(held[: _MAX_CHANNELS + 1]):
+        stated = vars(item)
+        sides = stated.get("image_dimensions")
+        if not isinstance(sides, (list, tuple)) or len(sides) != 2:
+            raise ValueError(f"{path.name} does not state the size of its image")
+        if sorted(_side(side) for side in sides) != sorted(image_size):
+            raise ValueError(
+                f"{path.name} holds the cells of an image of {_shown(sides[0])} by "
+                f"{_shown(sides[1])}, and the image of the section is {width} by {height}"
+            )
+        channels.append(
+            {
+                "boxes": stated.get("boxes"),
+                "scores": stated.get("scores"),
+                "image_width": width,
+                "image_height": height,
+                "channel_index": index,
+                "model_name": "",
+                "confidence_threshold": 0.0,
+                "eccentricity_filter_version": 0,
+            }
+        )
+    return _all_checked(channels, path.name)
 
 
 def _stated(channel: DetectionResult) -> dict[str, object]:

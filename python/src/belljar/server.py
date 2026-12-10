@@ -179,8 +179,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
 Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
 ``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
 ``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``,
-``project.create`` and ``view.build_tiles``. Their params are checked when the
-request is read, and a
+``project.create``, ``project.import_legacy`` and ``view.build_tiles``. Their
+params are checked when the request is read, and a
 request that passes is queued. One worker thread runs the jobs one at a time
 in the order their requests arrived, so that one atlas and one set of models
 are in memory. A job request needs an id: without one it is not run and is
@@ -214,6 +214,20 @@ header of every image, as a step works through sections, and answers with
 the project as ``project.open`` gives it, and puts it at the head of the
 recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
 folder it made, and the recent projects as they were.
+
+``project.import_legacy`` takes ``{"folder": str, "name": str, "sources":
+{"images": str, "max": str, "sharpened": str, "alignment": str,
+"detections": str, "counts": str}, "settings": {...}}``, where only
+``folder`` and ``sources.images`` are required, and makes a project of the
+folders the desktop app kept its outputs in, as
+:mod:`belljar.pipeline.legacy_import` describes. The images are read as
+``project.create`` reads them, then the outputs of each section are brought
+in, with a progress notification before each section. It answers with the
+project as ``project.open`` gives it and, under ``import``, ``{"imported":
+{step: number of sections}, "unmatched": [{"source": str, "file": str |
+null, "section": str | null, "reason": str}]}``: what was brought in, and
+each file or section that was not with the reason. Cancelled, or failed, it
+leaves no project and no file it wrote.
 
 ``view.build_tiles`` takes ``{"folder": str, "sections": [str]}``, the
 sections optional, and builds the display tiles of the sections named, or of
@@ -730,6 +744,7 @@ class BelljarServer:
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
+        self.register_job("project.import_legacy", self._project_import_legacy)
         self.register_job("view.build_tiles", _view_build_tiles)
         self.register_control("view.tiles_status", _view_tiles_status)
         self.register_view("view.atlas_slice", self._view_atlas_slice)
@@ -1125,6 +1140,28 @@ class BelljarServer:
             created = create(progress)
             _remember(home_dir, created)
             return created
+
+        return run
+
+    def _project_import_legacy(self, params: Any) -> JobRun:
+        request = _project_request(_ProjectImportLegacyParams, "project.import_legacy", params)
+        config = self.config
+
+        def run(progress: Progress) -> dict[str, Any]:
+            from belljar.pipeline.legacy_import import LegacySources, import_legacy
+
+            with _project_errors():
+                project, report = import_legacy(
+                    request.folder,
+                    LegacySources(**request.sources.model_dump()),
+                    config,
+                    progress,
+                    name=request.name,
+                    settings=request.settings,
+                )
+            imported = {**_project_to_dict(project), "import": report}
+            _remember(config.home_dir, imported)
+            return imported
 
         return run
 
@@ -1539,6 +1576,23 @@ class _ProjectParams(BaseModel):
 
 class _ProjectCreateParams(_ProjectParams):
     images: _AbsolutePath | list[_AbsolutePath]
+    name: str | None = None
+    settings: ProjectSettings = Field(default_factory=ProjectSettings)
+
+
+class _LegacySourcesParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    images: _AbsolutePath
+    max: _AbsolutePath | None = None
+    sharpened: _AbsolutePath | None = None
+    alignment: _AbsolutePath | None = None
+    detections: _AbsolutePath | None = None
+    counts: _AbsolutePath | None = None
+
+
+class _ProjectImportLegacyParams(_ProjectParams):
+    sources: _LegacySourcesParams
     name: str | None = None
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
 
