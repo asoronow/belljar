@@ -104,20 +104,63 @@ class TestHolder:
         assert held.model(("weights", "mps"), counted.load) is second
         assert counted.loads == 2
 
-    @pytest.mark.parametrize(
-        ("device", "emptied"), [("cuda", 1), ("cuda:0", 1), ("cpu", 0), ("mps", 0), (None, 0)]
-    )
-    def test_cuda_memory_is_given_back_only_for_a_model_that_was_on_cuda(
-        self, monkeypatch: pytest.MonkeyPatch, device: str | None, emptied: int
+    @pytest.mark.parametrize("device", ["cuda", "cuda:1", "mps"])
+    def test_model_on_an_accelerator_is_gone_before_the_next_is_loaded(
+        self, monkeypatch: pytest.MonkeyPatch, device: str
     ) -> None:
-        calls: list[None] = []
-        monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append(None))
+        monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+        monkeypatch.setattr(torch.mps, "empty_cache", lambda: None)
+        held: HeldModel[Model] = HeldModel()
+        counted = Counted(device)
+        held.model("old", counted.load)
+        alive_at_the_load: list[int] = []
+
+        def load() -> Model:
+            alive_at_the_load.append(counted.alive_now)
+            return counted.load()
+
+        held.model("new", load)
+
+        assert alive_at_the_load == [0]
+        assert (counted.loads, counted.alive_now) == (2, 1)
+
+    @pytest.mark.parametrize(
+        ("device", "emptied"),
+        [
+            ("cuda", ["cuda"]),
+            ("cuda:0", ["cuda"]),
+            ("mps", ["mps"]),
+            ("mps:0", ["mps"]),
+            ("cpu", []),
+            (None, []),
+        ],
+    )
+    def test_memory_of_the_accelerator_a_model_was_on_is_given_back(
+        self, monkeypatch: pytest.MonkeyPatch, device: str | None, emptied: list[str]
+    ) -> None:
+        calls: list[str] = []
+        collections: list[None] = []
+        monkeypatch.setattr(torch.cuda, "empty_cache", lambda: calls.append("cuda"))
+        monkeypatch.setattr(torch.mps, "empty_cache", lambda: calls.append("mps"))
         held: HeldModel[object] = HeldModel()
         held.model("old", lambda: Model(device) if device else object())
+        monkeypatch.setattr(gc, "collect", lambda: collections.append(None))
 
         held.model("new", lambda: Model("cpu"))
 
-        assert len(calls) == emptied
+        assert calls == emptied
+        assert len(collections) == len(emptied)
+
+    def test_torch_without_the_function_for_an_accelerator_is_passed_over(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delattr(torch.mps, "empty_cache")
+        held: HeldModel[Model] = HeldModel()
+        held.model("key", lambda: Model("mps"))
+
+        held.release()
+
+        assert not held.held
 
     def test_device_of_a_module_is_that_of_its_parameters(
         self, monkeypatch: pytest.MonkeyPatch

@@ -11,7 +11,7 @@ A step that is given no holder has one of its own, which lasts as long as the
 step does: a command that runs one step and ends loads each model once, as it
 would without a holder.
 
-This module imports nothing of torch until a model that was on a CUDA device
+This module imports nothing of torch until a model that was on an accelerator
 is let go, by when the model has brought torch in.
 """
 
@@ -135,9 +135,9 @@ class HeldModel(Generic[_Model]):
     def release(self) -> None:
         """Let go of the model.
 
-        The memory of a model goes when its last user lets go of it too. The
-        memory torch keeps set aside on a CUDA device is given back here when
-        a model that was on one is let go.
+        The memory of a model goes when its last user lets go of it too. A
+        model that was on an accelerator is collected here, and the memory
+        torch keeps set aside on that accelerator given back.
         """
         with self._lock:
             if self._held is None:
@@ -187,12 +187,16 @@ def _device_of(model: object) -> str:
 
 
 def _free(device: str) -> None:
-    """Give back what torch keeps set aside on the CUDA device a model was on."""
-    if device.partition(":")[0] != "cuda":
+    """Give back what torch keeps set aside on the accelerator a model was on."""
+    kind = device.partition(":")[0]
+    if kind not in ("cuda", "mps"):
         return
     # A model holds itself in cycles, which keep its tensors until collected.
     gc.collect()
     # A model was on the accelerator, so torch is imported already.
     import torch
 
-    torch.cuda.empty_cache()
+    if kind == "cuda":
+        torch.cuda.empty_cache()
+    elif hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+        torch.mps.empty_cache()
