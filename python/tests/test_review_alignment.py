@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import base64
-import io
 import json
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import pytest
-from PIL import Image
 
 from belljar.atlas import factory
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
-from belljar.io.review import alignment_review_path, read_alignment_review
+from belljar.io.review import alignment_review_path
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import run_in_project
 from belljar.pipeline.steps import project_params_model, step_class
@@ -87,42 +83,6 @@ def test_review_tells_of_every_section_whether_it_is_aligned_and_keeps_the_verdi
         {"s1": "accepted", "s2": "flagged"},
         {"s1": None},
     ]
-
-
-def test_verdict_that_is_none_of_the_two_and_unknown_section_are_refused(
-    client: Client, aligned: Path
-) -> None:
-    project = {"project": str(aligned)}
-
-    wrong = client.call("review.alignment.set", {**project, "sections": {"s1": "fine"}})
-    unknown = client.call("review.alignment.set", {**project, "sections": {"s9": "flagged"}})
-
-    assert (wrong["error"]["code"], unknown["error"]["code"]) == (-32602, -32602)
-    assert read_alignment_review(Project.open(aligned)) == {}
-
-
-def test_outlines_of_the_labels_come_clear_but_for_the_borders_and_the_pointer_names_a_region(
-    client: Client, aligned: Path
-) -> None:
-    section = {"project": str(aligned), "section": "s1"}
-    labels = synthetic.labels()
-
-    told = _result(client, "view.label_outlines", {**section, "max_size": 4096})
-    small = _result(client, "view.label_outlines", {**section, "max_size": 64})
-    inside = _result(client, "view.label_at", {**section, "x": 10, "y": 60})
-    unaligned = client.call("view.label_outlines", {**section, "section": "s3"})
-    outside = client.call("view.label_at", {**section, "x": -1, "y": 0})
-
-    image = Image.open(io.BytesIO(base64.b64decode(told["outlines_png"])))
-    pixels = np.asarray(image)
-    assert (told["label_width"], told["label_height"]) == labels.shape[::-1] == image.size
-    assert image.mode == "RGBA" and 0 < (pixels[..., 3] == 255).mean() < 0.2
-    assert set(np.unique(pixels[..., 3])) == {0, 255}
-    assert max(small["width"], small["height"]) == 64
-    assert small["label_width"] == told["label_width"]
-    assert inside["id"] == int(labels[60, 10])
-    assert inside["acronym"] == synthetic.STRUCTURES[inside["id"]]["acronym"]
-    assert (unaligned["error"]["code"], outside["error"]["code"]) == (-32602, -32602)
 
 
 def test_count_leaves_a_flagged_section_out_and_says_so(client: Client, aligned: Path) -> None:

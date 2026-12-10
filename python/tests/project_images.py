@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import struct
-import zlib
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -28,23 +26,6 @@ def write_tiff(
     with tifffile.TiffWriter(path) as writer:
         for _ in range(planes):
             writer.write(np.zeros(shape, dtype=np.uint16), contiguous=False)
-    return path
-
-
-def _png_chunk(kind: bytes, data: bytes) -> bytes:
-    checksum = zlib.crc32(kind + data)
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", checksum)
-
-
-def write_png_header(path: Path, width: int, height: int) -> Path:
-    """Write a PNG whose header states a size and whose pixels are not there."""
-    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
-    path.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", header)
-        + _png_chunk(b"IDAT", zlib.compress(b"\x00"))
-        + _png_chunk(b"IEND", b"")
-    )
     return path
 
 
