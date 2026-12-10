@@ -85,7 +85,7 @@ from belljar.io.formats import section_stem
 from belljar.io.label_files import read_label_description, read_labels
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import CountParams
+from belljar.pipeline.params import CountParams, CountProjectParams, expect
 from belljar.pipeline.section_alignment import SectionFiles
 from belljar.types import DetectionResult, StepResult
 
@@ -95,8 +95,9 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from belljar.pipeline.params import ColocalizationMethod
+    from belljar.pipeline.params import ColocalizationMethod, ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import ProjectRun
 
 logger = logging.getLogger(__name__)
 
@@ -676,3 +677,82 @@ class CountStep(PipelineStep[CountParams]):
             },
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        asked = expect(params, CountProjectParams)
+        pixel_size_um = asked.pixel_size_um or run.project.state.settings.pixel_size_um
+        if pixel_size_um is None:
+            return run.cannot_run(
+                None,
+                "The project states no pixel size, and cells cannot be counted without.",
+                "pixel_size_missing",
+            )
+        hierarchy = RegionHierarchy(self.atlas_provider.structure_map, asked.include_layers)
+        warnings: list[str] = []
+        failures: dict[str, str] = {}
+        counted: dict[str, SectionCounts] = {}
+
+        total = len(run.planned)
+        for index, planned in enumerate(run.planned):
+            progress.raise_if_cancelled()
+            progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
+            try:
+                predictions = load_predictions(planned.inputs["detections"])
+                annotation = load_annotation(planned.inputs["annotation"])
+                check_one_image(
+                    planned.inputs["detections"],
+                    predictions,
+                    planned.inputs["annotation"],
+                    annotation,
+                )
+                counts = count_section(
+                    planned.stem,
+                    predictions,
+                    annotation,
+                    hierarchy,
+                    pixel_size_um,
+                    asked.colocalization_method,
+                    asked.colocalization_threshold_in_use,
+                )
+            except Exception as e:
+                failures[planned.stem] = f"The section could not be counted: {e}"
+                warnings.append(f"Failed to count {planned.stem}: {e}")
+                logger.exception("Counting failed for %s", planned.stem)
+                continue
+            counted[planned.stem] = counts
+            if counts.unnamed_labels:
+                warnings.append(_unnamed_warning(planned.stem, counts))
+
+        if not counted:
+            run.finish_together({}, failures)
+            return run.result(
+                success=False, errors=["No section could be counted."], warnings=warnings
+            )
+
+        progress.raise_if_cancelled()
+        progress.report(total, total, "Writing output")
+        output_dir = run.project.folder / "counts"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = output_dir / COUNT_RESULTS_NAME
+        with (
+            written_whole(csv_path) as count_part,
+            written_whole(output_dir / COLOCALIZATION_NAME) as colocalization_part,
+        ):
+            write_count_table(
+                count_part, (row for counts in counted.values() for row in counts.rows)
+            )
+            write_colocalization_table(
+                colocalization_part,
+                (row for counts in counted.values() for row in counts.colocalization),
+            )
+        run.finish_together(
+            {
+                stem: {"assigned": counts.assigned, "outside": counts.outside}
+                for stem, counts in counted.items()
+            },
+            failures,
+        )
+        progress.report(total, total, "Done")
+        return run.result(output_path=csv_path, warnings=warnings)

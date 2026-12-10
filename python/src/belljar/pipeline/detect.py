@@ -7,7 +7,7 @@ Runs YOLO + SAHI tiled detection on tissue images, with post-processing
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from belljar.detection.detector import (
     _prepare_for_detection,
@@ -20,13 +20,30 @@ from belljar.io.atomic import written_whole
 from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import DetectParams
+from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
+from belljar.pipeline.project_run import detection_model
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from numpy.typing import NDArray
+
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import Planned, ProjectRun
 
 logger = logging.getLogger(__name__)
+
+
+def _channels(path: Path) -> list[NDArray]:
+    """Read an image as the planes cells are detected on, one per channel."""
+    img, index_order = load_image(path)
+    if img.ndim == 3 and index_order == "C":
+        return [img[c] for c in range(img.shape[0])]
+    if img.ndim == 3 and index_order == "F":
+        return [img[:, :, c] for c in range(img.shape[2])]
+    return [img]
 
 
 class DetectStep(PipelineStep[DetectParams]):
@@ -65,17 +82,7 @@ class DetectStep(PipelineStep[DetectParams]):
                 i, len(files), f"Detecting in {file_path.name}", section=section_stem(file_path)
             )
             try:
-                img, index_order = load_image(file_path)
-
-                # Handle multi-channel images
-                if img.ndim == 3 and index_order == "C":
-                    # Channel-first TIFF (z/c, y, x)
-                    channels = [img[c] for c in range(img.shape[0])]
-                elif img.ndim == 3 and index_order == "F":
-                    # Channel-last (y, x, c) — typically BGR from cv2
-                    channels = [img[:, :, c] for c in range(img.shape[2])]
-                else:
-                    channels = [img]
+                channels = _channels(file_path)
 
                 channel_results: list[DetectionResult] = []
                 for ch_idx, channel_img in enumerate(channels):
@@ -114,3 +121,30 @@ class DetectStep(PipelineStep[DetectParams]):
             },
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        asked = expect(params, DetectProjectParams)
+        config = self.config.detection
+        model_path = detection_model(self.config, asked)
+        if not model_path.is_file():
+            return run.cannot_run(
+                None,
+                f"Detection model not found: {model_path}",
+                "weights_missing",
+                "The detection model is not ready on this machine.",
+            )
+        model = create_detection_model(model_path, config)
+
+        def detect(planned: Planned) -> dict[str, Any]:
+            results = [
+                detect_neurons(channel, model, config, channel_index=index)
+                for index, channel in enumerate(_channels(planned.inputs["image"]))
+            ]
+            with written_whole(planned.output) as part:
+                part.write_bytes(encode_detections(results))
+            return {"detections": sum(result.count for result in results)}
+
+        run.each(progress, "Detecting in", detect)
+        return run.result(output_path=run.project.folder / "detections")

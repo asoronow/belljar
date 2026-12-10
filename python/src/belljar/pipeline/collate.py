@@ -26,7 +26,7 @@ from belljar.io.count_tables import (
     write_collated_table,
 )
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import CollateParams
+from belljar.pipeline.params import CollateParams, CollateProjectParams, expect
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
@@ -35,7 +35,9 @@ if TYPE_CHECKING:
 
     from belljar.atlas.hierarchy import Region
     from belljar.io.count_tables import CountRow, Rollup
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import ProjectRun
 
 logger = logging.getLogger(__name__)
 
@@ -204,3 +206,24 @@ class CollateStep(PipelineStep[CollateParams]):
             },
             warnings=warnings,
         )
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        """Collate the table of the counts of a project into its ``counts`` folder.
+
+        The table is small and is written anew by every run; the project
+        keeps no state of it.
+        """
+        asked = expect(params, CollateProjectParams)
+        counts = run.project.folder / "counts"
+        result = self.run(
+            progress,
+            CollateParams(
+                input_csv=counts / "count_results.csv",
+                output_dir=counts,
+                include_layers=asked.include_layers,
+            ),
+        )
+        result.sections = []
+        return result

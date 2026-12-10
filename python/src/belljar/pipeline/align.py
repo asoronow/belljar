@@ -30,6 +30,7 @@ section stem.
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -43,7 +44,8 @@ from belljar.evaluation.structures import StructureGroups
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import AlignParams
+from belljar.pipeline.not_ready import not_ready
+from belljar.pipeline.params import AlignParams, AlignProjectParams, expect
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.section_alignment import (
     ClassicalRegistrar,
@@ -57,13 +59,15 @@ from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.registration import weights as registration_weights
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
-from belljar.types import ADULT_POSITION_ATLAS, StepResult
+from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from belljar.atlas.source import AtlasSource
+    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
+    from belljar.pipeline.project_run import Planned, ProjectRun
     from belljar.pipeline.section_alignment import Registrar
     from belljar.types import PositionAtlas
 
@@ -107,13 +111,23 @@ class AlignStep(PipelineStep[AlignParams]):
         if not images:
             return StepResult(success=False, errors=["No image files found in input directory"])
 
+        return self._guarded(lambda: self._align(progress, params, images))
+
+    def run_in_project(
+        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    ) -> StepResult:
+        asked = expect(params, AlignProjectParams)
+        return self._guarded(lambda: self._align_in_project(progress, asked, run))
+
+    def _guarded(self, work: Callable[[], StepResult]) -> StepResult:
+        """Do the work of a run, and let go of the models it took when it fails."""
         # The number of threads decides the last bits of every sum torch splits among them,
         # and the fits carry those into where label boundaries fall.
         threads_before = torch.get_num_threads()
         torch.set_num_threads(self.config.align.torch_threads)
         self._took_models = False
         try:
-            result = self._align(progress, params, images)
+            result = work()
         except StepCancelled:
             raise
         except BaseException:
@@ -132,33 +146,15 @@ class AlignStep(PipelineStep[AlignParams]):
             self.models.features.release()
 
     def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
-        positions_atlas = params.positions_atlas
-        if positions_atlas is None and self.config.atlas.age_range != ADULT:
-            # Only the estimator places sections without naming an atlas, and it places them
-            # in the adult one.
-            positions_atlas = ADULT_POSITION_ATLAS
         try:
-            atlas = self._ready_atlas(progress)
-            self._check_positions(atlas, positions_atlas)
-            groups = StructureGroups.from_structure_map(atlas.structure_map)
-            registrar = self._registrar(atlas, groups, progress)
+            aligner, registrar, warnings = self._prepared(progress, params.positions_atlas)
         except _CannotRun as error:
-            return StepResult(success=False, errors=[str(error)])
-        aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
-
-        warnings: list[str] = []
-        if registrar.fallback_reason is not None:
-            warnings.append(
-                "The dense registration could not run and the classical registration ran in "
-                f"its place: {registrar.fallback_reason}"
-            )
-        missing_groups = groups.missing()
-        if missing_groups:
-            logger.warning(
-                "The atlas %s has no structures for %s; the measures that read them are not "
-                "taken",
-                atlas.atlas_name,
-                ", ".join(missing_groups),
+            described = None if error.__cause__ is None else not_ready(error.__cause__)
+            return StepResult(
+                success=False,
+                errors=[str(error)],
+                reason=None if described is None else str(described.data["reason"]),
+                shown=None if described is None else described.message,
             )
 
         image_of: dict[str, Path] = {}
@@ -206,6 +202,76 @@ class AlignStep(PipelineStep[AlignParams]):
                 "method": registrar.method.value,
                 "fallback_reason": registrar.fallback_reason,
                 "per_section": summaries,
+            },
+            warnings=warnings,
+        )
+
+    def _prepared(
+        self, progress: Progress, positions_atlas: PositionAtlas | None
+    ) -> tuple[SectionAligner, Registrar, list[str]]:
+        """Make the aligner of a run, with its registration and the warnings the run starts with.
+
+        Raises:
+            _CannotRun: If the atlas, the positions or the registration
+                would fail every section in turn.
+        """
+        if positions_atlas is None and self.config.atlas.age_range != ADULT:
+            # Only the estimator places sections without naming an atlas, and it places them
+            # in the adult one.
+            positions_atlas = ADULT_POSITION_ATLAS
+        atlas = self._ready_atlas(progress)
+        self._check_positions(atlas, positions_atlas)
+        groups = StructureGroups.from_structure_map(atlas.structure_map)
+        registrar = self._registrar(atlas, groups, progress)
+        aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
+
+        warnings: list[str] = []
+        if registrar.fallback_reason is not None:
+            warnings.append(
+                "The dense registration could not run and the classical registration ran in "
+                f"its place: {registrar.fallback_reason}"
+            )
+        missing_groups = groups.missing()
+        if missing_groups:
+            logger.warning(
+                "The atlas %s has no structures for %s; the measures that read them are not "
+                "taken",
+                atlas.atlas_name,
+                ", ".join(missing_groups),
+            )
+        return aligner, registrar, warnings
+
+    def _align_in_project(
+        self, progress: Progress, params: AlignProjectParams, run: ProjectRun
+    ) -> StepResult:
+        try:
+            aligner, registrar, warnings = self._prepared(progress, params.positions_atlas)
+        except _CannotRun as error:
+            return run.cannot_run(error.__cause__, str(error))
+        output_dir = run.project.folder / "annotations"
+        setting = params.polarity or run.project.state.settings.image_type
+        polarity = None if setting == "auto" else setting
+        given = {alignment.section_name: alignment for alignment in params.alignments or []}
+
+        def align(planned: Planned) -> dict[str, Any]:
+            alignment = given.get(planned.stem)
+            if alignment is None:
+                placed = json.loads(planned.inputs["estimate"].read_text(encoding="utf-8"))
+                alignment = SliceAlignment(**placed["alignment"])
+            SectionFiles(output_dir, planned.stem).remove()
+            report = aligner.align_file(planned.inputs["image"], alignment, output_dir, polarity)
+            check = check_warning(report)
+            if check is not None:
+                warnings.append(check)
+            summary = section_summary(report)
+            return {name: value for name, value in summary.items() if name != "section"}
+
+        run.each(progress, "Registering", align)
+        return run.result(
+            output_path=output_dir,
+            metrics={
+                "method": registrar.method.value,
+                "fallback_reason": registrar.fallback_reason,
             },
             warnings=warnings,
         )
