@@ -447,6 +447,8 @@ def imported_summary(step_name: str, project: Project, section: Section) -> dict
 
 def _imported_digest(step_name: str, project: Project, section: Section) -> str:
     files = {"image": Path(section.source)}
+    if step_name == "detect" and section.detection is not None:
+        files["image"] = Path(section.detection.source)
     if step_name == "align":
         files["estimate"] = estimate_file(project, section.stem)
     if step_name == "count":

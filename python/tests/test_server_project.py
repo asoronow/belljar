@@ -24,6 +24,7 @@ INVALID_PARAMS = -32602
 
 DEFAULT_SETTINGS = {
     "pixel_size_um": None,
+    "detection_pixel_size_um": None,
     "age": "adult",
     "image_type": "auto",
     "hemispheres": "whole",
@@ -107,7 +108,7 @@ class TestCreate:
         created = _result(client, "project.create", {"folder": str(folder), "images": str(images)})
 
         assert created["folder"] == str(folder)
-        assert created["schema_version"] == 1
+        assert created["schema_version"] == 2
         assert created["name"] == "p"
         assert created["settings"] == DEFAULT_SETTINGS
         assert [section["stem"] for section in created["sections"]] == ["s1", "s2", "s10"]
@@ -120,6 +121,7 @@ class TestCreate:
             "bit_depth": 8,
             "planes": 1,
             "size_bytes": (images / "s1.png").stat().st_size,
+            "detection": None,
             "steps": {},
         }
         assert (folder / PROJECT_FILE).is_file()
@@ -147,6 +149,7 @@ class TestCreate:
         assert [section["stem"] for section in created["sections"]] == ["s2", "s10"]
         assert created["settings"] == {
             "pixel_size_um": 0.65,
+            "detection_pixel_size_um": None,
             "age": "p7_10",
             "image_type": "fluorescence",
             "hemispheres": "left",
@@ -345,7 +348,7 @@ class TestOpen:
         error = _refused(client, "project.open", {"folder": str(folder)})
 
         assert "written by a newer Belljar (schema version 3)" in error["message"]
-        assert "up to schema version 1" in error["message"]
+        assert "up to schema version 2" in error["message"]
 
     def test_unknown_field_in_the_project_file_is_refused(
         self, client: Client, folder: Path

@@ -13,6 +13,11 @@ files, in the formats this version writes:
     detections   ``Predictions_<section>.pkl``        written as the detections file
     counts       ``count_results.csv``                written as the count table
 
+The desktop app detected cells in a second folder of images where it had
+one. Given as ``detection_images``, they are paired with the images in
+sorted order as :meth:`Project.create` pairs them, and the detections of a
+section are then those named by its detection image and of its size.
+
 ``alignment.pkl`` is looked for in the alignment folder and then beside the
 images, where the desktop app wrote it. A file belongs to the section whose
 name it has up to the first dot, after the prefix of its kind. Each folder
@@ -92,6 +97,7 @@ class LegacySources:
     """The folders of the desktop app a project is made of; None for one that is not given."""
 
     images: Path
+    detection_images: Path | None = None
     max: Path | None = None
     sharpened: Path | None = None
     alignment: Path | None = None
@@ -181,7 +187,12 @@ def import_legacy(
     """
     was_there = folder.exists()
     project = Project.create(
-        folder, sources.images, name=name, settings=settings, progress=progress
+        folder,
+        sources.images,
+        detection_images=sources.detection_images,
+        name=name,
+        settings=settings,
+        progress=progress,
     )
     work = _Import(project)
     try:
@@ -205,7 +216,15 @@ def _bring_in(
     projected = _by_section(work, "max", sources.max, stems, _is_tiff)
     sharpened = _by_section(work, "sharpened", sources.sharpened, stems, _is_tiff)
     labels = _by_section(work, "alignment", sources.alignment, stems, _is_labels)
-    cells = _by_section(work, "detections", sources.detections, stems, _is_cells)
+    detected_in = {
+        section.stem: section.stem
+        if section.detection is None
+        else section_stem(Path(section.detection.source))
+        for section in sections
+    }
+    cells = _by_section(
+        work, "detections", sources.detections, set(detected_in.values()), _is_cells
+    )
     positions = _positions(work, sources)
 
     for index, section in enumerate(sections):
@@ -242,12 +261,13 @@ def _bring_in(
                 lambda file, target, described=described: _write_labels(file, target, described),
             )
         if sources.detections is not None:
-            size = (section.width, section.height)
+            image = section.detection or section
+            size = (image.width, image.height)
             work.bring(
                 "detections",
                 "detect",
                 section,
-                cells.get(stem),
+                cells.get(detected_in[stem]),
                 project.output_path("detect", stem),
                 lambda file, target, size=size: _write_cells(file, target, size),
             )

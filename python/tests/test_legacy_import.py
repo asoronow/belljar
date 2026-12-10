@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import pickle
@@ -99,7 +100,7 @@ def old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LegacySources:
 def _kept(sources: LegacySources) -> dict[str, tuple[int, int]]:
     """Every file of the folders of the desktop app, with its size and its time of change."""
     kept = {}
-    for folder in vars(sources).values():
+    for folder in filter(None, vars(sources).values()):
         for entry in os.scandir(folder):
             stat = entry.stat()
             kept[entry.path] = (stat.st_size, stat.st_mtime_ns)
@@ -186,6 +187,35 @@ class TestImport:
         assert "30 by 30" in reasons["Annotation_s2.npy"]
         assert reasons["Annotation_other.pkl"] == "No image of this name."
 
+    def test_cells_are_those_of_the_detection_image_where_the_desktop_app_had_one(
+        self, tmp_path: Path, old: LegacySources, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cell_images = tmp_path / "old" / "cells"
+        cell_images.mkdir()
+        for stem in ("c1", "c2"):
+            write_png(cell_images / f"{stem}.png", WIDTH * 2, HEIGHT * 2)
+        of_detection = DetectionResult([[2.0, 3.0, 6.0, 8.0]], [0.9])
+        of_detection.image_dimensions = (HEIGHT * 2, WIDTH * 2)
+        of_alignment = DetectionResult([[2.0, 3.0, 6.0, 8.0]], [0.9])
+        assert old.detections is not None
+        for stem, cells in (("c1", of_detection), ("c2", of_alignment)):
+            _pickled_from_a_script(old.detections / f"Predictions_{stem}.pkl", [cells], monkeypatch)
+        sources = dataclasses.replace(old, detection_images=cell_images, counts=None)
+
+        project, report = _import(tmp_path, sources)
+
+        first, second = project.state.sections
+        assert first.detection is not None
+        assert first.detection.source == str(cell_images / "c1.png")
+        assert "detect" in first.steps and "detect" not in second.steps
+        kept = json.loads(project.output_path("detect", "s1").read_text())
+        assert (kept["channels"][0]["image_width"], kept["channels"][0]["image_height"]) == (
+            WIDTH * 2,
+            HEIGHT * 2,
+        )
+        refused = [item for item in report["unmatched"] if item["file"] == "Predictions_c2.pkl"]
+        assert f"{WIDTH * 2} by {HEIGHT * 2}" in refused[0]["reason"]
+
     def test_cancelled_import_leaves_no_project_and_the_folders_as_they_were(
         self, tmp_path: Path, old: LegacySources
     ) -> None:
@@ -240,7 +270,7 @@ class TestServer:
         params = {
             "folder": str(tmp_path / "brain"),
             "name": "Pilot",
-            "sources": {name: str(folder) for name, folder in vars(old).items()},
+            "sources": {name: str(folder) for name, folder in vars(old).items() if folder},
             "settings": {"hemispheres": "left"},
         }
         with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
@@ -259,7 +289,11 @@ class TestServer:
     not (SAMPLE / "DAPI").is_dir(), reason="the sample of the desktop app is absent"
 )
 def test_sample_of_the_desktop_app_is_imported_and_left_as_it_was(tmp_path: Path) -> None:
-    sources = LegacySources(images=SAMPLE / "DAPI", alignment=SAMPLE / "Alignment")
+    sources = LegacySources(
+        images=SAMPLE / "DAPI",
+        detection_images=SAMPLE / "Cell Images",
+        alignment=SAMPLE / "Alignment",
+    )
     before = _kept(sources)
 
     project, report = _import(tmp_path, sources)
@@ -268,3 +302,9 @@ def test_sample_of_the_desktop_app_is_imported_and_left_as_it_was(tmp_path: Path
     assert report["imported"] == {"estimate": 4, "align": 4}, report["unmatched"]
     assert read_labels(project.folder / "annotations" / "Annotation_Sample_s01.tif").any()
     assert _planned(project, "align") == []
+    paired = {
+        section.stem: Path(section.detection.source).name
+        for section in project.state.sections
+        if section.detection is not None
+    }
+    assert paired == {f"Sample_s0{n}": f"Sample_s0{n}.tif" for n in range(1, 5)}

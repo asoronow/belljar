@@ -636,16 +636,18 @@ class TestTilesStatus:
 
         assert answer["result"] == {
             "sections": [
-                {"section": "s1", "tiles": "current"},
-                {"section": "s2", "tiles": "stale"},
-                {"section": "s3", "tiles": "none"},
+                {"section": "s1", "tiles": "current", "detection_tiles": None},
+                {"section": "s2", "tiles": "stale", "detection_tiles": None},
+                {"section": "s3", "tiles": "none", "detection_tiles": None},
             ]
         }
 
     def test_sections_named_are_told_of_and_no_other(self, client: Client, folder: Path) -> None:
         answer = client.call("view.tiles_status", {"folder": str(folder), "sections": ["s3"]})
 
-        assert answer["result"] == {"sections": [{"section": "s3", "tiles": "none"}]}
+        assert answer["result"] == {
+            "sections": [{"section": "s3", "tiles": "none", "detection_tiles": None}]
+        }
 
     def test_it_is_answered_while_a_job_runs(
         self, server: BelljarServer, client: Client, folder: Path

@@ -233,7 +233,7 @@ recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
 folder it made, and the recent projects as they were.
 
 ``project.import_legacy`` takes ``{"folder": str, "name": str, "sources":
-{"images": str, "max": str, "sharpened": str, "alignment": str,
+{"images": str, "detection_images": str, "max": str, "sharpened": str, "alignment": str,
 "detections": str, "counts": str}, "settings": {...}}``, where only
 ``folder`` and ``sources.images`` are required, and makes a project of the
 folders the desktop app kept its outputs in, as
@@ -1671,6 +1671,7 @@ class _LegacySourcesParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     images: _AbsolutePath
+    detection_images: _AbsolutePath | None = None
     max: _AbsolutePath | None = None
     sharpened: _AbsolutePath | None = None
     alignment: _AbsolutePath | None = None

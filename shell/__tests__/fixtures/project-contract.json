@@ -242,11 +242,12 @@
   ],
   "project.import_legacy": {
     "folder": "/fixture/imported",
-    "schema_version": 1,
+    "schema_version": 2,
     "name": "imported",
     "created": "2026-01-01T00:00:00+00:00",
     "settings": {
       "pixel_size_um": null,
+      "detection_pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
       "hemispheres": "whole"
@@ -261,6 +262,7 @@
         "bit_depth": 8,
         "planes": 1,
         "size_bytes": 69,
+        "detection": null,
         "steps": {
           "max_projection": {
             "status": "done",
@@ -280,6 +282,7 @@
         "bit_depth": 8,
         "planes": 1,
         "size_bytes": 69,
+        "detection": null,
         "steps": {}
       },
       {
@@ -291,6 +294,7 @@
         "bit_depth": 8,
         "planes": 1,
         "size_bytes": 69,
+        "detection": null,
         "steps": {}
       }
     ],
