@@ -11,7 +11,7 @@ Every image you ran detection on must have been aligned, and the number of align
 
 ## Output
 
-A CSV file, `count_results.csv`, with the counts by section and as totals.
+A CSV file, `count_results.csv`, with one row for each section, region, hemisphere and channel. `hemisphere` is the side of the atlas the cells map to: `left` or `right`, where left is the side on the left of an atlas slice as Bell Jar shows it. The rows of the two sides of a region add up to the region. A row is `unknown` for cells that map to no place in the atlas, and for a section whose annotation was made by an earlier version, which does not state the sides.
 
 ## Other analysis tools
 

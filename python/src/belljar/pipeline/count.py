@@ -32,6 +32,15 @@ labels ``w`` wide, and rows likewise. The cell is looked up by the pixel its
 centre is on, and the area of a label is the number of image pixels that
 read it; the labels are never laid out at the size of the image.
 
+Hemispheres
+-----------
+A label file may state the side of the atlas each of its pixels maps to. The
+cells and the area of a region are then counted for each side apart, a pixel
+of the image reading the side as it reads the label, and the sides of a
+region add up to what the region holds. Labels that state no sides, as the
+files of earlier versions do not, and a cell that is not on the image, are
+of the side ``unknown``.
+
 The labels and the cells of a section have to be of one image, and a section
 whose files are not is left out with a warning that names both. Two sizes
 are of one image when the smaller is the larger at one scale, each of its
@@ -82,15 +91,23 @@ from belljar.io.count_tables import (
 )
 from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
-from belljar.io.label_files import read_label_description, read_labels
+from belljar.io.label_files import (
+    LEFT_SIDE,
+    RIGHT_SIDE,
+    UNKNOWN_SIDE,
+    read_label_description,
+    read_labels,
+    read_sides,
+)
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
 from belljar.pipeline.section_alignment import SectionFiles
+from belljar.registration.preprocessing import nearest_index
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -113,6 +130,10 @@ _ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
 
 _LABELS_LISTED = 10
 _FAILURES_LISTED = 3
+
+_SIDES = 4
+_SIDE_NAMES = {UNKNOWN_SIDE: "unknown", LEFT_SIDE: "left", RIGHT_SIDE: "right"}
+_SIDE_ORDER = (LEFT_SIDE, RIGHT_SIDE, UNKNOWN_SIDE)
 
 _ANNOTATION_PREFIX = "Annotation_"
 _MIN_LABEL_SIDE = 16
@@ -219,6 +240,22 @@ def load_annotation(path: Path) -> NDArray:
     if not isinstance(held, np.ndarray) or held.dtype == object:
         raise ValueError(f"{path.name} does not hold an array of structure ids")
     return held
+
+
+def load_sides(path: Path) -> NDArray[np.uint8] | None:
+    """The side of the atlas each pixel of the labels of a section maps to.
+
+    Args:
+        path: The file the labels are read from.
+
+    Returns:
+        The sides, or None for a file that states none: an array file, and
+        a label file of the structure ids alone.
+
+    Raises:
+        ValueError: If a label file does not hold what one holds.
+    """
+    return read_sides(path) if path.suffix.lower() == ".tif" else None
 
 
 def check_one_image(
@@ -356,8 +393,8 @@ class SectionCounts:
 
     Attributes:
         rows: The rows of the section for ``count_results.csv``: the regions
-            from the root down, each with a row per channel, then the cells
-            outside the tissue.
+            from the root down, each with a row per hemisphere and channel,
+            then the cells outside the tissue.
         colocalization: The rows of the section for ``colocalization.csv``.
         assigned: Cells that count for a region, over all channels.
         outside: Cells outside the tissue, over all channels.
@@ -383,6 +420,7 @@ def count_section(
     pixel_size_um: float,
     colocalization_method: ColocalizationMethod,
     colocalization_threshold: float | None,
+    sides: NDArray[np.uint8] | None = None,
 ) -> SectionCounts:
     """Count the cells of every channel of a section in the regions of its labels.
 
@@ -398,13 +436,17 @@ def count_section(
             the same cell.
         colocalization_threshold: The threshold of that rule; None for a
             rule without one.
+        sides: The side of the atlas each pixel of ``annotation`` maps to,
+            as :mod:`belljar.io.label_files` names the sides; None for
+            labels that state none.
 
     Returns:
         The rows of the section and what was left out of them.
 
     Raises:
-        ValueError: If there is no channel, or the channels state images of
-            different sizes.
+        ValueError: If there is no channel, the channels state images of
+            different sizes, or the labels or the sides are not what the
+            arguments tell.
     """
     sizes = {(detection.image_width, detection.image_height) for detection in detections}
     if len(sizes) != 1:
@@ -415,16 +457,41 @@ def count_section(
             f"the labels are an array of {annotation.dtype} with shape {annotation.shape}, "
             "where one whole number per pixel is expected"
         )
+    if sides is not None and (sides.shape != annotation.shape or sides.dtype != np.uint8):
+        raise ValueError(
+            f"the sides are an array of {sides.dtype} with shape {sides.shape}, where one "
+            f"unsigned byte for each of the {annotation.shape} labels is expected"
+        )
     width, height = next(iter(sizes))
-    row_read = _label_index(height, annotation.shape[0])
-    column_read = _label_index(width, annotation.shape[1])
+    row_read = nearest_index(height, annotation.shape[0])
+    column_read = nearest_index(width, annotation.shape[1])
 
-    area = _rolled_up(_pixels_per_label(annotation, row_read, column_read), hierarchy)
+    area = {
+        side: _rolled_up(per_label, hierarchy)
+        for side, per_label in _pixels_per_label(annotation, sides, row_read, column_read).items()
+    }
     boxes = [as_boxes(detection.boxes) for detection in detections]
     cells = [
-        _rolled_up(_cells_per_label(channel, annotation, row_read, column_read), hierarchy)
+        {
+            side: _rolled_up(per_label, hierarchy)
+            for side, per_label in _cells_per_label(
+                channel, annotation, sides, row_read, column_read
+            ).items()
+        }
         for channel in boxes
     ]
+    tallies = [*area.values(), *(tally for channel in cells for tally in channel.values())]
+    always = () if sides is None else (LEFT_SIDE, RIGHT_SIDE)
+    nothing = _Tally()
+
+    def sides_of(holds: Callable[[_Tally], bool]) -> list[int]:
+        """The sides a region has rows of: the two of the atlas, and any it holds something of."""
+        found = {side for side, tally in area.items() if holds(tally)}
+        for channel in cells:
+            found.update(side for side, tally in channel.items() if holds(tally))
+        if sides is None:
+            found.add(UNKNOWN_SIDE)
+        return sorted(found.union(always), key=_SIDE_ORDER.index)
 
     square_um = pixel_size_um**2
     rows = [
@@ -436,14 +503,15 @@ def count_section(
             parent_acronym=region.parent_acronym,
             depth=region.depth,
             is_leaf=region.is_leaf,
+            hemisphere=_SIDE_NAMES[side],
             channel=channel,
-            count=tally.regions.get(region.region_id, 0),
-            area_px=area.regions.get(region.region_id, 0),
-            area_um2=area.regions.get(region.region_id, 0) * square_um,
+            count=tally.get(side, nothing).regions.get(region.region_id, 0),
+            area_px=area.get(side, nothing).regions.get(region.region_id, 0),
+            area_um2=area.get(side, nothing).regions.get(region.region_id, 0) * square_um,
         )
         for region in hierarchy.regions.values()
-        if region.region_id in area.regions
-        or any(region.region_id in tally.regions for tally in cells)
+        if any(region.region_id in tally.regions for tally in tallies)
+        for side in sides_of(lambda tally, region=region: bool(tally.regions.get(region.region_id)))
         for channel, tally in enumerate(cells)
     ]
     rows += [
@@ -455,11 +523,13 @@ def count_section(
             parent_acronym="",
             depth=None,
             is_leaf=None,
+            hemisphere=_SIDE_NAMES[side],
             channel=channel,
-            count=tally.outside,
-            area_px=area.outside,
-            area_um2=area.outside * square_um,
+            count=tally.get(side, nothing).outside,
+            area_px=area.get(side, nothing).outside,
+            area_um2=area.get(side, nothing).outside * square_um,
         )
+        for side in sides_of(lambda tally: bool(tally.outside))
         for channel, tally in enumerate(cells)
     ]
     shared = [
@@ -485,34 +555,27 @@ def count_section(
         for b in range(len(boxes))
         if a != b
     ]
-    unnamed_cells = sum(sum(tally.unnamed.values()) for tally in cells)
-    outside = sum(tally.outside for tally in cells)
+    of_cells = [tally for channel in cells for tally in channel.values()]
+    unnamed_cells = sum(sum(tally.unnamed.values()) for tally in of_cells)
+    outside = sum(tally.outside for tally in of_cells)
     return SectionCounts(
         rows=tuple(rows),
         colocalization=tuple(shared),
         assigned=sum(len(channel) for channel in boxes) - outside - unnamed_cells,
         outside=outside,
-        unnamed_labels=tuple(sorted(set(area.unnamed).union(*(tally.unnamed for tally in cells)))),
+        unnamed_labels=tuple(sorted(set().union(*(tally.unnamed for tally in tallies)))),
         unnamed_cells=unnamed_cells,
-        unnamed_pixels=sum(area.unnamed.values()),
+        unnamed_pixels=sum(sum(tally.unnamed.values()) for tally in area.values()),
     )
 
 
-def _label_index(image_side: int, label_side: int) -> NDArray[np.intp]:
-    """The row or column of the labels each row or column of the image reads.
-
-    The pixel ``i`` of the image has its centre at ``i + 0.5``, which falls
-    in the pixel ``floor((i + 0.5) * label_side / image_side)`` of the
-    labels; computed in whole numbers.
-    """
-    pixels = np.arange(image_side, dtype=np.int64)
-    return ((2 * pixels + 1) * label_side // (2 * image_side)).astype(np.intp)
-
-
 def _pixels_per_label(
-    labels: NDArray, row_read: NDArray[np.intp], column_read: NDArray[np.intp]
-) -> dict[int, int]:
-    """Label -> pixels of the image that read it.
+    labels: NDArray,
+    sides: NDArray[np.uint8] | None,
+    row_read: NDArray[np.intp],
+    column_read: NDArray[np.intp],
+) -> dict[int, dict[int, int]]:
+    """Side -> label -> pixels of the image that read it.
 
     A pixel of the labels is read by as many pixels of the image as rows of
     the image read its row times columns that read its column. The labels
@@ -521,41 +584,59 @@ def _pixels_per_label(
     """
     row_reads = np.bincount(row_read, minlength=labels.shape[0])
     column_reads = np.bincount(column_read, minlength=labels.shape[1]).astype(np.float64)
-    per_label: dict[int, int] = {}
+    per_side: dict[int, dict[int, int]] = {}
     band = max(1, _BAND_PIXELS // labels.shape[1])
     for top in range(0, labels.shape[0], band):
-        present, position = np.unique(labels[top : top + band], return_inverse=True)
+        placed = _with_sides(
+            labels[top : top + band], None if sides is None else sides[top : top + band]
+        )
+        present, position = np.unique(placed, return_inverse=True)
         reads = np.outer(row_reads[top : top + band], column_reads)
         # Sums of whole numbers below 2**53, which a float holds exactly.
         pixels = np.bincount(position.ravel(), weights=reads.ravel(), minlength=len(present))
-        for label, number in zip(present.tolist(), pixels.tolist(), strict=True):
+        for key, number in zip(present.tolist(), pixels.tolist(), strict=True):
             if number:
-                per_label[label] = per_label.get(label, 0) + int(number)
-    return per_label
+                per_label = per_side.setdefault(key % _SIDES, {})
+                per_label[key // _SIDES] = per_label.get(key // _SIDES, 0) + int(number)
+    return per_side
+
+
+def _with_sides(labels: NDArray, sides: NDArray[np.uint8] | None) -> NDArray[np.int64]:
+    """Each label and its side as one number: the label times ``_SIDES``, plus the side."""
+    placed = labels.astype(np.int64) * _SIDES
+    return placed if sides is None else placed + sides
 
 
 def _cells_per_label(
     boxes: NDArray[np.float64],
     labels: NDArray,
+    sides: NDArray[np.uint8] | None,
     row_read: NDArray[np.intp],
     column_read: NDArray[np.intp],
-) -> dict[int, int]:
-    """Label under the centre of each box -> cells.
+) -> dict[int, dict[int, int]]:
+    """Side -> label under the centre of each box -> cells.
 
-    A centre that is not on the image, as the module tells it, is on label 0.
+    A centre that is not on the image, as the module tells it, is on label 0
+    and of no known side.
     """
     centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
     columns, rows = centres[:, 0], centres[:, 1]
     on_image = (columns >= 0) & (columns < len(column_read)) & (rows >= 0) & (rows < len(row_read))
-    under = labels[
-        row_read[rows[on_image].astype(np.intp)], column_read[columns[on_image].astype(np.intp)]
-    ]
-    present, cells = np.unique(under, return_counts=True)
-    per_label = dict(zip(present.tolist(), cells.tolist(), strict=True))
+    at = (
+        row_read[rows[on_image].astype(np.intp)],
+        column_read[columns[on_image].astype(np.intp)],
+    )
+    present, cells = np.unique(
+        _with_sides(labels[at], None if sides is None else sides[at]), return_counts=True
+    )
+    per_side: dict[int, dict[int, int]] = {}
+    for key, number in zip(present.tolist(), cells.tolist(), strict=True):
+        per_side.setdefault(key % _SIDES, {})[key // _SIDES] = number
     off_image = int(len(boxes) - on_image.sum())
     if off_image:
-        per_label[LOST_IN_WARP_ID] = per_label.get(LOST_IN_WARP_ID, 0) + off_image
-    return per_label
+        unknown = per_side.setdefault(UNKNOWN_SIDE, {})
+        unknown[LOST_IN_WARP_ID] = unknown.get(LOST_IN_WARP_ID, 0) + off_image
+    return per_side
 
 
 def _rolled_up(per_label: Mapping[int, int], hierarchy: RegionHierarchy) -> _Tally:
@@ -625,6 +706,7 @@ class CountStep(PipelineStep[CountParams]):
                     params.pixel_size_um,
                     params.colocalization_method,
                     params.colocalization_threshold_in_use,
+                    load_sides(ann_path),
                 )
             except Exception as e:
                 failures.append(f"{section_name}: {e}")
