@@ -314,6 +314,9 @@ const buildFails = env["FAKE_SERVER_BUILD_FAILS"] === "1";
 const buildStepMs = Number(env["FAKE_SERVER_BUILD_STEP_MS"] ?? "0");
 const sliceMs = Number(env["FAKE_SERVER_SLICE_MS"] ?? "0");
 const recentFails = env["FAKE_SERVER_RECENT_FAILS"] === "1";
+// FAKE_SERVER_BROKEN names the methods, with commas between, that end in an error inside the
+// server, answered as the real one answers an exception it did not expect.
+const brokenMethods = new Set((env["FAKE_SERVER_BROKEN"] ?? "").split(",").filter((name) => name !== ""));
 const createStepMs = Number(env["FAKE_SERVER_CREATE_STEP_MS"] ?? "0");
 const createImages = Number(env["FAKE_SERVER_CREATE_IMAGES"] ?? "3");
 const cancelled = new Set<unknown>();
@@ -360,7 +363,7 @@ function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeP
   }
   const project = projects.get(folder);
   if (project === undefined || project.missing) {
-    refuse(id, `${folder} holds no project`);
+    refuse(id, `${folder} holds no project: there is no project.json`);
     return null;
   }
   if (project.unreadable) {
@@ -371,15 +374,20 @@ function projectAt(id: unknown, params: Record<string, unknown>): [string, FakeP
 }
 
 function opened(folder: string, project: FakeProject, sections = true): Record<string, unknown> {
-  const answer = { folder, schema_version: 1, name: project.name, settings: project.settings };
+  const answer = { folder, schema_version: 1, name: project.name, created: "2026-01-01T00:00:00+00:00", settings: project.settings };
   return sections
     ? {
         ...answer,
         sections: Array.from({ length: project.sections }, (_section, index) => ({
           stem: `s${String(index + 1)}`,
+          source: `/data/raw/s${String(index + 1)}.tif`,
           width: SECTION_IMAGE.width,
           height: SECTION_IMAGE.height,
-          channels: SECTION_IMAGE.channels,
+          // The samples of a pixel; an image of several channels keeps each as a plane.
+          channels: 1,
+          bit_depth: 16,
+          planes: SECTION_IMAGE.channels,
+          size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * SECTION_IMAGE.channels * 2,
           // A step is done for the first sections of a project and failed for the ones after them.
           steps: Object.fromEntries(
             STEPS.flatMap((step, at) => {
@@ -429,11 +437,12 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
           total: createImages,
           message: `Reading s${String(index + 1)}.tif`,
           section: `s${String(index + 1)}`,
-          eta_seconds: null,
+          eta_seconds: index === 0 ? null : 0,
         },
       });
       await delay(createStepMs);
     }
+    progress(id, createImages, createImages, "Project created");
     const settings = typeof params["settings"] === "object" && params["settings"] !== null ? params["settings"] : {};
     const project = fakeProject(typeof params["name"] === "string" ? params["name"] : (folder.split("/").pop() ?? folder), createImages, [], {
       settings: { ...DEFAULT_SETTINGS, ...settings },
@@ -445,38 +454,64 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   }
 }
 
+/** The sections whose tiles this server built: asked again, they are current and not built anew. */
+const builtSections = new Set<string>();
+const keyOf = (folder: string, stem: string): string => `${folder}\n${stem}`;
+if (projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1") {
+  builtSections.add(keyOf(projectDir, "s1"));
+}
+
 async function buildTiles(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): Promise<void> {
   const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
   const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
   const built: string[] = [];
+  const current: string[] = [];
   const failed: { section: string; error: string }[] = [];
+  const unknown = wanted.find((stem) => !all.includes(stem));
+  if (unknown !== undefined) {
+    refuse(id, `the project has no section '${unknown}'`);
+    return;
+  }
   runningJobs.add(id);
   try {
     for (const [index, stem] of wanted.entries()) {
+      send({
+        jsonrpc: "2.0",
+        method: "progress",
+        params: {
+          id,
+          current: index,
+          total: wanted.length,
+          message: `Building the tiles of ${stem}`,
+          section: stem,
+          eta_seconds: index === 0 ? null : 0,
+        },
+      });
+      if (builtSections.has(keyOf(folder, stem))) {
+        current.push(stem);
+        continue;
+      }
       for (let step = 0; step < 4; step++) {
         if (cancelled.has(id)) {
           send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
           return;
         }
-        send({
-          jsonrpc: "2.0",
-          method: "progress",
-          params: { id, current: index * 4 + step, total: wanted.length * 4, message: `Building ${stem}`, section: stem, eta_seconds: null },
-        });
         await delay(buildStepMs);
       }
-      if (buildFails || !all.includes(stem)) {
-        failed.push({ section: stem, error: buildFails ? `${stem}.tif cannot be read as an image` : `${stem} is no section of the project` });
+      if (buildFails) {
+        failed.push({ section: stem, error: `${stem}.tif cannot be read as an image` });
         continue;
       }
       try {
         await writeSyntheticTiles(folder, stem, SECTION_IMAGE);
+        builtSections.add(keyOf(folder, stem));
         built.push(stem);
       } catch (error) {
         failed.push({ section: stem, error: error instanceof Error ? error.message : String(error) });
       }
     }
-    send({ jsonrpc: "2.0", id, result: { built, current: [], failed } });
+    progress(id, wanted.length, wanted.length, "Done");
+    send({ jsonrpc: "2.0", id, result: { built, current, failed } });
   } finally {
     runningJobs.delete(id);
   }
@@ -504,6 +539,18 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
   const result = (value: unknown): void => {
     send({ jsonrpc: "2.0", id, result: value });
   };
+  if (typeof method === "string" && brokenMethods.has(method)) {
+    send({
+      jsonrpc: "2.0",
+      id,
+      error: {
+        code: -32603,
+        message: "No module named 'brainglobe_atlasapi'",
+        data: { type: "ModuleNotFoundError", traceback: "Traceback (most recent call last):\n  ..." },
+      },
+    });
+    return;
+  }
   switch (method) {
     case "projects.recent":
       if (recentFails) {

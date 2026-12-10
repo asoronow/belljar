@@ -40,19 +40,24 @@ export function isSuperseded(outcome: InvokeOutcome): boolean {
 
 export type TilesAnswer =
   | { readonly tiles: "none" }
+  | { readonly tiles: "stale"; readonly pyramid: Pyramid }
   | { readonly tiles: "unreadable" }
   | { readonly tiles: "ready"; readonly pyramid: Pyramid };
 
 /**
  * What the main process answered of the tiles of a section. An answer that
- * is not one of its three, or whose meta is no pyramid, is unreadable.
+ * is not one of its four, or whose meta is no pyramid, is unreadable.
  */
 export function tilesAnswer(result: unknown): TilesAnswer {
-  if (isRecord(result) && result["tiles"] === "none") {
-    return { tiles: "none" };
+  if (!isRecord(result)) {
+    return { tiles: "unreadable" };
   }
-  const pyramid = isRecord(result) && result["tiles"] === "ready" ? parsePyramid(result["meta"]) : null;
-  return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", pyramid };
+  const { tiles } = result;
+  if (tiles === "none") {
+    return { tiles };
+  }
+  const pyramid = tiles === "ready" || tiles === "stale" ? parsePyramid(result["meta"]) : null;
+  return pyramid === null || (tiles !== "ready" && tiles !== "stale") ? { tiles: "unreadable" } : { tiles, pyramid };
 }
 
 export function sectionHash(folder: string, stem: string): string {
@@ -110,6 +115,15 @@ export function sectionState(steps: unknown, stepCount: number): SectionState {
   return done >= stepCount ? "done" : "partial";
 }
 
+/**
+ * What a project tells of the image of a section: its size. The channels a
+ * project counts are the samples of a pixel, which is one for an image that
+ * keeps each of its channels as a plane, so they are not told from it.
+ */
+export function sectionSize(section: Record<string, unknown>): string {
+  return sectionMeta({ width: section["width"], height: section["height"] });
+}
+
 /** The sections of a project from the answer to opening it, in its order; empty when it lists none. */
 export function parseSections(opened: unknown, stepCount: number): SectionEntry[] {
   const sections = isRecord(opened) ? opened["sections"] : null;
@@ -119,7 +133,7 @@ export function parseSections(opened: unknown, stepCount: number): SectionEntry[
   const read: SectionEntry[] = [];
   for (const section of sections) {
     if (isRecord(section) && typeof section["stem"] === "string" && section["stem"] !== "") {
-      read.push({ stem: section["stem"], meta: sectionMeta(section), state: sectionState(section["steps"], stepCount) });
+      read.push({ stem: section["stem"], meta: sectionSize(section), state: sectionState(section["steps"], stepCount) });
     }
   }
   return read;
@@ -176,6 +190,8 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
   return `Sections: ${parts.length === 0 ? "none" : parts.join(", ")}`;
 }
 
+export const NOT_BUILT = "The tiles could not be built";
+
 /**
  * What building the tiles of one section came to: null when they are built,
  * or the reason they are not. An answer that names the section nowhere is a
@@ -183,21 +199,25 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
  */
 export function buildFailure(result: unknown, stem: string): string | null {
   if (!isRecord(result)) {
-    return "The tiles could not be built";
+    return NOT_BUILT;
   }
   const failed = Array.isArray(result["failed"]) ? result["failed"] : [];
   for (const entry of failed) {
     if (isRecord(entry) && entry["section"] === stem) {
-      return typeof entry["error"] === "string" && entry["error"] !== "" ? entry["error"] : "The tiles could not be built";
+      return typeof entry["error"] === "string" && entry["error"] !== "" ? entry["error"] : NOT_BUILT;
     }
   }
   const done = [result["built"], result["current"]].some((list) => Array.isArray(list) && list.includes(stem));
-  return done ? null : "The tiles could not be built";
+  return done ? null : NOT_BUILT;
 }
 
-/** The share of a build that is done, or null when the progress does not tell. */
+/**
+ * The share of a build that is done, or null when the progress does not
+ * tell: the server counts the sections it has finished, so nothing is known
+ * of a build until the first of them is.
+ */
 export function buildFraction(current: number, total: number): number | null {
-  return total > 0 && current >= 0 ? Math.min(1, current / total) : null;
+  return total > 0 && current > 0 ? Math.min(1, current / total) : null;
 }
 
 export function positionText(pixel: { readonly x: number; readonly y: number } | null): string {
