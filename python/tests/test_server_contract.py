@@ -73,6 +73,34 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         "project.status": result("project.status", {"folder": str(folder)}),
         "projects.recent": result("projects.recent"),
     }
+    estimates = folder / "estimates" / "estimates.json"
+    estimates.write_text(
+        json.dumps(
+            {
+                "alignments": [
+                    {"section_name": stem, "ap_position": plane, "x_angle": 2.0, "y_angle": -1.5}
+                    for stem, plane in (("s1", 400.0), ("s2", 450.0), ("s3", 500.0))
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    answers["review.positions.get"] = result("review.positions.get", {"folder": str(folder)})
+    answers["review.positions.set"] = result(
+        "review.positions.set",
+        {
+            "folder": str(folder),
+            "sections": [
+                {
+                    "section": "s2",
+                    "ap": 460.0,
+                    "angle_x": 2.0,
+                    "angle_y": -1.5,
+                    "angles_linked": False,
+                }
+            ],
+        },
+    )
     creating = client.request(
         "project.create", {"folder": str(tmp_path / "made"), "images": str(images)}
     )

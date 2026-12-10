@@ -64,6 +64,92 @@
       }
     ]
   },
+  "review.positions.get": {
+    "sections": [
+      {
+        "section": "s1",
+        "ap": 400.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": true,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "estimated"
+      },
+      {
+        "section": "s2",
+        "ap": 450.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": true,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "estimated"
+      },
+      {
+        "section": "s3",
+        "ap": 500.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": true,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "estimated"
+      }
+    ],
+    "ap_range": [
+      1,
+      1319
+    ],
+    "angle_range": [
+      -30.0,
+      30.0
+    ],
+    "reviewed": false
+  },
+  "review.positions.set": {
+    "sections": [
+      {
+        "section": "s1",
+        "ap": 400.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": true,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "estimated"
+      },
+      {
+        "section": "s2",
+        "ap": 460.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": false,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "edited"
+      },
+      {
+        "section": "s3",
+        "ap": 500.0,
+        "angle_x": 2.0,
+        "angle_y": -1.5,
+        "angles_linked": true,
+        "hemisphere": "W",
+        "tilt_model": "rotation",
+        "source": "estimated"
+      }
+    ],
+    "ap_range": [
+      1,
+      1319
+    ],
+    "angle_range": [
+      -30.0,
+      30.0
+    ],
+    "reviewed": true
+  },
   "project.create": {
     "folder": "/fixture/made",
     "schema_version": 1,
