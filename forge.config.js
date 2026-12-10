@@ -1,4 +1,3 @@
-require("dotenv").config();
 const { execSync } = require("child_process");
 
 module.exports = {
@@ -18,13 +17,22 @@ module.exports = {
 		// name further down, python/src among them.
 		ignore: [
 			/^\/src($|\/)/,
-			/^\/__tests__($|\/)/,
+			/^\/\.[^/]+($|\/)/,
+			/^\/py($|\/)/,
+			// Of python/ the app runs only the server's source.
+			/^\/python\/(?!src($|\/))/,
+			/^\/python\/src\/(?!belljar($|\/))/,
+			/(^|\/)__pycache__($|\/)/,
+			/^\/csv($|\/)/,
+			/^\/legacy_atlas\.nrrd$/,
+			/^\/scripts($|\/)/,
+			/^\/docs($|\/)/,
 			/^\/shell\/__tests__($|\/)/,
 			/^\/shell\/tools($|\/)/,
-			/^\/docs\/guide($|\/)/,
 			/^\/tsconfig\.json$/,
+			/^\/forge\.config\.js$/,
+			/^\/package-lock\.json$/,
 			/^\/yarn\.lock$/,
-			/^\/\.env($|\.)/,
 			/^\/README\.md$/,
 			/^\/LICENSE$/,
 		],

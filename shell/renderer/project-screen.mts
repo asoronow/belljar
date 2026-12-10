@@ -7,6 +7,7 @@ import { createRunControls } from "./run-controls.mjs";
 import { createSectionMap } from "./section-map.mjs";
 import { parseSections } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
+import { preparingText, type TileKeeper } from "./tile-keeper.mjs";
 
 const NOT_READ = "The project could not be read";
 
@@ -16,7 +17,7 @@ export interface ProjectScreen extends Screen {
 }
 
 /** One project: its name, what was said of its images, how far each step is, and its sections. */
-export function createProjectScreen(shell: ShellApi): ProjectScreen {
+export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): ProjectScreen {
   // A project asked for earlier can be answered after a newer one, or after the screen was
   // left; only the newest is shown, and nothing once the screen is out of the window.
   let asked = 0;
@@ -39,7 +40,8 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       }
     },
   });
-  const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, sectionMap.element);
+  const preparing = el("p", { class: "panel__note", hidden: "" });
+  const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, preparing, sectionMap.element);
   sections.hidden = true;
   const element = el(
     "div",
@@ -56,6 +58,18 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     sections,
   );
 
+  function showPreparing(): void {
+    const standing = current === null ? null : keeper.standing(current);
+    preparing.hidden = standing === null;
+    preparing.textContent = standing === null ? "" : preparingText(standing);
+  }
+
+  keeper.onChange((folder) => {
+    if (folder === current) {
+      showPreparing();
+    }
+  });
+
   /** Read the project and show it; `again` keeps what is on screen until the answer is there. */
   async function load(folder: string, again = false): Promise<void> {
     const asking = ++asked;
@@ -68,6 +82,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
       sectionMap.setSections(folder, []);
       sections.hidden = true;
       bannerSlot.replaceChildren();
+      showPreparing();
     }
     // Opening comes first: it is what puts the project at the head of the recent ones.
     const opened = await shell.invoke("project.open", { folder });
@@ -110,6 +125,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     const listed = opened.ok ? parseSections(opened.result, status.steps.length) : [];
     sectionMap.setSections(folder, listed);
     sections.hidden = listed.length === 0;
+    void keeper.keep(folder);
   }
 
   shell.onServerState((server) => {

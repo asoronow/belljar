@@ -71,8 +71,15 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
+  "view.tiles_status": 30_000,
   "view.atlas_slice": 120_000,
   "view.region_at": 120_000,
+  "review.positions.get": 30_000,
+  "review.positions.set": 30_000,
+  "review.alignment.get": 30_000,
+  "review.alignment.set": 30_000,
+  "view.label_outlines": 120_000,
+  "view.label_at": 120_000,
 };
 
 /**
@@ -237,6 +244,76 @@ const stepInProject: ParamsCheck = (params) => {
   return { ok: true, params: passed };
 };
 
+const VERDICTS = ["accepted", "flagged"];
+
+/** The project a review names, as it is passed on, or what is wrong with the params. */
+function inProject(params: Params, more: readonly string[]): string | null {
+  const extra = unknownField(params, ["project", ...more]);
+  if (extra !== null) {
+    return `${extra} is not a param of this method`;
+  }
+  return isAbsolutePath(params["project"]) ? null : "project must be an absolute path";
+}
+
+const reviewGet: ParamsCheck = (params) => {
+  const problem = inProject(params, []);
+  return problem === null ? { ok: true, params: { project: params["project"] } } : refuse(problem);
+};
+
+const reviewSet: ParamsCheck = (params) => {
+  const problem = inProject(params, ["sections"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  const sections = params["sections"];
+  if (!isRecord(sections) || Object.keys(sections).length === 0 || Object.keys(sections).length > SECTIONS_LIMIT) {
+    return refuse("sections must name the sections and what is said of each");
+  }
+  const passed: Record<string, unknown> = {};
+  for (const [stem, verdict] of Object.entries(sections)) {
+    if (!isStem(stem) || !(verdict === null || (typeof verdict === "string" && VERDICTS.includes(verdict)))) {
+      return refuse(`a section is ${VERDICTS.join(" or ")}, or null`);
+    }
+    passed[stem] = verdict;
+  }
+  return { ok: true, params: { project: params["project"], sections: passed } };
+};
+
+/** The labels of one section of a project, with the numbers a query of them takes. */
+function labelParams(params: Params, numbers: readonly string[]): Checked {
+  const problem = inProject(params, ["section", ...numbers]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  if (!isStem(params["section"])) {
+    return refuse("section must be the name of a section");
+  }
+  const passed: Record<string, unknown> = { project: params["project"], section: params["section"] };
+  for (const name of numbers) {
+    const value = params[name];
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      return refuse(`${name} must be a whole number`);
+    }
+    passed[name] = value;
+  }
+  return { ok: true, params: passed };
+}
+
+const labelOutlines: ParamsCheck = (params) => {
+  if (params["max_size"] === undefined) {
+    const problem = inProject(params, ["section", "max_size"]);
+    return problem === null ? labelParams(params, []) : refuse(problem);
+  }
+  const checked = labelParams(params, ["max_size"]);
+  const size = params["max_size"];
+  const [least, most] = SLICE_SIZES;
+  if (checked.ok && typeof size === "number" && (size < least || size > most)) {
+    return refuse(`max_size must be a whole number from ${String(least)} to ${String(most)}`);
+  }
+  return checked;
+};
+const labelAt: ParamsCheck = (params) => labelParams(params, ["x", "y"]);
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -280,6 +357,31 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
 
 const atlasSlice: ParamsCheck = (params) => sliceParams(params, []);
 const regionAt: ParamsCheck = (params) => sliceParams(params, ["x", "y"]);
+
+const POSITION_FIELDS = ["section", "ap", "angle_x", "angle_y", "angles_linked"];
+
+const positionsSet: ParamsCheck = (params) => {
+  const problem = fields(params, ["folder", "sections"]);
+  if (problem !== null) {
+    return refuse(problem);
+  }
+  const sections = params["sections"];
+  if (!Array.isArray(sections) || sections.length > SECTIONS_LIMIT) {
+    return refuse("sections must be a list of positions");
+  }
+  const passed: Record<string, unknown>[] = [];
+  for (const position of sections) {
+    if (!isRecord(position) || unknownField(position, POSITION_FIELDS) !== null || !isStem(position["section"])) {
+      return refuse("each position names a section, its ap, its two angles and whether they are linked");
+    }
+    const { section, ap, angle_x, angle_y, angles_linked } = position;
+    if (!isFiniteNumber(ap) || !isFiniteNumber(angle_x) || !isFiniteNumber(angle_y) || typeof angles_linked !== "boolean") {
+      return refuse("ap and the angles must be numbers, and angles_linked true or false");
+    }
+    passed.push({ section, ap, angle_x, angle_y, angles_linked });
+  }
+  return { ok: true, params: { folder: params["folder"], sections: passed } };
+};
 
 const tileMeta: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "stem"]);
@@ -392,8 +494,11 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "project.status": folderAndSections,
   "project.create": projectCreate,
   "view.build_tiles": buildTiles,
+  "view.tiles_status": buildTiles,
   "view.atlas_slice": atlasSlice,
   "view.region_at": regionAt,
+  "review.positions.get": folderOnly,
+  "review.positions.set": positionsSet,
   "settings.get": noParams,
   "settings.set": settingsSet,
   "settings.reset": settingsReset,
@@ -404,6 +509,10 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "pipeline.detect": stepInProject,
   "pipeline.count": stepInProject,
   "pipeline.collate": stepInProject,
+  "review.alignment.get": reviewGet,
+  "review.alignment.set": reviewSet,
+  "view.label_outlines": labelOutlines,
+  "view.label_at": labelAt,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
@@ -445,6 +554,17 @@ const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = [
   "project.status",
   "projects.forget",
   "view.build_tiles",
+  "view.tiles_status",
+  "review.positions.get",
+  "review.positions.set",
+];
+
+/** The methods that name the project they act on as `project`. */
+const IN_PROJECT_METHODS: readonly ServerMethod[] = [
+  "review.alignment.get",
+  "review.alignment.set",
+  "view.label_outlines",
+  "view.label_at",
 ];
 
 const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";
@@ -502,7 +622,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
       const images = params?.["images"];
       return typeof images === "string" && chosen.has(images) ? null : "images is not a folder chosen in this window";
     }
-    if (STEP_METHODS.some((step) => step === method)) {
+    if (STEP_METHODS.some((step) => step === method) || IN_PROJECT_METHODS.includes(method)) {
       const project = params?.["project"];
       return typeof project === "string" && knowsFolder(project) ? null : UNKNOWN_FOLDER;
     }

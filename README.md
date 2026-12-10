@@ -33,23 +33,16 @@ Tip: Releases are also found under tags on github.
 
 # Install from Source
 
-To build and run from source please clone the main branch onto your local machine and run the following. Note that complete install requires internet and is about 20gb on disk.
+To run from source you need Node.js 22.13 or newer (https://nodejs.org/en/download) and an internet connection for the first start.
 
 ```
-// 1. Clone the main branch of the repository
 git clone https://github.com/asoronow/belljar.git
-
-// 2. If you do not have yarn, other wise skip to step 3
-// Install node.js and npm if you do not have them (https://nodejs.org/en/download) then run
-npm install -g yarn
-
-// 3. Install all dependencies
-// navigate to the cloned directory in your terminal and run
-yarn install
-
-// 4. Run the Electron app to use Bell Jar
-yarn start
+cd belljar
+npm install
+npm start
 ```
+
+`npm start` opens the app. On its first start the Setup screen offers to build the Python environment the app runs its analysis in; nothing else needs installing by hand. `npm run package` builds the app for your machine into `out/`.
 
 # How to work with annotations
 

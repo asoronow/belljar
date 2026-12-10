@@ -1,16 +1,21 @@
 import type { ShellApi } from "../api.mjs";
+import { folderOfAlignmentHash } from "./alignment-model.mjs";
+import { createAlignmentScreen } from "./alignment-screen.mjs";
 import { statusMark } from "./components.mjs";
 import { createCreditsScreen } from "./credits-screen.mjs";
 import { el } from "./dom.mjs";
 import { isGuideHash } from "./guide-model.mjs";
 import { createGuideScreen } from "./guide-screen.mjs";
 import { createNewProjectScreen } from "./new-project-screen.mjs";
+import { positionsFolderOfHash } from "./positions-model.mjs";
+import { createPositionsScreen } from "./positions-screen.mjs";
 import { createProjectScreen } from "./project-screen.mjs";
 import { folderOfHash, projectHash } from "./projects-model.mjs";
 import { createProjectsScreen } from "./projects-screen.mjs";
 import { sectionOfHash } from "./section-model.mjs";
 import { createSectionScreen } from "./section-screen.mjs";
 import { createSetupScreen, type Screen } from "./setup-screen.mjs";
+import { createTileKeeper } from "./tile-keeper.mjs";
 
 declare global {
   interface Window {
@@ -21,7 +26,7 @@ declare global {
 const SECTIONS = ["projects", "setup", "guide", "credits"] as const;
 type Section = (typeof SECTIONS)[number];
 
-const ROUTES = ["projects", "new-project", "project", "section", "setup", "guide", "credits"] as const;
+const ROUTES = ["projects", "new-project", "project", "section", "positions", "alignment", "setup", "guide", "credits"] as const;
 type Route = (typeof ROUTES)[number];
 
 const TITLES: Readonly<Record<Route, string>> = {
@@ -29,6 +34,8 @@ const TITLES: Readonly<Record<Route, string>> = {
   "new-project": "New project",
   project: "Project",
   section: "Section",
+  positions: "Positions",
+  alignment: "Review alignment",
   setup: "Setup",
   guide: "Guide",
   credits: "Credits",
@@ -40,6 +47,8 @@ const SECTION_OF: Readonly<Record<Route, Section>> = {
   "new-project": "projects",
   project: "projects",
   section: "projects",
+  positions: "projects",
+  alignment: "projects",
   setup: "setup",
   guide: "guide",
   credits: "credits",
@@ -52,13 +61,22 @@ function routeOf(hash: string): Route {
   if (sectionOfHash(hash) !== null) {
     return "section";
   }
+  if (positionsFolderOfHash(hash) !== null) {
+    return "positions";
+  }
+  if (folderOfAlignmentHash(hash) !== null) {
+    return "alignment";
+  }
   if (isGuideHash(hash)) {
     return "guide";
   }
-  return ROUTES.find((route) => route !== "project" && route !== "section" && `#${route}` === hash) ?? "projects";
+  const named = ROUTES.find((route) => `#${route}` === hash);
+  return named === undefined || named === "project" || named === "section" || named === "positions" || named === "alignment" ? "projects" : named;
 }
 
-function start(root: HTMLElement, shell: ShellApi): void {
+function start(root: HTMLElement, given: ShellApi): void {
+  const keeper = createTileKeeper(given);
+  const { shell } = keeper;
   const summary = el("div", { class: "nav__summary", role: "status" });
   const links: Readonly<Record<Section, HTMLAnchorElement>> = {
     projects: el("a", { class: "nav__link", href: "#projects" }, TITLES.projects),
@@ -67,13 +85,16 @@ function start(root: HTMLElement, shell: ShellApi): void {
     credits: el("a", { class: "nav__link nav__link--last", href: "#credits" }, TITLES.credits),
   };
   const main = el("main", { class: "main" });
-  const project = createProjectScreen(shell);
+  const project = createProjectScreen(shell, keeper);
   const projects = createProjectsScreen(shell);
-  const section = createSectionScreen(shell);
+  const section = createSectionScreen(shell, keeper);
+  const positions = createPositionsScreen(shell, keeper);
+  const alignment = createAlignmentScreen(shell, keeper);
   let shownRoute: Route | null = null;
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
     "new-project": createNewProjectScreen(shell, (folder) => {
+      void keeper.keep(folder);
       // A creation the user walked away from does not pull them back: the Projects screen
       // tells of it instead.
       if (shownRoute === "new-project") {
@@ -84,6 +105,8 @@ function start(root: HTMLElement, shell: ShellApi): void {
     }),
     project,
     section,
+    positions,
+    alignment,
     setup: createSetupScreen(shell, (mark) => {
       if (summary.textContent !== mark.word) {
         summary.replaceChildren(statusMark(mark, "bare"));
@@ -114,6 +137,14 @@ function start(root: HTMLElement, shell: ShellApi): void {
     const named = sectionOfHash(window.location.hash);
     if (route === "section" && named !== null) {
       section.open(named.folder, named.stem);
+    }
+    const placed = positionsFolderOfHash(window.location.hash);
+    if (route === "positions" && placed !== null) {
+      positions.open(placed);
+    }
+    const reviewed = folderOfAlignmentHash(window.location.hash);
+    if (route === "alignment" && reviewed !== null) {
+      alignment.open(reviewed);
     }
     screens[route].shown?.();
     if (moveFocus) {

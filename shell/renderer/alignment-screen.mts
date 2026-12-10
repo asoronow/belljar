@@ -1,0 +1,354 @@
+import type { ShellApi } from "../api.mjs";
+import {
+  acceptAll,
+  labelPixel,
+  nextToReview,
+  opacityOf,
+  parseOutlines,
+  parseReview,
+  regionText,
+  reviewMark,
+  reviewState,
+  reviewSummary,
+  type Outlines,
+  type ReviewSection,
+  type Verdict,
+} from "./alignment-model.mjs";
+import { actionBanner, button, noteBanner, statusMark } from "./components.mjs";
+import { el } from "./dom.mjs";
+import { failureSentence } from "./failure.mjs";
+import { projectHash } from "./projects-model.mjs";
+import { positionsHash } from "./run-model.mjs";
+import { tilesAnswer } from "./section-model.mjs";
+import type { Screen } from "./setup-screen.mjs";
+import type { TileKeeper } from "./tile-keeper.mjs";
+import { affineOnto, defaultChannels, tilesBase, type Point } from "./viewer-model.mjs";
+import { createViewer } from "./viewer.mjs";
+
+export interface AlignmentScreen extends Screen {
+  /** Show the review of the alignment of the project of a folder. */
+  open(folder: string): void;
+}
+
+const NOT_READ = "The review could not be read";
+const NOT_KEPT = "The review could not be kept";
+const OUTLINES = "labels";
+const OUTLINES_SIZE = 2048;
+
+async function pictureOf(png: string): Promise<ImageBitmap> {
+  const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+  return createImageBitmap(new Blob([bytes], { type: "image/png" }));
+}
+
+/**
+ * The review of an alignment: the sections in a strip, each with what was
+ * said of it, and the chosen one in the viewer under the outlines of the
+ * regions it was given.
+ */
+export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): AlignmentScreen {
+  // An answer for a project or a section asked for earlier, or after the screen was left, is not shown.
+  let asked = 0;
+  let folder: string | null = null;
+  let sections: readonly ReviewSection[] = [];
+  let selected: string | null = null;
+  let revision = 0;
+  let shownSize: { readonly width: number; readonly height: number } | null = null;
+  let outlines: { readonly told: Outlines; readonly image: ImageBitmap } | null = null;
+  /** The pixel of the labels whose region was asked for last, and whether an answer is awaited. */
+  let pointed: Point | null = null;
+  let asking = false;
+
+  const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Review alignment");
+  const meta = el("p", { class: "screen__meta" });
+  const back = el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
+  const strip = el("ol", { class: "review-strip", "aria-label": "Sections" });
+  const opacity = el("input", { type: "range", min: "0", max: "100", value: "70", id: "alignment-opacity", class: "review-opacity" });
+  const region = el("span", { class: "viewer-status__item" });
+  const positions = el("a", { class: "button button--quiet", hidden: "" }, "Review positions");
+  const accept = button({ label: "Accept", variant: "primary", onPress: () => void say("accepted") });
+  const flag = button({ label: "Flag", variant: "quiet", onPress: () => void say("flagged") });
+  const all = button({ label: "Accept all", variant: "quiet", onPress: () => void keep(acceptAll(sections), false) });
+  const viewer = createViewer({ label: "Section" });
+  const stage = el(
+    "div",
+    { class: "stage", hidden: "" },
+    el(
+      "div",
+      { class: "stage__bar" },
+      accept,
+      flag,
+      positions,
+      el("label", { class: "review-opacity__label", for: "alignment-opacity" }, "Outlines"),
+      opacity,
+      el("div", { class: "viewer-status" }, region),
+      all,
+    ),
+    viewer.element,
+  );
+  const element = el(
+    "div",
+    { class: "screen screen--stage" },
+    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), back),
+    bannerSlot,
+    strip,
+    stage,
+  );
+
+  function current(): ReviewSection | null {
+    return sections.find((section) => section.stem === selected) ?? null;
+  }
+
+  function render(): void {
+    meta.textContent = reviewSummary(sections);
+    strip.replaceChildren(
+      ...sections.map((section) => {
+        const cell = el(
+          "button",
+          {
+            type: "button",
+            class: "review-strip__section",
+            "data-state": reviewState(section),
+            "data-tone": reviewMark(section).tone,
+            "aria-pressed": section.stem === selected ? "true" : "false",
+          },
+          statusMark(reviewMark(section), "bare"),
+          el("span", { class: "review-strip__name" }, section.stem),
+        );
+        if (section.aligned) {
+          cell.addEventListener("click", () => {
+            void select(section.stem);
+          });
+        } else {
+          cell.setAttribute("aria-disabled", "true");
+        }
+        return el("li", {}, cell);
+      }),
+    );
+    const shown = current();
+    accept.setAttribute("aria-pressed", shown?.review === "accepted" ? "true" : "false");
+    flag.setAttribute("aria-pressed", shown?.review === "flagged" ? "true" : "false");
+    positions.hidden = shown?.review !== "flagged";
+    all.disabled = Object.keys(acceptAll(sections)).length === 0;
+  }
+
+  function layOutlines(): void {
+    if (outlines === null || shownSize === null) {
+      viewer.setOverlay(OUTLINES, null);
+      return;
+    }
+    viewer.setOverlay(OUTLINES, {
+      image: outlines.image,
+      transform: affineOnto(outlines.told, { x: 0, y: 0, ...shownSize }),
+      opacity: opacityOf(opacity.value),
+      smooth: false,
+    });
+  }
+
+  async function select(stem: string): Promise<void> {
+    if (folder === null) {
+      return;
+    }
+    const at = folder;
+    const mine = ++asked;
+    selected = stem;
+    outlines = null;
+    shownSize = null;
+    pointed = null;
+    region.textContent = "";
+    viewer.setLabel(stem);
+    viewer.setOverlay(OUTLINES, null);
+    render();
+    const tiles = await shell.invoke("shell.tileMeta", { folder: at, stem });
+    if (mine !== asked) {
+      return;
+    }
+    const answer = tiles.ok ? tilesAnswer(tiles.result) : null;
+    if (answer === null || answer.tiles === "none" || answer.tiles === "unreadable") {
+      stage.hidden = true;
+      viewer.setSource(null);
+      if (keeper.waiting(at, stem)) {
+        bannerSlot.replaceChildren(el("p", { class: "banner-slot__note" }, "Preparing the image"));
+        return;
+      }
+      bannerSlot.replaceChildren(
+        actionBanner({
+          tone: "warn",
+          text: `${stem} · No tiles yet`,
+          action: {
+            label: "Build tiles",
+            variant: "primary",
+            onPress: () => {
+              bannerSlot.replaceChildren();
+              void shell.invoke("view.build_tiles", { folder: at, sections: [stem] }).then(() => {
+                if (selected === stem && folder === at) {
+                  void select(stem);
+                }
+              });
+            },
+          },
+        }),
+      );
+      return;
+    }
+    bannerSlot.replaceChildren();
+    const { pyramid } = answer;
+    shownSize = { width: pyramid.width, height: pyramid.height };
+    stage.hidden = false;
+    viewer.setChannels(defaultChannels(pyramid.channels));
+    viewer.setSource({ pyramid, base: tilesBase(at, stem), revision: ++revision });
+    const drawn = await shell.invoke("view.label_outlines", { project: at, section: stem, max_size: OUTLINES_SIZE });
+    const told = drawn.ok ? parseOutlines(drawn.result) : null;
+    if (mine !== asked) {
+      return;
+    }
+    if (told === null) {
+      bannerSlot.replaceChildren(noteBanner("warn", "The outlines could not be drawn"));
+      return;
+    }
+    const image = await pictureOf(told.png);
+    if (mine !== asked) {
+      image.close();
+      return;
+    }
+    outlines = { told, image };
+    layOutlines();
+  }
+
+  /** Show the chosen section again once its tiles are there, or are known to be on their way. */
+  function showAgain(of: string, stem: string | null): void {
+    if (of === folder && selected !== null && stage.hidden && (stem === null || stem === selected)) {
+      void select(selected);
+    }
+  }
+
+  keeper.onSettled(showAgain);
+  keeper.onChange((of) => {
+    showAgain(of, null);
+  });
+
+  /** Send what is said of some sections, and show the review as the server then has it. */
+  async function keep(changes: Readonly<Record<string, Verdict>>, moveOn: boolean): Promise<void> {
+    if (folder === null || Object.keys(changes).length === 0) {
+      return;
+    }
+    const at = folder;
+    const outcome = await shell.invoke("review.alignment.set", { project: at, sections: changes });
+    if (folder !== at) {
+      return;
+    }
+    const read = outcome.ok ? parseReview(outcome.result) : null;
+    if (read === null) {
+      bannerSlot.replaceChildren(noteBanner("fail", outcome.ok ? NOT_KEPT : failureSentence(outcome.error, NOT_KEPT)));
+      return;
+    }
+    sections = read;
+    const next = moveOn ? nextToReview(sections, selected) : selected;
+    if (next !== null && next !== selected) {
+      void select(next);
+    } else {
+      render();
+    }
+  }
+
+  async function say(verdict: Verdict): Promise<void> {
+    if (selected !== null) {
+      await keep({ [selected]: verdict }, verdict === "accepted");
+    }
+  }
+
+  async function load(at: string): Promise<void> {
+    const mine = ++asked;
+    folder = at;
+    sections = [];
+    selected = null;
+    stage.hidden = true;
+    viewer.setSource(null);
+    bannerSlot.replaceChildren();
+    back.setAttribute("href", projectHash(at));
+    positions.setAttribute("href", positionsHash(at));
+    render();
+    void keeper.keep(at);
+    const outcome = await shell.invoke("review.alignment.get", { project: at });
+    if (mine !== asked) {
+      return;
+    }
+    const read = outcome.ok ? parseReview(outcome.result) : null;
+    if (read === null) {
+      bannerSlot.replaceChildren(
+        !outcome.ok && outcome.error.kind === "unknown-folder"
+          ? actionBanner({
+              tone: "warn",
+              text: "Open this project from Projects",
+              action: {
+                label: "Projects",
+                variant: "primary",
+                onPress: () => {
+                  window.location.hash = "#projects";
+                },
+              },
+            })
+          : noteBanner("fail", outcome.ok ? NOT_READ : failureSentence(outcome.error, NOT_READ)),
+      );
+      return;
+    }
+    sections = read;
+    const first = nextToReview(sections, null);
+    if (first === null) {
+      render();
+      bannerSlot.replaceChildren(noteBanner("warn", "No section is aligned yet"));
+      return;
+    }
+    await select(first);
+  }
+
+  async function tellRegion(): Promise<void> {
+    if (asking || pointed === null || folder === null || selected === null) {
+      return;
+    }
+    const wanted = pointed;
+    const mine = asked;
+    asking = true;
+    const outcome = await shell.invoke("view.label_at", { project: folder, section: selected, x: wanted.x, y: wanted.y });
+    asking = false;
+    if (mine !== asked) {
+      return;
+    }
+    if (pointed === null) {
+      region.textContent = "";
+    } else if (pointed.x !== wanted.x || pointed.y !== wanted.y) {
+      void tellRegion();
+    } else {
+      region.textContent = outcome.ok ? regionText(outcome.result) : "";
+    }
+  }
+
+  viewer.onPointer((report) => {
+    if (report.pixel === null || outlines === null || shownSize === null) {
+      pointed = null;
+      region.textContent = "";
+      return;
+    }
+    const at = labelPixel(report.pixel, shownSize, outlines.told.labels);
+    if (pointed?.x !== at.x || pointed.y !== at.y) {
+      pointed = at;
+      void tellRegion();
+    }
+  });
+  opacity.addEventListener("input", layOutlines);
+
+  return {
+    element,
+    heading,
+    open: (at) => {
+      void load(at);
+    },
+    hidden: () => {
+      asked += 1;
+      folder = null;
+      outlines = null;
+      viewer.setSource(null);
+      viewer.setOverlay(OUTLINES, null);
+    },
+  };
+}

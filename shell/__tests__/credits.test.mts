@@ -134,11 +134,11 @@ test("credits that name a library licence the window does not carry are not buil
 test("the credits list every package the app depends on, and Electron", async () => {
   const credits = await buildCredits(ROOT);
   const manifest: unknown = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
-  assert.ok(typeof manifest === "object" && manifest !== null && "dependencies" in manifest);
-  assert.ok(typeof manifest.dependencies === "object" && manifest.dependencies !== null);
+  assert.ok(typeof manifest === "object" && manifest !== null);
+  const dependencies = "dependencies" in manifest && typeof manifest.dependencies === "object" && manifest.dependencies !== null ? Object.keys(manifest.dependencies) : [];
   const names = credits.packages.map((listed) => listed.name);
 
-  for (const name of [...Object.keys(manifest.dependencies), "electron"]) {
+  for (const name of [...dependencies, "electron"]) {
     assert.ok(names.includes(name), `${name} is not credited`);
   }
   assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)));
