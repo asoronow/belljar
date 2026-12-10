@@ -1,7 +1,11 @@
 """Alignment pipeline step: the labels of every section of a run.
 
 A run sets up once what its sections share: the atlas, the weights and the
-models of the dense registration, and its refinement. Each section then goes
+models of the dense registration, and its refinement. The models are taken
+from the holder of the step, which loads each once for the weight file as it
+is on the disk and hands it to every run after. A run that took them and
+failed, by an error or by aligning no section, lets them go, and a run that
+was cancelled keeps them. Each section then goes
 through :class:`belljar.pipeline.section_alignment.SectionAligner`, which
 writes its files and its report; that module describes both.
 
@@ -40,7 +44,7 @@ from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import AlignParams
-from belljar.pipeline.progress import decode_progress, download_progress
+from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.section_alignment import (
     ClassicalRegistrar,
     DenseRegistrar,
@@ -49,6 +53,7 @@ from belljar.pipeline.section_alignment import (
     check_warning,
     section_summary,
 )
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.registration import weights as registration_weights
 from belljar.registration.dense import load_feature_extractor
 from belljar.registration.sam import load_sam_predictor
@@ -67,6 +72,7 @@ logger = logging.getLogger(__name__)
 _Model = TypeVar("_Model")
 
 _MOST_FAILURES_AS_ERRORS = 5
+
 
 
 class _CannotRun(Exception):
@@ -105,10 +111,25 @@ class AlignStep(PipelineStep[AlignParams]):
         # and the fits carry those into where label boundaries fall.
         threads_before = torch.get_num_threads()
         torch.set_num_threads(self.config.align.torch_threads)
+        self._took_models = False
         try:
-            return self._align(progress, params, images)
+            result = self._align(progress, params, images)
+        except StepCancelled:
+            raise
+        except BaseException:
+            self._release_models()
+            raise
         finally:
             torch.set_num_threads(threads_before)
+        if not result.success:
+            self._release_models()
+        return result
+
+    def _release_models(self) -> None:
+        """Let go of the models when the run took them: it may have left them in any state."""
+        if self._took_models:
+            self.models.segmentation.release()
+            self.models.features.release()
 
     def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
         positions_atlas = params.positions_atlas
@@ -262,12 +283,29 @@ class AlignStep(PipelineStep[AlignParams]):
         except registration_weights.WeightsMismatchError as error:
             raise _CannotRun(str(error)) from error
         settings = self.config.dense_registration
+        models = self.models
+        self._took_models = True
         return DenseRegistrar(
-            _loaded("segmentation model", weights.sam, lambda: load_sam_predictor(weights.sam)),
+            _loaded(
+                "segmentation model",
+                weights.sam,
+                lambda: models.segmentation.model(
+                    (weights_identity(weights.sam), AUTOMATIC_DEVICE),
+                    lambda: load_sam_predictor(weights.sam),
+                ),
+            ),
             _loaded(
                 "feature model",
                 weights.dinov2,
-                lambda: load_feature_extractor(weights.dinov2, settings),
+                # The extractor carries the long side it scales an image to.
+                lambda: models.features.model(
+                    (
+                        weights_identity(weights.dinov2),
+                        AUTOMATIC_DEVICE,
+                        settings.feature_long_side,
+                    ),
+                    lambda: load_feature_extractor(weights.dinov2, settings),
+                ),
             ),
             groups,
             self.config,

@@ -1,6 +1,7 @@
 import type { FolderPurpose, ShellApi } from "../api.mjs";
 import { button, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
+import { failureSentence } from "./failure.mjs";
 import {
   AGE_CHOICES,
   CANCELLED_CODE,
@@ -246,7 +247,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       onCreated(typeof folder === "string" ? folder : params.folder);
       return;
     }
-    failure = outcome.error.code === CANCELLED_CODE ? null : outcome.error.message;
+    failure = outcome.error.code === CANCELLED_CODE ? null : failureSentence(outcome.error, "The project could not be created");
     render();
   }
 

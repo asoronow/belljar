@@ -4,10 +4,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 
-import { isRecord } from "../api.mjs";
+import { isRecord, type Progress } from "../api.mjs";
+import { RpcClient } from "../main/rpc-client.mjs";
+import { creatingText } from "../renderer/new-project-model.mjs";
 import { parseRecent, parseSettings, parseStatus, projectMeta, rowOf, stripOf } from "../renderer/projects-model.mjs";
+import { parseSections } from "../renderer/section-model.mjs";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "shell", "__tests__", "fixtures", "project-contract.json");
 
@@ -65,5 +68,64 @@ test("the project the server opens without its sections gives the meta line", as
   assert.equal(
     projectMeta(status, parseSettings(opened)),
     "3 sections · Adult · Pixel size not set · Both hemispheres · Automatic image type",
+  );
+});
+
+test("the project the server creates lists its sections by the size of their images", async () => {
+  const created = (await answers())["project.create"];
+
+  assert.deepEqual(parseSections(created, 6), [
+    { stem: "s1", meta: "8 × 6", state: "empty" },
+    { stem: "s2", meta: "8 × 6", state: "empty" },
+    { stem: "s3", meta: "8 × 6", state: "empty" },
+  ]);
+});
+
+test("the progress of a creation counts the images read, and ends at their count", async () => {
+  const told = (await answers())["project.create progress"];
+  assert.ok(Array.isArray(told));
+
+  assert.deepEqual(
+    told.map((frame: unknown) => (isRecord(frame) && typeof frame["current"] === "number" ? creatingText(frame["current"], 3) : null)),
+    ["Reading image 1 of 3", "Reading image 2 of 3", "Reading image 3 of 3", "Reading image 3 of 3"],
+  );
+});
+
+/** The keys of a value and of all it holds, with the kind of each of its ends. */
+function shapeOf(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.slice(0, 1).map(shapeOf);
+  }
+  if (isRecord(value)) {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, shapeOf(value[key])]));
+  }
+  return value === null ? "null" : typeof value;
+}
+
+const started: RpcClient[] = [];
+
+afterEach(async () => {
+  for (const made of started.splice(0)) {
+    made.killNow();
+    await made.stop();
+  }
+});
+
+test("the stand-in server creates a project as the real one does, frame for frame", async () => {
+  const read = await answers();
+  const client = new RpcClient({ command: process.execPath, args: [join(import.meta.dirname, "fake-server.mjs")], env: process.env });
+  started.push(client);
+  const progress: Progress[] = [];
+  client.on("progress", (told) => progress.push(told));
+  client.start();
+
+  const created = await client.call("project.create", { folder: "/fixture/made", images: "/fixture/raw" });
+
+  assert.deepEqual(shapeOf(created), shapeOf(read["project.create"]));
+  const real = read["project.create progress"];
+  assert.ok(Array.isArray(real));
+  assert.deepEqual(
+    progress.map((told) => [told.current, told.total, told.section, told.etaSeconds === null]),
+    real.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"], told["eta_seconds"] === null] : null)),
   );
 });

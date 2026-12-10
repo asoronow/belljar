@@ -94,6 +94,11 @@ class _Dinov2Extractor:
         self._device = device
         self._long_side = long_side
 
+    @property
+    def device(self) -> str | torch.device:
+        """The device the model runs on."""
+        return self._device
+
     def __call__(self, image: GreyImage, *, long_side: int | None = None) -> torch.Tensor:
         import torch
 

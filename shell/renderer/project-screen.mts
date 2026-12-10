@@ -1,10 +1,13 @@
 import type { ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, panel, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
+import { failureSentence } from "./failure.mjs";
 import { parseSettings, parseStatus, projectMeta, stripOf, type StripStep } from "./projects-model.mjs";
 import { createSectionMap } from "./section-map.mjs";
 import { parseSections } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
+
+const NOT_READ = "The project could not be read";
 
 export interface ProjectScreen extends Screen {
   /** Show the project of a folder, asking the server for it. */
@@ -81,7 +84,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
                 },
               },
             })
-          : noteBanner("fail", counted.error.message),
+          : noteBanner("fail", failureSentence(counted.error, NOT_READ)),
       );
       // Asking again would be refused again: the folder becomes known on the Projects screen.
       loaded = counted.error.kind === "unknown-folder";
@@ -89,7 +92,7 @@ export function createProjectScreen(shell: ShellApi): ProjectScreen {
     }
     const status = parseStatus(counted.result);
     if (status === null) {
-      bannerSlot.replaceChildren(noteBanner("fail", "The project could not be read"));
+      bannerSlot.replaceChildren(noteBanner("fail", NOT_READ));
       return;
     }
     loaded = true;

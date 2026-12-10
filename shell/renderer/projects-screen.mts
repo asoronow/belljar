@@ -1,6 +1,7 @@
 import type { ServerStatus, ShellApi } from "../api.mjs";
 import { actionBanner, button, panel, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
+import { failureSentence } from "./failure.mjs";
 import {
   STATUS_CALLS_AT_ONCE,
   eachLimited,
@@ -17,6 +18,7 @@ import {
 import type { Screen } from "./setup-screen.mjs";
 
 const NEW_PROJECT_HASH = "#new-project";
+const NOT_LISTED = "The projects could not be listed";
 
 export interface ProjectsScreen extends Screen {
   /**
@@ -195,7 +197,7 @@ export function createProjectsScreen(shell: ShellApi): ProjectsScreen {
     }
     const listed = outcome.ok ? parseRecent(outcome.result) : null;
     if (listed === null) {
-      failure = outcome.ok ? "The projects could not be listed" : outcome.error.message;
+      failure = outcome.ok ? NOT_LISTED : failureSentence(outcome.error, NOT_LISTED);
       renderBanner();
       return;
     }
@@ -226,7 +228,7 @@ export function createProjectsScreen(shell: ShellApi): ProjectsScreen {
   async function forget(folder: string): Promise<void> {
     const outcome = await shell.invoke("projects.forget", { folder });
     if (!outcome.ok) {
-      failure = outcome.error.message;
+      failure = failureSentence(outcome.error, "The project could not be removed");
       renderBanner();
       return;
     }

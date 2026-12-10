@@ -30,6 +30,8 @@ from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams
+from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
@@ -72,6 +74,24 @@ class EstimateStep(PipelineStep[EstimateParams]):
         return "Estimate"
 
     def run(self, progress: Progress, params: EstimateParams) -> StepResult:
+        """Estimate where every section lies.
+
+        The estimator is taken from the holder of the step. A run that
+        fails, by an error or by estimating no section, lets it go, and a
+        run that was cancelled keeps it.
+        """
+        try:
+            result = self._estimate(progress, params)
+        except StepCancelled:
+            raise
+        except BaseException:
+            self.models.estimator.release()
+            raise
+        if not result.success:
+            self.models.estimator.release()
+        return result
+
+    def _estimate(self, progress: Progress, params: EstimateParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -88,7 +108,16 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         # Load model
         estimation_config = self.config.estimation
-        model = load_model(model_path, estimation_config)
+        # The checkpoint is read into a model built with or without the layer that
+        # makes the direction vectors orthogonal.
+        model = self.models.estimator.model(
+            (
+                weights_identity(model_path),
+                AUTOMATIC_DEVICE,
+                estimation_config.orthogonalize_directions,
+            ),
+            lambda: load_model(model_path, estimation_config),
+        )
         logger.info("Model loaded from %s", model_path)
 
         # List input images
