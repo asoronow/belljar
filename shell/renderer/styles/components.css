@@ -621,13 +621,24 @@
 
 /* The sections of a review, in a strip */
 
+/* The strip wraps, and shows two rows of sections before it scrolls. */
 .review-strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
+  max-height: 348px;
   margin: 0;
   padding: 0 0 6px;
-  overflow-x: auto;
+  overflow-y: auto;
   list-style: none;
+}
+
+.review-strip__thumb {
+  display: block;
+  width: 120px;
+  height: 80px;
+  border-radius: var(--corner);
+  background: var(--chrome-bottom);
 }
 
 .review-strip__section {
@@ -635,7 +646,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  min-width: 132px;
+  width: 146px;
   min-height: var(--control);
   padding: 10px 12px;
   border: 1px solid var(--tone-line);

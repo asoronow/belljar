@@ -143,6 +143,20 @@ export function regionText(result: unknown): string {
     : result["name"];
 }
 
+/** The tiles a thumbnail of a section is made of: the one tile of each channel at the smallest level. */
+export function thumbnailTiles(pyramid: { readonly channels: number; readonly levels: readonly Size[] }): readonly string[] {
+  const level = pyramid.levels.length - 1;
+  return level < 0 ? [] : Array.from({ length: pyramid.channels }, (_channel, channel) => `${String(channel)}/${String(level)}/0_0`);
+}
+
+/** Where an image lies in a box it is fitted into whole, in the middle of it. */
+export function fitWithin(image: Size, box: Size): Size & Point {
+  const scale = Math.min(box.width / image.width, box.height / image.height);
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+  return { x: Math.round((box.width - width) / 2), y: Math.round((box.height - height) / 2), width, height };
+}
+
 /** The id of the region the server answered with; null outside the brain. */
 export function regionId(result: unknown): number | null {
   const id = isRecord(result) ? result["id"] : null;

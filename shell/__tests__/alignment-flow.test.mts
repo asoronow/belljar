@@ -11,6 +11,7 @@ import {
   acceptAll,
   alignmentHash,
   folderOfAlignmentHash,
+  fitWithin,
   labelPixel,
   nextToReview,
   opacityOf,
@@ -19,6 +20,7 @@ import {
   regionText,
   reviewMark,
   reviewSummary,
+  thumbnailTiles,
   type ReviewSection,
 } from "../renderer/alignment-model.mjs";
 import {
@@ -244,4 +246,16 @@ test("the row of the review on the Project screen opens once a section is aligne
   assert.deepEqual(await rows("/data/cohort-a/pilot"), ["locked", null]);
   assert.equal(folderOfAlignmentHash(alignmentHash(FOLDER)), FOLDER);
   assert.equal(folderOfAlignmentHash("#alignment/"), null);
+});
+
+test("a thumbnail is made of the one tile of each channel at the smallest level, fitted whole into its box", () => {
+  const levels = [
+    { width: 3000, height: 2200 },
+    { width: 375, height: 275 },
+  ];
+
+  assert.deepEqual(thumbnailTiles({ channels: 2, levels }), ["0/1/0_0", "1/1/0_0"]);
+  assert.deepEqual(thumbnailTiles({ channels: 2, levels: [] }), []);
+  assert.deepEqual(fitWithin({ width: 375, height: 275 }, { width: 240, height: 160 }), { x: 11, y: 0, width: 218, height: 160 });
+  assert.deepEqual(fitWithin({ width: 100, height: 400 }, { width: 240, height: 160 }), { x: 100, y: 0, width: 40, height: 160 });
 });
