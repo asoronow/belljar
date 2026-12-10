@@ -132,7 +132,7 @@ class TestArguments:
             "not on this machine"
         ) in said
 
-    def test_help_of_align_says_that_the_files_of_the_desktop_app_are_unpickled(
+    def test_help_of_align_says_that_a_pickle_is_read_as_an_array_and_nothing_else(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         with pytest.raises(SystemExit):
@@ -140,9 +140,10 @@ class TestArguments:
 
         said = " ".join(capsys.readouterr().out.split())
         assert (
-            "are unpickled, which runs whatever code they hold: give only a folder you trust"
+            "A .pkl file is read as an array and nothing else: one that names anything a "
+            "pickle could run is passed over."
         ) in said
-        assert "Its .pkl files are unpickled as well: give only a folder you trust" in said
+        assert "Its .pkl files are read as arrays and nothing else, like those of the run" in said
 
     def test_help_of_count_says_which_columns_the_hand_counts_need(
         self, capsys: pytest.CaptureFixture[str]

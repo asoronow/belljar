@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
+from belljar.io.label_files import LabelDescription, encode_label_file
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
@@ -205,7 +207,7 @@ def write_labels(folder: Path, shifts: Mapping[str, int], *, pickled: bool = Fal
         folder: Directory to write into; made when it is not there.
         shifts: Section name -> rows its labels lie too deep.
         pickled: Write ``Annotation_<section>.pkl`` as the desktop app does,
-            in place of the ``.npy`` of the align step.
+            in place of the ``.tif`` of the align step.
 
     Returns:
         The folder.
@@ -216,8 +218,15 @@ def write_labels(folder: Path, shifts: Mapping[str, int], *, pickled: bool = Fal
             with open(folder / f"Annotation_{name}.pkl", "wb") as file:
                 pickle.dump(cortex_labels(shift), file)
         else:
-            np.save(folder / f"Annotation_{name}.npy", cortex_labels(shift))
+            write_label_file(folder / f"Annotation_{name}.tif", cortex_labels(shift))
     return folder
+
+
+def write_label_file(path: Path, labels: np.ndarray) -> None:
+    """Write labels as the align step does."""
+    height, width = labels.shape
+    described = LabelDescription("synthetic_atlas", None, width, height, "W")
+    path.write_bytes(encode_label_file(labels, described))
 
 
 def write_images(folder: Path, names: Iterable[str]) -> Path:

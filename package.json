@@ -1,5 +1,6 @@
 {
   "name": "belljar",
+  "productName": "Belljar",
   "description": "A tool for mouse neurohistology",
   "version": "11.0.0",
   "main": "entry.js",
@@ -50,9 +51,5 @@
       "glob": "^14.0.5",
       "minimatch": "^11.0.8"
     }
-  },
-  "build": {
-    "appId": "com.belljar.app",
-    "productName": "Bell Jar"
   }
 }

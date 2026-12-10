@@ -14,11 +14,13 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
 
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
 from belljar.server import BelljarServer
+from tests.count_synthetic import write_labels
 from tests.project_images import write_folder, write_tiff
 from tests.server_client import Client
 
@@ -121,6 +123,19 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         {**told, "eta_seconds": None if told["eta_seconds"] is None else 0.0}
         for told in [*client.starts(running), *client.progress(running)]
     ]
+    # The review of an alignment: one section aligned, then accepted.
+    reviewed = Project.open(tmp_path / "stacks")
+    labels = np.zeros((6, 8), dtype=np.uint32)
+    labels[:, 4:] = 7
+    (reviewed.folder / "annotations").mkdir(exist_ok=True)
+    write_labels(reviewed.folder / "annotations", "s1", labels)
+    reviewed.mark("align", "s1", "done", {})
+    stacked = {"project": str(tmp_path / "stacks")}
+    answers["review.alignment.get"] = result("review.alignment.get", stacked)
+    answers["review.alignment.set"] = result(
+        "review.alignment.set", {**stacked, "sections": {"s1": "accepted", "s3": "flagged"}}
+    )
+    answers["view.label_outlines"] = result("view.label_outlines", {**stacked, "section": "s1"})
     # The recent projects name a folder by its real path, the project by the path given.
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))
 

@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import pickle
 import time
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -261,10 +259,8 @@ class TestWholeProject:
         for stem in ("s1", "s2"):
             for folder in ("detections", "annotations"):
                 (stacks / folder).mkdir(exist_ok=True)
-            (stacks / "detections" / f"{stem}.pkl").write_bytes(
-                pickle.dumps(synthetic.detections())
-            )
-            np.save(stacks / "annotations" / f"Annotation_{stem}.npy", synthetic.labels())
+            synthetic.write_detections(stacks / "detections", stem, synthetic.detections())
+            synthetic.write_labels(stacks / "annotations", stem, synthetic.labels())
 
         def make(config: BelljarConfig) -> Any:
             return step_class("count")(config, atlas_provider=synthetic.atlas())

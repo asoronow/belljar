@@ -185,7 +185,8 @@ SECTION_COLUMNS: tuple[str, ...] = (*_NOT_NUMBERS, "seconds", *LABEL_FREE_MEASUR
 
 _PER_STRUCTURE = ("dice", "hausdorff95_px", "hausdorff95_um")
 _ANNOTATION_PREFIX = "Annotation_"
-_ANNOTATION_SUFFIXES = (".npy", ".pkl")
+# The one the align step writes first: of the files of a section, the first listed is scored.
+_ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
 _GROUND_TRUTH_SUFFIXES = (".npy", ".tif", ".tiff")
 _TISSUE_MASK_SUFFIXES = (".npy", ".png", ".tif", ".tiff")
 
@@ -339,11 +340,13 @@ def evaluate_align(
         compare_dir: Another run of the same sections, scored against the
             same inputs and compared with this one measure by measure.
         read_pickles: Whether the ``.pkl`` annotation files of the desktop
-            app are read. Reading a pickle runs the code it holds, so a
+            app are read. Such a file is read as an array and nothing else,
+            through :mod:`belljar.io.restricted_pickle`, and one that names
+            anything a pickle could run is skipped with that reason. A
             caller that scores a directory it expects no pickle in turns
-            this off: no ``.pkl`` file of either directory is then opened, a
-            section that has only such a file is skipped with that reason,
-            and one that has an ``.npy`` file beside it is scored from that.
+            this off: no ``.pkl`` file of either directory is then opened,
+            and a section that has only such a file is skipped with that
+            reason.
         sections: Names of the sections to score. The other sections either
             directory holds are left out of the rows, the skipped and the
             summary, and none of their files is opened. Every section when
@@ -530,7 +533,7 @@ def _score_run(align_dir: Path, against: _Against) -> tuple[list[dict[str, Any]]
     if not annotations:
         raise ValueError(
             f"{align_dir} holds the labels of no section: no file named "
-            f"{_ANNOTATION_PREFIX}<section>.npy or .pkl"
+            f"{_ANNOTATION_PREFIX}<section>.tif, .npy or .pkl"
         )
     if against.sections is not None:
         annotations = {name: annotations[name] for name in annotations if name in against.sections}
@@ -546,6 +549,7 @@ def _score_run(align_dir: Path, against: _Against) -> tuple[list[dict[str, Any]]
             if not files:
                 skipped[name] = f"{', '.join(pickles)} is a pickle, and pickles are not read here"
                 continue
+        files = _preferred(files)
         # Whatever is wrong with the files of one section, the others are still scored.
         try:
             rows.append(_score_section(name, files, align_dir, against))
@@ -782,6 +786,14 @@ def _files_by_section(directory: Path | None, suffixes: tuple[str, ...]) -> dict
             if path.is_file() and path.suffix.lower() in suffixes:
                 files.setdefault(path.stem, []).append(path)
     return files
+
+
+def _preferred(annotations: list[Path]) -> list[Path]:
+    """The annotation files of a section of the extension listed first among them."""
+    first = min(_ANNOTATION_SUFFIXES.index(path.suffix.lower()) for path in annotations)
+    return [
+        path for path in annotations if _ANNOTATION_SUFFIXES.index(path.suffix.lower()) == first
+    ]
 
 
 def _only(paths: list[Path], what: str) -> Path:

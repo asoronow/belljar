@@ -50,6 +50,10 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "pipeline.detect",
       "pipeline.count",
       "pipeline.collate",
+      "review.alignment.get",
+      "review.alignment.set",
+      "view.label_outlines",
+      "view.label_at",
     ],
   );
 });
@@ -192,6 +196,10 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "review.positions.set": { folder: "/data/brain", sections: [] },
     "settings.set": { values: { detection: { tile_size: 512 } } },
     "settings.reset": { keys: ["detection.tile_size"] },
+    "review.alignment.get": { project: "/data/brain" },
+    "review.alignment.set": { project: "/data/brain", sections: { s1: "accepted" } },
+    "view.label_outlines": { project: "/data/brain", section: "s1" },
+    "view.label_at": { project: "/data/brain", section: "s1", x: 1, y: 1 },
   };
   const inProject: Params = { project: "/data/brain" };
 
@@ -229,6 +237,10 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "pipeline.detect": {},
     "pipeline.count": {},
     "pipeline.collate": {},
+    "review.alignment.get": { timeoutMs: 30_000 },
+    "review.alignment.set": { timeoutMs: 30_000 },
+    "view.label_outlines": { timeoutMs: 120_000 },
+    "view.label_at": { timeoutMs: 120_000 },
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),

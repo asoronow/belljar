@@ -272,8 +272,24 @@ class TestParamConstruction:
 
         assert isinstance(params, AlignParams)
         assert params.polarity == "auto"
+        assert params.pixel_size_um is None
         assert [row.section_name for row in params.alignments] == ["s0"]
         assert args.no_fetch is False
+
+    def test_align_hands_on_the_pixel_size_it_is_given(self, estimates: Path) -> None:
+        args = parse_args(
+            [
+                "align",
+                "--input-dir", "/i",
+                "--output-dir", "/o",
+                "--estimates", str(estimates),
+                "--pixel-size-um", "0.65",
+            ]
+        )
+
+        params = build_step_params(args)
+
+        assert isinstance(params, AlignParams) and params.pixel_size_um == 0.65
 
     def test_estimates_that_name_no_atlas_are_handed_on_without_one(self, estimates: Path) -> None:
         args = parse_args(

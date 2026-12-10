@@ -296,5 +296,50 @@
       "section": null,
       "eta_seconds": null
     }
-  ]
+  ],
+  "review.alignment.get": {
+    "sections": [
+      {
+        "section": "s1",
+        "aligned": true,
+        "review": null
+      },
+      {
+        "section": "s2",
+        "aligned": false,
+        "review": null
+      },
+      {
+        "section": "s3",
+        "aligned": false,
+        "review": null
+      }
+    ]
+  },
+  "review.alignment.set": {
+    "sections": [
+      {
+        "section": "s1",
+        "aligned": true,
+        "review": "accepted"
+      },
+      {
+        "section": "s2",
+        "aligned": false,
+        "review": null
+      },
+      {
+        "section": "s3",
+        "aligned": false,
+        "review": "flagged"
+      }
+    ]
+  },
+  "view.label_outlines": {
+    "label_width": 8,
+    "label_height": 6,
+    "width": 8,
+    "height": 6,
+    "outlines_png": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAD+Bd/7AAAAGUlEQVR4nGNgQAL/////j8wHASZ0gcGoAADf5AQHkX9IRQAAAABJRU5ErkJggg=="
+  }
 }
