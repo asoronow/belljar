@@ -184,14 +184,13 @@ test("the answer of the tiles of a section is none, ready with its pyramid, or u
 
   assert.deepEqual(tilesAnswer({ tiles: "none" }), { tiles: "none" });
   assert.equal(tilesAnswer({ tiles: "ready", meta }).tiles, "ready");
-  const stale = tilesAnswer({ tiles: "stale", meta });
-  assert.ok(stale.tiles === "stale");
-  assert.equal(stale.pyramid.width, 100);
+  const ready = tilesAnswer({ tiles: "ready", meta });
+  assert.equal(ready.tiles === "ready" && ready.pyramid.width, 100);
   for (const answer of [
     { tiles: "unreadable" },
     { tiles: "ready", meta: { ...meta, version: 2 } },
     { tiles: "ready" },
-    { tiles: "stale" },
+    { tiles: "stale", meta },
     { tiles: "other", meta },
     null,
     meta,

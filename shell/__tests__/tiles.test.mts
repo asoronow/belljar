@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { resolveAsset } from "../main/assets.mjs";
-import { META_SIZE_LIMIT, TILE_SIZE_LIMIT, isStem, isTileUrl, parseTileUrl, partsInside, readTileMeta, tileFile } from "../main/tiles.mjs";
+import { META_SIZE_LIMIT, TILE_SIZE_LIMIT, isStem, isTileUrl, parseTileUrl, readTileMeta, tileFile } from "../main/tiles.mjs";
 import { tilesBase, tileUrl } from "../renderer/viewer-model.mjs";
 import { grayPng, syntheticMeta } from "./synthetic-pyramid.mjs";
 
@@ -121,107 +121,10 @@ test("a tile of a known project is found, and its meta read as a checked pyramid
   assert.equal(meta.tiles === "ready" && "source" in meta.meta, false, "what a viewer does not read stays behind");
 });
 
-/** The meta of tiles made of an image, with its size and its time of change as the text given. */
-function metaOf(path: string, size: string, mtimeNs: string, kind = "source", extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ ...extra, ...META, source: { kind, path, size_bytes: "SIZE", mtime_ns: "TIME" } })
-    .replace('"size_bytes":"SIZE"', `"size_bytes":${size}`)
-    .replace('"mtime_ns":"TIME"', `"mtime_ns":${mtimeNs}`);
-}
+test("the meta is read whatever became of the image it was made of", async () => {
+  await section("moved", JSON.stringify({ ...META, source: { kind: "source", path: "kept/gone.tif", size_bytes: 5, mtime_ns: 1 } }));
 
-/** How the tiles of a section of its own stand under a meta. */
-async function standing(stem: string, meta: string): Promise<string> {
-  await section(stem, meta);
-  return (await readTileMeta(project, stem, knowsProject)).tiles;
-}
-
-/** A file in the project, with a time of change whose nanoseconds a number does not hold exactly. */
-async function image(...parts: string[]): Promise<{ size: string; mtimeNs: bigint }> {
-  const path = join(project, ...parts);
-  await mkdir(join(path, ".."), { recursive: true });
-  await writeFile(path, "image");
-  await utimes(path, 1_796_861_626, 1_796_861_626.523);
-  const found = await stat(path, { bigint: true });
-  return { size: String(found.size), mtimeNs: found.mtimeNs };
-}
-
-test("tiles are stale once the image in the project they were made of changes in size or in time", async () => {
-  const { size, mtimeNs } = await image("kept", "s7.tif");
-
-  assert.equal(await standing("same", metaOf("kept/s7.tif", size, String(mtimeNs))), "ready");
-  assert.equal(await standing("touched", metaOf("kept/s7.tif", size, String(mtimeNs + 1n))), "stale");
-  assert.equal(await standing("grown", metaOf("kept/s7.tif", "6", String(mtimeNs))), "stale");
-  assert.equal(await standing("gone", metaOf("kept/nothing.tif", "5", "1")), "ready", "an image that is gone cannot be built from again");
-  const stale = await readTileMeta(project, "touched", knowsProject);
-  assert.equal(stale.tiles === "stale" && stale.meta["width"], 1100);
-});
-
-test("an image the meta names outside the project is not looked at", async () => {
-  const away = join(outside, "raw.tif");
-  await writeFile(away, "image");
-  await symlink(away, join(project, "leaving.tif"));
-  await symlink(outside, join(project, "leaving"));
-
-  for (const path of [
-    away,
-    "../outside/raw.tif",
-    "kept/../../outside/raw.tif",
-    "//host/share/raw.tif",
-    "\\\\host\\share\\raw.tif",
-    "C:\\raw.tif",
-    "C:raw.tif",
-    "kept\\s7.tif",
-    "leaving.tif",
-    "leaving/raw.tif",
-    "kept//s7.tif",
-    "./kept/s7.tif",
-    "kept/s7.tif\u0000",
-    "",
-  ]) {
-    assert.equal(await standing("named", metaOf(path, "1", "1")), "ready", JSON.stringify(path));
-  }
-  for (const [path, parts] of [
-    ["max/s1.tif", ["max", "s1.tif"]],
-    ["/max/s1.tif", null],
-    ["..", null],
-    ["a/../b", null],
-    ["a\\b", null],
-    ["//host/x", null],
-    ["\\\\host\\x", null],
-    ["c:/x", null],
-    [7, null],
-  ] as const) {
-    assert.deepEqual(partsInside(path), parts, JSON.stringify(path));
-  }
-});
-
-test("the time of change is that of the source, read as a whole number and no other", async () => {
-  const { size, mtimeNs } = await image("kept", "s8.tif");
-  const other = String(mtimeNs + 5n);
-
-  assert.equal(await standing("first", metaOf("kept/s8.tif", size, String(mtimeNs), "source", { mtime_ns: 1, before: { mtime_ns: 2 } })), "ready");
-  assert.equal(await standing("differs", metaOf("kept/s8.tif", size, other, "source", { mtime_ns: Number(mtimeNs / 1000n) })), "stale");
-  for (const written of ["1e18", "12.5", `${other}.0`, `"${other}"`, `-${other}`, "null", `[${other}]`]) {
-    assert.equal(await standing("odd", metaOf("kept/s8.tif", size, written)), "ready", written);
-  }
-});
-
-test("tiles are stale once an image the server prefers to theirs is in the project", async () => {
-  const kept = await image("kept", "s9.tif");
-  const meta = (kind: string): string => metaOf("kept/s9.tif", kept.size, String(kept.mtimeNs), kind);
-
-  assert.equal(await standing("p1", meta("source")), "ready");
-  await image("max", "p2.tif");
-  assert.equal(await standing("p2", meta("source")), "stale");
-  assert.equal(await standing("p2", meta("max")), "ready");
-  await image("sharpened", "p3.tif");
-  assert.equal(await standing("p3", meta("source")), "stale");
-  assert.equal(await standing("p3", meta("max")), "stale");
-  assert.equal(await standing("p3", meta("sharpened")), "ready");
-  assert.equal(await standing("p3", meta("other")), "ready", "a kind the window does not know is left to the server");
-  await mkdir(join(project, "sharpened", "p4.tif"), { recursive: true });
-  assert.equal(await standing("p4", meta("max")), "ready", "a folder is no image");
-  await symlink(join(outside, "raw.tif"), join(project, "sharpened", "p5.tif"));
-  assert.equal(await standing("p5", meta("max")), "ready", "a link out of the project is no image of it");
+  assert.equal((await readTileMeta(project, "moved", knowsProject)).tiles, "ready");
 });
 
 test("nothing is given of a folder the window does not know", async () => {

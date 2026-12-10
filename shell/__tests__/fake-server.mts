@@ -288,7 +288,8 @@ const projects = new Map<string, FakeProject>(
 );
 // FAKE_SERVER_PROJECT_DIR names a folder that is really there, for a project whose tiles can
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
-// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out.
+// FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
+// FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -303,7 +304,7 @@ if (projectDir !== undefined) {
   projects.set(
     projectDir,
     count === 6
-      ? fakeProject("Brain 7", 6, [6, 6])
+      ? fakeProject("Brain 7", 6, env["FAKE_SERVER_ESTIMATED"] === "1" ? [6, 6, 6] : [6, 6])
       : fakeProject("Brain 7", count, [], {
           steps: [
             [count, 0],
@@ -363,6 +364,45 @@ async function fetchAtlas(id: unknown, range: string): Promise<void> {
   } finally {
     runningJobs.delete(id);
   }
+}
+
+interface FakePosition {
+  section: string;
+  ap: number;
+  angle_x: number;
+  angle_y: number;
+  angles_linked: boolean;
+  hemisphere: string;
+  tilt_model: string;
+  source: string;
+}
+
+const positions = new Map<FakeProject, FakePosition[]>();
+const reviewed = new Set<FakeProject>();
+const AP_RANGE = [1, 1319];
+
+/** The positions of the sections the estimate step is done for, spread front to back. */
+function positionsOf(project: FakeProject): FakePosition[] {
+  let held = positions.get(project);
+  if (held === undefined) {
+    const [estimated] = project.steps[STEPS.indexOf("estimate")] ?? [0, 0];
+    held = Array.from({ length: estimated }, (_section, index) => ({
+        section: `s${String(index + 1)}`,
+        ap: 300 + Math.round((700 * index) / Math.max(estimated - 1, 1)),
+        angle_x: 2,
+        angle_y: -1.5,
+        angles_linked: true,
+        hemisphere: "W",
+        tilt_model: "rotation",
+        source: "estimated",
+      }));
+    positions.set(project, held);
+  }
+  return held;
+}
+
+function positionsAnswer(project: FakeProject): Record<string, unknown> {
+  return { sections: positionsOf(project), ap_range: AP_RANGE, angle_range: [-30, 30], reviewed: reviewed.has(project) };
 }
 
 /** The project of a folder, or null once the request was refused for there being none to read. */
@@ -551,6 +591,40 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
   } finally {
     runningJobs.delete(id);
   }
+}
+
+/** What the review of the alignment said of sections, by project and section. */
+const verdicts = new Map<string, string>();
+const LABEL_SIZE = { width: 300, height: 220 };
+
+/** The review of the alignment of a project: a section is aligned once the align step ran for it. */
+function alignmentReview(folder: string, project: FakeProject): Record<string, unknown> {
+  const sections = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const alignedTo = project.steps[STEPS.indexOf("align")]?.[0] ?? 0;
+  return {
+    sections: sections.map((stem, index) => ({
+      section: stem,
+      aligned: index < alignedTo || stepsDone.has(`${folder}\nalign\n${stem}`),
+      review: verdicts.get(keyOf(folder, stem)) ?? null,
+    })),
+  };
+}
+
+function reviewSet(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): void {
+  const changes = isRecord(params["sections"]) ? params["sections"] : {};
+  for (const [stem, verdict] of Object.entries(changes)) {
+    const index = Number(stem.slice(1));
+    if (!(stem.startsWith("s") && Number.isInteger(index) && index >= 1 && index <= project.sections)) {
+      refuse(id, `the project has no section '${stem}'`);
+      return;
+    }
+    if (typeof verdict === "string") {
+      verdicts.set(keyOf(folder, stem), verdict);
+    } else {
+      verdicts.delete(keyOf(folder, stem));
+    }
+  }
+  send({ jsonrpc: "2.0", id, result: alignmentReview(folder, project) });
 }
 
 /** The sections whose tiles this server built: asked again, they are current and not built anew. */
@@ -744,10 +818,81 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       }
       break;
     }
+    case "review.positions.get": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        if (positionsOf(found[1]).length === 0) {
+          refuse(id, "The positions of this project have not been estimated");
+        } else {
+          result(positionsAnswer(found[1]));
+        }
+      }
+      break;
+    }
+    case "review.positions.set": {
+      const found = projectAt(id, params);
+      if (found !== null) {
+        const held = positionsOf(found[1]);
+        const given = Array.isArray(params["sections"]) ? (params["sections"] as Record<string, unknown>[]) : [];
+        const strange = given.find((position) => !held.some((row) => row.section === position["section"]));
+        if (strange !== undefined) {
+          refuse(id, `${String(strange["section"])} has no estimated position`);
+          break;
+        }
+        for (const position of given) {
+          const row = held.find((candidate) => candidate.section === position["section"]);
+          if (row !== undefined) {
+            const moved = row.ap !== position["ap"] || row.angle_x !== position["angle_x"] || row.angle_y !== position["angle_y"];
+            Object.assign(row, position, moved ? { source: "edited" } : {});
+          }
+        }
+        reviewed.add(found[1]);
+        result(positionsAnswer(found[1]));
+      }
+      break;
+    }
     case "view.tiles_status": {
       const found = projectAt(id, params);
       if (found !== null) {
         tilesStatus(id, ...found, params);
+      }
+      break;
+    }
+    case "review.alignment.get":
+    case "review.alignment.set":
+    case "view.label_outlines":
+    case "view.label_at": {
+      const found = projectAt(id, { folder: params["project"] });
+      if (found === null) {
+        break;
+      }
+      if (method === "review.alignment.get") {
+        send({ jsonrpc: "2.0", id, result: alignmentReview(...found) });
+      } else if (method === "review.alignment.set") {
+        reviewSet(id, ...found, params);
+      } else if (method === "view.label_outlines") {
+        const longest = Math.max(LABEL_SIZE.width, LABEL_SIZE.height);
+        const scale = Math.min(1, Number(params["max_size"] ?? 1024) / longest);
+        const width = Math.round(LABEL_SIZE.width * scale);
+        const height = Math.round(LABEL_SIZE.height * scale);
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            label_width: LABEL_SIZE.width,
+            label_height: LABEL_SIZE.height,
+            width,
+            height,
+            outlines_png: syntheticOutlines(width, height).toString("base64"),
+          },
+        });
+      } else {
+        const inside = Number(params["x"]) >= LABEL_SIZE.width / 4 && Number(params["x"]) < (LABEL_SIZE.width * 3) / 4;
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: inside ? { id: 315, acronym: "Isocortex", name: "Isocortex" } : { id: 0, acronym: null, name: null },
+        });
       }
       break;
     }

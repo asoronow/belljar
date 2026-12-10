@@ -35,8 +35,11 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "project.status",
       "project.create",
       "view.build_tiles",
+      "view.tiles_status",
       "view.atlas_slice",
       "view.region_at",
+      "review.positions.get",
+      "review.positions.set",
       "settings.get",
       "settings.set",
       "settings.reset",
@@ -47,6 +50,10 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "pipeline.detect",
       "pipeline.count",
       "pipeline.collate",
+      "review.alignment.get",
+      "review.alignment.set",
+      "view.label_outlines",
+      "view.label_at",
     ],
   );
 });
@@ -182,10 +189,17 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.status": { folder: "/data/brain" },
     "project.create": { folder: "/data/brain", images: "/data/raw" },
     "view.build_tiles": { folder: "/data/brain" },
+    "view.tiles_status": { folder: "/data/brain" },
     "view.atlas_slice": { ap: 5400, angle_x: 0, angle_y: 0 },
     "view.region_at": { ap: 5400, angle_x: 0, angle_y: 0, x: 1, y: 1 },
+    "review.positions.get": { folder: "/data/brain" },
+    "review.positions.set": { folder: "/data/brain", sections: [] },
     "settings.set": { values: { detection: { tile_size: 512 } } },
     "settings.reset": { keys: ["detection.tile_size"] },
+    "review.alignment.get": { project: "/data/brain" },
+    "review.alignment.set": { project: "/data/brain", sections: { s1: "accepted" } },
+    "view.label_outlines": { project: "/data/brain", section: "s1" },
+    "view.label_at": { project: "/data/brain", section: "s1", x: 1, y: 1 },
   };
   const inProject: Params = { project: "/data/brain" };
 
@@ -208,8 +222,11 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.status": { timeoutMs: 30_000 },
     "project.create": {},
     "view.build_tiles": {},
+    "view.tiles_status": { timeoutMs: 30_000 },
     "view.atlas_slice": { timeoutMs: 120_000 },
     "view.region_at": { timeoutMs: 120_000 },
+    "review.positions.get": { timeoutMs: 30_000 },
+    "review.positions.set": { timeoutMs: 30_000 },
     "settings.get": { timeoutMs: 30_000 },
     "settings.set": { timeoutMs: 30_000 },
     "settings.reset": { timeoutMs: 30_000 },
@@ -220,6 +237,10 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "pipeline.detect": {},
     "pipeline.count": {},
     "pipeline.collate": {},
+    "review.alignment.get": { timeoutMs: 30_000 },
+    "review.alignment.set": { timeoutMs: 30_000 },
+    "view.label_outlines": { timeoutMs: 120_000 },
+    "view.label_at": { timeoutMs: 120_000 },
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),

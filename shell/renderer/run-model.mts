@@ -1,4 +1,5 @@
 import type { Progress, StepMethod } from "../api.mjs";
+import { alignmentHash } from "./alignment-model.mjs";
 import { isRecord } from "./json.mjs";
 import type { ProjectStatus } from "./projects-model.mjs";
 import type { Mark } from "./setup-model.mjs";
@@ -72,7 +73,7 @@ const ROWS: readonly RowSpec[] = [
   { key: "estimate", label: "Estimate", kind: "step", needs: [] },
   { key: "positions", label: "Review positions", kind: "positions", needs: ["estimate"] },
   { key: "align", label: "Align", kind: "step", needs: ["estimate"] },
-  { key: "review", label: "Review alignment", kind: "review", needs: [] },
+  { key: "review", label: "Review alignment", kind: "review", needs: ["align"] },
   { key: "detect", label: "Detect", kind: "step", needs: [] },
   { key: "count", label: "Count", kind: "step", needs: ["align", "detect"] },
   { key: "collate", label: "Collate", kind: "step", needs: ["count"] },
@@ -108,11 +109,9 @@ export function rowsOf(folder: string, status: ProjectStatus, running: Running |
       count,
       action: running === null ? action : null,
     });
-    if (spec.kind === "review") {
-      return row("locked", "", null);
-    }
-    if (spec.kind === "positions") {
-      return open(spec) ? row("ready", "", { kind: "link", href: positionsHash(folder) }) : row("locked", "", null);
+    if (spec.kind === "review" || spec.kind === "positions") {
+      const href = spec.kind === "review" ? alignmentHash(folder) : positionsHash(folder);
+      return open(spec) ? row("ready", "", { kind: "link", href }) : row("locked", "", null);
     }
     if (!isRunStep(spec.key)) {
       return row("locked", "", null);

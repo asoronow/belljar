@@ -55,12 +55,19 @@ export const SERVER_METHODS = [
   "project.status",
   "project.create",
   "view.build_tiles",
+  "view.tiles_status",
   "view.atlas_slice",
   "view.region_at",
+  "review.positions.get",
+  "review.positions.set",
   "settings.get",
   "settings.set",
   "settings.reset",
   ...STEP_METHODS,
+  "review.alignment.get",
+  "review.alignment.set",
+  "view.label_outlines",
+  "view.label_at",
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */

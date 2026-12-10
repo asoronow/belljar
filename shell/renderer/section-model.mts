@@ -40,13 +40,12 @@ export function isSuperseded(outcome: InvokeOutcome): boolean {
 
 export type TilesAnswer =
   | { readonly tiles: "none" }
-  | { readonly tiles: "stale"; readonly pyramid: Pyramid }
   | { readonly tiles: "unreadable" }
   | { readonly tiles: "ready"; readonly pyramid: Pyramid };
 
 /**
  * What the main process answered of the tiles of a section. An answer that
- * is not one of its four, or whose meta is no pyramid, is unreadable.
+ * is not one of its three, or whose meta is no pyramid, is unreadable.
  */
 export function tilesAnswer(result: unknown): TilesAnswer {
   if (!isRecord(result)) {
@@ -56,8 +55,8 @@ export function tilesAnswer(result: unknown): TilesAnswer {
   if (tiles === "none") {
     return { tiles };
   }
-  const pyramid = tiles === "ready" || tiles === "stale" ? parsePyramid(result["meta"]) : null;
-  return pyramid === null || (tiles !== "ready" && tiles !== "stale") ? { tiles: "unreadable" } : { tiles, pyramid };
+  const pyramid = tiles === "ready" ? parsePyramid(result["meta"]) : null;
+  return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", pyramid };
 }
 
 export function sectionHash(folder: string, stem: string): string {

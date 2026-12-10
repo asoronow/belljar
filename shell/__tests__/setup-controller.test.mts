@@ -232,7 +232,7 @@ test("a build is asked for once, shows its progress, can be stopped, and ends as
     },
   };
   const controller = createSetupController(shell, { onChange: () => undefined });
-  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null });
+  const progress = (current: number, total: number): Progress => ({ id: 0, method: "shell.buildEnvironment", current, total, message: "", section: null, etaSeconds: null, started: false });
   const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
   await settled();
   assert.deepEqual(controller.state().environment, { state: "needed", problem: null });

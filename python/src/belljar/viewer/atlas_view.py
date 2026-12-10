@@ -161,6 +161,22 @@ def region_borders(labels: NDArray[Any]) -> NDArray[np.bool_]:
     return borders
 
 
+def outlines_png(labels: NDArray[Any], max_size: int) -> dict[str, Any]:
+    """The borders between the labels of an image, to lay over the image they label.
+
+    Returns:
+        ``{"width": int, "height": int, "outlines_png": str}``: a base64 PNG
+        of that size, at most ``max_size`` on its longer side, white on the
+        borders and clear elsewhere.
+    """
+    height, width = labels.shape[:2]
+    rows, columns = _shown(height, width, max_size)
+    borders = region_borders(labels[np.ix_(rows, columns)])
+    pixels = np.zeros((*borders.shape, 4), dtype=np.uint8)
+    pixels[borders] = 255
+    return {"width": len(columns), "height": len(rows), "outlines_png": _png(pixels)}
+
+
 def _shown(height: int, width: int, max_size: int) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
     """The rows and columns of a slice that are shown: the nearest to the centre of each pixel.
 
