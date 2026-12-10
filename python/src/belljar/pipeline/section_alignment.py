@@ -24,8 +24,14 @@ that fails at any point leaves no file behind.
 
 Files
 -----
-``Annotation_<section>.npy``
-    The labels: one atlas structure id per pixel of the image, uint32.
+``Annotation_<section>.tif``
+    The labels: one atlas structure id per pixel of the image, uint32, as a
+    tiled and compressed TIFF that names its atlas, the size of the image,
+    the hemisphere and, when it was given, the size of a pixel.
+    :mod:`belljar.io.label_files` describes it. A version of this package
+    that wrote ``Annotation_<section>.npy`` in its place left a bare array
+    of the same ids; such a file is removed once the files of its section
+    are written whole again, and not before.
 ``Atlas_<section>.png``
     The atlas reference slice laid on the image as the labels were: for the
     dense registration through its final map, so that the two match pixel
@@ -162,6 +168,7 @@ from belljar.evaluation.measures import (
 )
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
 from belljar.io.atomic import part_path
+from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
 from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.refine import label_refiner, sample_image
@@ -224,8 +231,10 @@ _FILE_KINDS = {
     "Composite": "png",
     "Masks": "npz",
     "Report": "json",
-    _LABELS: "npy",
+    _LABELS: LABEL_FILE_EXTENSION,
 }
+# The extension the labels of a section had before they were a TIFF.
+_EARLIER_LABELS = "npy"
 
 
 class Method(str, Enum):
@@ -538,9 +547,13 @@ class SectionFiles:
             kind: output_dir / f"{kind}_{name}.{extension}"
             for kind, extension in _FILE_KINDS.items()
         }
+        self._earlier_labels = output_dir / f"{_LABELS}_{name}.{_EARLIER_LABELS}"
 
     def remove(self) -> None:
         """Remove every file of the section, whichever run wrote it, and every part file.
+
+        Labels an earlier version left of the section as an array file stay:
+        they are the labels of the section until others are written whole.
 
         Raises:
             OSError: If a file is there and cannot be removed.
@@ -553,8 +566,9 @@ class SectionFiles:
         """Put the files of the section in place, or none of them.
 
         Every file is written beside its place first. The files are then
-        moved into place, the labels last. If anything fails on the way,
-        every file of the section is removed again.
+        moved into place, the labels last, and labels an earlier version
+        left of the section as an array file are removed. If anything fails
+        on the way, every file of the section is removed again.
 
         Args:
             contents: What each file holds, by its kind. The kinds a section
@@ -578,6 +592,7 @@ class SectionFiles:
                 part_path(self.paths[kind]).write_bytes(contents[kind])
             for kind in kinds:
                 os.replace(part_path(self.paths[kind]), self.paths[kind])
+            self._earlier_labels.unlink(missing_ok=True)
             complete = True
         finally:
             if not complete:
@@ -730,13 +745,17 @@ class SectionAligner:
             }
         )
 
-    def contents(self, aligned: AlignedSection, seconds: float) -> dict[str, bytes]:
+    def contents(
+        self, aligned: AlignedSection, seconds: float, pixel_size_um: float | None = None
+    ) -> dict[str, bytes]:
         """Encode every file of an aligned section, its report among them.
 
         Args:
             aligned: The section.
             seconds: Time the section took before this call; the time the
                 images take to encode is added in the report.
+            pixel_size_um: Size of a pixel of the section image in
+                micrometres, which the label file then states.
 
         Returns:
             What each file holds, by its kind, for :meth:`SectionFiles.write`.
@@ -755,8 +774,17 @@ class SectionAligner:
             _LABEL_WEIGHT,
             0,
         )
+        height, width = aligned.tissue.as_stored.shape[:2]
+        described = LabelDescription(
+            atlas_name=self._atlas.atlas_name,
+            atlas_version=self._atlas.version,
+            source_width=width,
+            source_height=height,
+            hemisphere=aligned.alignment.hemisphere,
+            pixel_size_um=pixel_size_um,
+        )
         contents = {
-            _LABELS: _array_file(registered.labels),
+            _LABELS: encode_label_file(registered.labels, described),
             "Atlas": _png(registered.atlas_on_section),
             "Label": _png(colours),
             "Composite": _png(composite),
@@ -783,6 +811,7 @@ class SectionAligner:
         alignment: SliceAlignment,
         output_dir: Path,
         polarity: Polarity | str | None = None,
+        pixel_size_um: float | None = None,
     ) -> dict[str, Any]:
         """Take one section from its image file to its files in the output directory.
 
@@ -798,6 +827,8 @@ class SectionAligner:
             output_dir: Directory the files are written into; it exists.
             polarity: Polarity set by the user; decided from the image when
                 omitted.
+            pixel_size_um: Size of a pixel of the image in micrometres,
+                when it is known; the label file states it.
 
         Returns:
             The report of the section, as written.
@@ -815,7 +846,7 @@ class SectionAligner:
         files.remove()
         started = time.perf_counter()
         aligned = self.align(prepare_tissue(image_path, polarity), alignment)
-        contents = self.contents(aligned, time.perf_counter() - started)
+        contents = self.contents(aligned, time.perf_counter() - started, pixel_size_um)
         files.write(contents)
         return json.loads(contents["Report"])
 
@@ -887,10 +918,3 @@ def _png(image: NDArray) -> bytes:
     if not encoded:
         raise ValueError(f"an image of {image.dtype} with shape {image.shape} has no PNG form")
     return data.tobytes()
-
-
-def _array_file(array: NDArray) -> bytes:
-    """An array as the ``.npy`` file ``np.save`` writes for it."""
-    packed = io.BytesIO()
-    np.save(packed, array)
-    return packed.getvalue()
