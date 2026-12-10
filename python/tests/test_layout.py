@@ -156,9 +156,11 @@ class TestAlignThenCount:
     ) -> None:
         registered_against: list[np.ndarray] = []
 
-        def recording(tissue, atlas_slice, annotation_slice, structure_map, config):
+        def recording(tissue, atlas_slice, annotation_slice, structure_map, config, sides):
             registered_against.append(atlas_slice)
-            return register_to_atlas(tissue, atlas_slice, annotation_slice, structure_map, config)
+            return register_to_atlas(
+                tissue, atlas_slice, annotation_slice, structure_map, config, sides
+            )
 
         params = AlignParams.model_validate(
             {
@@ -198,9 +200,11 @@ class TestAlignThenCount:
     ) -> None:
         registered_against: list[tuple[np.ndarray, np.ndarray]] = []
 
-        def recording(tissue, atlas_slice, annotation_slice, structure_map, config):
+        def recording(tissue, atlas_slice, annotation_slice, structure_map, config, sides):
             registered_against.append((atlas_slice, annotation_slice))
-            return register_to_atlas(tissue, atlas_slice, annotation_slice, structure_map, config)
+            return register_to_atlas(
+                tissue, atlas_slice, annotation_slice, structure_map, config, sides
+            )
 
         # The disc stands in for the cerebrum.
         fast_config.atlas.cerebrum_parent_ids = ["3"]

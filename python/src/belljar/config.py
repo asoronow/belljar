@@ -102,10 +102,6 @@ class RegistrationConfig(StrictModel):
     )
     histogram_levels: int = 1024
     histogram_match_points: int = 10
-    layer_intensity_adjustments: dict[str, int] = Field(
-        default={"layer 4": 15, "layer 5": -7},
-        description="Per-layer intensity adjustments applied before registration.",
-    )
 
 
 class ItkExecution(NamedTuple):

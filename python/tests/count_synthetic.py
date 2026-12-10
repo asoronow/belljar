@@ -111,12 +111,14 @@ def write_detections(directory: Path, name: str, results: list[DetectionResult])
     return path
 
 
-def write_labels(directory: Path, name: str, image: np.ndarray) -> Path:
-    """Write the labels of a section as the align step does."""
+def write_labels(
+    directory: Path, name: str, image: np.ndarray, sides: np.ndarray | None = None
+) -> Path:
+    """Write the labels of a section as the align step does, with the sides if any are given."""
     height, width = image.shape
     described = LabelDescription("synthetic_atlas", None, width, height, "W")
     path = directory / f"Annotation_{name}.tif"
-    path.write_bytes(encode_label_file(image, described))
+    path.write_bytes(encode_label_file(image, described, sides))
     return path
 
 

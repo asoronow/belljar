@@ -527,6 +527,7 @@ class TestSettings:
             source_height=height,
             hemisphere=world.SLICE["hemisphere"],
             pixel_size_um=0.65,
+            schema=2,
         )
         assert not (tmp_path / "aligned" / "Annotation_intact.npy").exists()
 

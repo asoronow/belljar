@@ -24,20 +24,29 @@ gives it, null when it states none. ``source`` is the size of the section
 image the labels were made for. ``hemisphere`` is ``"W"`` for a whole brain
 and ``"L"`` for a left half. ``pixel_size_um`` is null when the size of a
 pixel was not given. ``schema`` is raised when a key changes its meaning or
-goes away.
+goes away, or the file holds another image.
+
+A file of schema 2 holds a second image of the same size, of unsigned 8-bit
+integers and stored the same way: the side of the atlas each pixel maps to,
+``LEFT_SIDE`` or ``RIGHT_SIDE`` as :mod:`belljar.atlas.section_slice` tells
+them apart, and ``UNKNOWN_SIDE`` for a pixel that maps to no place in the
+atlas. A file of schema 1 holds the structure ids alone, and says nothing
+of sides.
 
 What is read
 ------------
-A label file holds one image and nothing beside it, of two dimensions, one
-unsigned 32-bit integer per pixel in either byte order. Its pixels are not
-compressed, or compressed with Deflate without a predictor. A tile, and a
-strip that is compressed, has at most 4,194,304 pixels. The image has at
-most 268,435,456
-pixels, 16,384 by 16,384 or two and a half times a section of 12,000 by
-9,000. All of this is checked from the tags, before a pixel is read.
+A label file holds the image of the structure ids, of two dimensions and
+one unsigned 32-bit integer per pixel in either byte order, the image of
+the sides or none after it, and nothing else. The pixels of an image are
+not compressed, or compressed with Deflate without a predictor. A tile, and
+a strip that is compressed, has at most 4,194,304 pixels. An image has at
+most 268,435,456 pixels, 16,384 by 16,384 or two and a half times a section
+of 12,000 by 9,000. All of this is checked from the tags, before a pixel is
+read.
 
-Reading takes the memory of the image, four bytes a pixel and so at most
-1 GiB, and of one tile or compressed strip beside it, at most 16 MiB: each
+Reading an image takes its memory, at most 1 GiB for the structure ids at
+four bytes a pixel and a quarter of that for the sides, and that of one
+tile or compressed strip beside it, at most 16 MiB: each
 is decompressed to no more than the bytes its size calls for and laid into
 the image, a strip that is not compressed is read straight into the image,
 and an image in the other byte order is turned in place.
@@ -48,17 +57,19 @@ reader raises ``ValueError`` naming the file.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
 import zlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar, overload
 
 import numpy as np
 import tifffile
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -67,14 +78,25 @@ __all__ = [
     "LABEL_FILE_EXTENSION",
     "LABEL_FORMAT",
     "LABEL_SCHEMA",
+    "LABEL_SCHEMA_WITH_SIDES",
+    "LEFT_SIDE",
+    "RIGHT_SIDE",
+    "UNKNOWN_SIDE",
     "LabelDescription",
     "encode_label_file",
     "read_label_description",
     "read_labels",
+    "read_sides",
 ]
+
+_PixelT = TypeVar("_PixelT", np.uint32, np.uint8)
 
 LABEL_FORMAT = "belljar-labels"
 LABEL_SCHEMA = 1
+LABEL_SCHEMA_WITH_SIDES = 2
+
+UNKNOWN_SIDE, LEFT_SIDE, RIGHT_SIDE = 0, 1, 2
+"""What a pixel of the image of the sides holds."""
 LABEL_FILE_EXTENSION = "tif"
 
 _TILE = 512
@@ -87,6 +109,7 @@ _UNCOMPRESSED = 1
 # Deflate under the tag value Adobe gave it and under the one of the TIFF specification.
 _DEFLATE = (8, 32946)
 _HEMISPHERES = ("W", "L")
+_SCHEMAS = (LABEL_SCHEMA, LABEL_SCHEMA_WITH_SIDES)
 
 
 @dataclass(frozen=True)
@@ -101,13 +124,15 @@ class LabelDescription:
         source_height: Height in pixels of the section image.
         hemisphere: ``"W"`` for a whole brain, ``"L"`` for a left half.
         pixel_size_um: Size of a pixel in micrometres, None when not given.
-        schema: Version of the description.
+        schema: ``LABEL_SCHEMA`` for a file of the structure ids alone,
+            ``LABEL_SCHEMA_WITH_SIDES`` for one that holds the sides too.
 
     Raises:
         ValueError: If a value is not of the type its attribute states, the
             name of the atlas is empty, the hemisphere is neither of the
-            two, a size is not from 1 to 1,000,000, or the size of a pixel
-            is not a length above zero and at most a metre.
+            two, a size is not from 1 to 1,000,000, the size of a pixel is
+            not a length above zero and at most a metre, or the schema is
+            neither of the two.
     """
 
     atlas_name: str
@@ -137,8 +162,11 @@ class LabelDescription:
                     f"{name} is {_shown(value)}, where a whole number from 1 to {_MAX_SIDE} is "
                     "expected"
                 )
-        if type(self.schema) is not int or self.schema < 1:
-            raise ValueError(f"schema is {_shown(self.schema)}, where a whole number is expected")
+        if type(self.schema) is not int or self.schema not in _SCHEMAS:
+            raise ValueError(
+                f"schema is {_shown(self.schema)}, where one of "
+                f"{', '.join(map(str, _SCHEMAS))} is expected"
+            )
         size = self.pixel_size_um
         # Compared and never converted: a whole number can be too large for a float.
         if size is not None and (type(size) not in (int, float) or not 0 < size <= _MAX_PIXEL_UM):
@@ -161,38 +189,64 @@ class LabelDescription:
         )
 
 
-def encode_label_file(labels: NDArray[np.uint32], description: LabelDescription) -> bytes:
+def encode_label_file(
+    labels: NDArray[np.uint32],
+    description: LabelDescription,
+    sides: NDArray[np.uint8] | None = None,
+) -> bytes:
     """The bytes of the label file of a section.
 
     Args:
         labels: One structure id per pixel.
-        description: What the file says of itself.
+        description: What the file says of itself. Its schema is not read:
+            the file is of the schema of what it holds.
+        sides: The side of the atlas each pixel maps to; None for a file
+            that says nothing of sides.
 
     Raises:
         ValueError: If ``labels`` is not a 2-D array of unsigned 32-bit
             integers: converting another type here could change an id
-            unseen.
+            unseen. If ``sides`` is not an array of unsigned 8-bit integers
+            of the shape of ``labels`` that holds the three sides alone.
     """
     if labels.ndim != 2 or labels.dtype != np.uint32:
         raise ValueError(
             f"a label file holds a 2-D array of uint32, not one of {labels.dtype} with shape "
             f"{labels.shape}"
         )
+    if sides is not None and (
+        sides.dtype != np.uint8 or sides.shape != labels.shape or int(sides.max()) > RIGHT_SIDE
+    ):
+        raise ValueError(
+            f"the sides of labels with shape {labels.shape} are an array of uint8 of that "
+            f"shape that holds {UNKNOWN_SIDE}, {LEFT_SIDE} and {RIGHT_SIDE}, not one of "
+            f"{sides.dtype} with shape {sides.shape}"
+        )
+    schema = LABEL_SCHEMA if sides is None else LABEL_SCHEMA_WITH_SIDES
     geometry: dict[str, Any] = {}
     if description.pixel_size_um is not None:
         per_cm = _UM_PER_CM / description.pixel_size_um
         geometry = {"resolution": (per_cm, per_cm), "resolutionunit": "CENTIMETER"}
     packed = io.BytesIO()
-    tifffile.imwrite(
-        packed,
-        labels,
-        tile=(_TILE, _TILE),
-        compression="zlib",
-        photometric="minisblack",
-        description=description.to_json(),
-        metadata=None,
-        **geometry,
-    )
+    with tifffile.TiffWriter(packed) as writer:
+        writer.write(
+            labels,
+            tile=(_TILE, _TILE),
+            compression="zlib",
+            photometric="minisblack",
+            description=dataclasses.replace(description, schema=schema).to_json(),
+            metadata=None,
+            **geometry,
+        )
+        if sides is not None:
+            writer.write(
+                sides,
+                tile=(_TILE, _TILE),
+                compression="zlib",
+                photometric="minisblack",
+                metadata=None,
+                **geometry,
+            )
     return packed.getvalue()
 
 
@@ -204,15 +258,58 @@ def read_labels(path: Path) -> NDArray[np.uint32]:
     """The structure ids of a label file.
 
     Raises:
-        ValueError: If the file is not one image of two dimensions and
-            unsigned 32-bit integers stored as the module tells it, holds
-            more pixels than a label file may, or cannot be read whole.
+        ValueError: If the file does not hold the images of a label file,
+            stored as the module tells it, or cannot be read whole.
         OSError: If the file cannot be read.
     """
+    return _read(path, lambda pages: pages[0], np.uint32)
+
+
+def read_sides(path: Path) -> NDArray[np.uint8] | None:
+    """The side of the atlas each pixel of a label file maps to.
+
+    Returns:
+        The sides, or None for a file that holds the structure ids alone.
+
+    Raises:
+        ValueError: If the file does not hold the images of a label file,
+            stored as the module tells it, cannot be read whole, or holds a
+            value that is no side.
+        OSError: If the file cannot be read.
+    """
+    sides = _read(path, lambda pages: pages[1] if len(pages) > 1 else None, np.uint8)
+    if sides is not None and sides.size and int(sides.max()) > RIGHT_SIDE:
+        raise ValueError(
+            f"{path.name} is not a label file: its second image holds {int(sides.max())}, "
+            "which is no side"
+        )
+    return sides
+
+
+@overload
+def _read(
+    path: Path,
+    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage],
+    dtype: type[_PixelT],
+) -> NDArray[_PixelT]: ...
+@overload
+def _read(
+    path: Path,
+    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage | None],
+    dtype: type[_PixelT],
+) -> NDArray[_PixelT] | None: ...
+def _read(
+    path: Path,
+    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage | None],
+    dtype: type[_PixelT],
+) -> NDArray[_PixelT] | None:
+    """Decode one image of a label file, every image of which was checked by its tags first."""
     try:
         with tifffile.TiffFile(path) as file, open(path, "rb") as handle:
-            page = _only_page(file, path.name)
-            return _decoded(handle, page, file.byteorder, path.name)
+            page = chosen(_checked_pages(file, path.name))
+            if page is None:
+                return None
+            return _decoded(handle, page, dtype, file.byteorder, path.name)
     except (OSError, _NotALabelFile):
         raise
     except Exception as error:
@@ -249,10 +346,10 @@ def read_label_description(path: Path) -> LabelDescription | None:
         return None
     if not isinstance(stated, dict) or stated.get("format") != LABEL_FORMAT:
         return None
-    if stated.get("schema") != LABEL_SCHEMA or type(stated.get("schema")) is not int:
+    if type(stated.get("schema")) is not int or stated["schema"] not in _SCHEMAS:
         raise ValueError(
-            f"{path.name} is a label file of schema {stated.get('schema')!r}; this version "
-            f"reads schema {LABEL_SCHEMA}"
+            f"{path.name} is a label file of schema {_shown(stated.get('schema'))}; this "
+            f"version reads the schemas {', '.join(map(str, _SCHEMAS))}"
         )
     try:
         return LabelDescription(
@@ -262,6 +359,7 @@ def read_label_description(path: Path) -> LabelDescription | None:
             source_height=stated["source"]["height"],
             hemisphere=stated["hemisphere"],
             pixel_size_um=stated["pixel_size_um"],
+            schema=stated["schema"],
         )
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError(
@@ -270,22 +368,35 @@ def read_label_description(path: Path) -> LabelDescription | None:
         ) from error
 
 
-def _only_page(file: tifffile.TiffFile, name: str) -> tifffile.TiffPage:
-    """The one image of a label file, checked by its tags alone."""
-    if len(file.pages) != 1:
+def _checked_pages(file: tifffile.TiffFile, name: str) -> list[tifffile.TiffPage]:
+    """The images of a label file, checked by their tags alone: the ids, then the sides if any."""
+    if len(file.pages) not in (1, 2):
         raise _NotALabelFile(f"{name} is not a label file: it holds {len(file.pages)} images")
-    page = file.pages.first
-    dtype = page.dtype
+    pages = [_checked_page(file, index, name) for index in range(len(file.pages))]
+    if len(pages) == 2 and pages[1].shape != pages[0].shape:
+        raise _NotALabelFile(
+            f"{name} is not a label file: its second image has shape {pages[1].shape} and "
+            f"its first {pages[0].shape}"
+        )
+    return pages
+
+
+def _checked_page(file: tifffile.TiffFile, index: int, name: str) -> tifffile.TiffPage:
+    """One image of a label file, checked by its tags alone."""
+    page = file.pages[index]
+    wanted = (np.uint32, np.uint8)[index]
+    dtype = None if not isinstance(page, tifffile.TiffPage) else page.dtype
     if (
-        len(page.shape) != 2
+        not isinstance(page, tifffile.TiffPage)
+        or len(page.shape) != 2
         or page.samplesperpixel != 1
         or dtype is None
         or dtype.kind != "u"
-        or dtype.itemsize != 4
+        or dtype.itemsize != np.dtype(wanted).itemsize
     ):
         raise _NotALabelFile(
-            f"{name} is not a label file: it holds an image of {dtype} with shape "
-            f"{page.shape}, where a 2-D image of uint32 structure ids is expected"
+            f"{name} is not a label file: its image {index + 1} is of {dtype} with shape "
+            f"{getattr(page, 'shape', None)}, where a 2-D image of {np.dtype(wanted)} is expected"
         )
     height, width = page.shape
     if height * width > _MAX_PIXELS:
@@ -323,13 +434,18 @@ def _segment_shape(page: tifffile.TiffPage) -> tuple[int, int]:
 
 
 def _decoded(
-    handle: io.BufferedReader, page: tifffile.TiffPage, byte_order: str, name: str
-) -> NDArray[np.uint32]:
+    handle: io.BufferedReader,
+    page: tifffile.TiffPage,
+    dtype: type[_PixelT],
+    byte_order: str,
+    name: str,
+) -> NDArray[_PixelT]:
     """Read the image of a checked page, each tile or strip to no more than its own bytes.
 
     Args:
         handle: The file, open for reading.
-        page: Its one image, as :func:`_only_page` checked it.
+        page: An image of it, as :func:`_checked_pages` checked it.
+        dtype: Type of a pixel of that image.
         byte_order: ``"<"`` or ``">"``, as the header of the file states it.
         name: What to call the file in an error.
     """
@@ -343,12 +459,12 @@ def _decoded(
             f"{name} holds {len(offsets)} tiles or strips, where its tags call for {len(corners)}"
         )
     compressed = int(page.compression) != _UNCOMPRESSED
-    stored = np.dtype(np.uint32).newbyteorder("<" if byte_order == "<" else ">")
+    stored = np.dtype(dtype).newbyteorder("<" if byte_order == "<" else ">")
     labels = np.empty((height, width), dtype=stored)
     for (top, left), offset, length in zip(corners, offsets, lengths, strict=True):
         # A tile is stored whole, also where it reaches past the image; a strip ends with it.
         held_rows = rows if page.is_tiled else min(rows, height - top)
-        expected = held_rows * columns * 4
+        expected = held_rows * columns * stored.itemsize
         if offset < 0 or length < 0 or offset + length > size:
             raise _NotALabelFile(f"{name} states a tile or strip past the end of the file")
         handle.seek(offset)
@@ -376,7 +492,7 @@ def _decoded(
         ]
     if not stored.isnative:
         labels.byteswap(inplace=True)
-    return labels.view(np.uint32)
+    return labels.view(dtype)
 
 
 def _shown(value: object) -> str:

@@ -21,13 +21,17 @@ from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
+from belljar.pipeline.progress import StepCancelled
 from belljar.pipeline.project_run import detection_model
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
+    from sahi.models.base import DetectionModel
 
     from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
@@ -54,6 +58,36 @@ class DetectStep(PipelineStep[DetectParams]):
         return "Detect"
 
     def run(self, progress: Progress, params: DetectParams) -> StepResult:
+        """Detect the cells of every image.
+
+        The detection model is taken from the holder of the step. A run that
+        fails, by an error or by detecting in no image, lets it go, and a
+        run that was cancelled keeps it.
+        """
+        return self._keeping_model(lambda: self._detect(progress, params))
+
+    def _keeping_model(self, work: Callable[[], StepResult]) -> StepResult:
+        try:
+            result = work()
+        except StepCancelled:
+            raise
+        except BaseException:
+            self.models.detector.release()
+            raise
+        if not result.success:
+            self.models.detector.release()
+        return result
+
+    def _model(self, model_path: Path) -> DetectionModel:
+        """The detection model of a weight file, from the holder of the step."""
+        config = self.config.detection
+        # The confidence threshold is set in the model when it is made.
+        return self.models.detector.model(
+            (weights_identity(model_path), AUTOMATIC_DEVICE, config.confidence_threshold),
+            lambda: create_detection_model(model_path, config),
+        )
+
+    def _detect(self, progress: Progress, params: DetectParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -62,8 +96,7 @@ class DetectStep(PipelineStep[DetectParams]):
 
         config = self.config.detection
 
-        # Load model once
-        model = create_detection_model(model_path, config)
+        model = self._model(model_path)
 
         files = list_images(input_dir)
         if not files:
@@ -125,7 +158,13 @@ class DetectStep(PipelineStep[DetectParams]):
     def run_in_project(
         self, progress: Progress, params: ProjectStepParams, run: ProjectRun
     ) -> StepResult:
+        """Detect the cells of the planned sections, with the model as :meth:`run` keeps it."""
         asked = expect(params, DetectProjectParams)
+        return self._keeping_model(lambda: self._detect_in_project(progress, asked, run))
+
+    def _detect_in_project(
+        self, progress: Progress, asked: DetectProjectParams, run: ProjectRun
+    ) -> StepResult:
         config = self.config.detection
         model_path = detection_model(self.config, asked)
         if not model_path.is_file():
@@ -135,7 +174,7 @@ class DetectStep(PipelineStep[DetectParams]):
                 "weights_missing",
                 "The detection model is not ready on this machine.",
             )
-        model = create_detection_model(model_path, config)
+        model = self._model(model_path)
 
         def detect(planned: Planned) -> dict[str, Any]:
             results = [
