@@ -252,6 +252,20 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
+    @pytest.mark.parametrize(("shown", "half"), [("left", "L"), ("right", "R")])
+    def test_estimate_places_the_half_of_the_image_the_project_says_its_images_show(
+        self, stacks: Path, estimator: list[str], shown: str, half: str
+    ) -> None:
+        project = Project.open(stacks)
+        project.set_settings(project.state.settings.model_copy(update={"hemispheres": shown}))
+
+        assert _run("estimate", stacks).success
+
+        placed = json.loads((stacks / "estimates" / "s1.json").read_text())
+        table = json.loads((stacks / "estimates" / "estimates.json").read_text())
+        assert placed["alignment"]["hemisphere"] == half
+        assert {row["hemisphere"] for row in table["alignments"]} == {half}
+
     @pytest.mark.parametrize("name", ["estimate", "count"])
     def test_step_of_the_whole_project_takes_no_sections(self, stacks: Path, name: str) -> None:
         with pytest.raises(ValidationError, match="whole project"):
@@ -423,9 +437,7 @@ class TestNotReady:
         told = _step_result_to_dict(result)
         assert not result.success and told["reason"] == "weights_missing"
         assert told["errors"] == ["The detection model is not ready on this machine."]
-        assert result.errors[0].endswith(
-            str(stacks.parent / "home" / "models" / "ancientwizard.pt")
-        )
+        assert result.errors[0].endswith(str(stacks.parent / "home" / "models" / "chaosdruid.pt"))
         assert {row["reason"] for row in told["sections"]} == {"weights_missing"}
 
     def test_run_on_folders_tells_the_reason_too(

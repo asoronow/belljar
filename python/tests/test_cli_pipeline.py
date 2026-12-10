@@ -86,9 +86,19 @@ class TestModelManager:
         with pytest.raises(FileNotFoundError, match="explicit path"):
             ensure_model(model_path=tmp_path / "nonexistent.pt")
 
-    def test_no_model_available(self):
+    def test_no_model_available(self, tmp_path):
         with pytest.raises(FileNotFoundError, match="No model found"):
-            ensure_model(model_path=None, gcs_uri=None)
+            ensure_model(model_path=None, gcs_uri=None, models_dir=tmp_path)
+
+    def test_estimator_of_the_desktop_app_is_taken_when_there_is_no_other(self, tmp_path):
+        installed = tmp_path / "predictor.pt"
+        installed.write_bytes(b"weights")
+
+        alone = ensure_model(models_dir=tmp_path)
+        (tmp_path / "best_model.pt").write_bytes(b"weights")
+
+        assert alone == installed
+        assert ensure_model(models_dir=tmp_path) == tmp_path / "best_model.pt"
 
     def test_cached_model(self, fake_model, tmp_path, monkeypatch):
         """Ensure model is found in the cache directory."""
@@ -106,12 +116,12 @@ class TestModelManager:
         result = ensure_model(model_path=None)
         assert result == cached
 
-    def test_gcs_download_gsutil_not_found(self):
+    def test_gcs_download_gsutil_not_found(self, tmp_path):
         with (
             pytest.raises(FileNotFoundError, match="gsutil not found"),
             patch("subprocess.run", side_effect=FileNotFoundError),
         ):
-            ensure_model(gcs_uri="gs://fake-bucket/model.pt")
+            ensure_model(gcs_uri="gs://fake-bucket/model.pt", models_dir=tmp_path)
 
 
 # ---------------------------------------------------------------------------
