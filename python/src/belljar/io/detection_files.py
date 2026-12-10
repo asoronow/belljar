@@ -27,7 +27,12 @@ edge at or beyond its top one: a box stated the other way round is refused,
 not turned over, since nothing the detector writes is one. A box may lie
 partly or wholly outside the image; it is kept as it is, and the count step
 counts a cell whose centre is off the image as outside every region. A file
-is at most 512 MiB, of at most 64 channels and 5,000,000 cells in each.
+is at most 512 MiB, of at most 64 channels and 5,000,000 cells in each, and
+the name of a model is text of at most 200 characters.
+
+Every value is held to the type its key states before it is used: a number
+is a number and no text or truth value, a whole number has no fraction, and
+nothing is converted to text.
 
 JSON is chosen over a table of one row per cell because a channel without a
 cell still has to state the size of its image and the settings of its run,
@@ -41,15 +46,18 @@ carries anything else is refused before any of it runs.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+import numpy as np
 
 from belljar.io.restricted_pickle import load_restricted
 from belljar.types import DetectionResult
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
 __all__ = [
@@ -69,6 +77,7 @@ _MAX_FILE_BYTES = 512 * 1024 * 1024
 _MAX_CHANNELS = 64
 _MAX_CELLS = 5_000_000
 _MAX_SIDE = 1_000_000
+_MAX_NAME = 200
 
 _PICKLED_AS = {("belljar.types", "DetectionResult"): DetectionResult}
 
@@ -79,7 +88,8 @@ def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
     Raises:
         ValueError: If the channels are not what a detections file may hold.
     """
-    entries = [_entry(channel) for channel in _all_checked(list(channels), "the detections")]
+    checked = _all_checked([_stated(channel) for channel in channels], "the detections")
+    entries = [_entry(channel) for channel in checked]
     stated = {"format": DETECTIONS_FORMAT, "schema": DETECTIONS_SCHEMA, "channels": entries}
     return (json.dumps(stated, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
 
@@ -109,25 +119,9 @@ def read_detections(path: Path) -> list[DetectionResult]:
     channels = stated.get("channels")
     if not isinstance(channels, list):
         raise ValueError(f"{path.name} holds no list of channels")
-    results: list[DetectionResult] = []
-    for entry in channels[: _MAX_CHANNELS + 1]:
-        if not isinstance(entry, dict):
-            raise ValueError(f"{path.name} holds a channel that is no object")
-        try:
-            result = DetectionResult(
-                boxes=entry["boxes"],
-                scores=entry["scores"],
-                image_width=entry["image_width"],
-                image_height=entry["image_height"],
-                channel_index=entry["channel_index"],
-                model_name=entry["model_name"],
-                confidence_threshold=entry["confidence_threshold"],
-                eccentricity_filter_version=entry["eccentricity_filter_version"],
-            )
-        except KeyError as error:
-            raise ValueError(f"{path.name} holds a channel without {error}") from error
-        results.append(result)
-    return _all_checked(results, path.name)
+    if not all(isinstance(entry, dict) for entry in channels[: _MAX_CHANNELS + 1]):
+        raise ValueError(f"{path.name} holds a channel that is no object")
+    return _all_checked(channels, path.name)
 
 
 def read_detection_pickle(path: Path) -> list[DetectionResult]:
@@ -144,10 +138,23 @@ def read_detection_pickle(path: Path) -> list[DetectionResult]:
     held = load_restricted(path, _PICKLED_AS)
     if not isinstance(held, list) or not all(isinstance(item, DetectionResult) for item in held):
         raise ValueError(f"{path.name} does not hold the detections of an image")
-    return _all_checked(held, path.name)
+    return _all_checked([_stated(item) for item in held], path.name)
 
 
-def _entry(channel: DetectionResult) -> dict[str, Any]:
+def _stated(channel: DetectionResult) -> dict[str, object]:
+    """The values of a channel by field, a field the record lacks at the default of the class.
+
+    A record unpickled from a version that had fewer fields holds no value
+    for the later ones.
+    """
+    return {
+        field.name: getattr(channel, field.name)
+        for field in dataclasses.fields(DetectionResult)
+        if hasattr(channel, field.name)
+    }
+
+
+def _entry(channel: DetectionResult) -> dict[str, object]:
     return {
         "channel_index": channel.channel_index,
         "image_width": channel.image_width,
@@ -168,23 +175,27 @@ def _check_size(path: Path) -> None:
         )
 
 
-def _all_checked(channels: list[DetectionResult], name: str) -> list[DetectionResult]:
+def _all_checked(channels: Sequence[Mapping[str, object]], name: str) -> list[DetectionResult]:
     if len(channels) > _MAX_CHANNELS:
         raise ValueError(f"{name} holds more than {_MAX_CHANNELS} channels")
     return [_checked(channel, name) for channel in channels]
 
 
-def _checked(channel: DetectionResult, name: str) -> DetectionResult:
-    """The channel with every value of the plain type its field states.
+def _checked(stated: Mapping[str, object], name: str) -> DetectionResult:
+    """The channel a record states, with every value of the plain type its field states.
 
-    The shape of what the channel holds is checked before any number in it
-    is converted, so a channel that is not one costs nothing to refuse.
+    The shape of what the record holds is checked before any number in it
+    is converted, so a record that is no channel costs nothing to refuse.
+
+    Args:
+        stated: The values of a channel by the names of its fields, as a
+            file holds them.
+        name: What to call the file in an error.
 
     Raises:
-        ValueError: If a value does not fit its field.
+        ValueError: If a value is missing or does not fit its field.
     """
     try:
-        stated = vars(channel)
         held_boxes, held_scores = stated["boxes"], stated["scores"]
         if not isinstance(held_boxes, list) or not isinstance(held_scores, list):
             raise TypeError("the boxes or the scores are no list")
@@ -196,6 +207,9 @@ def _checked(channel: DetectionResult, name: str) -> DetectionResult:
             raise ValueError("a box does not have four edges")
         width = _side(stated["image_width"])
         height = _side(stated["image_height"])
+        model_name = stated["model_name"]
+        if not isinstance(model_name, str) or len(model_name) > _MAX_NAME:
+            raise TypeError(f"the name of the model is no text of at most {_MAX_NAME} characters")
         boxes = [[_number(edge) for edge in box] for box in held_boxes]
         scores = [_number(score) for score in held_scores]
         for left, top, right, bottom in boxes:
@@ -208,35 +222,46 @@ def _checked(channel: DetectionResult, name: str) -> DetectionResult:
             scores=scores,
             image_width=width,
             image_height=height,
-            channel_index=_whole(stated.get("channel_index", 0)),
-            model_name=str(stated.get("model_name", "")),
-            confidence_threshold=_number(stated.get("confidence_threshold", 0.0)),
-            eccentricity_filter_version=_whole(stated.get("eccentricity_filter_version", 0)),
+            channel_index=_whole(stated["channel_index"]),
+            model_name=model_name,
+            confidence_threshold=_number(stated["confidence_threshold"]),
+            eccentricity_filter_version=_whole(stated["eccentricity_filter_version"]),
         )
-    except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+    except KeyError as error:
+        raise ValueError(f"{name} holds a channel without {error}") from error
+    except (TypeError, ValueError, OverflowError, RecursionError) as error:
         raise ValueError(
             f"{name} holds a channel that is not the detections of an image: "
             f"{type(error).__name__}: {error}"
         ) from error
 
 
-def _side(value: Any) -> int:
+def _side(value: object) -> int:
     side = _whole(value)
     if not 1 <= side <= _MAX_SIDE:
         raise ValueError(f"an image {side} pixels wide or high, where 1 to {_MAX_SIDE} is read")
     return side
 
 
-def _number(value: Any) -> float:
-    if isinstance(value, (bool, str, bytes)):
-        raise TypeError(f"{value!r} is no number")
+def _number(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise TypeError(f"{_shown(value)} is no number")
     number = float(value)
     if not math.isfinite(number):
-        raise ValueError(f"{value!r} is not a finite number")
+        raise ValueError(f"{number!r} is not a finite number")
     return number
 
 
-def _whole(value: Any) -> int:
-    if isinstance(value, (bool, str, bytes, float)):
-        raise TypeError(f"{value!r} is no whole number")
+def _whole(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{_shown(value)} is no whole number")
     return int(value)
+
+
+def _shown(value: object) -> str:
+    """A value for an error, without laying out what a list or a table holds."""
+    if isinstance(value, (str, bytes)):
+        return repr(value[:40])
+    if isinstance(value, (int, float, np.number)):
+        return repr(value)
+    return f"a {type(value).__name__}"

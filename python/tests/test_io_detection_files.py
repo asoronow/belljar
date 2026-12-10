@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import pickle
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
 
 from belljar.io import detection_files
-from belljar.io.detection_files import encode_detections, read_detections
+from belljar.io.detection_files import (
+    encode_detections,
+    read_detection_pickle,
+    read_detections,
+)
 from belljar.types import DetectionResult
 
 if TYPE_CHECKING:
@@ -129,6 +135,13 @@ class TestRefusal:
             ("boxes", [[3, 2, 1, 4], [1, 2, 3, 4]], "edges the wrong way round"),
             ("boxes", [[1, 4, 3, 2], [1, 2, 3, 4]], "edges the wrong way round"),
             ("confidence_threshold", "0.25", "no number"),
+            ("model_name", 5, "the name of the model is no text"),
+            ("model_name", ["cells", "v3"], "the name of the model is no text"),
+            ("model_name", None, "the name of the model is no text"),
+            ("model_name", "v" * 201, "the name of the model is no text"),
+            ("eccentricity_filter_version", "1", "no whole number"),
+            ("channel_index", None, "no whole number"),
+            ("image_width", [12000], "a list is no whole number"),
             ("channel_index", 0.5, "no whole number"),
         ],
     )
@@ -228,3 +241,69 @@ class TestBoxes:
     def test_box_stated_the_wrong_way_round_is_not_written(self) -> None:
         with pytest.raises(ValueError, match="edges the wrong way round"):
             encode_detections([DetectionResult([[3.0, 2.0, 1.0, 4.0]], [0.5], 12000, 9000)])
+
+
+class TestPickledRecords:
+    ALLOWED = ("belljar.types", "DetectionResult")
+
+    @staticmethod
+    def _record(tmp_path: Path, **state: object) -> Path:
+        """A pickle of one channel made without ``__init__``, holding the attributes given."""
+        found = DetectionResult.__new__(DetectionResult)
+        found.__dict__.update(state)
+        path = tmp_path / "s1.pkl"
+        path.write_bytes(pickle.dumps([found]))
+        return path
+
+    def test_name_that_is_a_list_reached_by_many_paths_is_refused_without_laying_it_out(
+        self, tmp_path: Path
+    ) -> None:
+        shared: list[object] = []
+        for _ in range(40):
+            shared = [shared, shared]
+        path = self._record(
+            tmp_path, boxes=[], scores=[], image_width=10, image_height=10, model_name=shared
+        )
+        started = time.perf_counter()
+
+        with pytest.raises(ValueError, match="the name of the model is no text"):
+            read_detection_pickle(path)
+
+        assert time.perf_counter() - started < 0.5
+
+    def test_record_of_a_version_with_fewer_fields_is_read_at_their_defaults(
+        self, tmp_path: Path
+    ) -> None:
+        path = self._record(
+            tmp_path, boxes=[[1, 2, 3, 4]], scores=[0.5], image_width=10, image_height=20
+        )
+
+        (read,) = read_detection_pickle(path)
+
+        assert read == DetectionResult([[1.0, 2.0, 3.0, 4.0]], [0.5], 10, 20)
+
+    def test_record_without_the_size_of_its_image_is_refused(self, tmp_path: Path) -> None:
+        path = self._record(tmp_path, boxes=[], scores=[])
+
+        with pytest.raises(ValueError, match="s1.pkl holds a channel without 'image_width'"):
+            read_detection_pickle(path)
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            {"image_width": "10"},
+            {"image_width": 10.0},
+            {"scores": (0.5,)},
+            {"boxes": [[1, 2, 3, [4]]]},
+            {"confidence_threshold": [0.25]},
+            {"channel_index": {"0": 0}},
+        ],
+        ids=str,
+    )
+    def test_attribute_of_another_type_than_its_field_is_refused(
+        self, tmp_path: Path, state: dict[str, object]
+    ) -> None:
+        whole = {"boxes": [[1, 2, 3, 4]], "scores": [0.5], "image_width": 10, "image_height": 20}
+
+        with pytest.raises(ValueError, match="s1.pkl holds a channel that is not the detections"):
+            read_detection_pickle(self._record(tmp_path, **{**whole, **state}))
