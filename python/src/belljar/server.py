@@ -218,8 +218,8 @@ within a moment.
     is answered when that is over: seconds to minutes, with no notification
     meanwhile. Nothing is downloaded for a slice: a BrainGlobe atlas that
     is not ready on this machine is an error of type
-    ``AtlasUnavailableError`` whose message names the command that fetches
-    it, which ``atlas.fetch`` does from the window. The reference of an
+    ``AtlasUnavailableError`` with the reason ``"atlas_missing"``, and
+    ``atlas.fetch`` makes it ready. The reference of an
     atlas that has no reference volume is painted from the labels of the
     slice.
 ``view.region_at``
@@ -287,6 +287,18 @@ Errors
 -32603
     The method raised, or returned what JSON has no form for; ``message`` is
     the message of the exception and ``data`` its ``type`` and ``traceback``.
+    When what was raised says that an atlas or a weight file is not ready,
+    ``message`` is a sentence fit to show, which names no command, and
+    ``data`` also holds ``reason`` and ``detail``, the message of the
+    exception. ``reason`` is ``"atlas_missing"`` or ``"atlas_mismatch"``,
+    with ``age_range``, the age range the atlas is of, or null for an atlas
+    of none, and ``file`` for a file of the adult atlas or ``atlas_name``
+    for a BrainGlobe atlas; or ``"weights_missing"`` or
+    ``"weights_mismatch"``, with ``file``, the name ``models.status`` gives
+    the file. A file is missing when it is not there and was not obtained,
+    and a mismatch when it is there and is not the registered one. A step
+    that finds the same answers with a result, whose ``errors`` say it in
+    the words of the command line.
 -32800
     The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
     standard input; or the viewer request was replaced by a newer one of its
@@ -313,7 +325,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, Protocol, T
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
-from belljar.config import BelljarConfig
+from belljar.config import ADULT, AGE_RANGE_ATLASES, BelljarConfig
 from belljar.io import recent_projects
 from belljar.io.project import (
     STEPS,
@@ -324,6 +336,7 @@ from belljar.io.project import (
 )
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
+from belljar.io.verified_files import FileMismatchError, FileUnavailableError
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 from belljar.types import TiltModel
@@ -1766,14 +1779,73 @@ def _failure(request_id: RequestId | None, method: str, error: BaseException) ->
     if isinstance(error, InvalidParams):
         return _error(request_id, INVALID_PARAMS, str(error), data=error.data)
     logger.error("Error handling %s", method, exc_info=error)
-    return _error(
-        request_id,
-        INTERNAL_ERROR,
-        str(error) or type(error).__name__,
-        data={
-            "type": type(error).__name__,
-            "traceback": "".join(traceback.format_exception(error)),
-        },
+    message = str(error) or type(error).__name__
+    data = {
+        "type": type(error).__name__,
+        "traceback": "".join(traceback.format_exception(error)),
+    }
+    not_ready = _not_ready(error)
+    if not_ready is not None:
+        data = {**data, **not_ready.data, "detail": message}
+        message = not_ready.message
+    return _error(request_id, INTERNAL_ERROR, message, data=data)
+
+
+@dataclass(frozen=True)
+class _NotReady:
+    """What to tell a client of an atlas or a model that a request found not ready.
+
+    Attributes:
+        message: A sentence fit to show, which names no command.
+        data: The reason, and what it concerns, for a program to act on.
+    """
+
+    message: str
+    data: dict[str, Any]
+
+
+def _not_ready(error: BaseException) -> _NotReady | None:
+    """Describe an error that says an atlas or a weight file is not ready; None for any other."""
+    if isinstance(error, FileUnavailableError | FileMismatchError):
+        file = error.file
+        missing = isinstance(error, FileUnavailableError)
+        if file.kind == "atlas":
+            return _NotReady(
+                "The atlas for adult brains is not ready on this machine."
+                if missing
+                else "A file of the atlas for adult brains is not the one Belljar expects.",
+                {
+                    "reason": "atlas_missing" if missing else "atlas_mismatch",
+                    "age_range": ADULT,
+                    "file": file.name,
+                },
+            )
+        if file.kind == "weights":
+            return _NotReady(
+                f"The model {file.title} is not ready on this machine."
+                if missing
+                else f"The file of the model {file.title} is not the one Belljar expects.",
+                {
+                    "reason": "weights_missing" if missing else "weights_mismatch",
+                    "file": file.name,
+                },
+            )
+        return None
+    # The module is imported by whatever raised the error, and by nothing a light request
+    # needs.
+    provider = sys.modules.get("belljar.atlas.provider")
+    if provider is None or not isinstance(error, provider.AtlasUnavailableError):
+        return None
+    atlas_name = getattr(error, "atlas_name", None)
+    for age_range, atlas in AGE_RANGE_ATLASES.items():
+        if atlas.atlas_name == atlas_name:
+            return _NotReady(
+                f"The atlas for brains of {atlas.ages} is not ready on this machine.",
+                {"reason": "atlas_missing", "age_range": age_range, "atlas_name": atlas_name},
+            )
+    return _NotReady(
+        f"The atlas {atlas_name} is not ready on this machine.",
+        {"reason": "atlas_missing", "age_range": None, "atlas_name": atlas_name},
     )
 
 

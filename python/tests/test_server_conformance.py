@@ -23,9 +23,12 @@ import pytest
 import tifffile as tiff
 
 import belljar
+from belljar.atlas import files as atlas_files
 from belljar.pipeline import max_projection
+from belljar.registration import weights
 from belljar.server import (
     ETA_WINDOW,
+    INTERNAL_ERROR,
     BelljarServer,
     InvalidParams,
     SectionEta,
@@ -582,6 +585,103 @@ class _HeldMidLine(_Lines):
         super().write(text[half:])
         self._unfinished = False
         return len(text)
+
+
+class TestNotReady:
+    """What is answered when a request finds an atlas or a weight file not ready."""
+
+    @staticmethod
+    def _answer(server: BelljarServer, client: Client, error: Exception) -> dict[str, Any]:
+        def raises(progress: Progress) -> None:
+            raise error
+
+        server.register_job("test.raises", lambda params: raises)
+        answer = client.call("test.raises")["error"]
+        assert answer["code"] == INTERNAL_ERROR
+        assert answer["data"]["type"] == type(error).__name__
+        assert answer["data"]["detail"] == str(error)
+        assert "belljar " not in answer["message"] and "`" not in answer["message"]
+        return answer
+
+    def test_missing_weight_file_is_told_in_a_sentence_with_its_reason(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        error = weights.WeightsUnavailableError(
+            "sam_vit_b.pth is not in /m. Run `belljar models fetch`.", weights.SAM_VIT_B
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == (
+            f"The model {weights.SAM_VIT_B.title} is not ready on this machine."
+        )
+        assert (answer["data"]["reason"], answer["data"]["file"]) == (
+            "weights_missing",
+            "sam_vit_b",
+        )
+
+    def test_weight_file_that_is_another_is_told_as_a_mismatch(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        error = weights.WeightsMismatchError(
+            "/m/sam_vit_b.pth is not the registered file. Run `belljar models fetch`.",
+            weights.SAM_VIT_B,
+            None,
+            3,
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == (
+            f"The file of the model {weights.SAM_VIT_B.title} is not the one Belljar expects."
+        )
+        assert answer["data"]["reason"] == "weights_mismatch"
+
+    @pytest.mark.parametrize("missing", [True, False])
+    def test_file_of_the_adult_atlas_is_told_with_its_age_range(
+        self, server: BelljarServer, client: Client, missing: bool
+    ) -> None:
+        file = atlas_files.ANNOTATION_2022
+        error: Exception = (
+            atlas_files.AtlasFileUnavailableError("Run `belljar atlas fetch`.", file)
+            if missing
+            else atlas_files.AtlasFileMismatchError("Run `belljar atlas fetch`.", file, None, 3)
+        )
+
+        answer = self._answer(server, client, error)
+
+        assert answer["data"]["reason"] == ("atlas_missing" if missing else "atlas_mismatch")
+        assert (answer["data"]["age_range"], answer["data"]["file"]) == ("adult", file.name)
+        assert "adult" in answer["message"]
+
+    def test_brainglobe_atlas_of_no_age_range_is_told_by_its_name(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        from belljar.atlas.provider import AtlasUnavailableError
+
+        error = AtlasUnavailableError("Run belljar atlas fetch under ...", "kim_mouse_25um")
+
+        answer = self._answer(server, client, error)
+
+        assert answer["message"] == "The atlas kim_mouse_25um is not ready on this machine."
+        assert answer["data"]["reason"] == "atlas_missing"
+        assert (answer["data"]["age_range"], answer["data"]["atlas_name"]) == (
+            None,
+            "kim_mouse_25um",
+        )
+
+    def test_any_other_error_keeps_its_message_and_has_no_reason(
+        self, server: BelljarServer, client: Client
+    ) -> None:
+        def raises(progress: Progress) -> None:
+            raise OSError("the disk is full")
+
+        server.register_job("test.raises", lambda params: raises)
+
+        answer = client.call("test.raises")["error"]
+
+        assert answer["message"] == "the disk is full"
+        assert sorted(answer["data"]) == ["traceback", "type"]
 
 
 class TestProgress:

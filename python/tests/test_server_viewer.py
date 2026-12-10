@@ -464,8 +464,14 @@ class TestAtlasSlice:
             answer = client.call("view.atlas_slice", {"ap": 1, "angle_x": 0, "angle_y": 0})
 
         assert answer["error"]["code"] == INTERNAL_ERROR
-        assert answer["error"]["data"]["type"] == "AtlasUnavailableError"
+        data = answer["error"]["data"]
+        assert data["type"] == "AtlasUnavailableError"
         assert answer["error"]["message"] == (
+            "The atlas for brains of P4 to P6 is not ready on this machine."
+        )
+        assert (data["reason"], data["age_range"]) == ("atlas_missing", "p4_6")
+        assert data["atlas_name"] == "demba_allen_seg_dev_mouse_p4_20um"
+        assert data["detail"] == (
             "The atlas demba_allen_seg_dev_mouse_p4_20um is not on this machine, and nothing "
             "is downloaded with fetching off. Run belljar atlas fetch --age-range p4_6 to "
             "download it."

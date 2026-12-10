@@ -47,7 +47,15 @@ def known_atlas_name(name: str) -> AtlasName:
 
 
 class AtlasUnavailableError(OSError):
-    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded."""
+    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded.
+
+    Attributes:
+        atlas_name: The name of the atlas.
+    """
+
+    def __init__(self, message: str, atlas_name: str) -> None:
+        super().__init__(message)
+        self.atlas_name = atlas_name
 
 
 def fetch_command(atlas_name: str) -> str:
@@ -125,7 +133,8 @@ class AtlasProvider(AtlasSource):
             raise AtlasUnavailableError(
                 f"BrainGlobe's directory holds several versions of the atlas {name}, and "
                 "BrainGlobe loads none of them: "
-                f"{', '.join(str(folder) for folder in local.folders)}. Remove all but one."
+                f"{', '.join(str(folder) for folder in local.folders)}. Remove all but one.",
+                name,
             )
         folder = local.folders[0] if local.folders else None
         if folder is not None and local.missing:
@@ -134,7 +143,8 @@ class AtlasProvider(AtlasSource):
                 raise AtlasUnavailableError(
                     f"The atlas {name} is incomplete on this machine: {lacks}. Nothing is "
                     f"downloaded with fetching off. Run {fetch_command(name)} to download it "
-                    "again."
+                    "again.",
+                    name,
                 )
             logger.warning(
                 "The atlas %s is incomplete: %s. It is removed and downloaded again.", name, lacks
@@ -146,7 +156,8 @@ class AtlasProvider(AtlasSource):
         if folder is None and not fetch:
             raise AtlasUnavailableError(
                 f"The atlas {name} is not on this machine, and nothing is downloaded with "
-                f"fetching off. Run {fetch_command(name)} to download it."
+                f"fetching off. Run {fetch_command(name)} to download it.",
+                name,
             )
         logger.info("Loading atlas: %s", name)
         try:
@@ -158,7 +169,8 @@ class AtlasProvider(AtlasSource):
                 raise
             raise AtlasUnavailableError(
                 f"The atlas {name} is not on this machine and could not be downloaded through "
-                f"BrainGlobe: {error}. Run {fetch_command(name)} once the machine is online."
+                f"BrainGlobe: {error}. Run {fetch_command(name)} once the machine is online.",
+                name,
             ) from error
         logger.info(
             "Atlas loaded: %s (shape=%s, resolution=%sum)", name, atlas.shape, atlas.resolution
