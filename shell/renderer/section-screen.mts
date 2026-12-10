@@ -2,7 +2,7 @@ import type { InvokeOutcome, ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { projectHash } from "./projects-model.mjs";
-import { buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
+import { buildError, buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import {
   TINTS,
@@ -206,7 +206,8 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
   }
 
-  async function load(folder: string, stem: string, asking: number): Promise<void> {
+  /** `built` says the server has just built the tiles or found them current, so they are shown though the image looks changed. */
+  async function load(folder: string, stem: string, asking: number, built = false): Promise<void> {
     const outcome = await readMeta(folder, stem, asking);
     if (outcome === null) {
       return;
@@ -227,6 +228,10 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
     if (answer.tiles === "unreadable") {
       showFailure("The tiles cannot be read", "Build tiles");
+      return;
+    }
+    if (answer.tiles === "stale" && !built) {
+      showMissing("The image has changed");
       return;
     }
     const { pyramid } = answer;
@@ -262,7 +267,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     building = null;
     if (!outcome.ok) {
       if (!isSuperseded(outcome)) {
-        showFailure(outcome.error.message);
+        showFailure(buildError(outcome.error));
       } else if (stopped.has(keyOf(folder, stem))) {
         showMissing("Building stopped");
       } else {
@@ -276,7 +281,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       showFailure(failure);
       return;
     }
-    await load(folder, stem, asking);
+    await load(folder, stem, asking, true);
   }
 
   function build(): void {

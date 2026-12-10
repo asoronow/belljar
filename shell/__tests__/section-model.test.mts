@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  buildError,
   buildFailure,
   buildFraction,
   cellText,
@@ -32,7 +33,7 @@ test("an address that names no section is no section", () => {
   }
 });
 
-test("the sections of a project are listed with what was read of their images", () => {
+test("the sections of a project are listed with the size of their images", () => {
   const opened = {
     sections: [
       { stem: "s1", width: 3000, height: 2200, channels: 3 },
@@ -45,8 +46,8 @@ test("the sections of a project are listed with what was read of their images", 
   };
 
   assert.deepEqual(parseSections(opened, 6), [
-    { stem: "s1", meta: "3000 × 2200 · 3 channels", state: "empty" },
-    { stem: "s2", meta: "3000 × 2200 · 1 channel", state: "empty" },
+    { stem: "s1", meta: "3000 × 2200", state: "empty" },
+    { stem: "s2", meta: "3000 × 2200", state: "empty" },
     { stem: "s3", meta: "", state: "empty" },
   ]);
   assert.deepEqual(parseSections({ name: "Brain 6" }, 6), []);
@@ -83,6 +84,8 @@ test("a request that was set aside is told apart from one that failed", () => {
 test("the share of a build and the place of the pointer are told plainly", () => {
   assert.equal(buildFraction(1, 4), 0.25);
   assert.equal(buildFraction(9, 4), 1);
+  assert.equal(buildFraction(4, 4), 1);
+  assert.equal(buildFraction(0, 1), null, "nothing is known of a build before its first section is done");
   assert.equal(buildFraction(0, 0), null);
   assert.equal(buildFraction(-1, 4), null);
   assert.equal(positionText({ x: 1203, y: 882 }), "X 1203  Y 882");
@@ -182,7 +185,25 @@ test("the answer of the tiles of a section is none, ready with its pyramid, or u
 
   assert.deepEqual(tilesAnswer({ tiles: "none" }), { tiles: "none" });
   assert.equal(tilesAnswer({ tiles: "ready", meta }).tiles, "ready");
-  for (const answer of [{ tiles: "unreadable" }, { tiles: "ready", meta: { ...meta, version: 2 } }, { tiles: "ready" }, null, meta, "none"]) {
+  const stale = tilesAnswer({ tiles: "stale", meta });
+  assert.ok(stale.tiles === "stale");
+  assert.equal(stale.pyramid.width, 100);
+  for (const answer of [
+    { tiles: "unreadable" },
+    { tiles: "ready", meta: { ...meta, version: 2 } },
+    { tiles: "ready" },
+    { tiles: "stale" },
+    { tiles: "other", meta },
+    null,
+    meta,
+    "none",
+  ]) {
     assert.deepEqual(tilesAnswer(answer), { tiles: "unreadable" }, JSON.stringify(answer));
   }
+});
+
+test("an error inside the server is told of a build in fixed words, a refusal in its own", () => {
+  assert.equal(buildError({ code: -32603, message: "No module named 'brainglobe_atlasapi'" }), "The tiles could not be built");
+  assert.equal(buildError({ code: -32602, message: "the project has no section 's9'" }), "the project has no section 's9'");
+  assert.equal(buildError({ code: null, message: "The server is not running" }), "The server is not running");
 });

@@ -70,6 +70,7 @@ test("no project is listed until one is created, which reports each image and he
       ["project.create", 0, 3, "s1"],
       ["project.create", 1, 3, "s2"],
       ["project.create", 2, 3, "s3"],
+      ["project.create", 3, 3, null],
     ],
   );
   assert.deepEqual(await listed(bridge), ["/data/brain-7"]);
