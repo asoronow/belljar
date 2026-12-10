@@ -51,8 +51,7 @@ datagen = [
 train = [
     "wandb",
 ]
-# What the v1 scripts in the repository's py/ directory import and the package does not;
-# tests/legacy loads those scripts and passes over the ones it cannot import.
+# What the v1 scripts in the repository's py/ directory import and the package does not.
 legacy = [
     "matplotlib",
     "napari",
@@ -95,7 +94,7 @@ include = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --tb=short"
+addopts = "--tb=short"
 markers = [
     "slow: needs model weights and takes seconds per case (deselect with -m \"not slow\")",
 ]
