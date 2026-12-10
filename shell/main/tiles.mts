@@ -1,8 +1,5 @@
-import type { BigIntStats } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
-
-import { isRecord } from "../api.mjs";
 
 import { metaOf, parsePyramid } from "../renderer/pyramid.mjs";
 import { APP_HOST, APP_SCHEME } from "./assets.mjs";
@@ -82,8 +79,7 @@ export function parseTileUrl(url: string): TileRequest | null {
 export type TileMeta =
   | { readonly tiles: "none" }
   | { readonly tiles: "unreadable" }
-  | { readonly tiles: "ready"; readonly meta: Record<string, unknown> }
-  | { readonly tiles: "stale"; readonly meta: Record<string, unknown> };
+  | { readonly tiles: "ready"; readonly meta: Record<string, unknown> };
 
 interface Found {
   readonly path: string;
@@ -127,108 +123,13 @@ export async function tileFile(request: TileRequest, knows: (folder: string) => 
   return found !== null && found.size <= TILE_SIZE_LIMIT ? found.path : null;
 }
 
-export const STAT_TIMEOUT_MS = 2_000;
-
-/** A number of the meta as it is written there. */
-class NumberText {
-  constructor(readonly text: string) {}
-}
-
-// The images of a section in the order the server prefers them for its tiles. The first two
-// are kept in the project, in the folder of their name, as `<stem>.tif`.
-const SOURCE_KINDS = ["sharpened", "max", "source"] as const;
-const WHOLE = /^(?:0|[1-9]\d*)$/;
-
-/**
- * The parts of a path the meta records of an image kept inside the project:
- * a relative one, written with forward slashes, that names nothing above
- * where it starts. Any other is null, and is not looked at.
- */
-export function partsInside(path: unknown): readonly string[] | null {
-  if (typeof path !== "string" || path === "" || path.startsWith("/") || /[\\\0]/.test(path) || /^[A-Za-z]:/.test(path)) {
-    return null;
-  }
-  const parts = path.split("/");
-  return parts.every((part) => part !== "" && part !== "." && part !== "..") ? parts : null;
-}
-
-/** A file under a folder, by the parts of its path from there, or null when it is not there or a link leads it out. */
-async function fileInside(root: string, parts: readonly string[]): Promise<BigIntStats | null> {
-  const looked = (async (): Promise<BigIntStats | null> => {
-    try {
-      const path = await realpath(join(root, ...parts));
-      if (!path.startsWith(root + sep)) {
-        return null;
-      }
-      const found = await stat(path, { bigint: true });
-      return found.isFile() ? found : null;
-    } catch {
-      return null;
-    }
-  })();
-  // A folder on a drive that has gone away can keep a look waiting for as long as it likes.
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(resolve, STAT_TIMEOUT_MS, null);
-  });
-  try {
-    return await Promise.race([looked, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * Whether the server would build the tiles of a section anew, as far as the
- * project itself tells: an image it prefers to the one they were made of is
- * there now, or that image, kept inside the project, has another size or
- * time of change than the meta records. An image kept elsewhere is not
- * looked at; the server tells of it when it is asked to build.
- */
-async function isStale(folder: string, stem: string, meta: unknown): Promise<boolean> {
-  const source = isRecord(meta) ? meta["source"] : null;
-  if (!isRecord(source)) {
-    return false;
-  }
-  const rank = SOURCE_KINDS.findIndex((kind) => kind === source["kind"]);
-  if (rank < 0) {
-    return false;
-  }
-  let root: string;
-  try {
-    root = await realpath(folder);
-  } catch {
-    return false;
-  }
-  for (const preferred of SOURCE_KINDS.slice(0, rank)) {
-    if ((await fileInside(root, [preferred, `${stem}.tif`])) !== null) {
-      return true;
-    }
-  }
-  const parts = partsInside(source["path"]);
-  const { size_bytes: size, mtime_ns: changed } = source;
-  if (parts === null || typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || !(changed instanceof NumberText) || !WHOLE.test(changed.text)) {
-    return false;
-  }
-  const found = await fileInside(root, parts);
-  return found !== null && (found.size !== BigInt(size) || found.mtimeNs !== BigInt(changed.text));
-}
-
-/**
- * A time in nanoseconds is larger than a number holds exactly, so every
- * `mtime_ns` that is a number is kept as the text the meta writes it in.
- */
-function keepTimeText(key: string, value: unknown, context?: { readonly source?: unknown }): unknown {
-  return key === "mtime_ns" && typeof value === "number" && typeof context?.source === "string" ? new NumberText(context.source) : value;
-}
-
 /**
  * The meta of the tiles of a section, holding only what a viewer reads of
  * one. There is none before the tiles are built and for the moment in which
  * they are being replaced. One that is there and is larger than a meta can
  * be, or is not a meta within the bounds of a pyramid, is unreadable: the
- * tiles are to be built again. So are those of an image that has changed
- * since, which are stale.
+ * tiles are to be built again. Whether the image they were made of has
+ * changed since is the server's to tell.
  */
 export async function readTileMeta(folder: string, stem: string, knows: (folder: string) => boolean): Promise<TileMeta> {
   const found = await fileUnderTiles(folder, stem, ["meta.json"], knows);
@@ -246,12 +147,8 @@ export async function readTileMeta(folder: string, stem: string, knows: (folder:
     return { tiles: "none" };
   }
   try {
-    const meta: unknown = JSON.parse(text, keepTimeText);
-    const pyramid = parsePyramid(meta);
-    if (pyramid === null) {
-      return { tiles: "unreadable" };
-    }
-    return { tiles: (await isStale(folder, stem, meta)) ? "stale" : "ready", meta: metaOf(pyramid) };
+    const pyramid = parsePyramid(JSON.parse(text));
+    return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", meta: metaOf(pyramid) };
   } catch {
     return { tiles: "unreadable" };
   }

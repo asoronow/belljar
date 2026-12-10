@@ -5,6 +5,7 @@ import { failureSentence } from "./failure.mjs";
 import { projectHash } from "./projects-model.mjs";
 import { NOT_BUILT, buildFailure, buildFraction, isSuperseded, positionText, sectionMeta, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
+import type { TileKeeper } from "./tile-keeper.mjs";
 import {
   TINTS,
   defaultChannels,
@@ -36,7 +37,7 @@ interface ChannelControl {
 }
 
 /** One section: its image in the viewer, with its channels, or the one thing that stands in the way of it. */
-export function createSectionScreen(shell: ShellApi): SectionScreen {
+export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): SectionScreen {
   // An answer for a section asked for earlier, or after the screen was left, is not shown.
   let asked = 0;
   let current: { readonly folder: string; readonly stem: string } | null = null;
@@ -77,7 +78,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     position.textContent = positionText(report.pixel);
   });
   viewer.onTiles((report) => {
-    if (current !== null && building === null && report.missing > 0) {
+    if (current !== null && building === null && report.missing > 0 && !keeper.waiting(current.folder, current.stem)) {
       banner(
         actionBanner({
           tone: "warn",
@@ -163,6 +164,12 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     banner(actionBanner({ tone: "warn", text, action: { label: "Build tiles", variant: "primary", onPress: build } }));
   }
 
+  function showPreparing(): void {
+    stage.hidden = true;
+    viewer.setSource(null);
+    banner(el("p", { class: "banner-slot__note" }, "Preparing the image"));
+  }
+
   function showUnknown(): void {
     stage.hidden = true;
     viewer.setSource(null);
@@ -194,7 +201,7 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
         return null;
       }
       const delay = META_RETRY_DELAYS_MS[attempt];
-      if (!outcome.ok || tilesAnswer(outcome.result).tiles !== "none" || delay === undefined) {
+      if (!outcome.ok || tilesAnswer(outcome.result).tiles !== "none" || delay === undefined || keeper.waiting(folder, stem)) {
         return outcome;
       }
       if (bannerSlot.childElementCount === 0) {
@@ -207,8 +214,14 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
   }
 
-  /** `built` says the server has just built the tiles or found them current, so they are shown though the image looks changed. */
+  /** `built` says the server has just built the tiles or given them up, so how they stand is not asked of it again. */
   async function load(folder: string, stem: string, asking: number, built = false): Promise<void> {
+    if (!built) {
+      await keeper.keep(folder);
+      if (asking !== asked) {
+        return;
+      }
+    }
     const outcome = await readMeta(folder, stem, asking);
     if (outcome === null) {
       return;
@@ -224,15 +237,15 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
     }
     const answer = tilesAnswer(outcome.result);
     if (answer.tiles === "none") {
-      showMissing();
+      if (keeper.waiting(folder, stem)) {
+        showPreparing();
+      } else {
+        showMissing();
+      }
       return;
     }
     if (answer.tiles === "unreadable") {
       showFailure("The tiles cannot be read", "Build tiles");
-      return;
-    }
-    if (answer.tiles === "stale" && !built) {
-      showMissing("The image has changed");
       return;
     }
     const { pyramid } = answer;
@@ -329,6 +342,12 @@ export function createSectionScreen(shell: ShellApi): SectionScreen {
       void follow(folder, stem, asking, running);
     }
   }
+
+  keeper.onSettled((folder, stem) => {
+    if (building === null && current !== null && current.folder === folder && current.stem === stem) {
+      void load(folder, stem, asked, true);
+    }
+  });
 
   shell.onProgress((progress) => {
     if (building !== null && current !== null && progress.method === BUILD && (progress.section === null || progress.section === current.stem)) {

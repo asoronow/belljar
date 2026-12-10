@@ -71,6 +71,7 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
+  "view.tiles_status": 30_000,
   "view.atlas_slice": 120_000,
   "view.region_at": 120_000,
   "review.positions.get": 30_000,
@@ -419,6 +420,7 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "project.status": folderAndSections,
   "project.create": projectCreate,
   "view.build_tiles": buildTiles,
+  "view.tiles_status": buildTiles,
   "view.atlas_slice": atlasSlice,
   "view.region_at": regionAt,
   "review.positions.get": folderOnly,
@@ -474,6 +476,7 @@ const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = [
   "project.status",
   "projects.forget",
   "view.build_tiles",
+  "view.tiles_status",
   "review.positions.get",
   "review.positions.set",
 ];

@@ -55,6 +55,7 @@ export const SERVER_METHODS = [
   "project.status",
   "project.create",
   "view.build_tiles",
+  "view.tiles_status",
   "view.atlas_slice",
   "view.region_at",
   "review.positions.get",

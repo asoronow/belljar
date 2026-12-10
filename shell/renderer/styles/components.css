@@ -230,6 +230,19 @@
   letter-spacing: 0.12em;
 }
 
+.panel__note {
+  margin: 0;
+  padding: 10px 16px 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.panel__note[hidden] {
+  display: none;
+}
+
 /* File list */
 
 .file-list {

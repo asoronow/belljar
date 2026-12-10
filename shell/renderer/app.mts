@@ -13,6 +13,7 @@ import { createProjectsScreen } from "./projects-screen.mjs";
 import { sectionOfHash } from "./section-model.mjs";
 import { createSectionScreen } from "./section-screen.mjs";
 import { createSetupScreen, type Screen } from "./setup-screen.mjs";
+import { createTileKeeper } from "./tile-keeper.mjs";
 
 declare global {
   interface Window {
@@ -65,7 +66,9 @@ function routeOf(hash: string): Route {
   return ROUTES.find((route) => route !== "project" && route !== "section" && route !== "positions" && `#${route}` === hash) ?? "projects";
 }
 
-function start(root: HTMLElement, shell: ShellApi): void {
+function start(root: HTMLElement, given: ShellApi): void {
+  const keeper = createTileKeeper(given);
+  const { shell } = keeper;
   const summary = el("div", { class: "nav__summary", role: "status" });
   const links: Readonly<Record<Section, HTMLAnchorElement>> = {
     projects: el("a", { class: "nav__link", href: "#projects" }, TITLES.projects),
@@ -74,14 +77,15 @@ function start(root: HTMLElement, shell: ShellApi): void {
     credits: el("a", { class: "nav__link nav__link--last", href: "#credits" }, TITLES.credits),
   };
   const main = el("main", { class: "main" });
-  const project = createProjectScreen(shell);
+  const project = createProjectScreen(shell, keeper);
   const projects = createProjectsScreen(shell);
-  const section = createSectionScreen(shell);
-  const positions = createPositionsScreen(shell);
+  const section = createSectionScreen(shell, keeper);
+  const positions = createPositionsScreen(shell, keeper);
   let shownRoute: Route | null = null;
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
     "new-project": createNewProjectScreen(shell, (folder) => {
+      void keeper.keep(folder);
       // A creation the user walked away from does not pull them back: the Projects screen
       // tells of it instead.
       if (shownRoute === "new-project") {

@@ -21,6 +21,7 @@ import {
 import { projectHash } from "./projects-model.mjs";
 import { isSuperseded, sectionHash, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
+import type { TileKeeper } from "./tile-keeper.mjs";
 import { defaultChannels, tilesBase } from "./viewer-model.mjs";
 import { createViewer } from "./viewer.mjs";
 
@@ -104,7 +105,7 @@ async function pictureOf(base64: unknown): Promise<ImageBitmap | null> {
  * be cut at, where the position along the brain and the two angles of the
  * cut are corrected and saved.
  */
-export function createPositionsScreen(shell: ShellApi): PositionsScreen {
+export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): PositionsScreen {
   // An answer for a project or a plane asked for earlier, or after the screen was left, is not shown.
   let asked = 0;
   let sliceAsked = 0;
@@ -299,8 +300,9 @@ export function createPositionsScreen(shell: ShellApi): PositionsScreen {
       return;
     }
     const answer = outcome.ok ? tilesAnswer(outcome.result) : null;
-    if (answer === null || (answer.tiles !== "ready" && answer.tiles !== "stale")) {
+    if (answer === null || answer.tiles !== "ready") {
       viewer.element.hidden = true;
+      noTiles.textContent = keeper.waiting(of, stem) ? "Preparing image" : "No tiles yet";
       noTiles.hidden = false;
       return;
     }
@@ -308,6 +310,18 @@ export function createPositionsScreen(shell: ShellApi): PositionsScreen {
     viewer.setChannels(defaultChannels(answer.pyramid.channels));
     viewer.setSource({ pyramid: answer.pyramid, base: tilesBase(of, stem), revision: ++revision });
   }
+
+  function showAgain(of: string, stem: string | null): void {
+    if (of === folder && shownStem !== null && (stem === null ? !noTiles.hidden : stem === shownStem)) {
+      shownStem = null;
+      void showSection();
+    }
+  }
+
+  keeper.onSettled(showAgain);
+  keeper.onChange((of) => {
+    showAgain(of, null);
+  });
 
   function select(index: number): void {
     if (now === null || index < 0 || index >= now.sections.length || index === selected) {
@@ -366,6 +380,7 @@ export function createPositionsScreen(shell: ShellApi): PositionsScreen {
     back.setAttribute("href", projectHash(of));
     viewer.setSource(null);
     render();
+    void keeper.keep(of);
     const outcome = await shell.invoke("review.positions.get", { folder: of });
     if (asking !== asked) {
       return;
