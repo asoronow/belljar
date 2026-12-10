@@ -1,3 +1,5 @@
+import type { AgeRange } from "./ages.mjs";
+
 export interface Choice<Value extends string> {
   readonly value: Value;
   readonly label: string;
@@ -10,7 +12,7 @@ export const AGE_CHOICES = [
   { value: "p18_27", label: "P18-27" },
   { value: "p28_55", label: "P28-55" },
   { value: "adult", label: "ADULT" },
-] as const satisfies readonly Choice<string>[];
+] as const satisfies readonly Choice<AgeRange>[];
 
 export const HEMISPHERE_CHOICES = [
   { value: "one", label: "One hemisphere" },

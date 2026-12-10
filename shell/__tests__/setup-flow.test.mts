@@ -38,7 +38,7 @@ afterEach(async () => {
 });
 
 test("the status of the atlas tells every age range, and a fetch for one makes it ready", async () => {
-  const { bridge, progress } = shell({ FAKE_SERVER_ATLASES: "p28_55" });
+  const { bridge, progress } = shell({ FAKE_SERVER_ATLASES: "p28_55", FAKE_SERVER_ATLAS_PROGRESS: "1" });
 
   const status = await bridge("atlas.status", undefined);
   assert.ok(status.ok);
@@ -68,11 +68,11 @@ test("an atlas whose download fails answers without success, and its row offers 
     { type: "started", range: "p7_10" } as const,
     { type: "ended", range: "p7_10", end: "failed" } as const,
   ].reduce(atlasesAfter, INITIAL_ATLASES);
-  assert.equal(atlasRows(state, { serverReady: true, adultBusy: false }).find((row) => row.range === "p7_10")?.action?.label, "Try again");
+  assert.equal(atlasRows(state, { serverReady: true, adult: "idle" }).find((row) => row.range === "p7_10")?.action?.label, "Try again");
 });
 
 test("a download of an atlas the window stops is answered as cancelled and leaves it missing", async () => {
-  const { bridge, client } = shell({ FAKE_SERVER_FETCH_STEP_MS: "50" });
+  const { bridge, client } = shell({ FAKE_SERVER_FETCH_STEP_MS: "50", FAKE_SERVER_ATLAS_PROGRESS: "1" });
   const first = new Promise<void>((resolve) => {
     client.once("progress", () => {
       resolve();

@@ -1,3 +1,4 @@
+import { AGE_RANGES, isAgeRange, type AgeRange } from "./ages.mjs";
 import { isRecord } from "./json.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -8,8 +9,7 @@ import type { Mark } from "./setup-model.mjs";
  * asked for, and are sent one by one.
  */
 
-export const AGE_RANGES = ["adult", "p4_6", "p7_10", "p11_17", "p18_27", "p28_55"] as const;
-export type AgeRange = (typeof AGE_RANGES)[number];
+export { AGE_RANGES, isAgeRange, type AgeRange };
 
 export const AGE_RANGE_LABELS: Readonly<Record<AgeRange, string>> = {
   adult: "Adult",
@@ -20,14 +20,16 @@ export const AGE_RANGE_LABELS: Readonly<Record<AgeRange, string>> = {
   p28_55: "P28 to P55",
 };
 
-export function isAgeRange(value: unknown): value is AgeRange {
-  return AGE_RANGES.some((range) => range === value);
-}
-
 export type OnDisk = Readonly<Partial<Record<AgeRange, boolean>>>;
 
 export interface AtlasDownload {
   readonly range: AgeRange;
+  /**
+   * Whether the server reported on the download. It says nothing when it
+   * starts a job, so until its first report the request may still wait behind
+   * another job.
+   */
+  readonly reported: boolean;
   /** The share of the download done, from 0 to 1; null while it cannot be told. */
   readonly fraction: number | null;
 }
@@ -96,9 +98,9 @@ export function atlasesAfter(state: AtlasesState, event: AtlasEvent): AtlasesSta
     case "withdraw":
       return { ...state, waiting: without(state.waiting, event.range) };
     case "started":
-      return { ...state, waiting: without(state.waiting, event.range), running: { range: event.range, fraction: null } };
+      return { ...state, waiting: without(state.waiting, event.range), running: { range: event.range, reported: false, fraction: null } };
     case "progress":
-      return state.running === null ? state : { ...state, running: { ...state.running, fraction: event.fraction } };
+      return state.running === null ? state : { ...state, running: { ...state.running, reported: true, fraction: event.fraction } };
     case "ended": {
       if (state.running?.range !== event.range) {
         return state;
@@ -132,8 +134,12 @@ export interface AtlasRow {
 export interface RowsContext {
   /** Whether the server answers: nothing is offered while it does not. */
   readonly serverReady: boolean;
-  /** Whether the files of the adult atlas are being fetched, which the banner of the screen tells. */
-  readonly adultBusy: boolean;
+  /**
+   * How the fetch of the files of the adult atlas stands, which the banner of
+   * the screen tells: not asked for, asked for and not reported on by the
+   * server yet, or reported on.
+   */
+  readonly adult: "idle" | "waiting" | "downloading";
 }
 
 const MARKS = {
@@ -162,11 +168,14 @@ function rowOf(range: AgeRange, state: AtlasesState, context: RowsContext): Atla
   const here = state.onDisk?.[range];
   if (range === "adult") {
     // The adult atlas is fetched with the files of the screen, through its banner.
-    const mark = context.adultBusy ? MARKS.downloading : here === undefined ? MARKS.checking : here ? MARKS.ready : MARKS.missingAdult;
+    const fetched = { idle: null, waiting: MARKS.waiting, downloading: MARKS.downloading }[context.adult];
+    const mark = here === undefined ? MARKS.checking : here ? MARKS.ready : (fetched ?? MARKS.missingAdult);
     return { range, label, mark, action: null };
   }
   if (state.running?.range === range) {
-    return { range, label, mark: MARKS.downloading, action: action("cancel", label), progress: state.running.fraction };
+    return state.running.reported
+      ? { range, label, mark: MARKS.downloading, action: action("cancel", label), progress: state.running.fraction }
+      : { range, label, mark: MARKS.waiting, action: action("cancel", label) };
   }
   if (state.waiting.includes(range)) {
     return { range, label, mark: MARKS.waiting, action: action("cancel", label) };

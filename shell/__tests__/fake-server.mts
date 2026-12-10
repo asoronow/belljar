@@ -46,17 +46,19 @@ function modelsStatus(): Record<string, unknown> {
 }
 
 // FAKE_SERVER_ATLASES lists the young age ranges whose atlas is on the machine, or is "all";
-// FAKE_SERVER_ATLAS_FAILS lists those whose download fails.
-const AGE_RANGES: readonly (readonly [string, string, string])[] = [
-  ["adult", "P56 and older", "allen_mouse_ccfv3_2022_10um"],
-  ["p28_55", "P28 to P55", "demba_allen_seg_dev_mouse_p28_20um"],
-  ["p18_27", "P18 to P27", "demba_allen_seg_dev_mouse_p21_20um"],
-  ["p11_17", "P11 to P17", "demba_allen_seg_dev_mouse_p14_20um"],
-  ["p7_10", "P7 to P10", "demba_allen_seg_dev_mouse_p8_20um"],
-  ["p4_6", "P4 to P6", "demba_allen_seg_dev_mouse_p4_20um"],
-];
+// FAKE_SERVER_ATLAS_FAILS lists those whose download fails. The download of a young atlas
+// reports no progress, as that of the real server reports none, unless
+// FAKE_SERVER_ATLAS_PROGRESS is 1.
+// The age ranges are those the real server told of, as the contract fixture keeps them.
+const atlasContract: unknown = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "atlas-contract.json"), "utf8"));
+const AGE_RANGES: readonly (readonly [string, string, string])[] = (
+  isRecord(atlasContract) && Array.isArray(atlasContract["age_ranges"]) ? atlasContract["age_ranges"] : []
+).flatMap((told: unknown): [string, string, string][] =>
+  isRecord(told) ? [[String(told["age_range"]), String(told["ages"]), String(told["atlas_name"])]] : [],
+);
 const namedAtlases = (env["FAKE_SERVER_ATLASES"] ?? "").split(",").filter((name) => name !== "");
 const youngAtlases = new Set(namedAtlases.includes("all") ? AGE_RANGES.map(([range]) => range) : namedAtlases);
+const atlasReports = env["FAKE_SERVER_ATLAS_PROGRESS"] === "1";
 const failingAtlases = new Set((env["FAKE_SERVER_ATLAS_FAILS"] ?? "").split(",").filter((name) => name !== ""));
 
 function atlasStatus(): Record<string, unknown> {
@@ -321,7 +323,7 @@ function refuse(id: unknown, message: string): void {
   send({ jsonrpc: "2.0", id, error: { code: -32602, message } });
 }
 
-/** Make the atlas of a young age range ready: a download that counts its bytes and can be stopped. */
+/** Make the atlas of a young age range ready: a download that can be stopped. */
 async function fetchAtlas(id: unknown, range: string): Promise<void> {
   runningJobs.add(id);
   try {
@@ -330,7 +332,9 @@ async function fetchAtlas(id: unknown, range: string): Promise<void> {
         send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
         return;
       }
-      progress(id, step * 25, 100, `Downloading ${range}`);
+      if (atlasReports) {
+        progress(id, step * 25, 100, `Downloading ${range}`);
+      }
       await delay(fetchStepMs);
     }
     const failed = failingAtlases.has(range);

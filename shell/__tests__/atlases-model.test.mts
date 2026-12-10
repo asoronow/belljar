@@ -11,10 +11,11 @@ import {
   type AtlasEvent,
   type AtlasesState,
   type OnDisk,
+  type RowsContext,
 } from "../renderer/atlases-model.mjs";
 
 const NONE_YOUNG: OnDisk = { adult: true, p4_6: false, p7_10: false, p11_17: false, p18_27: false, p28_55: false };
-const READY = { serverReady: true, adultBusy: false };
+const READY: RowsContext = { serverReady: true, adult: "idle" };
 
 function after(events: readonly AtlasEvent[], from: AtlasesState = INITIAL_ATLASES): AtlasesState {
   return events.reduce(atlasesAfter, from);
@@ -73,12 +74,18 @@ test("the missing adult atlas is marked as a failure and its row offers nothing:
   const [adult] = atlasRows(known({ ...NONE_YOUNG, adult: false }), READY);
 
   assert.deepEqual([adult?.mark.word, adult?.mark.tone, adult?.action], ["MISSING", "fail", null]);
-  const [busy] = atlasRows(known({ ...NONE_YOUNG, adult: false }), { serverReady: true, adultBusy: true });
-  assert.equal(busy?.mark.word, "DOWNLOADING");
+});
+
+test("the adult atlas asked for waits until the server reports on its fetch, and downloads from then", () => {
+  const missing = known({ ...NONE_YOUNG, adult: false });
+  const word = (adult: RowsContext["adult"]): unknown => atlasRows(missing, { serverReady: true, adult })[0]?.mark.word;
+
+  assert.deepEqual([word("idle"), word("waiting"), word("downloading")], ["MISSING", "WAITING", "DOWNLOADING"]);
+  assert.equal(atlasRows(known(), { serverReady: true, adult: "waiting" })[0]?.mark.word, "READY", "what is there waits for nothing");
 });
 
 test("nothing is offered while the server does not answer", () => {
-  assert.equal(words(known(), { serverReady: false, adultBusy: false })["p4_6"], "MISSING");
+  assert.equal(words(known(), { serverReady: false, adult: "idle" })["p4_6"], "MISSING");
 });
 
 test("the atlases asked for are sent one at a time, in the order they were asked for", () => {
@@ -89,6 +96,8 @@ test("the atlases asked for are sent one at a time, in the order they were asked
 
   state = after([{ type: "started", range: "p7_10" }], state);
   assert.equal(nextDownload(state), null, "one downloads at a time");
+  assert.equal(words(state)["p7_10"], "WAITING / Cancel", "sent, and not reported on by the server yet");
+  state = after([{ type: "progress", fraction: null }], state);
   assert.equal(words(state)["p7_10"], "DOWNLOADING / Cancel");
   assert.equal(words(state)["p4_6"], "WAITING / Cancel");
   assert.equal(words(state)["p11_17"], "MISSING / Download");
@@ -98,11 +107,13 @@ test("the atlases asked for are sent one at a time, in the order they were asked
   assert.equal(nextDownload(state), "p4_6");
 });
 
-test("a download tells its share in its row, and nothing before the server counts", () => {
+test("a download tells its share in its row once the server reports on it, and shows no bar before", () => {
   let state = after([{ type: "ask", range: "p4_6" }, { type: "started", range: "p4_6" }], known());
   const row = (): unknown => atlasRows(state, READY).find((made) => made.range === "p4_6")?.progress;
 
-  assert.equal(row(), null);
+  assert.equal(row(), undefined);
+  state = after([{ type: "progress", fraction: null }], state);
+  assert.equal(row(), null, "reported on, with a share that cannot be told");
   state = after([{ type: "progress", fraction: 0.4 }], state);
   assert.equal(row(), 0.4);
   assert.equal(atlasRows(state, READY).find((made) => made.range === "p7_10")?.progress, undefined);

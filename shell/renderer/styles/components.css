@@ -324,6 +324,11 @@
   background: var(--blue);
 }
 
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .atlas-row .button {
   grid-column: 4;
 }

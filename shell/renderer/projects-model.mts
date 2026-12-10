@@ -1,4 +1,5 @@
 import type { InvokeOutcome } from "../api.mjs";
+import { isAgeRange, type AgeRange } from "./ages.mjs";
 import { isRecord } from "./json.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -66,7 +67,7 @@ const STEP_LABELS: Readonly<Record<string, string>> = {
   count: "Count",
 };
 
-const AGE_LABELS: Readonly<Record<string, string>> = {
+const AGE_LABELS: Readonly<Record<AgeRange, string>> = {
   adult: "Adult",
   p4_6: "P4-6",
   p7_10: "P7-10",
@@ -291,7 +292,7 @@ export function projectMeta(status: ProjectStatus, settings: ProjectSettings | n
   const parts = [sectionsText(status.sectionCount)];
   if (settings !== null) {
     parts.push(
-      AGE_LABELS[settings.age] ?? settings.age,
+      isAgeRange(settings.age) ? AGE_LABELS[settings.age] : settings.age,
       settings.pixelSizeUm === null ? "Pixel size not set" : `${String(settings.pixelSizeUm)} µm / px`,
       HEMISPHERE_LABELS[settings.hemispheres] ?? settings.hemispheres,
       IMAGE_TYPE_LABELS[settings.imageType] ?? settings.imageType,
