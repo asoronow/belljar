@@ -383,16 +383,18 @@ class TestAtlasSlice:
         assert (shown["width"], shown["height"]) == (12, 30)
         assert shown["pixel_um"] == pytest.approx(10.0 * 25 / 12)
 
-    def test_whole_brain_is_shown_unless_the_left_half_is_asked_for(
+    def test_whole_brain_is_shown_unless_a_half_is_asked_for(
         self, client: Client, atlas: CountingAtlas
     ) -> None:
         plane = {"ap": 50, "angle_x": 0, "angle_y": 0}
 
         whole = client.call("view.atlas_slice", plane)
-        half = client.call("view.atlas_slice", {**plane, "hemisphere": "L"})
+        halves = [
+            client.call("view.atlas_slice", {**plane, "hemisphere": side}) for side in ("L", "R")
+        ]
 
         assert whole["result"]["width"] == 50
-        assert half["result"]["width"] == 25
+        assert [half["result"]["width"] for half in halves] == [25, 25]
 
     def test_no_project_is_read_for_a_slice(
         self, client: Client, atlas: CountingAtlas, folder: Path, monkeypatch: pytest.MonkeyPatch
@@ -410,7 +412,7 @@ class TestAtlasSlice:
         [
             {"angle_x": 0, "angle_y": 0},
             {"ap": 50, "angle_x": 0},
-            {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": "R"},
+            {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": "X"},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "hemisphere": None},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "max_size": 0},
             {"ap": 50, "angle_x": 0, "angle_y": 0, "folder": "/project"},
