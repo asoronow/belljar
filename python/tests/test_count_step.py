@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import pickle
+import tracemalloc
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -709,16 +711,28 @@ class TestOneImage:
             ):
                 check_one_image(*files)
 
-    def test_size_stated_and_not_the_size_of_the_labels_is_the_one_compared(
+    def test_labels_of_another_shape_than_the_size_their_file_states_are_refused(
         self, tmp_path: Path
     ) -> None:
-        described = LabelDescription("synthetic_atlas", None, 300, 100, "W")
+        described = LabelDescription("synthetic_atlas", None, 12000, 9000, "W")
         path = tmp_path / "Annotation_s1.tif"
-        path.write_bytes(encode_label_file(np.zeros((40, 40), np.uint32), described))
+        path.write_bytes(encode_label_file(np.zeros((100, 100), np.uint32), described))
 
-        check_one_image(tmp_path / "s1.json", self._cells(300, 100), path, read_labels(path))
-        with pytest.raises(ValueError, match="was made for an image of 300 by 100"):
-            check_one_image(tmp_path / "s1.json", self._cells(100, 100), path, read_labels(path))
+        with pytest.raises(
+            ValueError,
+            match="Annotation_s1.tif holds labels of 100 by 100 pixels and was made for an image "
+            "of 12000 by 9000 pixels, which is of another shape",
+        ):
+            check_one_image(tmp_path / "s1.json", self._cells(12000, 9000), path, read_labels(path))
+
+    @pytest.mark.parametrize("shape", [(1, 1), (1, 3), (15, 400), (400, 15), (16,), (20, 20, 3)])
+    def test_array_that_is_no_label_image_of_a_section_pairs_with_nothing(
+        self, tmp_path: Path, shape: tuple[int, ...]
+    ) -> None:
+        files = (tmp_path / "s1.pkl", self._cells(300, 100), tmp_path / "Annotation_s1.pkl")
+
+        with pytest.raises(ValueError, match="at least 16 pixels a side"):
+            check_one_image(*files, np.zeros(shape, np.uint32))
 
     @pytest.mark.parametrize("shape", [(50, 150), (33, 100), (34, 101), (200, 600), (201, 599)])
     def test_labels_that_state_no_size_are_counted_at_any_scale_of_the_image(
@@ -768,8 +782,12 @@ class TestOneImage:
             ((633, 607), (12145, 12000), False),
             ((9000, 12000), (12000, 9000), True),
             ((9000, 12000), (9000, 12000), False),
-            ((1, 3), (300, 100), True),
-            ((10, 10), (300, 100), False),
+            ((100, 99), (100, 99), False),
+            ((99, 100), (100, 99), True),
+            ((100, 100), (100, 99), True),
+            ((100, 100), (100, 98), False),
+            ((16, 48), (300, 100), True),
+            ((30, 30), (300, 100), False),
         ],
     )
     def test_shape_is_that_of_the_image_within_a_pixel_of_rounding_at_one_scale(
@@ -783,3 +801,140 @@ class TestOneImage:
         else:
             with pytest.raises(ValueError, match="they are not of the same image"):
                 check_one_image(*files)
+
+
+class TestPixelCentres:
+    """A pixel of the image reads the pixel of the labels its centre falls in."""
+
+    SCALE = 20
+    # Labels 30 wide and 20 high, in four quarters, for an image 600 wide and 400 high.
+    LEFT, TOP = 15, 10
+
+    @classmethod
+    def _labels(cls) -> np.ndarray:
+        labels = np.empty((20, 30), np.uint32)
+        labels[: cls.TOP, : cls.LEFT] = synthetic.LAYER_1
+        labels[: cls.TOP, cls.LEFT :] = synthetic.LAYER_2
+        labels[cls.TOP :, : cls.LEFT] = synthetic.AREA_A
+        labels[cls.TOP :, cls.LEFT :] = synthetic.AREA_B
+        return labels
+
+    @pytest.mark.parametrize("described", [True, False], ids=["label file", "array file"])
+    @pytest.mark.parametrize(
+        ("pixel", "acronym"),
+        [
+            ((299, 199), "A1"),
+            ((300, 199), "A2"),
+            ((299, 200), "A"),
+            ((300, 200), "B"),
+            ((290, 190), "A1"),
+            ((310, 210), "B"),
+            ((0, 0), "A1"),
+            ((599, 0), "A2"),
+            ((0, 399), "A"),
+            ((599, 399), "B"),
+            ((599, 199), "A2"),
+            ((299, 399), "A"),
+        ],
+    )
+    def test_cell_a_pixel_inside_a_boundary_of_labels_a_twentieth_the_size_is_in_its_region(
+        self, tmp_path: Path, pixel: tuple[int, int], acronym: str, described: bool
+    ) -> None:
+        column, row = pixel
+        cell = DetectionResult(
+            [[column + 0.5 - 3, row + 0.5 - 3, column + 0.5 + 3, row + 0.5 + 3]], [0.9], 600, 400
+        )
+        _, annotations = synthetic.write_section(tmp_path, "s1", [cell], self._labels())
+        if not described:
+            (annotations / "Annotation_s1.tif").unlink()
+            np.save(annotations / "Annotation_s1.npy", self._labels())
+
+        result = _run(tmp_path, include_layers=True)
+
+        assert result.success and result.warnings == []
+        count = _by_region(_counts(tmp_path), 0, "count")
+        leaves = {name: count[name] for name in ("A1", "A2", "B")}
+        own_a = int(count["A"]) - int(count["A1"]) - int(count["A2"])
+        assert {**leaves, "A": str(own_a)} == {
+            name: "1" if name == acronym else "0" for name in ("A1", "A2", "A", "B")
+        }
+        assert count["outside"] == "0"
+
+    def test_area_of_a_label_is_the_image_pixels_whose_centres_fall_on_it(
+        self, tmp_path: Path
+    ) -> None:
+        cells = [DetectionResult([], [], 600, 400)]
+        synthetic.write_section(tmp_path, "s1", cells, self._labels())
+
+        assert _run(tmp_path, include_layers=True).success
+
+        area = {k: int(v) for k, v in _by_region(_counts(tmp_path), 0, "area_px").items()}
+        assert (area["A1"], area["A2"], area["B"]) == (300 * 200,) * 3
+        assert area["A"] == 3 * 300 * 200 and area["root"] == 600 * 400
+        assert area["outside"] == 0
+
+    @pytest.mark.parametrize(("width", "height"), [(601, 399), (45, 30), (31, 21), (30, 20)])
+    def test_areas_add_up_to_the_image_at_a_scale_that_is_no_whole_number(
+        self, tmp_path: Path, width: int, height: int
+    ) -> None:
+        cells = [DetectionResult([[1.0, 1.0, 3.0, 3.0]], [0.9], width, height)]
+        synthetic.write_section(tmp_path, "s1", cells, self._labels())
+        (tmp_path / "aligned" / "Annotation_s1.tif").unlink()
+        np.save(tmp_path / "aligned" / "Annotation_s1.npy", self._labels())
+
+        assert _run(tmp_path).success
+
+        area = {k: int(v) for k, v in _by_region(_counts(tmp_path), 0, "area_px").items()}
+        assert area["root"] + area["outside"] == width * height
+
+    def test_image_of_a_million_pixels_a_side_is_counted_without_laying_the_labels_out(
+        self, tmp_path: Path
+    ) -> None:
+        side = 1_000_000
+        corner = [side - 4.0, side - 4.0, side - 1.0, side - 1.0]
+        cells = [DetectionResult([corner], [0.9], side, side)]
+        _, annotations = synthetic.write_section(tmp_path, "s1", cells, self._labels())
+        (annotations / "Annotation_s1.tif").unlink()
+        np.save(annotations / "Annotation_s1.npy", np.full((20, 20), synthetic.AREA_B, np.uint32))
+        tracemalloc.start()
+
+        result = _run(tmp_path)
+
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        assert result.success and peak < 64 << 20
+        (row,) = (row for row in _counts(tmp_path) if row["acronym"] == "B")
+        assert (row["count"], row["area_px"]) == ("1", str(side * side))
+
+
+class TestStaleArrayLabels:
+    def test_array_labels_older_than_other_files_of_their_alignment_are_counted_with_a_warning(
+        self, tmp_path: Path
+    ) -> None:
+        _, annotations = synthetic.write_section(tmp_path, "s1")
+        (annotations / "Annotation_s1.tif").unlink()
+        np.save(annotations / "Annotation_s1.npy", synthetic.labels())
+        os.utime(annotations / "Annotation_s1.npy", (1_000_000, 1_000_000))
+        for name in ("Report_s1.json", "Atlas_s1.png", "Report_s10.json", "Notes_s1.txt"):
+            (annotations / name).write_bytes(b"")
+        os.utime(annotations / "Atlas_s1.png", (500_000, 500_000))
+
+        result = _run(tmp_path)
+
+        assert result.success
+        assert result.warnings == [
+            "s1: Annotation_s1.npy is older than Report_s1.json beside it; the labels counted "
+            "are not those of the alignment that wrote those files"
+        ]
+        assert {row["section"] for row in _counts(tmp_path)} == {"s1"}
+
+    def test_array_labels_as_new_as_the_files_beside_them_are_counted_without_a_warning(
+        self, tmp_path: Path
+    ) -> None:
+        _, annotations = synthetic.write_section(tmp_path, "s1")
+        (annotations / "Annotation_s1.tif").unlink()
+        (annotations / "Report_s1.json").write_bytes(b"")
+        os.utime(annotations / "Report_s1.json", (1_000_000, 1_000_000))
+        np.save(annotations / "Annotation_s1.npy", synthetic.labels())
+
+        assert _run(tmp_path).warnings == []

@@ -24,17 +24,27 @@ not.
 Grid
 ----
 Areas are counted in pixels of the image the cells were detected on. The
-labels are brought to the width and height the prediction file states by
-nearest-neighbour resampling before anything is counted.
+labels may be made on a smaller copy of that image, so a pixel of the image
+has the label of the pixel of the labels its centre falls in: with a pixel
+``i`` reaching from ``i`` to ``i + 1`` and its centre at ``i + 0.5``, column
+``i`` of an image ``W`` wide reads column ``floor((i + 0.5) * w / W)`` of
+labels ``w`` wide, and rows likewise. The cell is looked up by the pixel its
+centre is on, and the area of a label is the number of image pixels that
+read it; the labels are never laid out at the size of the image.
 
 The labels and the cells of a section have to be of one image, and a section
-whose files are not is left out with a warning that names both. Labels may
-be made on a smaller copy of the image the cells were detected on, so the
-two are of one image when the width and height of the one are those of the
-other at one scale, each within a pixel of rounding. The size compared is
-the one a label file states for the image it was made for, and the size of
-the labels themselves where a file states none, as the files of earlier
-versions do not.
+whose files are not is left out with a warning that names both. Two sizes
+are of one image when the smaller is the larger at one scale, each of its
+sides less than a pixel from the scaled side, as rounding or cutting off the
+fraction leaves it. The size of the image of the cells is held against the
+one a label file states for the image it was made for, and the labels
+themselves against that stated size; labels whose file states none, as the
+files of earlier versions do not, are held against the image of the cells.
+Labels less than 16 pixels wide or high are not the labels of a section.
+
+Labels read from an ``.npy`` file that is older than files the align step
+writes for the section, found beside it, are counted with a warning that
+names the files: a later alignment did not replace them.
 
 Files read
 ----------
@@ -76,7 +86,7 @@ from belljar.io.label_files import read_label_description, read_labels
 from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
-from belljar.registration.preprocessing import resize_nearest_neighbor
+from belljar.pipeline.section_alignment import SectionFiles
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
@@ -103,6 +113,11 @@ _ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
 
 _LABELS_LISTED = 10
 _FAILURES_LISTED = 3
+
+_ANNOTATION_PREFIX = "Annotation_"
+_MIN_LABEL_SIDE = 16
+# Pixels of the labels gone through at once where their areas are counted.
+_BAND_PIXELS = 1 << 22
 
 
 class SectionPairingError(ValueError):
@@ -221,31 +236,84 @@ def check_one_image(
         annotation: The labels.
 
     Raises:
-        ValueError: If the image the labels were made for is of another
-            shape than the image of the cells. Channels that do not state
-            one image size are left to :func:`count_section`.
+        ValueError: If the labels are no image of at least 16 pixels a
+            side, or the labels, the image a label file states and the
+            image of the cells are not of one image as the module tells it.
+            Channels that do not state one image size are left to
+            :func:`count_section`.
     """
+    if annotation.ndim != 2 or min(annotation.shape) < _MIN_LABEL_SIDE:
+        raise ValueError(
+            f"{annotations.name} holds an array of shape {annotation.shape}, where the labels "
+            f"of a section, at least {_MIN_LABEL_SIDE} pixels a side, are expected"
+        )
     sizes = {(detection.image_width, detection.image_height) for detection in detections}
-    if len(sizes) != 1 or annotation.ndim != 2:
+    if len(sizes) != 1:
         return
-    width, height = next(iter(sizes))
+    image = next(iter(sizes))
+    rows, columns = annotation.shape
     described = (
         read_label_description(annotations) if annotations.suffix.lower() == ".tif" else None
     )
     if described is None:
-        rows, columns = annotation.shape
+        made_for = (columns, rows)
         of_labels = f"is {columns} by {rows} pixels"
     else:
-        columns, rows = described.source_width, described.source_height
-        of_labels = f"was made for an image of {columns} by {rows} pixels"
-    # Two sizes are one image at two scales when each side of the smaller is the scaled side
-    # of the larger within a pixel: |columns/width - rows/height| <= 1/width + 1/height.
-    if abs(columns * height - rows * width) > max(width + height, columns + rows):
+        made_for = (described.source_width, described.source_height)
+        of_labels = f"was made for an image of {made_for[0]} by {made_for[1]} pixels"
+        if not _one_image((columns, rows), made_for):
+            raise ValueError(
+                f"{annotations.name} holds labels of {columns} by {rows} pixels and {of_labels}, "
+                "which is of another shape"
+            )
+    if not _one_image(made_for, image):
         raise ValueError(
             f"{annotations.name} {of_labels} and {predictions.name} holds the cells of an "
-            f"image of {width} by {height}, which is of another shape: they are not of the "
+            f"image of {image[0]} by {image[1]}, which is of another shape: they are not of the "
             "same image"
         )
+
+
+def _one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
+    """Whether two sizes, each a width and a height, are one image at two scales.
+
+    The smaller is the larger at a scale ``f`` when each of its sides is
+    less than a pixel from the scaled side: ``|w - W * f| < 1`` and
+    ``|h - H * f| < 1`` for one ``f``, which holds when the ranges of ``f``
+    the two sides allow overlap.
+    """
+    (w, h), (W, H) = sorted((one, other), key=lambda size: size[0] * size[1])  # noqa: N806
+    return (w - 1) * H < (h + 1) * W and (h - 1) * W < (w + 1) * H
+
+
+def stale_array_labels(annotations: Path) -> list[str]:
+    """Files of a later alignment beside the ``.npy`` labels of a section.
+
+    The align step removes the ``.npy`` labels an earlier version left of a
+    section once it has written the section whole, so such labels beside
+    newer files of the step are not the labels of that alignment.
+
+    Args:
+        annotations: The file the labels of a section were read from.
+
+    Returns:
+        Names of the files the align step writes for the section that are
+        in the same directory and were written after ``annotations``; empty
+        for a file that is no ``Annotation_<section>.npy``.
+    """
+    stem = annotations.stem
+    if annotations.suffix.lower() != ".npy" or not stem.startswith(_ANNOTATION_PREFIX):
+        return []
+    try:
+        files = SectionFiles(annotations.parent, stem[len(_ANNOTATION_PREFIX) :])
+    except ValueError:
+        return []
+    written = annotations.stat().st_mtime_ns
+    return sorted(
+        path.name
+        for path in files.paths.values()
+        if path.is_file() and path.stat().st_mtime_ns > written
+    )
 
 
 def load_predictions(path: Path) -> list[DetectionResult]:
@@ -342,12 +410,21 @@ def count_section(
     if len(sizes) != 1:
         stated = ", ".join(f"{width}x{height}" for width, height in sorted(sizes)) or "none"
         raise ValueError(f"the channels do not state one image size: {stated}")
-    labels = resize_nearest_neighbor(annotation, next(iter(sizes)))
+    if annotation.ndim != 2 or annotation.dtype.kind not in "ui":
+        raise ValueError(
+            f"the labels are an array of {annotation.dtype} with shape {annotation.shape}, "
+            "where one whole number per pixel is expected"
+        )
+    width, height = next(iter(sizes))
+    row_read = _label_index(height, annotation.shape[0])
+    column_read = _label_index(width, annotation.shape[1])
 
-    present, pixels = np.unique(labels, return_counts=True)
-    area = _rolled_up(dict(zip(present.tolist(), pixels.tolist(), strict=True)), hierarchy)
+    area = _rolled_up(_pixels_per_label(annotation, row_read, column_read), hierarchy)
     boxes = [as_boxes(detection.boxes) for detection in detections]
-    cells = [_rolled_up(_cells_per_label(channel, labels), hierarchy) for channel in boxes]
+    cells = [
+        _rolled_up(_cells_per_label(channel, annotation, row_read, column_read), hierarchy)
+        for channel in boxes
+    ]
 
     square_um = pixel_size_um**2
     rows = [
@@ -421,15 +498,58 @@ def count_section(
     )
 
 
-def _cells_per_label(boxes: NDArray[np.float64], labels: NDArray) -> dict[int, int]:
+def _label_index(image_side: int, label_side: int) -> NDArray[np.intp]:
+    """The row or column of the labels each row or column of the image reads.
+
+    The pixel ``i`` of the image has its centre at ``i + 0.5``, which falls
+    in the pixel ``floor((i + 0.5) * label_side / image_side)`` of the
+    labels; computed in whole numbers.
+    """
+    pixels = np.arange(image_side, dtype=np.int64)
+    return ((2 * pixels + 1) * label_side // (2 * image_side)).astype(np.intp)
+
+
+def _pixels_per_label(
+    labels: NDArray, row_read: NDArray[np.intp], column_read: NDArray[np.intp]
+) -> dict[int, int]:
+    """Label -> pixels of the image that read it.
+
+    A pixel of the labels is read by as many pixels of the image as rows of
+    the image read its row times columns that read its column. The labels
+    are gone through a band of rows at a time, so that nothing of the size
+    of the image, and little beside the labels themselves, is held.
+    """
+    row_reads = np.bincount(row_read, minlength=labels.shape[0])
+    column_reads = np.bincount(column_read, minlength=labels.shape[1]).astype(np.float64)
+    per_label: dict[int, int] = {}
+    band = max(1, _BAND_PIXELS // labels.shape[1])
+    for top in range(0, labels.shape[0], band):
+        present, position = np.unique(labels[top : top + band], return_inverse=True)
+        reads = np.outer(row_reads[top : top + band], column_reads)
+        # Sums of whole numbers below 2**53, which a float holds exactly.
+        pixels = np.bincount(position.ravel(), weights=reads.ravel(), minlength=len(present))
+        for label, number in zip(present.tolist(), pixels.tolist(), strict=True):
+            if number:
+                per_label[label] = per_label.get(label, 0) + int(number)
+    return per_label
+
+
+def _cells_per_label(
+    boxes: NDArray[np.float64],
+    labels: NDArray,
+    row_read: NDArray[np.intp],
+    column_read: NDArray[np.intp],
+) -> dict[int, int]:
     """Label under the centre of each box -> cells.
 
     A centre that is not on the image, as the module tells it, is on label 0.
     """
     centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
     columns, rows = centres[:, 0], centres[:, 1]
-    on_image = (columns >= 0) & (columns < labels.shape[1]) & (rows >= 0) & (rows < labels.shape[0])
-    under = labels[rows[on_image].astype(np.intp), columns[on_image].astype(np.intp)]
+    on_image = (columns >= 0) & (columns < len(column_read)) & (rows >= 0) & (rows < len(row_read))
+    under = labels[
+        row_read[rows[on_image].astype(np.intp)], column_read[columns[on_image].astype(np.intp)]
+    ]
     present, cells = np.unique(under, return_counts=True)
     per_label = dict(zip(present.tolist(), cells.tolist(), strict=True))
     off_image = int(len(boxes) - on_image.sum())
@@ -496,6 +616,7 @@ class CountStep(PipelineStep[CountParams]):
                 detections = load_predictions(pred_path)
                 annotation = load_annotation(ann_path)
                 check_one_image(pred_path, detections, ann_path, annotation)
+                newer = stale_array_labels(ann_path)
                 counts = count_section(
                     section_name,
                     detections,
@@ -511,6 +632,11 @@ class CountStep(PipelineStep[CountParams]):
                 logger.exception("Counting failed for %s", section_name)
                 continue
             counted.append(counts)
+            if newer:
+                warnings.append(
+                    f"{section_name}: {ann_path.name} is older than {', '.join(newer)} beside it; "
+                    "the labels counted are not those of the alignment that wrote those files"
+                )
             if counts.unnamed_labels:
                 warnings.append(_unnamed_warning(section_name, counts))
 
