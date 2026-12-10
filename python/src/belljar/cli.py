@@ -852,9 +852,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     est.add_argument(
         "--hemisphere",
-        choices=["W", "L"],
+        choices=["W", "L", "R"],
         default="W",
-        help="What the sections hold: the whole brain (W) or its left half (L).",
+        help="What the sections hold: the whole brain (W), its left half (L) or its right (R).",
     )
 
     aln = subparsers.add_parser("align", help="Register tissue sections to atlas.")

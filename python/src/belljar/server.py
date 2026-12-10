@@ -136,7 +136,7 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str}``; where the sections of the project lie, from
     the estimates the align step reads: ``{"sections": [{"section": str,
     "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
-    bool, "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    bool, "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
     "source": "estimated" | "edited"}], "ap_range": [number, number],
     "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
     and the angles are degrees, as ``view.atlas_slice`` takes them;
@@ -245,7 +245,7 @@ within a moment.
 
 ``view.atlas_slice``
     Params ``{"ap": number, "angle_x": number, "angle_y": number,
-    "hemisphere": "W" | "L", "tilt_model": "rotation" | "linear",
+    "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
     "max_size": int}``, the last three optional. Cuts the plane through the
     atlas of the settings in force when the request is computed, as the
     align step cuts it for an alignment with
@@ -256,7 +256,8 @@ within a moment.
     region of a pixel differs from that of the pixel to its right or below.
     A slice whose longer side is over ``max_size``, 1024 unless given, is
     shown smaller, and ``pixel_um`` is the size of a pixel as shown. The
-    whole brain is cut unless ``hemisphere`` is ``"L"``, its left half; the
+    whole slice is cut unless ``hemisphere`` is ``"L"``, the half on its left
+    as it is shown, or ``"R"``, the half on its right; the
     caller passes the hemisphere of the alignment it shows. The atlas is the
     one the pipeline uses and is in memory once. The first request that
     needs it loads it, and decodes its files when that was never done, and
@@ -1609,7 +1610,7 @@ class _AtlasSliceParams(BaseModel):
     ap: float
     angle_x: float
     angle_y: float
-    hemisphere: Literal["W", "L"] = "W"
+    hemisphere: Literal["W", "L", "R"] = "W"
     tilt_model: TiltModel = "rotation"
     max_size: int = Field(default=1024, ge=16, le=8192)
 

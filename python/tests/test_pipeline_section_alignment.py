@@ -691,8 +691,8 @@ class TestAlign:
     ) -> None:
         aligner, registrar, tissue = scripted
 
-        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
-            aligner.align(tissue, _alignment(hemisphere="R"))
+        with pytest.raises(ValueError, match="names the hemisphere 'X'"):
+            aligner.align(tissue, _alignment(hemisphere="X"))
         assert registrar.slices == []
 
     def test_image_without_a_section_is_not_aligned(
@@ -1145,7 +1145,7 @@ class TestFiles:
         assert sides.shape == torn.registered.labels.shape
         whole = torn.alignment.hemisphere == "W"
         assert set(np.unique(sides).tolist()) - {0} == (
-            {LEFT_SIDE, RIGHT_SIDE} if whole else {RIGHT_SIDE}
+            {LEFT_SIDE, RIGHT_SIDE} if whole else {LEFT_SIDE}
         )
         # Every labelled pixel was read from a place in the atlas, which has a side.
         assert sides[torn.registered.labels > 0].min() >= LEFT_SIDE
@@ -1504,8 +1504,8 @@ class TestAllOrNone:
         aligner.align_file(slides["intact"], _alignment("s2"), tmp_path)
         assert _names(tmp_path) == sorted([*_file_names("s1"), *_file_names("s2")])
 
-        with pytest.raises(ValueError, match="names the hemisphere 'R'"):
-            aligner.align_file(slides["intact"], _alignment("s1", hemisphere="R"), tmp_path)
+        with pytest.raises(ValueError, match="names the hemisphere 'X'"):
+            aligner.align_file(slides["intact"], _alignment("s1", hemisphere="X"), tmp_path)
 
         assert _names(tmp_path) == _file_names("s2")
 

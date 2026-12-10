@@ -15,8 +15,9 @@ export const AGE_CHOICES = [
 ] as const satisfies readonly Choice<AgeRange>[];
 
 export const HEMISPHERE_CHOICES = [
-  { value: "one", label: "One hemisphere" },
-  { value: "both", label: "Both" },
+  { value: "whole", label: "Whole section" },
+  { value: "left", label: "Left half" },
+  { value: "right", label: "Right half" },
 ] as const satisfies readonly Choice<string>[];
 
 export const IMAGE_TYPE_CHOICES = [
@@ -44,7 +45,7 @@ export const EMPTY_FORM: NewProjectForm = {
   folder: null,
   age: "adult",
   pixelSize: "",
-  hemispheres: "both",
+  hemispheres: "whole",
   imageType: "auto",
 };
 

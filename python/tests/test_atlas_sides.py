@@ -84,16 +84,21 @@ class TestMirrorPlane:
 
 
 class TestSideOfColumns:
-    def test_columns_below_the_plane_are_right_and_a_column_it_runs_through_too(self) -> None:
-        assert side_of_columns(5, 2.0).tolist() == [2, 2, 1, 1, 1]
-        assert side_of_columns(5, 2.5).tolist() == [2, 2, 2, 1, 1]
+    def test_columns_below_the_plane_are_left_and_a_column_it_runs_through_too(self) -> None:
+        assert side_of_columns(5, 2.0).tolist() == [1, 1, 2, 2, 2]
+        assert side_of_columns(5, 2.5).tolist() == [1, 1, 1, 2, 2]
         assert (LEFT_SIDE, RIGHT_SIDE, UNKNOWN_SIDE) == (1, 2, 0)
 
-    def test_half_on_the_left_of_the_image_is_the_right_of_the_animal(self) -> None:
+    def test_half_is_named_by_the_side_of_a_slice_its_columns_lie_on(self) -> None:
         atlas = _atlas(_mirrored(3, 0))
 
-        assert atlas.hemisphere_sides("W").tolist() == [2] * 28 + [1] * 25
-        assert atlas.hemisphere_sides("L").tolist() == [2] * 26
+        assert atlas.hemisphere_sides("W").tolist() == [1] * 28 + [2] * 25
+        assert atlas.hemisphere_sides("L").tolist() == [1] * 26
+        assert atlas.hemisphere_sides("R").tolist() == [2] * 27
+        assert atlas.hemisphere_annotation("L").shape[2] == 26
+        np.testing.assert_array_equal(
+            atlas.hemisphere_annotation("R"), atlas.annotation[:, :, 26:]
+        )
 
 
 class TestSidesOfASlice:
@@ -104,15 +109,22 @@ class TestSidesOfASlice:
         cut = slice_for_alignment(atlas, _alignment(tilt_model=tilt_model))
 
         assert cut.sides.shape == cut.labels.shape and cut.sides.dtype == np.uint8
-        assert (cut.sides[:, :28] == RIGHT_SIDE).all() and (cut.sides[:, 28:] == LEFT_SIDE).all()
+        assert (cut.sides[:, :28] == LEFT_SIDE).all() and (cut.sides[:, 28:] == RIGHT_SIDE).all()
 
-    def test_slice_of_the_half_on_the_left_of_the_image_is_on_the_right_of_the_animal(
-        self,
+    @pytest.mark.parametrize(("hemisphere", "side"), [("L", LEFT_SIDE), ("R", RIGHT_SIDE)])
+    def test_slice_of_a_half_is_on_the_side_of_the_image_the_half_is_named_by(
+        self, hemisphere: str, side: int
     ) -> None:
-        cut = slice_for_alignment(_atlas(_mirrored()), _alignment(hemisphere="L"))
+        atlas = _atlas(_mirrored())
+
+        cut = slice_for_alignment(atlas, _alignment(hemisphere=hemisphere))
 
         assert cut.sides.shape == cut.labels.shape == (20, 25)
-        assert (cut.sides == RIGHT_SIDE).all()
+        assert (cut.sides == side).all()
+        whole = slice_for_alignment(atlas, _alignment()).labels
+        np.testing.assert_array_equal(
+            cut.labels, whole[:, :25] if hemisphere == "L" else whole[:, 25:]
+        )
 
     def test_slice_turned_in_its_plane_has_the_side_of_the_column_each_pixel_was_read_from(
         self,
@@ -127,7 +139,7 @@ class TestSidesOfASlice:
         # The annotation holds the number of its column plus one, and the plane of an
         # annotation that mirrors nowhere is the middle.
         assert atlas.mirror_plane == 25.0
-        np.testing.assert_array_equal(cut.sides == RIGHT_SIDE, cut.labels <= 25)
+        np.testing.assert_array_equal(cut.sides == LEFT_SIDE, cut.labels <= 25)
 
     def test_pixel_a_linear_slice_reads_past_the_volume_has_no_side(self) -> None:
         atlas = _atlas(_mirrored())
@@ -136,7 +148,7 @@ class TestSidesOfASlice:
             atlas, _alignment(ap_position=25.0, x_angle=45.0, tilt_model="linear")
         )
 
-        assert (cut.sides[:, :5] == RIGHT_SIDE).all()
+        assert (cut.sides[:, :5] == LEFT_SIDE).all()
         assert (cut.sides[:, 5:] == UNKNOWN_SIDE).all()
         assert not cut.labels[cut.sides == UNKNOWN_SIDE].any()
 

@@ -121,7 +121,8 @@ class SliceAlignment:
     y_angle: float
     z_angle: float = 0.0
     region: str = "A"  # "A"=All, "C"=Cerebrum, "NC"=NonCerebrum
-    hemisphere: str = "W"  # "W"=Whole, "L"=Left
+    # "W": the whole section; "L": the half on the left of the image; "R": the half on its right.
+    hemisphere: str = "W"
     # Which tilt model of belljar.atlas.slicer the position and the angles are stated in. The
     # estimate step states its estimates in "rotation"; the desktop app aligns in "linear".
     tilt_model: TiltModel = "rotation"

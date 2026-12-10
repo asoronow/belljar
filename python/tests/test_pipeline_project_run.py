@@ -254,18 +254,19 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
-    def test_estimate_places_left_halves_in_a_project_of_single_hemispheres(
-        self, stacks: Path, estimator: list[str]
+    @pytest.mark.parametrize(("shown", "half"), [("left", "L"), ("right", "R")])
+    def test_estimate_places_the_half_of_the_image_the_project_says_its_images_show(
+        self, stacks: Path, estimator: list[str], shown: str, half: str
     ) -> None:
         project = Project.open(stacks)
-        project.set_settings(project.state.settings.model_copy(update={"hemispheres": "one"}))
+        project.set_settings(project.state.settings.model_copy(update={"hemispheres": shown}))
 
         assert _run("estimate", stacks).success
 
         placed = json.loads((stacks / "estimates" / "s1.json").read_text())
         table = json.loads((stacks / "estimates" / "estimates.json").read_text())
-        assert placed["alignment"]["hemisphere"] == "L"
-        assert {row["hemisphere"] for row in table["alignments"]} == {"L"}
+        assert placed["alignment"]["hemisphere"] == half
+        assert {row["hemisphere"] for row in table["alignments"]} == {half}
 
     def test_estimate_run_again_keeps_an_edited_position_unless_told_to_discard(
         self, stacks: Path, estimator: list[str]

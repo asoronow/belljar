@@ -61,7 +61,7 @@ test("no project is listed until one is created, which reports each image and he
   const created = await bridge("project.create", {
     folder: "/data/brain-7",
     images: "/data/raw",
-    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "auto", hemispheres: "one" },
+    settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "auto", hemispheres: "left" },
   });
 
   assert.equal(created.ok, true);

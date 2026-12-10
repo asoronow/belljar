@@ -21,17 +21,19 @@ The image description tag holds a JSON object::
 
 ``atlas`` names the atlas the ids are of and the version its distributor
 gives it, null when it states none. ``source`` is the size of the section
-image the labels were made for. ``hemisphere`` is ``"W"`` for a whole brain
-and ``"L"`` for a left half. ``pixel_size_um`` is null when the size of a
+image the labels were made for. ``hemisphere`` is ``"W"`` for a whole
+section, ``"L"`` for the half on the left of the image of a whole section
+and ``"R"`` for the half on its right. ``pixel_size_um`` is null when the size of a
 pixel was not given. ``schema`` is raised when a key changes its meaning or
 goes away, or the file holds another image.
 
 A file of schema 2 holds a second image of the same size, of unsigned 8-bit
 integers and stored the same way: the side of the atlas each pixel maps to,
-``LEFT_SIDE`` or ``RIGHT_SIDE`` as :mod:`belljar.atlas.section_slice` tells
-them apart, and ``UNKNOWN_SIDE`` for a pixel that maps to no place in the
-atlas. A file of schema 1 holds the structure ids alone, and says nothing
-of sides.
+and ``UNKNOWN_SIDE`` for a pixel that maps to no place in the atlas.
+``LEFT_SIDE`` is the side on the left of an atlas slice as it is shown and
+``RIGHT_SIDE`` the side on its right, as :mod:`belljar.atlas.sides` tells
+them apart: the sides of the image, not of the animal. A file of schema 1
+holds the structure ids alone, and says nothing of sides.
 
 What is read
 ------------
@@ -108,7 +110,7 @@ _MAX_PIXEL_UM = 1_000_000
 _UNCOMPRESSED = 1
 # Deflate under the tag value Adobe gave it and under the one of the TIFF specification.
 _DEFLATE = (8, 32946)
-_HEMISPHERES = ("W", "L")
+_HEMISPHERES = ("W", "L", "R")
 _SCHEMAS = (LABEL_SCHEMA, LABEL_SCHEMA_WITH_SIDES)
 
 
@@ -122,15 +124,16 @@ class LabelDescription:
             when it states none.
         source_width: Width in pixels of the section image.
         source_height: Height in pixels of the section image.
-        hemisphere: ``"W"`` for a whole brain, ``"L"`` for a left half.
+        hemisphere: ``"W"`` for a whole section, ``"L"`` for the half on
+            the left of the image, ``"R"`` for the half on its right.
         pixel_size_um: Size of a pixel in micrometres, None when not given.
         schema: ``LABEL_SCHEMA`` for a file of the structure ids alone,
             ``LABEL_SCHEMA_WITH_SIDES`` for one that holds the sides too.
 
     Raises:
         ValueError: If a value is not of the type its attribute states, the
-            name of the atlas is empty, the hemisphere is neither of the
-            two, a size is not from 1 to 1,000,000, the size of a pixel is
+            name of the atlas is empty, the hemisphere is none of the
+            three, a size is not from 1 to 1,000,000, the size of a pixel is
             not a length above zero and at most a metre, or the schema is
             neither of the two.
     """

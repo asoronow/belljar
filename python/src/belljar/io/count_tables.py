@@ -9,9 +9,10 @@ that does not apply as an empty cell, and a truth value as ``true`` or
 
 ``count_results.csv``, columns ``COUNT_TABLE_COLUMNS``
     One row per section, region, hemisphere and channel. ``hemisphere`` is
-    the side of the atlas the cells and the area map to: the ``left`` or
-    the ``right`` of the animal, as :mod:`belljar.atlas.sides` tells them
-    apart, and
+    the side of the atlas the cells and the area map to, named as the
+    image shows it: ``left`` for the side on the left of the image and
+    ``right`` for the side on its right, as :mod:`belljar.atlas.sides`
+    tells them apart, and
     ``unknown`` for what maps to no place in the atlas and for a section
     whose labels say nothing of sides. A section whose labels state the
     sides has a ``left`` and a ``right`` row for every region it lists, and

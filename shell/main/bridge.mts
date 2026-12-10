@@ -104,9 +104,9 @@ type ParamsCheck = (params: Params) => Checked;
 
 const AGES: readonly string[] = AGE_RANGES;
 const IMAGE_TYPES = ["auto", "fluorescence", "brightfield"];
-const HEMISPHERES = ["both", "one"];
+const HEMISPHERES = ["whole", "left", "right"];
 const NAME_LIMIT = 200;
-const SLICE_HEMISPHERES = ["W", "L"];
+const SLICE_HEMISPHERES = ["W", "L", "R"];
 const TILT_MODELS = ["rotation", "linear"];
 const SLICE_SIZES = [16, 8192] as const;
 const SECTIONS_LIMIT = 10_000;

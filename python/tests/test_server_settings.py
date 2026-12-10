@@ -325,7 +325,7 @@ class TestSessionOnly:
         )
 
         assert not (home / SETTINGS_FILE).exists()
-        assert Project.open(tmp_path / "project").state.settings.hemispheres == "one"
+        assert Project.open(tmp_path / "project").state.settings.hemispheres == "left"
 
 
 class TestStart:

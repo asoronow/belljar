@@ -31,6 +31,7 @@ from belljar.estimation.predictor import (
 )
 from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
+from belljar.io.project import SLICE_OF_SETTING
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
 from belljar.pipeline.progress import StepCancelled
@@ -346,15 +347,17 @@ class EstimateStep(PipelineStep[EstimateParams]):
             run.finish_together({}, failures)
             return run.result(success=False, errors=["All estimations failed"])
 
-        hemisphere = "L" if run.project.state.settings.hemispheres == "one" else "W"
-        alignments = _alignments_for(model, predictions, params.uncertainty, hemisphere)
+        shown = SLICE_OF_SETTING[run.project.state.settings.hemispheres]
+        alignments = _alignments_for(model, predictions, params.uncertainty, shown)
         kept: list[str] = []
         if params.discard_edits:
             forget_edits(run.project)
         else:
             edited = edited_alignments(run.project)
             kept = [a["section_name"] for a in alignments if a["section_name"] in edited]
-            alignments = [edited.get(a["section_name"], a) for a in alignments]
+            alignments = [
+                {**edited.get(a["section_name"], a), "hemisphere": shown} for a in alignments
+            ]
         table = _table(
             alignments,
             model_path,

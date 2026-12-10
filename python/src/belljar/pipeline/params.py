@@ -96,7 +96,7 @@ class EstimateParams(StepParams):
     model_path: Path | None = None
     gcs_model_uri: str | None = None
     uncertainty: bool = False
-    hemisphere: Literal["W", "L"] = "W"
+    hemisphere: Literal["W", "L", "R"] = "W"
 
     def input_errors(self) -> list[str]:
         errors = _input_dir_errors(self.input_dir)
