@@ -16,6 +16,7 @@ import { sectionOfHash } from "./section-model.mjs";
 import { createSectionScreen } from "./section-screen.mjs";
 import { createSetupScreen, type Screen } from "./setup-screen.mjs";
 import { createTileKeeper } from "./tile-keeper.mjs";
+import { createUpdateNotice } from "./update-notice.mjs";
 
 declare global {
   interface Window {
@@ -161,6 +162,7 @@ function start(root: HTMLElement, given: ShellApi): void {
       links.setup,
       links.guide,
       links.credits,
+      createUpdateNotice(shell),
       summary,
     ),
     main,
