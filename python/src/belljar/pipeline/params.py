@@ -121,6 +121,9 @@ class AlignParams(StepParams):
             lies between other planes it converts each position, as
             :meth:`belljar.types.PositionAtlas.plane_in` does.
         polarity: How the images show their tissue.
+        pixel_size_um: Size in micrometres of one pixel of the images, when
+            it is known. The label file of each section then states it;
+            nothing else of the step depends on it.
     """
 
     input_dir: Path
@@ -128,6 +131,7 @@ class AlignParams(StepParams):
     alignments: list[SliceAlignment]
     positions_atlas: PositionAtlas | None = None
     polarity: PolaritySetting = "auto"
+    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     def input_errors(self) -> list[str]:
         errors = _input_dir_errors(self.input_dir)

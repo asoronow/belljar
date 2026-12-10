@@ -474,12 +474,12 @@ class TestAlignStep:
         root = home.parent
 
         reused = _align(models, home, ["intact"])
-        labels = (root / "aligned" / "Annotation_intact.npy").read_bytes()
+        labels = (root / "aligned" / "Annotation_intact.tif").read_bytes()
         alone = _align(None, home, ["intact"])
 
         assert loaders.loads == (2, 2)
         assert _sections(reused.metrics) == _sections(alone.metrics)
-        assert (root / "aligned" / "Annotation_intact.npy").read_bytes() == labels
+        assert (root / "aligned" / "Annotation_intact.tif").read_bytes() == labels
 
     def test_every_section_of_a_later_run_is_answered_for_its_own_image(
         self, loaders: Loaders, home: Path

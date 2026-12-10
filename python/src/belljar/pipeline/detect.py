@@ -7,7 +7,6 @@ Runs YOLO + SAHI tiled detection on tissue images, with post-processing
 from __future__ import annotations
 
 import logging
-import pickle
 from typing import TYPE_CHECKING
 
 from belljar.detection.detector import (
@@ -18,6 +17,7 @@ from belljar.detection.detector import (
     load_image,
 )
 from belljar.io.atomic import written_whole
+from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams
@@ -84,8 +84,9 @@ class DetectStep(PipelineStep[DetectParams]):
                     total_detections += result.count
 
                 # Save results
-                with written_whole(output_dir / f"{file_path.stem}.pkl") as part:
-                    part.write_bytes(pickle.dumps(channel_results))
+                detections_path = output_dir / f"{file_path.stem}.{DETECTIONS_EXTENSION}"
+                with written_whole(detections_path) as part:
+                    part.write_bytes(encode_detections(channel_results))
 
                 # Optionally save visualization
                 if save_visualizations and channel_results:

@@ -32,6 +32,7 @@ from belljar.atlas.section_slice import slice_for_alignment
 from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.structures import StructureGroups
+from belljar.io.label_files import read_labels
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
@@ -190,7 +191,7 @@ class Run:
         return json.loads(text)
 
     def labels(self, stem: str) -> np.ndarray:
-        return np.load(self.output_dir / f"Annotation_{stem}.npy")
+        return read_labels(self.output_dir / f"Annotation_{stem}.tif")
 
 
 class TestStep:
@@ -278,7 +279,7 @@ class TestStep:
             f"{kind}_{stem}.{extension}"
             for stem in STEMS
             for kind, extension in [
-                ("Annotation", "npy"),
+                ("Annotation", "tif"),
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),

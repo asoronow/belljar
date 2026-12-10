@@ -16,6 +16,7 @@ from belljar.atlas import files as atlas_files
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.files import ensure_atlas_files
 from belljar.config import AlignConfig, AtlasConfig, BelljarConfig
+from belljar.io.label_files import LabelDescription, read_label_description, read_labels
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import CountStep
@@ -85,7 +86,7 @@ class TestRun:
             f"{kind}_{name}.{extension}"
             for name in ALIGNED
             for kind, extension in [
-                ("Annotation", "npy"),
+                ("Annotation", "tif"),
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
@@ -97,7 +98,7 @@ class TestRun:
     def test_files_of_a_section_are_on_the_grid_of_its_image(self, run: Run) -> None:
         shape = synthetic.synthetic_slide(torn=False).tissue.shape
         for name in ALIGNED:
-            labels = np.load(run.output_dir / f"Annotation_{name}.npy")
+            labels = read_labels(run.output_dir / f"Annotation_{name}.tif")
             assert labels.dtype == np.uint32 and labels.shape == shape
             assert set(np.unique(labels)) <= {0, *synthetic.STRUCTURES}
             assert (labels == synthetic.STRIATUM).sum() > 1000
@@ -211,8 +212,8 @@ class TestRun:
         assert polarity["polarity"] == "brightfield" and polarity["source"] == "pixels"
         assert _report(run.output_dir, "intact")["polarity"]["polarity"] == "fluorescence"
         np.testing.assert_array_equal(
-            np.load(run.output_dir / "Annotation_brightfield.npy"),
-            np.load(run.output_dir / "Annotation_intact.npy"),
+            read_labels(run.output_dir / "Annotation_brightfield.tif"),
+            read_labels(run.output_dir / "Annotation_intact.tif"),
         )
 
     def test_progress_counts_the_alignments(self, run: Run) -> None:
@@ -240,7 +241,7 @@ class TestRun:
         tissue = synthetic.synthetic_slide(torn=False).tissue
         height, width = tissue.shape
         # One cell in each section, where the striatum of the intact one is at its widest.
-        striatum = np.load(run.output_dir / "Annotation_intact.npy") == synthetic.STRIATUM
+        striatum = read_labels(run.output_dir / "Annotation_intact.tif") == synthetic.STRIATUM
         depth = cv2.distanceTransform(striatum.astype(np.uint8), cv2.DIST_L2, 5)
         y, x = (float(index) for index in np.unravel_index(depth.argmax(), depth.shape))
         detections = tmp_path / "detections"
@@ -503,6 +504,32 @@ class TestSettings:
         )
         assert not list((tmp_path / "aligned").glob("*.json"))
 
+    def test_label_file_states_the_pixel_size_of_the_params_and_the_atlas_of_the_run(
+        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        (tmp_path / "aligned").mkdir()
+        np.save(tmp_path / "aligned" / "Annotation_intact.npy", np.zeros((2, 2), np.uint32))
+
+        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
+            NoProgress(),
+            world.params(sections, tmp_path / "aligned", ["intact"], pixel_size_um=0.65),
+        )
+
+        assert result.success
+        described = read_label_description(tmp_path / "aligned" / "Annotation_intact.tif")
+        height, width = synthetic.synthetic_slide(torn=False).tissue.shape
+        assert described == LabelDescription(
+            atlas_name="array_atlas",
+            atlas_version=None,
+            source_width=width,
+            source_height=height,
+            hemisphere=world.SLICE["hemisphere"],
+            pixel_size_um=0.65,
+        )
+        assert not (tmp_path / "aligned" / "Annotation_intact.npy").exists()
+
     def test_cancelled_run_keeps_the_sections_it_finished_and_starts_no_other(
         self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
     ) -> None:
@@ -646,7 +673,7 @@ class TestWeights:
             f"{kind}_{name}.{extension}"
             for name in names
             for kind, extension in [
-                ("Annotation", "npy"),
+                ("Annotation", "tif"),
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
@@ -1223,7 +1250,7 @@ class TestInputs:
 
 
 KINDS = {
-    "Annotation": "npy",
+    "Annotation": "tif",
     "Atlas": "png",
     "Composite": "png",
     "Label": "png",
@@ -1336,7 +1363,7 @@ class TestFilesOfARun:
 
         assert result.success
         assert "Atlas_brightfield.png" in in_place_at_the_failure
-        assert "Annotation_brightfield.npy" not in in_place_at_the_failure
+        assert "Annotation_brightfield.tif" not in in_place_at_the_failure
         assert result.warnings == ["Failed to register brightfield: no space left on device"]
         assert [row["section"] for row in result.metrics["per_section"]] == ["intact"]
         # The section aligned before it in the same run keeps every file.

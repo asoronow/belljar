@@ -17,11 +17,12 @@ B and 2 outside the tissue. Channel 1 has 1 cell in layer 1, 1 in area B and
 from __future__ import annotations
 
 import csv
-import pickle
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from belljar.io.detection_files import encode_detections
+from belljar.io.label_files import LabelDescription, encode_label_file
 from belljar.types import DetectionResult
 from tests.atlas_source import ArrayAtlas
 
@@ -98,10 +99,25 @@ def write_section(
     predictions, annotations = root / "detections", root / "aligned"
     predictions.mkdir(exist_ok=True)
     annotations.mkdir(exist_ok=True)
-    with open(predictions / f"Predictions_{name}.pkl", "wb") as file:
-        pickle.dump(detections() if results is None else results, file)
-    np.save(annotations / f"Annotation_{name}.npy", labels() if image is None else image)
+    write_detections(predictions, name, detections() if results is None else results)
+    write_labels(annotations, name, labels() if image is None else image)
     return predictions, annotations
+
+
+def write_detections(directory: Path, name: str, results: list[DetectionResult]) -> Path:
+    """Write the detections of a section as the detect step does."""
+    path = directory / f"{name}.json"
+    path.write_bytes(encode_detections(results))
+    return path
+
+
+def write_labels(directory: Path, name: str, image: np.ndarray) -> Path:
+    """Write the labels of a section as the align step does."""
+    height, width = image.shape
+    described = LabelDescription("synthetic_atlas", None, width, height, "W")
+    path = directory / f"Annotation_{name}.tif"
+    path.write_bytes(encode_label_file(image, described))
+    return path
 
 
 def read_table(path: Path) -> list[dict[str, str]]:
