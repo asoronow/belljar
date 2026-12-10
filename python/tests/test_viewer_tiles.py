@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -32,8 +35,6 @@ from belljar.viewer.tiles import (
 from tests.progress_recording import RecordingProgress
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from numpy.typing import NDArray
 
 
@@ -425,6 +426,48 @@ class TestBestImage:
 
         with pytest.raises(FileNotFoundError, match="s1"):
             best_image(project, project.state.sections[0])
+
+
+class TestImports:
+    def test_importing_the_module_and_building_imports_no_atlas_and_no_torch(
+        self, project: Project
+    ) -> None:
+        script = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from belljar.viewer import tiles\n"
+            "imported = sorted(sys.modules)\n"
+            "from belljar.io.project import Project\n"
+            "from belljar.pipeline.progress import NoProgress\n"
+            "report = tiles.build_tiles(Project.open(Path(sys.argv[1])), None, NoProgress())\n"
+            "after = sorted(sys.modules)\n"
+            "print(json.dumps({'report': report, 'imported': imported, 'after': after}))\n"
+        )
+        source = str(Path(tiles.__file__).parents[2])
+        inherited = os.environ.get("PYTHONPATH")
+        path = source if inherited is None else os.pathsep.join([source, inherited])
+
+        done = subprocess.run(
+            [sys.executable, "-c", script, str(project.folder)],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "PYTHONPATH": path},
+            timeout=120,
+            check=False,
+        )
+
+        assert done.returncode == 0, done.stderr
+        told = json.loads(done.stdout)
+        assert told["report"]["built"] == ["s1", "s2", "s3"]
+        for modules in (told["imported"], told["after"]):
+            heavy = [
+                name
+                for name in modules
+                if name.split(".")[0] in {"torch", "brainglobe_atlasapi"}
+                or name == "belljar.atlas"
+                or name.startswith("belljar.atlas.")
+            ]
+            assert heavy == []
 
 
 class TestBuildTiles:

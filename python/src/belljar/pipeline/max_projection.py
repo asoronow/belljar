@@ -13,7 +13,13 @@ import numpy as np
 import tifffile as tiff
 
 from belljar.io.atomic import written_whole
-from belljar.io.formats import check_unique_stems, list_tiffs, section_stem
+from belljar.io.formats import (
+    KNOWN_AXES,
+    UNLABELED_AXES,
+    check_unique_stems,
+    list_tiffs,
+    section_stem,
+)
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import MaxProjectionParams
 from belljar.types import StepResult
@@ -26,12 +32,6 @@ if TYPE_CHECKING:
     from belljar.pipeline.progress import Progress
 
 logger = logging.getLogger(__name__)
-
-# Axis letters tifffile assigns from explicit metadata, and the letters it
-# uses when the file does not say what its leading dimensions are (Q for
-# shaped arrays without axes, I for a bare page sequence).
-KNOWN_AXES = frozenset("ZCSYX")
-UNLABELED_AXES = frozenset("QI")
 
 
 def max_project(img: NDArray, axes: str, name: str) -> NDArray:

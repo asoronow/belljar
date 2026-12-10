@@ -59,9 +59,8 @@ import cv2
 import numpy as np
 import tifffile
 
-from belljar.io.formats import is_tiff
+from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
 from belljar.io.project import ProjectError
-from belljar.pipeline.max_projection import KNOWN_AXES, UNLABELED_AXES
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

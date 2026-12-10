@@ -21,6 +21,12 @@ if TYPE_CHECKING:
 TIFF_EXTENSIONS = {".tif", ".tiff"}
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", *TIFF_EXTENSIONS}
 
+# Axis letters tifffile assigns from explicit metadata, and the letters it
+# uses when the file does not say what its leading dimensions are (Q for
+# shaped arrays without axes, I for a bare page sequence).
+KNOWN_AXES = frozenset("ZCSYX")
+UNLABELED_AXES = frozenset("QI")
+
 
 def is_supported_image(path: Path) -> bool:
     """Check if a file has a supported image extension."""
@@ -39,7 +45,8 @@ def section_stem(path: Path) -> str:
 
 def _list_matching(directory: Path, predicate: Callable[[Path], bool]) -> list[Path]:
     files = [
-        f for f in directory.iterdir()
+        f
+        for f in directory.iterdir()
         if f.is_file() and not f.name.startswith(".") and predicate(f)
     ]
     files.sort(key=lambda f: f.name)
