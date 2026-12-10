@@ -279,7 +279,7 @@ class TestStep:
             f"{kind}_{stem}.{extension}"
             for stem in STEMS
             for kind, extension in [
-                ("Annotation", "npy"),
+                ("Annotation", "tif"),
                 ("Atlas", "png"),
                 ("Label", "png"),
                 ("Composite", "png"),
