@@ -11,7 +11,7 @@ export interface Recorded {
   restarts: number;
   /** What the folder dialog answers with. */
   chosen: string | null;
-  readonly metas: [string, string][];
+  readonly metas: (readonly [string, string] | readonly [string, string, string])[];
   /** What is read as the meta of the tiles of a section. */
   meta: TileMeta;
 }
@@ -46,8 +46,8 @@ export function targets(
       recorded.dialogs.push(purpose);
       return Promise.resolve(recorded.chosen);
     },
-    readTileMeta(folder, stem) {
-      recorded.metas.push([folder, stem]);
+    readTileMeta(folder, stem, image) {
+      recorded.metas.push(image === "detection" ? [folder, stem, image] : [folder, stem]);
       return Promise.resolve(recorded.meta);
     },
   };

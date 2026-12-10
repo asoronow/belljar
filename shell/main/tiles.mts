@@ -12,18 +12,26 @@ import { APP_HOST, APP_SCHEME } from "./assets.mjs";
  * `<channel>/<level>/<col>_<row>.png`. The window loads a tile as an image
  * from `belljar://app/tiles/<folder>/<stem>/<channel>/<level>/<col>_<row>.png`,
  * with the folder of the project and the stem each written as one encoded
- * segment, and asks for the meta through the bridge. Nothing else under a
- * project is given, and nothing of a folder the window was not shown or did
- * not choose.
+ * segment, and asks for the meta through the bridge. A section that has a
+ * second image, the one its cells are detected in, keeps the tiles of that
+ * one the same way under `tiles_detection/<stem>/`, loaded from
+ * `belljar://app/tiles_detection/...`. Nothing else under a project is given,
+ * and nothing of a folder the window was not shown or did not choose.
  */
 
+/** The folders of a project that hold tiles, by the image of a section they are of. */
+export const TILE_FOLDERS = { alignment: "tiles", detection: "tiles_detection" } as const;
+export type TileImage = keyof typeof TILE_FOLDERS;
 export const TILES_PATH = "/tiles/";
+export const DETECTION_TILES_PATH = "/tiles_detection/";
 export const META_SIZE_LIMIT = 256 * 1024;
 export const TILE_SIZE_LIMIT = 8 * 1024 * 1024;
 
 export interface TileRequest {
   readonly folder: string;
   readonly stem: string;
+  /** The image of the section the tile is of; the alignment image when left out. */
+  readonly image?: TileImage;
   /** The place of the tile under the tiles of the section: channel, level, and its file. */
   readonly file: readonly [channel: string, level: string, tile: string];
 }
@@ -49,7 +57,8 @@ export function isStem(value: unknown): value is string {
 export function isTileUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === `${APP_SCHEME}:` && parsed.host === APP_HOST && parsed.pathname.startsWith(TILES_PATH);
+    const tiles = parsed.pathname.startsWith(TILES_PATH) || parsed.pathname.startsWith(DETECTION_TILES_PATH);
+    return parsed.protocol === `${APP_SCHEME}:` && parsed.host === APP_HOST && tiles;
   } catch {
     return false;
   }
@@ -63,7 +72,9 @@ export function parseTileUrl(url: string): TileRequest | null {
   if (!isTileUrl(url)) {
     return null;
   }
-  const [rawFolder, rawStem, ...file] = new URL(url).pathname.slice(TILES_PATH.length).split("/");
+  const { pathname } = new URL(url);
+  const image: TileImage = pathname.startsWith(TILES_PATH) ? "alignment" : "detection";
+  const [rawFolder, rawStem, ...file] = pathname.slice((image === "alignment" ? TILES_PATH : DETECTION_TILES_PATH).length).split("/");
   const folder = rawFolder === undefined ? null : decoded(rawFolder);
   const stem = rawStem === undefined ? null : decoded(rawStem);
   if (folder === null || stem === null || folder.includes("\0") || !isAbsolute(folder) || !isStem(stem)) {
@@ -73,7 +84,7 @@ export function parseTileUrl(url: string): TileRequest | null {
   if (file.length !== 3 || channel === undefined || level === undefined || tile === undefined) {
     return null;
   }
-  return INDEX.test(channel) && INDEX.test(level) && TILE.test(tile) ? { folder, stem, file: [channel, level, tile] } : null;
+  return INDEX.test(channel) && INDEX.test(level) && TILE.test(tile) ? { folder, stem, ...(image === "detection" ? { image } : {}), file: [channel, level, tile] } : null;
 }
 
 export type TileMeta =
@@ -94,6 +105,7 @@ interface Found {
 async function fileUnderTiles(
   folder: string,
   stem: string,
+  image: TileImage,
   file: readonly string[],
   knows: (folder: string) => boolean,
 ): Promise<Found | null> {
@@ -101,8 +113,8 @@ async function fileUnderTiles(
     return null;
   }
   try {
-    const tiles = join(await realpath(folder), "tiles");
-    const path = await realpath(join(folder, "tiles", stem, ...file));
+    const tiles = join(await realpath(folder), TILE_FOLDERS[image]);
+    const path = await realpath(join(folder, TILE_FOLDERS[image], stem, ...file));
     if (!path.startsWith(tiles + sep)) {
       return null;
     }
@@ -119,7 +131,7 @@ export async function tileFile(request: TileRequest, knows: (folder: string) => 
   if (!INDEX.test(channel) || !INDEX.test(level) || !TILE.test(tile)) {
     return null;
   }
-  const found = await fileUnderTiles(request.folder, request.stem, request.file, knows);
+  const found = await fileUnderTiles(request.folder, request.stem, request.image ?? "alignment", request.file, knows);
   return found !== null && found.size <= TILE_SIZE_LIMIT ? found.path : null;
 }
 
@@ -131,8 +143,13 @@ export async function tileFile(request: TileRequest, knows: (folder: string) => 
  * tiles are to be built again. Whether the image they were made of has
  * changed since is the server's to tell.
  */
-export async function readTileMeta(folder: string, stem: string, knows: (folder: string) => boolean): Promise<TileMeta> {
-  const found = await fileUnderTiles(folder, stem, ["meta.json"], knows);
+export async function readTileMeta(
+  folder: string,
+  stem: string,
+  knows: (folder: string) => boolean,
+  image: TileImage = "alignment",
+): Promise<TileMeta> {
+  const found = await fileUnderTiles(folder, stem, image, ["meta.json"], knows);
   if (found === null) {
     return { tiles: "none" };
   }

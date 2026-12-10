@@ -33,20 +33,27 @@ export type Hemispheres = (typeof HEMISPHERE_CHOICES)[number]["value"];
 export type ImageType = (typeof IMAGE_TYPE_CHOICES)[number]["value"];
 
 export interface NewProjectForm {
+  /** The folder of the images the sections are aligned by. */
   readonly images: string | null;
+  /** The folder of the images the cells are detected in; null when they are the same images. */
+  readonly detectionImages: string | null;
   readonly folder: string | null;
   readonly age: Age;
   /** The pixel size as it was typed. */
   readonly pixelSize: string;
+  /** The pixel size of the detection images as it was typed; empty when it is worked out from the two sizes. */
+  readonly detectionPixelSize: string;
   readonly hemispheres: Hemispheres;
   readonly imageType: ImageType;
 }
 
 export const EMPTY_FORM: NewProjectForm = {
   images: null,
+  detectionImages: null,
   folder: null,
   age: "adult",
   pixelSize: "",
+  detectionPixelSize: "",
   hemispheres: "whole",
   imageType: "auto",
 };
@@ -69,12 +76,13 @@ export function pixelSizeOf(typed: string): PixelSize {
   return Number.isFinite(micrometres) && micrometres > 0 ? { kind: "value", micrometres } : { kind: "invalid" };
 }
 
-export type Need = "images" | "folder" | "pixelSize";
+export type Need = "images" | "folder" | "pixelSize" | "detectionPixelSize";
 
 const NEED_TEXTS: Readonly<Record<Need, string>> = {
-  images: "Choose the folder of images",
+  images: "Choose the folder of alignment images",
   folder: "Choose where to save the project",
   pixelSize: "Pixel size must be a number above 0, or left empty",
+  detectionPixelSize: "Detection pixel size must be a number above 0, or left empty",
 };
 
 /** The one thing the form still needs before a project can be created, in the order of the form. */
@@ -85,7 +93,10 @@ export function needOf(form: NewProjectForm): Need | null {
   if (form.folder === null) {
     return "folder";
   }
-  return pixelSizeOf(form.pixelSize).kind === "invalid" ? "pixelSize" : null;
+  if (pixelSizeOf(form.pixelSize).kind === "invalid") {
+    return "pixelSize";
+  }
+  return form.detectionImages !== null && pixelSizeOf(form.detectionPixelSize).kind === "invalid" ? "detectionPixelSize" : null;
 }
 
 export function needText(need: Need): string {
@@ -96,8 +107,10 @@ export interface CreateParams {
   readonly [name: string]: unknown;
   readonly folder: string;
   readonly images: string;
+  readonly detection_images?: string;
   readonly settings: {
     readonly pixel_size_um: number | null;
+    readonly detection_pixel_size_um: number | null;
     readonly age: Age;
     readonly image_type: ImageType;
     readonly hemispheres: Hemispheres;
@@ -107,14 +120,17 @@ export interface CreateParams {
 /** The params of `project.create` for a form that needs nothing more, or null. */
 export function createParams(form: NewProjectForm): CreateParams | null {
   const pixel = pixelSizeOf(form.pixelSize);
-  if (form.images === null || form.folder === null || pixel.kind === "invalid") {
+  const detection = pixelSizeOf(form.detectionImages === null ? "" : form.detectionPixelSize);
+  if (form.images === null || form.folder === null || pixel.kind === "invalid" || detection.kind === "invalid") {
     return null;
   }
   return {
     folder: form.folder,
     images: form.images,
+    ...(form.detectionImages === null ? {} : { detection_images: form.detectionImages }),
     settings: {
       pixel_size_um: pixel.kind === "value" ? pixel.micrometres : null,
+      detection_pixel_size_um: detection.kind === "value" ? detection.micrometres : null,
       age: form.age,
       image_type: form.imageType,
       hemispheres: form.hemispheres,
@@ -136,7 +152,7 @@ export type LegacyFolders = Readonly<Partial<Record<LegacySource, string>>>;
 export interface ImportParams {
   readonly [name: string]: unknown;
   readonly folder: string;
-  readonly sources: LegacyFolders & { readonly images: string };
+  readonly sources: LegacyFolders & { readonly images: string; readonly detection_images?: string };
   readonly settings: CreateParams["settings"];
 }
 
@@ -146,7 +162,8 @@ export function importParams(form: NewProjectForm, folders: LegacyFolders): Impo
   if (create === null) {
     return null;
   }
-  return { folder: create.folder, sources: { ...folders, images: create.images }, settings: create.settings };
+  const { folder, images, detection_images: detection, settings } = create;
+  return { folder, sources: { ...folders, images, ...(detection === undefined ? {} : { detection_images: detection }) }, settings };
 }
 
 export function importingText(current: number, total: number, message: string): string {

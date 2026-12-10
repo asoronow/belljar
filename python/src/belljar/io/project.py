@@ -79,6 +79,7 @@ __all__ = [
     "SLICE_OF_SETTING",
     "STEPS",
     "AgeRange",
+    "DetectionImage",
     "Mismatch",
     "Project",
     "ProjectError",
@@ -93,7 +94,7 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROJECT_FILE = "project.json"
 HISTORY_FILE = "history.jsonl"
 FOLDERS = (
@@ -184,8 +185,12 @@ class ProjectSettings(_Model):
     """What the user says of the sections of a project as a whole.
 
     Attributes:
-        pixel_size_um: Width of a pixel of the raw images in micrometres;
-            None while it has not been given.
+        pixel_size_um: Width of a pixel of the alignment images in
+            micrometres; None while it has not been given.
+        detection_pixel_size_um: Width of a pixel of the detection images
+            in micrometres. None when it has not been given: it is then
+            that of the alignment images, scaled by how much wider the
+            detection image of a section is.
         age: The age range of the animals.
         image_type: How the images show their tissue; ``"auto"`` decides
             image by image.
@@ -200,6 +205,7 @@ class ProjectSettings(_Model):
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
+    detection_pixel_size_um: float | None = Field(default=None, gt=0)
     age: AgeRange = "adult"
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["whole", "left", "right"] = "whole"
@@ -223,13 +229,35 @@ class StepState(_Model):
     summary: dict[str, SummaryValue] = Field(default_factory=dict)
 
 
+class DetectionImage(_Model):
+    """The image of a section that its cells are detected in, as read when it was paired.
+
+    Its fields are those :class:`Section` holds of the alignment image.
+    """
+
+    source: str
+    width: int = Field(gt=0)
+    height: int = Field(gt=0)
+    channels: int = Field(gt=0)
+    bit_depth: int | None = Field(gt=0)
+    planes: int = Field(gt=0)
+    size_bytes: int = Field(ge=0)
+
+
 class Section(_Model):
-    """One section and what was read of its image when the project was created.
+    """One section and what was read of its images when the project was created.
+
+    A section has the image it is aligned by, a background stain, and may
+    have a second one its cells are detected in, of the same section at any
+    resolution. The two were paired when the project was made, and the
+    pairing is kept here and not worked out again.
 
     Attributes:
-        stem: The name of the image up to its first dot, which every output
-            of the section is named by.
-        source: The absolute path of the raw image.
+        stem: The name of the alignment image up to its first dot, which
+            every output of the section is named by.
+        source: The absolute path of the alignment image.
+        detection: The detection image; None for a section whose cells are
+            detected in the alignment image.
         width: Width of the image in pixels.
         height: Height of the image in pixels.
         channels: Channels of the image, as the display tiles show them
@@ -257,6 +285,7 @@ class Section(_Model):
     bit_depth: int | None = Field(gt=0)
     planes: int = Field(gt=0)
     size_bytes: int = Field(ge=0)
+    detection: DetectionImage | None = None
     steps: dict[StepName, StepState] = Field(default_factory=dict)
 
 
@@ -264,14 +293,16 @@ class ProjectFile(_Model):
     """The content of ``project.json``.
 
     Attributes:
-        schema_version: The version of this layout.
+        schema_version: The version of this layout. Version 1 had no
+            detection images; a project of it is read as it is and written
+            as version 2.
         name: The name of the project.
         created: When it was created, in UTC, as ISO 8601.
         settings: The settings of the project.
         sections: The sections, in their order through the brain.
     """
 
-    schema_version: Literal[1] = SCHEMA_VERSION
+    schema_version: Literal[1, 2] = SCHEMA_VERSION
     name: str = Field(min_length=1)
     created: str
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
@@ -279,6 +310,7 @@ class ProjectFile(_Model):
 
     @model_validator(mode="after")
     def _stems_are_unique(self) -> ProjectFile:
+        self.schema_version = SCHEMA_VERSION
         seen: dict[str, str] = {}
         for section in self.sections:
             key = _stem_key(section.stem)
@@ -399,6 +431,7 @@ class Project:
         folder: Path,
         images: Path | Sequence[Path],
         *,
+        detection_images: Path | Sequence[Path] | None = None,
         name: str | None = None,
         settings: ProjectSettings | None = None,
         progress: Progress | None = None,
@@ -406,9 +439,11 @@ class Project:
         """Make a project in ``folder`` of the images given, reading each image's header once.
 
         The sections are put in the natural order of the names of their
-        images. Nothing is made in ``folder`` until every image has been
-        read, and a creation that does not finish removes the folders and
-        the files it made itself, and nothing else. ``project.json`` and the
+        images. Detection images are paired with them one to one in the
+        natural order of their own names, whatever those are. Nothing is
+        made in ``folder`` until every image has been read, and a creation
+        that does not finish removes the folders and the files it made
+        itself, and nothing else. ``project.json`` and the
         history are made only where there is none: a file of either name
         that is there, or turns up while the images are read, is left as it
         is and the creation refused.
@@ -417,6 +452,9 @@ class Project:
             folder: Where the project goes; made if it is not there.
             images: A folder, whose supported images are taken, or the
                 images themselves.
+            detection_images: A folder or the images the cells are detected
+                in, one for each of ``images``; None when the cells are
+                detected in ``images`` themselves.
             name: Name of the project; the name of the folder when None.
             settings: Settings of the project; the defaults when None.
             progress: Told of each image before it is read, and asked
@@ -425,7 +463,8 @@ class Project:
         Raises:
             ProjectError: If the folder holds a project or the history of
                 one already, there is no image, one cannot be read, or two
-                share a stem.
+                share a stem, or the detection images are not as many as the
+                others.
             StepCancelled: If the progress cancelled the creation.
         """
         from belljar.io.formats import section_stem
@@ -434,13 +473,27 @@ class Project:
             progress = NoProgress()
         _refuse_project(folder)
         sources = _sources(images)
+        paired: Sequence[Path | None] = [None] * len(sources)
+        if detection_images is not None:
+            paired = _sources(detection_images)
+            if len(paired) != len(sources):
+                raise ProjectError(
+                    f"There are {len(sources)} alignment images and {len(paired)} detection "
+                    "images. Every section needs one of each."
+                )
         sections: list[Section] = []
-        for index, source in enumerate(sources):
+        for index, (source, detection) in enumerate(zip(sources, paired, strict=True)):
             progress.raise_if_cancelled()
             progress.report(
                 index, len(sources), f"Reading {source.name}", section=section_stem(source)
             )
-            sections.append(_read_section(source))
+            section = _read_section(source)
+            if detection is not None:
+                read = _read_section(detection)
+                section.detection = DetectionImage(
+                    **read.model_dump(include=set(DetectionImage.model_fields))
+                )
+            sections.append(section)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
@@ -507,6 +560,14 @@ class Project:
         """
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
+
+    def detection_max_path(self, stem: str) -> Path:
+        """Where the max projection of the detection image of the section ``stem`` is kept."""
+        return self.folder / "max_detection" / f"{stem}.tif"
+
+    def detection_tiles_folder(self, stem: str) -> Path:
+        """Where the display tiles of the detection image of the section ``stem`` are kept."""
+        return self.folder / "tiles_detection" / stem
 
     def tiles_folder(self, stem: str) -> Path:
         """Where the display tiles of the section ``stem`` are kept.

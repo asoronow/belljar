@@ -318,3 +318,22 @@ test("the name of a project is trimmed, and refused above 200 characters", async
   assert.equal(long.ok ? null : long.error.code, -32602);
   assert.equal(longest.ok, true);
 });
+
+test("detection images are passed on only from a folder that was chosen, with their pixel size among the settings", async () => {
+  const server = targets();
+  const params = { ...CREATE, detection_images: "/data/cells", settings: { detection_pixel_size_um: 0.325 } };
+  const unchosen = await bridgeWithChosen(server, ["/data/brain", "/data/raw"]);
+
+  assert.equal((await invokeChosen(server, "project.create", params)).ok, true);
+  const refused = await unchosen("project.create", params);
+  const legacy = { folder: "/data/brain", sources: { images: "/data/raw", detection_images: "/data/cells" } };
+  assert.equal((await invokeChosen(server, "project.import_legacy", legacy)).ok, true);
+  const wrong = await invokeChosen(server, "project.create", { ...CREATE, settings: { detection_pixel_size_um: 0 } });
+
+  assert.deepEqual(server.calls, [
+    ["project.create", params],
+    ["project.import_legacy", legacy],
+  ]);
+  assert.equal(refused.ok ? null : refused.error.message, "detection_images is not a folder chosen in this window");
+  assert.equal(wrong.ok ? null : wrong.error.message, "detection_pixel_size_um must be a number above 0, or null");
+});

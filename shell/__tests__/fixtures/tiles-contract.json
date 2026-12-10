@@ -4,19 +4,23 @@
     "sections": [
       {
         "section": "s_current",
-        "tiles": "current"
+        "tiles": "current",
+        "detection_tiles": null
       },
       {
         "section": "s_none",
-        "tiles": "none"
+        "tiles": "none",
+        "detection_tiles": null
       },
       {
         "section": "s_stale",
-        "tiles": "stale"
+        "tiles": "stale",
+        "detection_tiles": null
       },
       {
         "section": "s_unreadable",
-        "tiles": "unreadable"
+        "tiles": "unreadable",
+        "detection_tiles": null
       }
     ]
   },

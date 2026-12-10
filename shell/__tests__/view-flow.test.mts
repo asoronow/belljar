@@ -130,10 +130,10 @@ test("the server tells how the tiles of every section stand, as its contract say
 
   assert.deepEqual(answer, {
     sections: [
-      { section: "s1", tiles: "current" },
-      { section: "s2", tiles: "none" },
-      { section: "s3", tiles: "stale" },
-      { section: "s4", tiles: "unreadable" },
+      { section: "s1", tiles: "current", detection_tiles: null },
+      { section: "s2", tiles: "none", detection_tiles: null },
+      { section: "s3", tiles: "stale", detection_tiles: null },
+      { section: "s4", tiles: "unreadable", detection_tiles: null },
     ],
   });
   assert.ok(isRecord(answer) && Array.isArray(answer["sections"]));
@@ -143,7 +143,7 @@ test("the server tells how the tiles of every section stand, as its contract say
     told.map((row) => [Object.keys(row).sort(), row["tiles"]]),
   );
   assert.deepEqual(await client.call("view.tiles_status", { folder, sections: ["s2"] }, { timeoutMs: 5_000 }), {
-    sections: [{ section: "s2", tiles: "none" }],
+    sections: [{ section: "s2", tiles: "none", detection_tiles: null }],
   });
   await assert.rejects(client.call("view.tiles_status", { folder, sections: ["s9"] }, { timeoutMs: 5_000 }), /no section/);
 });

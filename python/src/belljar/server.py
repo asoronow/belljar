@@ -233,7 +233,7 @@ recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
 folder it made, and the recent projects as they were.
 
 ``project.import_legacy`` takes ``{"folder": str, "name": str, "sources":
-{"images": str, "max": str, "sharpened": str, "alignment": str,
+{"images": str, "detection_images": str, "max": str, "sharpened": str, "alignment": str,
 "detections": str, "counts": str}, "settings": {...}}``, where only
 ``folder`` and ``sources.images`` are required, and makes a project of the
 folders the desktop app kept its outputs in, as
@@ -1662,6 +1662,7 @@ class _ProjectParams(BaseModel):
 
 class _ProjectCreateParams(_ProjectParams):
     images: _AbsolutePath | list[_AbsolutePath]
+    detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
     name: str | None = None
     settings: ProjectSettings = Field(default_factory=ProjectSettings)
 
@@ -1670,6 +1671,7 @@ class _LegacySourcesParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     images: _AbsolutePath
+    detection_images: _AbsolutePath | None = None
     max: _AbsolutePath | None = None
     sharpened: _AbsolutePath | None = None
     alignment: _AbsolutePath | None = None
@@ -1818,6 +1820,7 @@ def _project_create(params: Any) -> JobRun:
             project = Project.create(
                 request.folder,
                 request.images,
+                detection_images=request.detection_images,
                 name=request.name,
                 settings=request.settings,
                 progress=progress,
@@ -1841,11 +1844,18 @@ def _view_build_tiles(params: Any) -> JobRun:
 
 def _view_tiles_status(params: Any) -> dict[str, Any]:
     request = _project_request(_BuildTilesParams, "view.tiles_status", params)
-    from belljar.viewer.tile_status import tiles_status
+    from belljar.viewer.tile_status import detection_tiles_status, tiles_status
 
     with _project_errors():
-        status = tiles_status(Project.open(request.folder), request.sections)
-    return {"sections": [{"section": stem, "tiles": tiles} for stem, tiles in status.items()]}
+        project = Project.open(request.folder)
+        status = tiles_status(project, request.sections)
+        of_cells = detection_tiles_status(project, request.sections)
+    return {
+        "sections": [
+            {"section": stem, "tiles": tiles, "detection_tiles": of_cells[stem]}
+            for stem, tiles in status.items()
+        ]
+    }
 
 
 def _project_open(params: Any) -> dict[str, Any]:

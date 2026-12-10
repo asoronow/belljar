@@ -79,7 +79,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
@@ -201,7 +201,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
@@ -323,7 +323,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
@@ -441,7 +441,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
@@ -580,7 +580,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
@@ -702,7 +702,7 @@
           "torch_threads": 4
         },
         "detection": {
-          "confidence_threshold": 0.85,
+          "confidence_threshold": 0.5,
           "area_threshold": 200.0,
           "eccentricity_threshold": 0.95,
           "tile_size": 640,

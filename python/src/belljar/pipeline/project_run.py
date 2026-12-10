@@ -412,6 +412,8 @@ def plan(
     for stem, (inputs, identities) in read.items():
         digest = shared if together else _digest(settings, identities)
         output = project.output_path(step, stem)
+        if step_name == "max_projection" and "image" not in inputs:
+            output = project.detection_max_path(stem)
         planned = Planned(stem, inputs, output, digest)
         run.planned.append(planned)
         state = by_stem[stem].steps.get(step)
@@ -445,6 +447,8 @@ def imported_summary(step_name: str, project: Project, section: Section) -> dict
 
 def _imported_digest(step_name: str, project: Project, section: Section) -> str:
     files = {"image": Path(section.source)}
+    if step_name == "detect" and section.detection is not None:
+        files["image"] = Path(section.detection.source)
     if step_name == "align":
         files["estimate"] = estimate_file(project, section.stem)
     if step_name == "count":
@@ -483,10 +487,20 @@ def _inputs(
     """
     source = Path(section.source)
     projected = project.output_path("max_projection", section.stem)
+    detection = None if section.detection is None else Path(section.detection.source)
     if step_name == "max_projection":
-        if source.suffix.lower() not in _TIFF_SUFFIXES:
+        stacks = {"image": source, "detection": detection}
+        inputs = {
+            what: path
+            for what, path in stacks.items()
+            if path is not None and path.suffix.lower() in _TIFF_SUFFIXES
+        }
+        if not inputs:
             raise _NoInput("Only a TIFF image has planes to project.", NOT_A_STACK, failure=False)
-        return {"image": source}
+        return inputs
+    if step_name == "detect" and detection is not None:
+        flat = project.detection_max_path(section.stem)
+        return {"image": flat if flat.is_file() else detection}
     if step_name in ("sharpen", "detect"):
         return {"image": projected if projected.is_file() else source}
     if step_name in ("estimate", "align"):
@@ -507,6 +521,7 @@ def _inputs(
 
 _MISSING = {
     "image": "The image of the section is not there.",
+    "detection": "The detection image of the section is not there.",
     "estimate": "The section has no estimated position yet.",
     "detections": "The section has no detections yet.",
     "annotation": "The section is not aligned yet.",
@@ -584,6 +599,7 @@ def _settings(
         return {
             "atlas": config.atlas.model_dump(mode="json"),
             "pixel_size_um": params.pixel_size_um or of_the_project.pixel_size_um,
+            "detection_pixel_size_um": of_the_project.detection_pixel_size_um,
             "include_layers": params.include_layers,
             "colocalization_method": params.colocalization_method,
             "colocalization_threshold": params.colocalization_threshold_in_use,
@@ -602,6 +618,37 @@ def detection_model(config: BelljarConfig, params: DetectProjectParams) -> Path:
 def estimate_file(project: Project, stem: str) -> Path:
     """Where the estimate step leaves what it found of one section."""
     return project.folder / "estimates" / f"{stem}.json"
+
+
+def detection_pixel_size(
+    project: Project, section: Section, alignment_pixel_size_um: float | None = None
+) -> float | None:
+    """The width in micrometres of a pixel of the image the cells of a section are detected in.
+
+    Areas are counted in pixels of that image. For a section with a
+    detection image it is the size the project states for the detection
+    images, or without one that of the alignment images times the widths of
+    the two, the one section being as wide in either. A section without a
+    detection image has its cells detected in the alignment image.
+
+    Args:
+        project: The project.
+        section: The section.
+        alignment_pixel_size_um: The size of a pixel of the alignment
+            images; what the project states when None.
+
+    Returns:
+        The size, or None when the project does not state what it takes.
+    """
+    settings = project.state.settings
+    of_alignment = alignment_pixel_size_um or settings.pixel_size_um
+    if section.detection is None:
+        return of_alignment
+    if settings.detection_pixel_size_um is not None:
+        return settings.detection_pixel_size_um
+    if of_alignment is None:
+        return None
+    return of_alignment * section.width / section.detection.width
 
 
 def _edits_file(project: Project) -> Path:

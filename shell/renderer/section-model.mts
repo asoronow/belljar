@@ -189,6 +189,20 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
   return `Sections: ${parts.length === 0 ? "none" : parts.join(", ")}`;
 }
 
+/** The two images a section can have: the one it is aligned by, and the one its cells are detected in. */
+export type SectionImage = "alignment" | "detection";
+
+export const IMAGE_CHOICES = [
+  { value: "alignment", label: "Alignment" },
+  { value: "detection", label: "Detection" },
+] as const satisfies readonly { readonly value: SectionImage; readonly label: string }[];
+
+/** Whether the server tells of tiles of a detection image for a section, which it does only where there is one. */
+export function hasDetectionImage(status: unknown, stem: string): boolean {
+  const told = isRecord(status) && Array.isArray(status["sections"]) ? status["sections"] : [];
+  return told.some((entry: unknown) => isRecord(entry) && entry["section"] === stem && typeof entry["detection_tiles"] === "string");
+}
+
 export const NOT_BUILT = "The tiles could not be built";
 
 /**

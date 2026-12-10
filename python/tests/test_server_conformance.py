@@ -1364,7 +1364,9 @@ class TestProcess:
 
         assert done.returncode == 0, done.stderr
         status, loaded, _ = (json.loads(line) for line in done.stdout.splitlines())
-        assert status["result"] == {"sections": [{"section": "s1", "tiles": "none"}]}
+        assert status["result"] == {
+            "sections": [{"section": "s1", "tiles": "none", "detection_tiles": None}]
+        }
         assert loaded["result"] == []
 
     def test_importing_the_server_imports_none_of_the_heavy_libraries(self) -> None:

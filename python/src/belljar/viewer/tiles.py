@@ -65,6 +65,7 @@ from belljar.viewer.tile_status import (
     VERSION,
     TileSource,
     best_image,
+    detection_image,
     is_current,
     recorded_path,
 )
@@ -276,9 +277,10 @@ def build_tiles(
     """Build the tiles of the sections of a project that have none, or stale ones.
 
     The sections are worked through one at a time, each from the best image
-    it has. A section whose tiles were made of that image as it stands is
-    passed over. One that cannot be built is reported and the others are
-    still built.
+    it has, and from its detection image too when it has one, whose tiles
+    go to ``tiles_detection/<stem>``. A section whose tiles were made of
+    those images as they stand is passed over. One that cannot be built is
+    reported and the others are still built.
 
     Args:
         project: The project.
@@ -310,13 +312,18 @@ def build_tiles(
     for index, stem in enumerate(stems):
         progress.raise_if_cancelled()
         progress.report(index, total, f"Building the tiles of {stem}", section=stem)
-        folder = project.tiles_folder(stem)
         try:
-            source = best_image(project, by_stem[stem])
-            if is_current(folder, source):
+            wanted = [(project.tiles_folder(stem), best_image(project, by_stem[stem]))]
+            of_cells = detection_image(project, by_stem[stem])
+            if of_cells is not None:
+                wanted.append((project.detection_tiles_folder(stem), of_cells))
+            stale = [pair for pair in wanted if not is_current(*pair)]
+            if not stale:
                 current.append(stem)
                 continue
-            build_section(folder, source, progress)
+            for folder, source in stale:
+                folder.parent.mkdir(parents=True, exist_ok=True)
+                build_section(folder, source, progress)
         except Exception as error:
             logger.exception("The tiles of %s could not be built", stem)
             failed.append({"section": stem, "error": str(error) or type(error).__name__})

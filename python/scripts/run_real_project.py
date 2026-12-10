@@ -41,7 +41,16 @@ from belljar.estimation.model_manager import DEFAULT_MODEL_NAME, INSTALLED_MODEL
 
 STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"]
 AGAIN = ["align_again", "align_edited", "count_flagged"]
-OUTPUT_FOLDERS = ["max", "sharpened", "estimates", "annotations", "detections", "counts", "review"]
+OUTPUT_FOLDERS = [
+    "max",
+    "max_detection",
+    "sharpened",
+    "estimates",
+    "annotations",
+    "detections",
+    "counts",
+    "review",
+]
 
 
 class Server:
@@ -159,6 +168,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--home", type=Path, required=True, help="Belljar home directory")
     parser.add_argument("--images", type=Path, required=True, help="Folder of section images")
+    parser.add_argument(
+        "--detection-images", type=Path, default=None, help="Folder of the images cells are in"
+    )
     parser.add_argument("--work", type=Path, required=True, help="Folder everything is kept in")
     parser.add_argument("--pixel-size", type=float, default=None, help="Micrometres per pixel")
     parser.add_argument(
@@ -204,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "folder": str(project),
                     "images": str(args.images.expanduser().resolve()),
+                    "detection_images": None
+                    if args.detection_images is None
+                    else str(args.detection_images.expanduser().resolve()),
                     "name": "Real run",
                     "settings": settings,
                 },

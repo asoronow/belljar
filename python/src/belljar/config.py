@@ -485,7 +485,7 @@ class DetectionConfig(StrictModel):
     """Configuration for cell/neuron detection."""
 
     confidence_threshold: float = Field(
-        default=0.85, ge=0.0, le=1.0, description="Minimum detection confidence"
+        default=0.5, ge=0.0, le=1.0, description="Minimum detection confidence"
     )
     area_threshold: float = Field(
         default=200.0, description="Minimum bounding box area in pixels"

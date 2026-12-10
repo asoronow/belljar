@@ -8,15 +8,20 @@ const BETTER_IMAGE: readonly string[] = ["pipeline.max_projection", "pipeline.sh
 /** A build names its sections up to this many; a longer one is asked for the whole project. */
 const NAMED_LIMIT = 10_000;
 
+function wants(tiles: unknown): boolean {
+  return tiles === "none" || tiles === "stale";
+}
+
 /**
  * The sections the server says have no tiles, or tiles of an image that has
- * changed since, in the order it tells them. Tiles it cannot read are left
- * to the user, who is told of them where they would be shown.
+ * changed since, in the order it tells them: a section with a detection
+ * image wants tiles while either of its two lacks them. Tiles it cannot read
+ * are left to the user, who is told of them where they would be shown.
  */
 export function wantingSections(result: unknown): readonly string[] {
   const told = isRecord(result) && Array.isArray(result["sections"]) ? result["sections"] : [];
   return told.flatMap((entry: unknown) =>
-    isRecord(entry) && typeof entry["section"] === "string" && (entry["tiles"] === "none" || entry["tiles"] === "stale") ? [entry["section"]] : [],
+    isRecord(entry) && typeof entry["section"] === "string" && (wants(entry["tiles"]) || wants(entry["detection_tiles"])) ? [entry["section"]] : [],
   );
 }
 

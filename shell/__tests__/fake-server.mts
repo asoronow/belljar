@@ -245,7 +245,7 @@ function resetSettings(id: unknown, params: Record<string, unknown>): void {
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
-const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
+const DEFAULT_SETTINGS = { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
 
 interface FakeProject {
   name: string;
@@ -255,7 +255,12 @@ interface FakeProject {
   settings: Record<string, unknown>;
   missing: boolean;
   unreadable: boolean;
+  /** Whether its sections have a detection image beside the alignment image. */
+  detection?: boolean;
 }
+
+/** How many times wider the detection image of a section is than its alignment image. */
+const DETECTION_SCALE = 2;
 
 function fakeProject(name: string, sections: number, done: readonly number[], extra: Partial<FakeProject> = {}): FakeProject {
   return {
@@ -286,7 +291,7 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
               [0, 0],
             ],
-            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
+            settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
           }),
         ],
         ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],
@@ -298,6 +303,7 @@ const projects = new Map<string, FakeProject>(
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
 // FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
 // FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated, FAKE_SERVER_ALIGNED=1 has them aligned too.
+// FAKE_SERVER_DETECTION=1 gives each of its sections a detection image.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -324,11 +330,27 @@ if (projectDir !== undefined) {
           ],
         }),
   );
+  const made = projects.get(projectDir);
+  if (made !== undefined && env["FAKE_SERVER_DETECTION"] === "1") {
+    made.detection = true;
+    made.settings = { ...made.settings, pixel_size_um: 0.65 };
+  }
   for (const [folder, project] of others) {
     projects.set(folder, project);
   }
 }
-const tilesReady = projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1" ? writeSyntheticTiles(projectDir, "s1", SECTION_IMAGE) : Promise.resolve();
+const DETECTION_IMAGE: SyntheticSection = {
+  width: SECTION_IMAGE.width * DETECTION_SCALE,
+  height: SECTION_IMAGE.height * DETECTION_SCALE,
+  channels: 2,
+};
+const tilesReady =
+  projectDir !== undefined && env["FAKE_SERVER_TILES"] === "1"
+    ? Promise.all([
+        writeSyntheticTiles(projectDir, "s1", SECTION_IMAGE),
+        ...(env["FAKE_SERVER_DETECTION"] === "1" ? [writeSyntheticTiles(projectDir, "s1", DETECTION_IMAGE, "tiles_detection")] : []),
+      ])
+    : Promise.resolve();
 const buildFails = env["FAKE_SERVER_BUILD_FAILS"] === "1";
 const buildStepMs = Number(env["FAKE_SERVER_BUILD_STEP_MS"] ?? "0");
 const sliceMs = Number(env["FAKE_SERVER_SLICE_MS"] ?? "0");
@@ -447,6 +469,18 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
           bit_depth: 16,
           planes: SECTION_IMAGE.channels,
           size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * SECTION_IMAGE.channels * 2,
+          detection:
+            project.detection === true
+              ? {
+                  source: `/data/cells/c${String(index + 1)}.tif`,
+                  width: SECTION_IMAGE.width * DETECTION_SCALE,
+                  height: SECTION_IMAGE.height * DETECTION_SCALE,
+                  channels: 1,
+                  bit_depth: 8,
+                  planes: 1,
+                  size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * DETECTION_SCALE * DETECTION_SCALE,
+                }
+              : null,
           // A step is done for the first sections of a project and failed for the ones after them.
           steps: Object.fromEntries(
             STEPS.flatMap((step, at) => {
@@ -491,6 +525,11 @@ async function createProject(
       refuse(id, `${images} holds no image that can be read`);
       return;
     }
+    const paired = sources === null ? params["detection_images"] : sources["detection_images"];
+    if (typeof paired === "string" && paired.endsWith("/fewer")) {
+      refuse(id, `There are ${String(createImages)} alignment images and ${String(createImages - 1)} detection images. Every section needs one of each.`);
+      return;
+    }
     for (let index = 0; index < createImages; index++) {
       if (cancelled.has(id)) {
         send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Cancelled" } });
@@ -514,6 +553,7 @@ async function createProject(
     const settings = typeof params["settings"] === "object" && params["settings"] !== null ? params["settings"] : {};
     const project = fakeProject(typeof params["name"] === "string" ? params["name"] : (folder.split("/").pop() ?? folder), createImages, [], {
       settings: { ...DEFAULT_SETTINGS, ...settings },
+      detection: typeof paired === "string",
     });
     toHead(folder, project);
     if (sources === null) {
@@ -721,6 +761,9 @@ async function buildTiles(id: unknown, folder: string, project: FakeProject, par
       }
       try {
         await writeSyntheticTiles(folder, stem, SECTION_IMAGE);
+        if (project.detection === true) {
+          await writeSyntheticTiles(folder, stem, DETECTION_IMAGE, "tiles_detection");
+        }
         builtSections.add(keyOf(folder, stem));
         built.push(stem);
       } catch (error) {
@@ -756,6 +799,8 @@ function tilesStatus(id: unknown, folder: string, project: FakeProject, params: 
   const sections = wanted.map((stem) => ({
     section: stem,
     tiles: tilesStated.get(stem) ?? (existsSync(join(folder, "tiles", stem, "meta.json")) ? "current" : "none"),
+    detection_tiles:
+      project.detection === true ? (existsSync(join(folder, "tiles_detection", stem, "meta.json")) ? "current" : "none") : null,
   }));
   send({ jsonrpc: "2.0", id, result: { sections } });
 }
