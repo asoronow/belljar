@@ -188,6 +188,7 @@ test("progress reaches a listener until it unsubscribes", () => {
     message: "",
     section: null,
     etaSeconds: null,
+    started: false,
   };
 
   const unsubscribe = api.onProgress((told) => seen.push(told));
