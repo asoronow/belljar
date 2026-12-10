@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from belljar.io.atomic import written_whole
+from belljar.io.label_edits import label_edits_path
 from belljar.io.project import Project, ProjectError
 from belljar.io.review import read_alignment_review
 from belljar.pipeline.not_ready import not_ready
@@ -73,6 +74,7 @@ __all__ = [
     "STEP_VERSIONS",
     "Planned",
     "ProjectRun",
+    "imported_summary",
     "run_in_project",
 ]
 
@@ -374,8 +376,19 @@ def plan(
     # A section flagged in the review of the alignment is not counted; it is out of the
     # digest too, so that the table is written again when a flag is set or taken away.
     flagged = read_alignment_review(project) if step_name == "count" else {}
+    together = step_name in PROJECT_UNIT
+    kept = set() if params.force else _imported_and_current(step_name, project, stems)
+    # A step of the whole project writes one file of all its sections, so what was brought in
+    # stands only while every section it would write is one brought in.
+    if together and any(
+        stem not in kept and flagged.get(stem) != "flagged" for stem in stems
+    ):
+        kept = set()
     read: dict[str, tuple[dict[str, Path], list[Any]]] = {}
     for stem in stems:
+        if stem in kept:
+            run.outcomes[stem] = ("skipped", None, None)
+            continue
         if flagged.get(stem) == "flagged":
             run.outcomes[stem] = (
                 "skipped",
@@ -385,12 +398,15 @@ def plan(
             continue
         try:
             inputs = _inputs(step_name, project, by_stem[stem], params)
-            read[stem] = (inputs, [_identity(what, path) for what, path in inputs.items()])
+            identities: list[Any] = [_identity(what, path) for what, path in inputs.items()]
+            if step_name == "count":
+                # The labels are counted as a person edited them.
+                identities.append(_file_identity(label_edits_path(project, stem)))
+            read[stem] = (inputs, identities)
         except _NoInput as missing:
             outcome: Outcome = "failed" if missing.failure else "skipped"
             run.outcomes[stem] = (outcome, missing.reason, str(missing))
 
-    together = step_name in PROJECT_UNIT
     shared = _digest(settings, [[stem, identities] for stem, (_, identities) in read.items()])
     current: list[str] = []
     for stem, (inputs, identities) in read.items():
@@ -415,6 +431,48 @@ def plan(
         run.outcomes[stem] = ("skipped", None, None)
     run.planned = [planned for planned in run.planned if planned.stem not in run.outcomes]
     return run
+
+
+def imported_summary(step_name: str, project: Project, section: Section) -> dict[str, Any]:
+    """What the state of a step says of an output that was brought in, not made by a run.
+
+    No run made the output, so it has no digest of settings and weights to
+    compare. It stands for the output of the step until the raw image of
+    the section changes, or a file of the project the step reads from an
+    earlier step does: the position an alignment was made at, the cells and
+    the labels a count was made of.
+    """
+    return {"imported": True, "digest": _imported_digest(step_name, project, section)}
+
+
+def _imported_digest(step_name: str, project: Project, section: Section) -> str:
+    files = {"image": Path(section.source)}
+    if step_name == "align":
+        files["estimate"] = estimate_file(project, section.stem)
+    if step_name == "count":
+        files["detections"] = project.output_path("detect", section.stem)
+        files["annotation"] = project.output_path("align", section.stem)
+    identities = [[what, _file_identity(path)] for what, path in files.items()]
+    return _digest(f"imported {step_name}", identities)
+
+
+def _imported_and_current(step_name: str, project: Project, stems: Sequence[str]) -> set[str]:
+    """The sections whose output of a step was brought in and still stands."""
+    step = _step_name(step_name)
+    by_stem = {section.stem: section for section in project.state.sections}
+    current: set[str] = set()
+    for stem in stems:
+        section = by_stem[stem]
+        state = section.steps.get(step)
+        if (
+            state is not None
+            and state.status == "done"
+            and state.summary.get("imported") is True
+            and state.summary.get("digest") == _imported_digest(step_name, project, section)
+            and project.output_path(step, stem).is_file()
+        ):
+            current.add(stem)
+    return current
 
 
 def _inputs(

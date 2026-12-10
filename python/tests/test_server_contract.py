@@ -112,6 +112,23 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         {**told, "eta_seconds": None if told["eta_seconds"] is None else 0.0}
         for told in [*client.starts(creating), *client.progress(creating)]
     ]
+    # The folders of an older version, of which one holds a file of a section and a stray.
+    projected = tmp_path / "old-max"
+    projected.mkdir()
+    for name in ("s1.tif", "other.tif"):
+        write_tiff(projected / name)
+    imported = result(
+        "project.import_legacy",
+        {
+            "folder": str(tmp_path / "imported"),
+            "sources": {"images": str(images), "max": str(projected)},
+        },
+    )
+    # The digest is of the files of this run.
+    for section in imported["sections"]:
+        for state in section["steps"].values():
+            state["summary"]["digest"] = "0" * len(state["summary"]["digest"])
+    answers["project.import_legacy"] = imported
     # A step run in a project, with one section whose image has gone.
     stacks = tmp_path / "stacks-raw"
     stacks.mkdir()
@@ -139,6 +156,14 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
         "review.alignment.set", {**stacked, "sections": {"s1": "accepted", "s3": "flagged"}}
     )
     answers["view.label_outlines"] = result("view.label_outlines", {**stacked, "section": "s1"})
+    answers["review.labels.set"] = result(
+        "review.labels.set",
+        {
+            **stacked,
+            "section": "s1",
+            "edits": [{"kind": "erase", "polygon": [[4, 0], [8, 0], [8, 3], [4, 3]]}],
+        },
+    )
     # The recent projects name a folder by its real path, the project by the path given.
     return _steady(answers, (os.path.realpath(tmp_path), str(tmp_path)))
 

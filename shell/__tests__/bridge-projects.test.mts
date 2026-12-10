@@ -89,6 +89,40 @@ for (const [why, params] of REFUSED_CREATIONS) {
   });
 }
 
+const IMPORT = { folder: "/data/brain", sources: { images: "/data/raw", alignment: "/data/old/align" } };
+const IMPORT_FOLDERS = ["/data/brain", "/data/raw", "/data/old/align"];
+
+test("project.import_legacy passes on the folders chosen in this window, the name and the settings", async () => {
+  const server = targets();
+  const params = { ...IMPORT, name: "Brain 6", settings: { hemispheres: "right" } };
+
+  const outcome = await (await bridgeWithChosen(server, IMPORT_FOLDERS))("project.import_legacy", params);
+
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(server.calls, [["project.import_legacy", params]]);
+});
+
+const REFUSED_IMPORTS: readonly (readonly [string, unknown])[] = [
+  ["no sources", { folder: "/data/brain" }],
+  ["sources without images", { ...IMPORT, sources: { alignment: "/data/old/align" } }],
+  ["a source that is not absolute", { ...IMPORT, sources: { images: "/data/raw", max: "max" } }],
+  ["a source it does not know", { ...IMPORT, sources: { images: "/data/raw", masks: "/data/old/align" } }],
+  ["a source that was not chosen in this window", { ...IMPORT, sources: { images: "/data/raw", counts: "/etc" } }],
+  ["a setting it does not know", { ...IMPORT, settings: { atlas: "x" } }],
+  ["a param it does not know", { ...IMPORT, overwrite: true }],
+];
+
+for (const [why, params] of REFUSED_IMPORTS) {
+  test(`project.import_legacy refuses ${why}`, async () => {
+    const server = targets();
+
+    const outcome = await (await bridgeWithChosen(server, IMPORT_FOLDERS))("project.import_legacy", params);
+
+    assert.equal(outcome.ok ? null : outcome.error.code, -32602);
+    assert.deepEqual(server.calls, []);
+  });
+}
+
 test("a refusal of the server is passed on in its own words", async () => {
   const server = targets(() => Promise.reject(new RpcError(-32602, "/data/brain already holds a project", undefined)));
 
@@ -98,7 +132,7 @@ test("a refusal of the server is passed on in its own words", async () => {
   });
 });
 
-for (const purpose of ["images", "project"]) {
+for (const purpose of ["images", "project", "legacy"]) {
   test(`choosing the ${purpose} folder opens a dialog here and answers with the folder chosen`, async () => {
     const server = targets();
     server.chosen = "/Volumes/Scope/brain6";

@@ -34,6 +34,7 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "project.open",
       "project.status",
       "project.create",
+      "project.import_legacy",
       "view.build_tiles",
       "view.tiles_status",
       "view.atlas_slice",
@@ -54,6 +55,9 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "review.alignment.set",
       "view.label_outlines",
       "view.label_at",
+      "review.labels.get",
+      "review.labels.set",
+      "view.regions",
     ],
   );
 });
@@ -188,6 +192,7 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.open": { folder: "/data/brain" },
     "project.status": { folder: "/data/brain" },
     "project.create": { folder: "/data/brain", images: "/data/raw" },
+    "project.import_legacy": { folder: "/data/brain", sources: { images: "/data/raw", max: "/data/max" } },
     "view.build_tiles": { folder: "/data/brain" },
     "view.tiles_status": { folder: "/data/brain" },
     "view.atlas_slice": { ap: 5400, angle_x: 0, angle_y: 0 },
@@ -200,6 +205,9 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "review.alignment.set": { project: "/data/brain", sections: { s1: "accepted" } },
     "view.label_outlines": { project: "/data/brain", section: "s1" },
     "view.label_at": { project: "/data/brain", section: "s1", x: 1, y: 1 },
+    "review.labels.get": { project: "/data/brain", section: "s1" },
+    "review.labels.set": { project: "/data/brain", section: "s1", edits: [] },
+    "view.regions": { project: "/data/brain" },
   };
   const inProject: Params = { project: "/data/brain" };
 
@@ -221,6 +229,7 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "project.open": { timeoutMs: 30_000 },
     "project.status": { timeoutMs: 30_000 },
     "project.create": {},
+    "project.import_legacy": {},
     "view.build_tiles": {},
     "view.tiles_status": { timeoutMs: 30_000 },
     "view.atlas_slice": { timeoutMs: 120_000 },
@@ -241,6 +250,9 @@ test("the control methods are given a time limit and the jobs none", async () =>
     "review.alignment.set": { timeoutMs: 30_000 },
     "view.label_outlines": { timeoutMs: 120_000 },
     "view.label_at": { timeoutMs: 120_000 },
+    "review.labels.get": { timeoutMs: 120_000 },
+    "review.labels.set": { timeoutMs: 120_000 },
+    "view.regions": { timeoutMs: 120_000 },
   });
   assert.deepEqual(
     JOB_METHODS.filter((method) => method in TIME_LIMITS_MS),

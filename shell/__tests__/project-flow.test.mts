@@ -8,6 +8,7 @@ import type { Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { failureSentence } from "../renderer/failure.mjs";
+import { notImportedOf } from "../renderer/new-project-model.mjs";
 import { parseRecent, parseStatus, rowOf } from "../renderer/projects-model.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
@@ -75,6 +76,25 @@ test("no project is listed until one is created, which reports each image and he
       ["project.create", 3, 3, null],
     ],
   );
+  assert.deepEqual(await listed(bridge), ["/data/brain-7"]);
+});
+
+test("an import makes the project, heads the list with it and says what was not brought in", async () => {
+  const { bridge, client } = await shell({}, ["/data/brain-7", "/data/raw", "/data/old/strays"]);
+  const progress: Progress[] = [];
+  client.on("progress", (told) => progress.push(told));
+
+  const imported = await bridge("project.import_legacy", {
+    folder: "/data/brain-7",
+    sources: { images: "/data/raw", alignment: "/data/old/strays" },
+  });
+
+  assert.equal(imported.ok, true);
+  assert.deepEqual(notImportedOf(imported.ok ? imported.result : null), {
+    lines: ["Annotation_other.pkl: No image of this name.", "s2, alignment: No file for this section."],
+    more: 0,
+  });
+  assert.ok(progress.length > 0 && progress.every((told) => told.method === "project.import_legacy"));
   assert.deepEqual(await listed(bridge), ["/data/brain-7"]);
 });
 

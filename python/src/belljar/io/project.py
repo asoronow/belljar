@@ -53,6 +53,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     field_validator,
     model_validator,
@@ -163,6 +164,14 @@ class ProjectError(ValueError):
 
 
 _EARLIER_HEMISPHERES = {"both": "whole", "one": "left"}
+
+
+class _DesktopSlice:
+    """What the desktop app pickled the alignment of a section as; it takes any attribute."""
+
+
+_PICKLED_ALIGNMENT = TypeAdapter(SliceAlignment)
+_MAX_SECTIONS_PICKLED = 100_000
 
 SLICE_OF_SETTING = {"whole": "W", "left": "L", "right": "R"}
 """What an alignment names for each value of ``ProjectSettings.hemispheres``."""
@@ -1174,35 +1183,52 @@ def _pillow_header(source: Path) -> _Header:
 
 
 def migrate_pickle_alignment(pickle_path: Path) -> dict[str, SliceAlignment]:
-    """Migrate a legacy alignment.pkl to the new format.
-
-    Reads the old pickle-based alignment state and converts it to
-    typed SliceAlignment objects that can be serialized as JSON.
+    """Read the ``alignment.pkl`` of the desktop app as alignments of this version.
 
     Args:
-        pickle_path: Path to the legacy alignment.pkl file.
+        pickle_path: The file.
 
     Returns:
-        Dict mapping section names to SliceAlignment objects.
+        The alignment of each section, by the name the file keeps it under:
+        that of the image.
+
+    Raises:
+        belljar.io.restricted_pickle.ForbiddenPickle: If the file names
+            anything but the class the desktop app kept a slice in and what
+            numpy rebuilds arrays with. Nothing it names has been run.
+        ValueError: If what it holds is not the alignments of sections.
+        OSError: If the file cannot be read.
     """
-    import pickle
+    from belljar.io.restricted_pickle import load_restricted
 
-    with open(pickle_path, "rb") as f:
-        old_data = pickle.load(f)
-
+    held = load_restricted(pickle_path, {("__main__", "AtlasSlice"): _DesktopSlice})
+    if not isinstance(held, dict) or len(held) > _MAX_SECTIONS_PICKLED:
+        raise ValueError(f"{pickle_path.name} does not hold the alignments of sections")
     alignments: dict[str, SliceAlignment] = {}
-    for section_name, atlas_slice in old_data.items():
-        alignments[section_name] = SliceAlignment(
-            section_name=atlas_slice.section_name,
-            ap_position=float(atlas_slice.ap_position),
-            x_angle=float(atlas_slice.x_angle),
-            y_angle=float(atlas_slice.y_angle),
-            region=getattr(atlas_slice, "region", "A"),
-            hemisphere=getattr(atlas_slice, "hemisphere", "W"),
-            linked=getattr(atlas_slice, "linked", True),
-            # The desktop app, which wrote the pickle, states its planes in the linear model.
-            tilt_model="linear",
-        )
+    for section_name, atlas_slice in held.items():
+        stated = vars(atlas_slice) if isinstance(atlas_slice, _DesktopSlice) else None
+        if not isinstance(section_name, str) or stated is None:
+            raise ValueError(f"{pickle_path.name} does not hold the alignments of sections")
+        try:
+            alignments[section_name] = _PICKLED_ALIGNMENT.validate_python(
+                {
+                    "section_name": stated.get("section_name", section_name),
+                    "ap_position": float(stated["ap_position"]),
+                    "x_angle": float(stated["x_angle"]),
+                    "y_angle": float(stated["y_angle"]),
+                    "region": stated.get("region", "A"),
+                    "hemisphere": stated.get("hemisphere", "W"),
+                    "linked": stated.get("linked", True),
+                    # The desktop app, which wrote the pickle, states its planes in the
+                    # linear model.
+                    "tilt_model": "linear",
+                }
+            )
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(
+                f"{pickle_path.name} does not hold the alignment of {section_name}: "
+                f"{type(error).__name__}: {error}"
+            ) from error
 
     logger.info("Migrated %d alignments from legacy pickle format", len(alignments))
     return alignments

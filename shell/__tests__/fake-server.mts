@@ -302,7 +302,7 @@ const projects = new Map<string, FakeProject>(
 // FAKE_SERVER_PROJECT_DIR names a folder that is really there, for a project whose tiles can
 // be written; FAKE_SERVER_TILES=1 writes the tiles of its first section before the first answer.
 // FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
-// FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated.
+// FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated, FAKE_SERVER_ALIGNED=1 has them aligned too.
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -317,7 +317,7 @@ if (projectDir !== undefined) {
   projects.set(
     projectDir,
     count === 6
-      ? fakeProject("Brain 7", 6, env["FAKE_SERVER_ESTIMATED"] === "1" ? [6, 6, 6] : [6, 6])
+      ? fakeProject("Brain 7", 6, env["FAKE_SERVER_ALIGNED"] === "1" ? [6, 6, 6, 6] : env["FAKE_SERVER_ESTIMATED"] === "1" ? [6, 6, 6] : [6, 6])
       : fakeProject("Brain 7", count, [], {
           steps: [
             [count, 0],
@@ -486,9 +486,17 @@ function toHead(folder: string, project: FakeProject): void {
   }
 }
 
-async function createProject(id: unknown, params: Record<string, unknown>): Promise<void> {
+/**
+ * Make a project as `project.create` does or, given the folders of an older version, as
+ * `project.import_legacy` does: a folder named `strays` has two files that are not brought in.
+ */
+async function createProject(
+  id: unknown,
+  params: Record<string, unknown>,
+  sources: Record<string, unknown> | null = null,
+): Promise<void> {
   const folder = String(params["folder"]);
-  const images = String(params["images"]);
+  const images = String(sources === null ? params["images"] : sources["images"]);
   runningJobs.add(id);
   started(id);
   try {
@@ -526,11 +534,31 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
       detection: params["detection_images"] !== undefined && params["detection_images"] !== null,
     });
     toHead(folder, project);
-    send({ jsonrpc: "2.0", id, result: opened(folder, project) });
+    if (sources === null) {
+      send({ jsonrpc: "2.0", id, result: opened(folder, project) });
+      return;
+    }
+    const given = Object.entries(sources).filter(([source]) => source !== "images");
+    const unmatched = given
+      .filter(([, path]) => String(path).endsWith("/strays"))
+      .flatMap(([source]) => [
+        { source, file: "Annotation_other.pkl", section: null, reason: "No image of this name." },
+        { source, file: null, section: "s2", reason: "No file for this section." },
+      ]);
+    const imported = Object.fromEntries(given.map(([source]) => [IMPORTED_STEPS[source] ?? source, createImages]));
+    send({ jsonrpc: "2.0", id, result: { ...opened(folder, project), import: { imported, unmatched } } });
   } finally {
     runningJobs.delete(id);
   }
 }
+
+const IMPORTED_STEPS: Record<string, string> = {
+  max: "max_projection",
+  sharpened: "sharpen",
+  alignment: "align",
+  detections: "detect",
+  counts: "count",
+};
 
 /** The sections each step was run for, by project: asked again, they are passed over. */
 const stepsDone = new Set<string>();
@@ -622,6 +650,13 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
 /** What the review of the alignment said of sections, by project and section. */
 const verdicts = new Map<string, string>();
 const LABEL_SIZE = { width: 300, height: 220 };
+const REGIONS = [
+  { id: 1089, acronym: "HPF", name: "Hippocampal formation" },
+  { id: 315, acronym: "Isocortex", name: "Isocortex" },
+  { id: 549, acronym: "TH", name: "Thalamus" },
+];
+/** The edits of the labels of each section that were set, by folder and stem. */
+const labelEdits = new Map<string, Record<string, unknown>[]>();
 
 /** The review of the alignment of a project: a section is aligned once the align step ran for it. */
 function alignmentReview(folder: string, project: FakeProject): Record<string, unknown> {
@@ -826,6 +861,9 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "project.create":
       void createProject(id, params);
       break;
+    case "project.import_legacy":
+      void createProject(id, params, isRecord(params["sources"]) ? params["sources"] : {});
+      break;
     case "pipeline.max_projection":
     case "pipeline.sharpen":
     case "pipeline.estimate":
@@ -889,9 +927,36 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     case "review.alignment.get":
     case "review.alignment.set":
     case "view.label_outlines":
+    case "review.labels.get":
+    case "review.labels.set":
+    case "view.regions":
     case "view.label_at": {
       const found = projectAt(id, { folder: params["project"] });
       if (found === null) {
+        break;
+      }
+      if (method === "view.regions") {
+        result({ regions: REGIONS });
+        break;
+      }
+      if (method === "review.labels.get" || method === "review.labels.set") {
+        const key = `${found[0]}\n${String(params["section"])}`;
+        if (method === "review.labels.set") {
+          const edits = Array.isArray(params["edits"]) ? (params["edits"] as Record<string, unknown>[]) : [];
+          const strange = edits.find((edit) => edit["kind"] === "repaint" && !REGIONS.some((region) => region.id === edit["region"]));
+          if (strange !== undefined) {
+            refuse(id, `edit names the region ${String(strange["region"])}, which the atlas has not`);
+            break;
+          }
+          labelEdits.set(key, edits);
+        }
+        result({
+          section: params["section"],
+          ...LABEL_SIZE,
+          edits: labelEdits.get(key) ?? [],
+          edits_limit: 200,
+          vertices_limit: 500,
+        });
         break;
       }
       if (method === "review.alignment.get") {

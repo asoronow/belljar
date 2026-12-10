@@ -7,8 +7,12 @@ import {
   EMPTY_FORM,
   createParams,
   creatingText,
+  importParams,
+  importingText,
   needOf,
   needText,
+  notImportedOf,
+  notImportedText,
   pixelSizeOf,
   type NewProjectForm,
 } from "../renderer/new-project-model.mjs";
@@ -99,4 +103,40 @@ test("the progress names the image being read, counted from 1", () => {
   assert.equal(creatingText(40, 41), "Reading image 41 of 41");
   assert.equal(creatingText(41, 41), "Reading image 41 of 41");
   assert.equal(creatingText(0, 0), "Reading the images");
+});
+
+test("the params of an import carry the folders that were chosen and the settings of the form", () => {
+  assert.equal(importParams(EMPTY_FORM, { max: "/old/max" }), null);
+  assert.deepEqual(importParams({ ...CHOSEN, hemispheres: "left" }, { alignment: "/old/align", counts: "/old/counts" }), {
+    folder: "/data/brain",
+    sources: { images: "/data/raw", alignment: "/old/align", counts: "/old/counts" },
+    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left" },
+  });
+});
+
+test("the progress of an import names the images read, then the sections brought in", () => {
+  assert.equal(importingText(0, 0, ""), "Reading the images");
+  assert.equal(importingText(1, 4, "Reading s2.png"), "Reading image 2 of 4");
+  assert.equal(importingText(3, 4, "Importing s4"), "Importing section 4 of 4");
+});
+
+test("what an import did not bring in is told in a line each, the first five", () => {
+  const unmatched = [
+    { source: "alignment", file: "Annotation_other.pkl", section: null, reason: "No image of this name." },
+    { source: "max", file: null, section: "s2", reason: "No file for this section." },
+    { source: "counts", file: null, section: null, reason: "No count_results.csv in the folder." },
+    ...Array.from({ length: 4 }, (_, index) => ({ source: "detections", file: `p${String(index)}.pkl`, section: null, reason: "x" })),
+  ];
+
+  const left = notImportedOf({ folder: "/data/brain", import: { imported: {}, unmatched } });
+
+  assert.deepEqual(left.lines.slice(0, 3), [
+    "Annotation_other.pkl: No image of this name.",
+    "s2, max projections: No file for this section.",
+    "Counts: No count_results.csv in the folder.",
+  ]);
+  assert.equal(left.lines.length, 5);
+  assert.equal(left.more, 2);
+  assert.equal(notImportedText(7), "Imported. 7 items were not brought in");
+  assert.deepEqual(notImportedOf({ folder: "/data/brain" }), { lines: [], more: 0 });
 });

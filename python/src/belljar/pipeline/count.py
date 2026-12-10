@@ -91,6 +91,7 @@ from belljar.io.count_tables import (
 )
 from belljar.io.detection_files import read_detection_pickle, read_detections
 from belljar.io.formats import section_stem
+from belljar.io.label_edits import effective_label_pages
 from belljar.io.label_files import (
     LEFT_SIDE,
     RIGHT_SIDE,
@@ -147,7 +148,7 @@ class SectionPairingError(ValueError):
     """A prediction or annotation file has no partner with the same stem."""
 
 
-def _section_stem(path: Path) -> str:
+def output_stem(path: Path) -> str:
     """Section key: prefix removed, then the stem every step names a section by.
 
     The v1 detector names output from the first dot of the image name while
@@ -172,7 +173,7 @@ def _files_by_stem(directory: Path, suffixes: tuple[str, ...], label: str) -> di
     for path in sorted(directory.iterdir()):
         suffix = path.suffix.lower()
         if suffix in suffixes:
-            found.setdefault(_section_stem(path), {}).setdefault(suffix, []).append(path)
+            found.setdefault(output_stem(path), {}).setdefault(suffix, []).append(path)
     by_stem: dict[str, Path] = {}
     for stem, by_suffix in found.items():
         files = by_suffix[min(by_suffix, key=suffixes.index)]
@@ -300,12 +301,12 @@ def check_one_image(
     else:
         made_for = (described.source_width, described.source_height)
         of_labels = f"was made for an image of {made_for[0]} by {made_for[1]} pixels"
-        if not _one_image((columns, rows), made_for):
+        if not one_image((columns, rows), made_for):
             raise ValueError(
                 f"{annotations.name} holds labels of {columns} by {rows} pixels and {of_labels}, "
                 "which is of another shape"
             )
-    if not _one_image(made_for, image):
+    if not one_image(made_for, image):
         raise ValueError(
             f"{annotations.name} {of_labels} and {predictions.name} holds the cells of an "
             f"image of {image[0]} by {image[1]}, which is of another shape: they are not of the "
@@ -313,7 +314,7 @@ def check_one_image(
         )
 
 
-def _one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
+def one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
     """Whether two sizes, each a width and a height, are one image at two scales.
 
     The smaller is the larger at a scale ``f`` when each of its sides is
@@ -790,7 +791,7 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
             try:
                 predictions = load_predictions(planned.inputs["detections"])
-                annotation = load_annotation(planned.inputs["annotation"])
+                annotation, sides = effective_label_pages(run.project, planned.stem)
                 check_one_image(
                     planned.inputs["detections"],
                     predictions,
@@ -805,7 +806,7 @@ class CountStep(PipelineStep[CountParams]):
                     pixel_sizes[planned.stem],
                     asked.colocalization_method,
                     asked.colocalization_threshold_in_use,
-                    load_sides(planned.inputs["annotation"]),
+                    sides,
                 )
             except Exception as e:
                 failures[planned.stem] = f"The section could not be counted: {e}"

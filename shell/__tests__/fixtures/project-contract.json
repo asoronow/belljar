@@ -240,6 +240,86 @@
       "eta_seconds": null
     }
   ],
+  "project.import_legacy": {
+    "folder": "/fixture/imported",
+    "schema_version": 1,
+    "name": "imported",
+    "created": "2026-01-01T00:00:00+00:00",
+    "settings": {
+      "pixel_size_um": null,
+      "age": "adult",
+      "image_type": "auto",
+      "hemispheres": "whole"
+    },
+    "sections": [
+      {
+        "stem": "s1",
+        "source": "/fixture/raw/s1.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {
+          "max_projection": {
+            "status": "done",
+            "summary": {
+              "imported": true,
+              "digest": "0000000000000000"
+            }
+          }
+        }
+      },
+      {
+        "stem": "s2",
+        "source": "/fixture/raw/s2.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {}
+      },
+      {
+        "stem": "s3",
+        "source": "/fixture/raw/s3.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "steps": {}
+      }
+    ],
+    "import": {
+      "imported": {
+        "max_projection": 1
+      },
+      "unmatched": [
+        {
+          "source": "max",
+          "file": "other.tif",
+          "section": null,
+          "reason": "No image of this name."
+        },
+        {
+          "source": "max",
+          "file": null,
+          "section": "s2",
+          "reason": "No file for this section."
+        },
+        {
+          "source": "max",
+          "file": null,
+          "section": "s3",
+          "reason": "No file for this section."
+        }
+      ]
+    }
+  },
   "pipeline.max_projection in a project": {
     "success": true,
     "output_path": "/fixture/stacks/max",
@@ -346,5 +426,35 @@
     "width": 8,
     "height": 6,
     "outlines_png": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAYAAAD+Bd/7AAAAGUlEQVR4nGNgQAL/////j8wHASZ0gcGoAADf5AQHkX9IRQAAAABJRU5ErkJggg=="
+  },
+  "review.labels.set": {
+    "section": "s1",
+    "width": 8,
+    "height": 6,
+    "edits": [
+      {
+        "kind": "erase",
+        "polygon": [
+          [
+            4.0,
+            0.0
+          ],
+          [
+            8.0,
+            0.0
+          ],
+          [
+            8.0,
+            3.0
+          ],
+          [
+            4.0,
+            3.0
+          ]
+        ]
+      }
+    ],
+    "edits_limit": 200,
+    "vertices_limit": 500
   }
 }
