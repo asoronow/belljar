@@ -294,6 +294,44 @@ class TestWeightsIdentity:
 
         assert len({before, later, longer, weights_identity(copy)}) == 4
 
+    def test_file_put_in_the_place_of_another_of_its_size_and_time_is_another(
+        self, tmp_path: Path
+    ) -> None:
+        file = tmp_path / "weights.pth"
+        file.write_bytes(b"weights")
+        before = weights_identity(file)
+
+        _replace_keeping_size_and_time(file, b"WEIGHTS")
+        after = weights_identity(file)
+
+        assert (after.path, after.size, after.modified_ns) == (
+            before.path,
+            before.size,
+            before.modified_ns,
+        )
+        assert after.inode != before.inode
+        assert after != before
+
+    def test_file_written_in_place_with_its_size_and_time_kept_is_another(
+        self, tmp_path: Path
+    ) -> None:
+        file = tmp_path / "weights.pth"
+        file.write_bytes(b"weights")
+        os.utime(file, ns=(10**18, 10**18))
+        before = weights_identity(file)
+
+        with open(file, "r+b") as held:
+            held.write(b"WEIGHTS")
+        os.utime(file, ns=(10**18, 10**18))
+        after = weights_identity(file)
+
+        assert (after.size, after.modified_ns, after.inode) == (
+            before.size,
+            before.modified_ns,
+            before.inode,
+        )
+        assert after.changed_ns > before.changed_ns
+
     def test_file_that_is_not_there_has_an_identity_of_its_own(self, tmp_path: Path) -> None:
         missing = weights_identity(tmp_path / "missing.pth")
 
@@ -405,6 +443,16 @@ def _rewrite(file: Path) -> None:
     os.utime(file, ns=(found.st_atime_ns, found.st_mtime_ns + 10**9))
 
 
+def _replace_keeping_size_and_time(file: Path, content: bytes) -> None:
+    """Put a file of the same size in the place of another, with the time of the other."""
+    found = file.stat()
+    assert len(content) == found.st_size
+    new = file.with_name(file.name + ".new")
+    new.write_bytes(content)
+    os.utime(new, ns=(found.st_atime_ns, found.st_mtime_ns))
+    os.replace(new, file)
+
+
 class TestAlignStep:
     def test_two_runs_with_one_holder_load_each_model_once(
         self, loaders: Loaders, home: Path
@@ -475,6 +523,20 @@ class TestAlignStep:
 
         assert result.success
         assert loaders.loads == loads
+        assert loaders.alive == (1, 1)
+
+    def test_weight_file_replaced_by_one_of_its_size_and_time_is_loaded_anew(
+        self, loaders: Loaders, home: Path
+    ) -> None:
+        models = SharedModels()
+        _align(models, home, ["intact"])
+        file = home / "models" / world.SAM_FILE
+
+        _replace_keeping_size_and_time(file, file.read_bytes())
+        result = _align(models, home, ["intact"])
+
+        assert result.success
+        assert loaders.loads == (2, 1)
         assert loaders.alive == (1, 1)
 
     def test_models_directory_that_moved_is_loaded_from_anew(

@@ -53,16 +53,25 @@ _Model = TypeVar("_Model")
 class WeightsIdentity:
     """What tells a weight file from another, or from itself once it was written again.
 
+    A file put in the place of another has another inode, and one written
+    in place another change time, whatever was done to keep its size and the
+    time of its last writing.
+
     Attributes:
         path: The file, with links followed.
         size: Its size in bytes; -1 for a file that cannot be found.
         modified_ns: When it was last written, in nanoseconds; -1 for a file
             that cannot be found.
+        inode: The inode of the file; -1 for a file that cannot be found.
+        changed_ns: When the file or what the filesystem keeps of it last
+            changed, in nanoseconds; -1 for a file that cannot be found.
     """
 
     path: str
     size: int
     modified_ns: int
+    inode: int
+    changed_ns: int
 
 
 def weights_identity(path: Path | str) -> WeightsIdentity:
@@ -76,8 +85,10 @@ def weights_identity(path: Path | str) -> WeightsIdentity:
         resolved = resolved.resolve()
         found = resolved.stat()
     except OSError:
-        return WeightsIdentity(str(resolved), -1, -1)
-    return WeightsIdentity(str(resolved), found.st_size, found.st_mtime_ns)
+        return WeightsIdentity(str(resolved), -1, -1, -1, -1)
+    return WeightsIdentity(
+        str(resolved), found.st_size, found.st_mtime_ns, found.st_ino, found.st_ctime_ns
+    )
 
 
 @runtime_checkable
