@@ -23,6 +23,7 @@ from belljar.atlas.files import ANNOTATION_2022, AVERAGED_NISSL
 from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import section_measures, tissue_reference_mask
 from belljar.evaluation.structures import StructureGroups
+from belljar.io.label_files import read_labels
 from belljar.pipeline.section_alignment import MEASURES_MASK, REPORT_SCHEMA
 from belljar.registration.weights import REGISTRATION_WEIGHTS
 from tests import evaluation_synthetic as syn
@@ -1791,6 +1792,35 @@ class TestScoreOnly:
         assert [line.split(",")[0] for line in lines[1:]] == list(SECTIONS)
         assert (output / "floors.md").is_file()
         assert (output / "scores" / "brains" / "summary.json").is_file()
+
+    def test_directory_an_earlier_version_aligned_into_scores_as_one_of_this_version(
+        self,
+        script: Any,
+        fixtures: Path,
+        no_alignment: None,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        now = _write_run(tmp_path / "now")
+        then = _write_run(tmp_path / "then")
+        label_files = sorted((then / "aligned").rglob("Annotation_*.tif"))
+        for path in label_files:
+            np.save(path.with_suffix(".npy"), read_labels(path))
+            path.unlink()
+
+        codes = [script.main(_arguments(fixtures, run, "--score-only")) for run in (now, then)]
+
+        assert codes == [0, 0], capsys.readouterr().out
+        assert len(label_files) > 5
+        assert (then / "sections.csv").read_bytes() == (now / "sections.csv").read_bytes()
+        measured = [
+            [
+                (floor["name"], floor["measured"], floor["outcome"])
+                for floor in json.loads((run / "floors.json").read_text(encoding="utf-8"))["floors"]
+            ]
+            for run in (now, then)
+        ]
+        assert measured[0] == measured[1]
 
     def test_torn_plate_is_scored_with_the_cut_and_without_it_and_by_the_labels_on_its_channel(
         self,
