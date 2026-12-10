@@ -6,6 +6,7 @@ import {
   opacityOf,
   parseOutlines,
   parseReview,
+  regionId,
   regionText,
   reviewMark,
   reviewState,
@@ -17,6 +18,7 @@ import {
 import { actionBanner, button, noteBanner, statusMark } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
+import { createLabelEditor } from "./label-editor.mjs";
 import { projectHash } from "./projects-model.mjs";
 import { positionsHash } from "./run-model.mjs";
 import { tilesAnswer } from "./section-model.mjs";
@@ -70,6 +72,22 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   const flag = button({ label: "Flag", variant: "quiet", onPress: () => void say("flagged") });
   const all = button({ label: "Accept all", variant: "quiet", onPress: () => void keep(acceptAll(sections), false) });
   const viewer = createViewer({ label: "Section" });
+  /** What the banner last told of the edits; it is touched only when that changes. */
+  let noticed: string | null = null;
+  const editor = createLabelEditor(shell, viewer, {
+    saved: () => {
+      if (folder !== null && selected !== null) {
+        void drawOutlines(folder, selected, asked);
+      }
+    },
+    changed: () => {
+      const notice = editor.notice();
+      if ((notice?.text ?? null) !== noticed) {
+        noticed = notice?.text ?? null;
+        bannerSlot.replaceChildren(...(notice === null ? [] : [noteBanner(notice.tone, notice.text)]));
+      }
+    },
+  });
   const stage = el(
     "div",
     { class: "stage", hidden: "" },
@@ -84,12 +102,13 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       el("div", { class: "viewer-status" }, region),
       all,
     ),
+    editor.bar,
     viewer.element,
   );
   const element = el(
     "div",
     { class: "screen screen--stage" },
-    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), back),
+    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), back, editor.save),
     bannerSlot,
     strip,
     stage,
@@ -146,7 +165,8 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   }
 
   async function select(stem: string): Promise<void> {
-    if (folder === null) {
+    // Edits that are not saved keep their section on screen.
+    if (folder === null || (editor.isDirty() && stem !== selected)) {
       return;
     }
     const at = folder;
@@ -167,6 +187,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     if (answer === null || answer.tiles === "none" || answer.tiles === "unreadable") {
       stage.hidden = true;
       viewer.setSource(null);
+      editor.show(null);
       if (keeper.waiting(at, stem)) {
         bannerSlot.replaceChildren(el("p", { class: "banner-slot__note" }, "Preparing the image"));
         return;
@@ -197,6 +218,12 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     stage.hidden = false;
     viewer.setChannels(defaultChannels(pyramid.channels));
     viewer.setSource({ pyramid, base: tilesBase(at, stem), revision: ++revision });
+    editor.show({ folder: at, stem, section: shownSize });
+    await drawOutlines(at, stem, mine);
+  }
+
+  /** Ask for the outlines of the labels of a section as they are counted, and lay them over it. */
+  async function drawOutlines(at: string, stem: string, mine: number): Promise<void> {
     const drawn = await shell.invoke("view.label_outlines", { project: at, section: stem, max_size: OUTLINES_SIZE });
     const told = drawn.ok ? parseOutlines(drawn.result) : null;
     if (mine !== asked) {
@@ -264,6 +291,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     selected = null;
     stage.hidden = true;
     viewer.setSource(null);
+    editor.show(null);
     bannerSlot.replaceChildren();
     back.setAttribute("href", projectHash(at));
     positions.setAttribute("href", positionsHash(at));
@@ -320,6 +348,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       void tellRegion();
     } else {
       region.textContent = outcome.ok ? regionText(outcome.result) : "";
+      editor.pointedAt(outcome.ok ? regionId(outcome.result) : null);
     }
   }
 
@@ -347,6 +376,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       asked += 1;
       folder = null;
       outlines = null;
+      editor.show(null);
       viewer.setSource(null);
       viewer.setOverlay(OUTLINES, null);
     },

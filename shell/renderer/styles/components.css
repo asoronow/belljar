@@ -694,6 +694,71 @@
   display: none;
 }
 
+/* The edits of the labels of a section */
+
+.edit-bar [hidden] {
+  display: none;
+}
+
+.edit-region {
+  min-height: var(--control);
+  width: 220px;
+  padding: 0 10px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--quiet);
+  color: var(--cream);
+  font: inherit;
+}
+
+.edit-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.edit-list__edit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--amber);
+  border-radius: var(--corner);
+  color: var(--cream);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.edit-list__edit[data-kind="erase"] {
+  border-color: var(--coral);
+  border-style: dashed;
+}
+
+.edit-list__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.edit-list__remove:hover {
+  color: var(--cream);
+}
+
+.button[hidden] {
+  display: none;
+}
+
 /* The sections a run failed for */
 
 .failures {

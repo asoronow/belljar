@@ -68,6 +68,9 @@ export const SERVER_METHODS = [
   "review.alignment.set",
   "view.label_outlines",
   "view.label_at",
+  "review.labels.get",
+  "review.labels.set",
+  "view.regions",
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */

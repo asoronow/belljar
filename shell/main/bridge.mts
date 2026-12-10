@@ -80,6 +80,9 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "review.alignment.set": 30_000,
   "view.label_outlines": 120_000,
   "view.label_at": 120_000,
+  "review.labels.get": 120_000,
+  "review.labels.set": 120_000,
+  "view.regions": 120_000,
 };
 
 /**
@@ -318,6 +321,49 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+const labelsGet: ParamsCheck = (params) => labelParams(params, []);
+
+const EDITS_LIMIT = 200;
+const VERTICES_LIMIT = 500;
+
+/** One edit of the labels of a section as it is passed on, or null when it is not written as one. */
+function labelEdit(edit: unknown): Record<string, unknown> | null {
+  if (!isRecord(edit) || unknownField(edit, ["kind", "polygon", "region"]) !== null) {
+    return null;
+  }
+  const { kind, polygon, region } = edit;
+  if (!Array.isArray(polygon) || polygon.length < 3 || polygon.length > VERTICES_LIMIT) {
+    return null;
+  }
+  const corners: [number, number][] = [];
+  for (const corner of polygon) {
+    const [x, y]: unknown[] = Array.isArray(corner) ? corner : [];
+    if (!Array.isArray(corner) || corner.length !== 2 || !isFiniteNumber(x) || !isFiniteNumber(y)) {
+      return null;
+    }
+    corners.push([x, y]);
+  }
+  if (kind === "erase" && region === undefined) {
+    return { kind, polygon: corners };
+  }
+  return kind === "repaint" && typeof region === "number" && Number.isInteger(region) && region > 0
+    ? { kind, polygon: corners, region }
+    : null;
+}
+
+const labelsSet: ParamsCheck = (params) => {
+  const { edits, ...rest } = params;
+  const checked = labelParams(rest, []);
+  if (!checked.ok) {
+    return checked;
+  }
+  const passed = Array.isArray(edits) && edits.length <= EDITS_LIMIT ? edits.map(labelEdit) : null;
+  if (passed === null || passed.includes(null)) {
+    return refuse("edits must be a list of erased and repainted polygons");
+  }
+  return { ok: true, params: { ...checked.params, edits: passed } };
+};
+
 /** The cut of the atlas a query names, as it is passed on, or what is wrong with it. */
 function sliceParams(params: Params, more: readonly string[]): Checked {
   const extra = unknownField(params, ["ap", "angle_x", "angle_y", "hemisphere", "tilt_model", "max_size", ...more]);
@@ -513,6 +559,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "review.alignment.set": reviewSet,
   "view.label_outlines": labelOutlines,
   "view.label_at": labelAt,
+  "review.labels.get": labelsGet,
+  "review.labels.set": labelsSet,
+  "view.regions": reviewGet,
   "shell.restartServer": noParams,
   "shell.chooseFolder": chooseFolder,
   "shell.cancel": cancelJob,
@@ -565,6 +614,9 @@ const IN_PROJECT_METHODS: readonly ServerMethod[] = [
   "review.alignment.set",
   "view.label_outlines",
   "view.label_at",
+  "review.labels.get",
+  "review.labels.set",
+  "view.regions",
 ];
 
 const UNKNOWN_FOLDER = "folder is not one chosen in this window or listed to it";

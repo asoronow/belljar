@@ -599,8 +599,9 @@ export function createViewer(options: ViewerOptions): Viewer {
         fit(true);
       } else {
         follow();
-        placeOverlays();
       }
+      // The same view lies elsewhere on the screen in a viewer of another size.
+      placeOverlays();
       // The view can be the same at another count of device pixels.
       sharpen();
     });

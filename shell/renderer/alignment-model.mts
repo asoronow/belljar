@@ -143,6 +143,12 @@ export function regionText(result: unknown): string {
     : result["name"];
 }
 
+/** The id of the region the server answered with; null outside the brain. */
+export function regionId(result: unknown): number | null {
+  const id = isRecord(result) ? result["id"] : null;
+  return typeof id === "number" && id > 0 ? id : null;
+}
+
 export function opacityOf(percent: string): number {
   const value = Number(percent);
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value / 100)) : 1;
