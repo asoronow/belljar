@@ -12,7 +12,8 @@ The steps depend on one another through the files they read::
     estimate        the best image: sharpened, else projected, else as read
     align           the best image, and the estimate of the section
     detect          the max projection, else the image as it was read
-    count           the detections and the annotation of every section
+    count           the detections and the annotation of every section that the
+                review of the alignment has not flagged
     collate         the table of the counts
 
 A section is passed over when the project says the step is done for it, the
@@ -43,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from belljar.io.project import Project, ProjectError
+from belljar.io.review import read_alignment_review
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import (
     AlignProjectParams,
@@ -96,6 +98,7 @@ PROJECT_UNIT = frozenset({"estimate", "count"})
 Outcome = Literal["done", "skipped", "failed", "cancelled"]
 
 INPUT_MISSING = "input_missing"
+FLAGGED = "flagged"
 NOT_A_STACK = "not_a_stack"
 FAILED = "failed"
 
@@ -268,6 +271,13 @@ class ProjectRun:
             f"sections_{outcome}": outcomes.count(outcome)
             for outcome in ("done", "skipped", "failed")
         }
+        left_out = [stem for stem, told in self.outcomes.items() if told[1] == FLAGGED]
+        if left_out:
+            counted["sections_flagged"] = len(left_out)
+            self._warnings.append(
+                f"{len(left_out)} flagged {'section is' if len(left_out) == 1 else 'sections are'} "
+                f"left out: {', '.join(left_out)}"
+            )
         return StepResult(
             success=success,
             output_path=None if output_path is None else str(output_path),
@@ -360,8 +370,18 @@ def plan(
     )
     step = _step_name(step_name)
 
+    # A section flagged in the review of the alignment is not counted; it is out of the
+    # digest too, so that the table is written again when a flag is set or taken away.
+    flagged = read_alignment_review(project) if step_name == "count" else {}
     read: dict[str, tuple[dict[str, Path], list[Any]]] = {}
     for stem in stems:
+        if flagged.get(stem) == "flagged":
+            run.outcomes[stem] = (
+                "skipped",
+                FLAGGED,
+                "The section is flagged in the review of the alignment.",
+            )
+            continue
         try:
             inputs = _inputs(step_name, project, by_stem[stem], params)
             read[stem] = (inputs, [_identity(what, path) for what, path in inputs.items()])

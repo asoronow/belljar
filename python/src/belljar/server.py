@@ -362,6 +362,7 @@ from belljar.io.project import (
     ProjectSettings,
     project_lock,
 )
+from belljar.io.review import Verdict, read_alignment_review, set_alignment_review
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.not_ready import not_ready as _not_ready
@@ -381,6 +382,8 @@ from belljar.viewer.shared_atlas import SharedAtlas
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
     from typing import TextIO
+
+    from numpy.typing import NDArray
 
     from belljar.io.verified_files import FileStatus
     from belljar.pipeline.base import PipelineStep
@@ -684,6 +687,7 @@ class BelljarServer:
         self._steps_config: BelljarConfig | None = None
         # Only the viewer thread reads or writes this one.
         self._atlas_view: AtlasView | None = None
+        self._labels_read: tuple[tuple[str, int], NDArray[Any]] | None = None
 
         self.register_control("ping", self._ping)
         self.register_control("config.get", self._get_config)
@@ -709,6 +713,10 @@ class BelljarServer:
         self.register_control("view.tiles_status", _view_tiles_status)
         self.register_view("view.atlas_slice", self._view_atlas_slice)
         self.register_view("view.region_at", self._view_region_at)
+        self.register_view("view.label_outlines", self._view_label_outlines)
+        self.register_view("view.label_at", self._view_label_at)
+        self.register_control("review.alignment.get", _review_alignment_get)
+        self.register_control("review.alignment.set", _review_alignment_set)
         for step_name in STEP_NAMES:
             self.register_job(f"pipeline.{step_name}", self._pipeline_job(step_name))
 
@@ -940,6 +948,57 @@ class BelljarServer:
         return lambda: self._on_slice(
             request, lambda view, plane: view.region_at(plane, request.x, request.y)
         )
+
+    def _view_label_outlines(self, params: Any) -> ViewRun:
+        request = _project_request(_LabelOutlinesParams, "view.label_outlines", params)
+        return lambda: self._label_outlines(request)
+
+    def _view_label_at(self, params: Any) -> ViewRun:
+        request = _project_request(_LabelAtParams, "view.label_at", params)
+        return lambda: self._label_at(request)
+
+    def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
+        """The labels the align step wrote for a section, read once while the file is the same."""
+        from belljar.pipeline.count import load_annotation
+
+        with _project_errors():
+            project = Project.open(request.project)
+            if not project.is_done("align", request.section):
+                raise InvalidParams(f"the section {request.section} is not aligned")
+        path = project.output_path("align", request.section)
+        key = (str(path), path.stat().st_mtime_ns)
+        if self._labels_read is None or self._labels_read[0] != key:
+            self._labels_read = (key, load_annotation(path))
+        return project, self._labels_read[1]
+
+    def _label_outlines(self, request: _LabelOutlinesParams) -> dict[str, Any]:
+        from belljar.viewer.atlas_view import outlines_png
+
+        _, labels = self._labels(request)
+        height, width = labels.shape[:2]
+        return {
+            "label_width": width,
+            "label_height": height,
+            **outlines_png(labels, request.max_size),
+        }
+
+    def _label_at(self, request: _LabelAtParams) -> dict[str, Any]:
+        project, labels = self._labels(request)
+        height, width = labels.shape[:2]
+        if not (0 <= request.x < width and 0 <= request.y < height):
+            raise InvalidParams(
+                f"the point ({request.x}, {request.y}) is outside the labels, which are "
+                f"{width} by {height} pixels"
+            )
+        structure_id = int(labels[request.y, request.x])
+        config = self.config.with_age_range(project.state.settings.age)
+        structures = self._atlas.provider(config).structure_map
+        entry = structures.get(structure_id) if structure_id else None
+        return {
+            "id": structure_id,
+            "acronym": None if entry is None else entry["acronym"],
+            "name": None if entry is None else entry["name"],
+        }
 
     def _on_slice(
         self,
@@ -1495,6 +1554,29 @@ class _BuildTilesParams(_ProjectParams):
     sections: list[str] | None = None
 
 
+class _ReviewParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project: _AbsolutePath
+
+
+class _ReviewSetParams(_ReviewParams):
+    sections: dict[str, Verdict | None]
+
+
+class _LabelParams(_ReviewParams):
+    section: str
+
+
+class _LabelOutlinesParams(_LabelParams):
+    max_size: int = Field(default=1024, ge=16, le=8192)
+
+
+class _LabelAtParams(_LabelParams):
+    x: int
+    y: int
+
+
 class _AtlasSliceParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1631,6 +1713,44 @@ def _project_status(params: Any) -> dict[str, Any]:
             for section in project.state.sections
         ]
     return status
+
+
+def _alignment_review(project: Project, verdicts: dict[str, Verdict]) -> dict[str, Any]:
+    return {
+        "sections": [
+            {
+                "section": section.stem,
+                "aligned": project.is_done("align", section.stem),
+                "review": verdicts.get(section.stem),
+            }
+            for section in project.state.sections
+        ]
+    }
+
+
+def _review_alignment_get(params: Any) -> dict[str, Any]:
+    """Tell of every section whether it is aligned and what the review said of it.
+
+    Params ``{"project": <folder>}``. Result ``{"sections": [{"section": str,
+    "aligned": bool, "review": "accepted" | "flagged" | null}]}``, in the
+    order of the project.
+    """
+    request = _project_request(_ReviewParams, "review.alignment.get", params)
+    with _project_errors():
+        project = Project.open(request.project)
+        return _alignment_review(project, read_alignment_review(project))
+
+
+def _review_alignment_set(params: Any) -> dict[str, Any]:
+    """Change the verdict of the review on some sections; null takes one away.
+
+    Params ``{"project": <folder>, "sections": {<stem>: "accepted" | "flagged"
+    | null}}``. The result is that of ``review.alignment.get`` afterwards.
+    """
+    request = _project_request(_ReviewSetParams, "review.alignment.set", params)
+    with _project_errors(), project_lock(request.project):
+        project = Project.open(request.project)
+        return _alignment_review(project, set_alignment_review(project, request.sections))
 
 
 def _project_set_order(params: Any) -> dict[str, Any]:

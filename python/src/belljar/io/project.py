@@ -736,6 +736,11 @@ class Project:
     def _save(self) -> None:
         self._token = write_durably(self.folder / PROJECT_FILE, self._content())
 
+    def record(self, event: str, **details: Any) -> None:
+        """Add a line to the history of the project, for a change kept beside ``project.json``."""
+        with self._lock:
+            self._record(event, **details)
+
     def _record(self, event: str, **details: Any) -> None:
         line = _history_line(event, **details)
         with open(self.folder / HISTORY_FILE, "ab+") as history:
