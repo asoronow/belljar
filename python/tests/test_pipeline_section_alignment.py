@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -1397,19 +1398,39 @@ class TestSectionFiles:
             self.CONTENTS[kind] for kind in files.paths
         ]
 
-    def test_labels_an_earlier_version_left_as_an_array_file_are_removed_with_the_section(
+    def test_labels_an_earlier_version_left_as_an_array_file_go_once_the_section_is_written(
         self, tmp_path: Path
     ) -> None:
         (tmp_path / "Annotation_s1.npy").write_bytes(b"labels of an earlier version")
         (tmp_path / "Annotation_s2.npy").write_bytes(b"of another section")
-        files = SectionFiles(tmp_path, "s1")
 
-        files.write(self.CONTENTS)
+        SectionFiles(tmp_path, "s1").write(self.CONTENTS)
+
         assert _names(tmp_path) == sorted([*_file_names("s1"), "Annotation_s2.npy"])
 
-        (tmp_path / "Annotation_s1.npy").write_bytes(b"labels of an earlier version")
+    def test_labels_of_an_earlier_version_outlast_a_removal_and_a_write_that_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        earlier = b"labels of an earlier version"
+        (tmp_path / "Annotation_s1.npy").write_bytes(earlier)
+        files = SectionFiles(tmp_path, "s1")
+
         files.remove()
-        assert _names(tmp_path) == ["Annotation_s2.npy"]
+        assert _names(tmp_path) == ["Annotation_s1.npy"]
+
+        replace = os.replace
+
+        def fail_on_the_labels(source: Path, target: Path) -> None:
+            if target.name == "Annotation_s1.tif":
+                raise OSError("the disk is full")
+            replace(source, target)
+
+        monkeypatch.setattr(os, "replace", fail_on_the_labels)
+        with pytest.raises(OSError, match="the disk is full"):
+            files.write(self.CONTENTS)
+
+        assert _names(tmp_path) == ["Annotation_s1.npy"]
+        assert (tmp_path / "Annotation_s1.npy").read_bytes() == earlier
 
     def test_removal_takes_every_file_and_part_file_of_the_section_and_no_other(
         self, tmp_path: Path

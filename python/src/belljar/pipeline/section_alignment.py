@@ -30,8 +30,8 @@ Files
     the hemisphere and, when it was given, the size of a pixel.
     :mod:`belljar.io.label_files` describes it. A version of this package
     that wrote ``Annotation_<section>.npy`` in its place left a bare array
-    of the same ids; such a file is removed when its section is aligned
-    again.
+    of the same ids; such a file is removed once the files of its section
+    are written whole again, and not before.
 ``Atlas_<section>.png``
     The atlas reference slice laid on the image as the labels were: for the
     dense registration through its final map, so that the two match pixel
@@ -552,10 +552,13 @@ class SectionFiles:
     def remove(self) -> None:
         """Remove every file of the section, whichever run wrote it, and every part file.
 
+        Labels an earlier version left of the section as an array file stay:
+        they are the labels of the section until others are written whole.
+
         Raises:
             OSError: If a file is there and cannot be removed.
         """
-        for path in (*self.paths.values(), self._earlier_labels):
+        for path in self.paths.values():
             path.unlink(missing_ok=True)
             part_path(path).unlink(missing_ok=True)
 
