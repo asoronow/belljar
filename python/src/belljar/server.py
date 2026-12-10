@@ -314,6 +314,7 @@ from belljar.io.project import (
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
+from belljar.pipeline.shared_models import SharedModels
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class
 from belljar.types import TiltModel
 from belljar.viewer.shared_atlas import SharedAtlas
@@ -598,8 +599,8 @@ class BelljarServer:
         self._jobs: dict[str, JobHandler] = {}
         self._views: dict[str, ViewHandler] = {}
         self._atlas = SharedAtlas()
-        # The steps are kept from one job to the next for the models they hold. Only the worker
-        # thread reads or writes these two.
+        self._models = SharedModels()
+        # Only the worker thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
         # Only the viewer thread reads or writes this one.
@@ -825,14 +826,16 @@ class BelljarServer:
         The steps are made again only when the settings differ in value from
         those the steps were made under. Every step reads the atlas the
         viewer reads, which outlives the steps while the atlas settings stay
-        as they are.
+        as they are, and takes its models from the holder of the server,
+        which keeps each while the weight file and the settings that define
+        it stay as they are.
         """
         if config != self._steps_config:
             self._steps = {}
             self._steps_config = config
         step = self._steps.get(step_name)
         if step is None:
-            step = step_class(step_name)(config, self._atlas.provider(config))
+            step = step_class(step_name)(config, self._atlas.provider(config), self._models)
             self._steps[step_name] = step
         return step
 
