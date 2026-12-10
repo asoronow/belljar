@@ -148,5 +148,67 @@
       "section": null,
       "eta_seconds": null
     }
+  ],
+  "pipeline.max_projection in a project": {
+    "success": true,
+    "output_path": "/fixture/stacks/max",
+    "metrics": {
+      "sections_done": 2,
+      "sections_skipped": 0,
+      "sections_failed": 1
+    },
+    "errors": [],
+    "warnings": [],
+    "sections": [
+      {
+        "section": "s1",
+        "outcome": "done",
+        "reason": null,
+        "error": null
+      },
+      {
+        "section": "s2",
+        "outcome": "failed",
+        "reason": "input_missing",
+        "error": "The image of the section is not there."
+      },
+      {
+        "section": "s3",
+        "outcome": "done",
+        "reason": null,
+        "error": null
+      }
+    ]
+  },
+  "pipeline.max_projection in a project progress": [
+    {
+      "current": 0,
+      "total": 0,
+      "message": "Started",
+      "section": null,
+      "eta_seconds": null,
+      "started": true
+    },
+    {
+      "current": 0,
+      "total": 2,
+      "message": "Processing s1",
+      "section": "s1",
+      "eta_seconds": null
+    },
+    {
+      "current": 1,
+      "total": 2,
+      "message": "Processing s3",
+      "section": "s3",
+      "eta_seconds": 0.0
+    },
+    {
+      "current": 2,
+      "total": 2,
+      "message": "Done",
+      "section": null,
+      "eta_seconds": null
+    }
   ]
 }

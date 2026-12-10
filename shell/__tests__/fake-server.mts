@@ -466,6 +466,93 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
   }
 }
 
+/** The sections each step was run for, by project: asked again, they are passed over. */
+const stepsDone = new Set<string>();
+// FAKE_SERVER_STEP_FAILS=s2,s5 names the sections whose image a step run in a project does not find.
+const stepFails = new Set((env["FAKE_SERVER_STEP_FAILS"] ?? "").split(",").filter((stem) => stem !== ""));
+const stepMs = Number(env["FAKE_SERVER_STEP_MS"] ?? "0");
+const STEP_OUTPUTS: Record<string, string> = {
+  max_projection: "max",
+  sharpen: "sharpened",
+  estimate: "estimates/estimates.json",
+  align: "annotations",
+  detect: "detections",
+  count: "counts/count_results.csv",
+  collate: "counts/collated_results.csv",
+};
+
+/** Run a step in a project as the real server does: only the sections it has yet to be run for. */
+async function runStep(id: unknown, step: string, params: Record<string, unknown>): Promise<void> {
+  const found = projectAt(id, { folder: params["project"] });
+  if (found === null) {
+    return;
+  }
+  const [folder, project] = found;
+  const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
+  const unknown = wanted.find((stem) => !all.includes(stem));
+  if (unknown !== undefined) {
+    refuse(id, `the project has no section '${unknown}'`);
+    return;
+  }
+  const key = (stem: string): string => `${folder}\n${step}\n${stem}`;
+  const outcomes = new Map<string, Record<string, unknown>>();
+  const told = (stem: string, outcome: string, reason: string | null = null, error: string | null = null): void => {
+    outcomes.set(stem, { section: stem, outcome, reason, error });
+  };
+  const sections = (): unknown[] => wanted.map((stem) => outcomes.get(stem) ?? { section: stem, outcome: "cancelled", reason: null, error: null });
+  for (const stem of wanted) {
+    if (stepFails.has(stem)) {
+      told(stem, "failed", "input_missing", "The image of the section is not there.");
+    } else if (params["force"] !== true && stepsDone.has(key(stem))) {
+      told(stem, "skipped");
+    }
+  }
+  const planned = wanted.filter((stem) => !outcomes.has(stem));
+  runningJobs.add(id);
+  started(id);
+  try {
+    for (const [index, stem] of planned.entries()) {
+      if (cancelled.has(id)) {
+        send({ jsonrpc: "2.0", id, error: { code: -32800, message: "Request cancelled", data: { sections: sections() } } });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        method: "progress",
+        params: { id, current: index, total: planned.length, message: `Processing ${stem}`, section: stem, eta_seconds: index === 0 ? null : 0 },
+      });
+      await delay(stepMs);
+      stepsDone.add(key(stem));
+      told(stem, "done");
+    }
+    if (planned.length > 0) {
+      progress(id, planned.length, planned.length, "Done");
+    }
+    const count = (outcome: string): number => [...outcomes.values()].filter((section) => section["outcome"] === outcome).length;
+    const index = STEPS.indexOf(step);
+    if (index >= 0) {
+      const done = all.filter((stem) => stepsDone.has(key(stem))).length;
+      const now: readonly [number, number] = [done, count("failed")];
+      project.steps = project.steps.map((counts, at) => (at === index ? now : counts));
+    }
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        success: count("done") > 0 || count("failed") === 0,
+        output_path: `${folder}/${STEP_OUTPUTS[step] ?? step}`,
+        metrics: { sections_done: count("done"), sections_skipped: count("skipped"), sections_failed: count("failed") },
+        errors: [],
+        warnings: [],
+        sections: sections(),
+      },
+    });
+  } finally {
+    runningJobs.delete(id);
+  }
+}
+
 /** The sections whose tiles this server built: asked again, they are current and not built anew. */
 const builtSections = new Set<string>();
 const keyOf = (folder: string, stem: string): string => `${folder}\n${stem}`;
@@ -636,6 +723,19 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     }
     case "project.create":
       void createProject(id, params);
+      break;
+    case "pipeline.max_projection":
+    case "pipeline.sharpen":
+    case "pipeline.estimate":
+    case "pipeline.align":
+    case "pipeline.detect":
+    case "pipeline.count":
+    case "pipeline.collate":
+      if (typeof params["project"] === "string") {
+        void runStep(id, method.slice("pipeline.".length), params);
+      } else {
+        refuse(id, "Invalid params: project: the stand-in runs a step in a project only");
+      }
       break;
     case "view.build_tiles": {
       const found = projectAt(id, params);
