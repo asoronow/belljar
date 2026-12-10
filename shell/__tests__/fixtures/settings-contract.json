@@ -84,7 +84,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -206,7 +206,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -328,7 +328,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -446,7 +446,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -585,7 +585,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",
@@ -707,7 +707,7 @@
           "eccentricity_threshold": 0.95,
           "tile_size": 640,
           "overlap_ratio": 0.1,
-          "model_name": "ancientwizard.pt"
+          "model_name": "chaosdruid.pt"
         },
         "atlas": {
           "atlas_name": "allen_ccfv3_2022_10um",

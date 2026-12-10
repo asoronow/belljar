@@ -175,6 +175,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
             model_path = ensure_model(
                 model_path=params.model_path,
                 gcs_uri=params.gcs_model_uri,
+                models_dir=self.config.models_dir,
             )
         except FileNotFoundError as e:
             return StepResult(success=False, errors=[str(e)])
@@ -257,7 +258,11 @@ class EstimateStep(PipelineStep[EstimateParams]):
         self, progress: Progress, params: EstimateProjectParams, run: ProjectRun
     ) -> StepResult:
         try:
-            model_path = ensure_model(model_path=params.model_path, gcs_uri=params.gcs_model_uri)
+            model_path = ensure_model(
+                model_path=params.model_path,
+                gcs_uri=params.gcs_model_uri,
+                models_dir=self.config.models_dir,
+            )
         except FileNotFoundError as e:
             return run.cannot_run(e, str(e), "weights_missing")
         estimation_config = self.config.estimation
@@ -291,6 +296,9 @@ class EstimateStep(PipelineStep[EstimateParams]):
             return run.result(success=False, errors=["All estimations failed"])
 
         alignments = _alignments(predictions, params.uncertainty)
+        if run.project.state.settings.hemispheres == "one":
+            for alignment in alignments:
+                alignment["hemisphere"] = "L"
         table = _table(alignments, model_path, estimation_config, params.uncertainty)
         output_file = run.project.folder / "estimates" / "estimates.json"
         output_file.parent.mkdir(parents=True, exist_ok=True)
