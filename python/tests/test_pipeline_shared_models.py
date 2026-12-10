@@ -19,13 +19,16 @@ from belljar.atlas import factory
 from belljar.config import BelljarConfig, DenseRegistrationConfig
 from belljar.estimation import predictor
 from belljar.pipeline import align as align_module
+from belljar.pipeline import detect as detect_module
 from belljar.pipeline import estimate as estimate_module
 from belljar.pipeline.align import AlignStep
+from belljar.pipeline.detect import DetectStep
 from belljar.pipeline.estimate import EstimateStep
-from belljar.pipeline.params import EstimateParams
+from belljar.pipeline.params import DetectParams, EstimateParams
 from belljar.pipeline.progress import NoProgress, StepCancelled
 from belljar.pipeline.shared_models import HeldModel, SharedModels, weights_identity
 from belljar.server import BelljarServer
+from belljar.types import DetectionResult
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic
 from tests.progress_recording import RecordingProgress
@@ -866,6 +869,152 @@ class TestEstimateStep:
 
         assert not models.estimator.held
         assert counted.alive == 0
+
+
+class TestDetectStep:
+    @pytest.fixture
+    def weights(self, tmp_path: Path) -> Path:
+        path = tmp_path / "cells.pt"
+        path.write_bytes(b"stand-in for weights")
+        return path
+
+    @pytest.fixture
+    def images(self, tmp_path: Path) -> Path:
+        folder = tmp_path / "images"
+        folder.mkdir()
+        for index in range(3):
+            image = np.full((32, 32), 40 * index, dtype=np.uint8)
+            assert cv2.imwrite(str(folder / f"section_{index}.png"), image)
+        return folder
+
+    @pytest.fixture
+    def counted(self, monkeypatch: pytest.MonkeyPatch) -> Counted:
+        counted = Counted()
+
+        def detect(image: Any, model: Model, config: Any, channel_index: int = 0) -> Any:
+            assert isinstance(model, Model)
+            height, width = image.shape[:2]
+            return DetectionResult([[1.0, 2.0, 5.0, 6.0]], [0.9], width, height, channel_index)
+
+        monkeypatch.setattr(
+            detect_module, "create_detection_model", lambda path, config: counted.load()
+        )
+        monkeypatch.setattr(detect_module, "detect_neurons", detect)
+        return counted
+
+    @staticmethod
+    def _detect(
+        models: SharedModels,
+        images: Path,
+        weights: Path,
+        out: Path,
+        progress: Any = None,
+        **settings: Any,
+    ) -> Any:
+        config = BelljarConfig()
+        config = config.model_copy(
+            update={"detection": config.detection.model_copy(update=settings)}
+        )
+        return DetectStep(config, models=models).run(
+            progress or NoProgress(),
+            DetectParams(input_dir=images, output_dir=out, model_path=weights),
+        )
+
+    def test_two_runs_with_one_holder_load_the_model_once_and_write_the_same(
+        self, counted: Counted, images: Path, weights: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+
+        first = self._detect(models, images, weights, tmp_path / "first")
+        second = self._detect(models, images, weights, tmp_path / "second")
+
+        assert first.success and second.success
+        assert counted.loads == 1 and models.detector.held
+        assert first.metrics == second.metrics
+        for name in ("section_0.json", "section_2.json"):
+            written = (tmp_path / "first" / name).read_bytes()
+            assert written == (tmp_path / "second" / name).read_bytes()
+
+    def test_weights_written_again_or_another_threshold_is_loaded_anew(
+        self, counted: Counted, images: Path, weights: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+        self._detect(models, images, weights, tmp_path / "out")
+
+        self._detect(models, images, weights, tmp_path / "out", tile_size=256)
+        assert counted.loads == 1
+
+        _rewrite(weights)
+        self._detect(models, images, weights, tmp_path / "out")
+        assert (counted.loads, counted.alive) == (2, 1)
+
+        self._detect(models, images, weights, tmp_path / "out", confidence_threshold=0.9)
+        assert (counted.loads, counted.alive) == (3, 1)
+
+    def test_model_is_kept_after_a_cancel_between_two_images(
+        self, counted: Counted, images: Path, weights: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+
+        with pytest.raises(StepCancelled):
+            self._detect(
+                models, images, weights, tmp_path / "out", RecordingProgress(cancel_at="section_1")
+            )
+        after = self._detect(models, images, weights, tmp_path / "out")
+
+        assert after.success and counted.loads == 1
+
+    def test_run_that_detects_in_no_image_lets_the_model_go(
+        self,
+        counted: Counted,
+        images: Path,
+        weights: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        models = SharedModels()
+        assert self._detect(models, images, weights, tmp_path / "out").success
+
+        def faulty(*args: object, **kwargs: object) -> None:
+            raise RuntimeError("the backend gave up")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(detect_module, "detect_neurons", faulty)
+            failed = self._detect(models, images, weights, tmp_path / "out")
+
+        assert not failed.success and not models.detector.held
+        assert self._detect(models, images, weights, tmp_path / "out").success
+        assert counted.loads == 2
+
+    def test_run_that_ends_in_an_error_lets_the_model_go(
+        self,
+        counted: Counted,
+        images: Path,
+        weights: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        models = SharedModels()
+        assert self._detect(models, images, weights, tmp_path / "out").success
+
+        def faulty(folder: Path) -> None:
+            raise OSError("the disk is gone")
+
+        monkeypatch.setattr(detect_module, "list_images", faulty)
+        with pytest.raises(OSError, match="the disk is gone"):
+            self._detect(models, images, weights, tmp_path / "out")
+
+        assert not models.detector.held and counted.alive == 0
+
+    def test_letting_go_of_every_model_lets_go_of_the_detector(
+        self, counted: Counted, images: Path, weights: Path, tmp_path: Path
+    ) -> None:
+        models = SharedModels()
+        self._detect(models, images, weights, tmp_path / "out")
+
+        models.release()
+
+        assert not models.detector.held and counted.alive == 0
 
 
 def _sections(metrics: dict[str, Any]) -> list[dict[str, Any]]:

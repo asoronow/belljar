@@ -21,6 +21,8 @@ from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams
+from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
@@ -37,6 +39,24 @@ class DetectStep(PipelineStep[DetectParams]):
         return "Detect"
 
     def run(self, progress: Progress, params: DetectParams) -> StepResult:
+        """Detect the cells of every image.
+
+        The detection model is taken from the holder of the step. A run that
+        fails, by an error or by detecting in no image, lets it go, and a
+        run that was cancelled keeps it.
+        """
+        try:
+            result = self._detect(progress, params)
+        except StepCancelled:
+            raise
+        except BaseException:
+            self.models.detector.release()
+            raise
+        if not result.success:
+            self.models.detector.release()
+        return result
+
+    def _detect(self, progress: Progress, params: DetectParams) -> StepResult:
         input_dir = params.input_dir
         output_dir = params.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -45,8 +65,11 @@ class DetectStep(PipelineStep[DetectParams]):
 
         config = self.config.detection
 
-        # Load model once
-        model = create_detection_model(model_path, config)
+        # The confidence threshold is set in the model when it is made.
+        model = self.models.detector.model(
+            (weights_identity(model_path), AUTOMATIC_DEVICE, config.confidence_threshold),
+            lambda: create_detection_model(model_path, config),
+        )
 
         files = list_images(input_dir)
         if not files:
