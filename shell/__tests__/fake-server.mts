@@ -461,9 +461,17 @@ function toHead(folder: string, project: FakeProject): void {
   }
 }
 
-async function createProject(id: unknown, params: Record<string, unknown>): Promise<void> {
+/**
+ * Make a project as `project.create` does or, given the folders of an older version, as
+ * `project.import_legacy` does: a folder named `strays` has two files that are not brought in.
+ */
+async function createProject(
+  id: unknown,
+  params: Record<string, unknown>,
+  sources: Record<string, unknown> | null = null,
+): Promise<void> {
   const folder = String(params["folder"]);
-  const images = String(params["images"]);
+  const images = String(sources === null ? params["images"] : sources["images"]);
   runningJobs.add(id);
   started(id);
   try {
@@ -500,11 +508,31 @@ async function createProject(id: unknown, params: Record<string, unknown>): Prom
       settings: { ...DEFAULT_SETTINGS, ...settings },
     });
     toHead(folder, project);
-    send({ jsonrpc: "2.0", id, result: opened(folder, project) });
+    if (sources === null) {
+      send({ jsonrpc: "2.0", id, result: opened(folder, project) });
+      return;
+    }
+    const given = Object.entries(sources).filter(([source]) => source !== "images");
+    const unmatched = given
+      .filter(([, path]) => String(path).endsWith("/strays"))
+      .flatMap(([source]) => [
+        { source, file: "Annotation_other.pkl", section: null, reason: "No image of this name." },
+        { source, file: null, section: "s2", reason: "No file for this section." },
+      ]);
+    const imported = Object.fromEntries(given.map(([source]) => [IMPORTED_STEPS[source] ?? source, createImages]));
+    send({ jsonrpc: "2.0", id, result: { ...opened(folder, project), import: { imported, unmatched } } });
   } finally {
     runningJobs.delete(id);
   }
 }
+
+const IMPORTED_STEPS: Record<string, string> = {
+  max: "max_projection",
+  sharpened: "sharpen",
+  alignment: "align",
+  detections: "detect",
+  counts: "count",
+};
 
 /** The sections each step was run for, by project: asked again, they are passed over. */
 const stepsDone = new Set<string>();
@@ -797,6 +825,9 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
     }
     case "project.create":
       void createProject(id, params);
+      break;
+    case "project.import_legacy":
+      void createProject(id, params, isRecord(params["sources"]) ? params["sources"] : {});
       break;
     case "pipeline.max_projection":
     case "pipeline.sharpen":

@@ -1,5 +1,5 @@
-import type { FolderPurpose, ShellApi } from "../api.mjs";
-import { button, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
+import type { FolderPurpose, LegacySource, ShellApi } from "../api.mjs";
+import { actionBanner, button, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import {
@@ -8,11 +8,18 @@ import {
   EMPTY_FORM,
   HEMISPHERE_CHOICES,
   IMAGE_TYPE_CHOICES,
+  LEGACY_FOLDERS,
   createParams,
   creatingText,
+  importParams,
+  importingText,
   needOf,
   needText,
+  notImportedOf,
+  notImportedText,
+  type LegacyFolders,
   type NewProjectForm,
+  type NotImported,
 } from "./new-project-model.mjs";
 import { isRecord } from "./json.mjs";
 import { fractionOf } from "./setup-model.mjs";
@@ -26,11 +33,17 @@ interface FolderField {
 
 /**
  * The New project screen. `onCreated` is told the folder of a project once the
- * server has made it.
+ * server has made it. The same form imports the folders of an older version:
+ * it then takes those folders too, and shows what was not brought in before
+ * the project is opened.
  */
 export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: string) => void): Screen {
   let form: NewProjectForm = EMPTY_FORM;
+  /** The folders of an older version chosen so far; null while a new project is made. */
+  let legacy: LegacyFolders | null = null;
+  let imported: { readonly folder: string; readonly left: NotImported } | null = null;
   let creating: ProgressBanner | null = null;
+  let running: "project.create" | "project.import_legacy" = "project.create";
   let stopping = false;
   let failure: string | null = null;
   let told: string | null = null;
@@ -133,7 +146,39 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       imageTypes.element,
     ),
   );
-  const fields = el("form", { class: "form" }, images.fieldset, settings, saveTo.fieldset);
+  const legacyPaths = LEGACY_FOLDERS.map(({ source, label }) => {
+    const path = el("span", { class: "path", role: "group", "aria-label": `${label} folder` });
+    const choose = button({
+      label: "Choose",
+      variant: "quiet",
+      onPress: () => {
+        void chooseLegacyFolder(source);
+      },
+    });
+    choose.setAttribute("aria-label", `Choose the ${label.toLowerCase()} folder`);
+    const row = el(
+      "div",
+      { class: "field" },
+      el("span", { class: "field__label" }, label),
+      el("div", { class: "field-panel__row" }, path, choose),
+    );
+    return { source, path, row };
+  });
+  const legacyFolders = el(
+    "fieldset",
+    { class: "field-panel" },
+    el("legend", { class: "field-panel__legend" }, "04 OLDER VERSION FOLDERS"),
+    ...legacyPaths.map((made) => made.row),
+  );
+  const mode = el("button", { type: "button", class: "button button--quiet" });
+  mode.addEventListener("click", () => {
+    if (creating === null && imported === null) {
+      legacy = legacy === null ? {} : null;
+      failure = null;
+      render();
+    }
+  });
+  const fields = el("form", { class: "form" }, images.fieldset, settings, saveTo.fieldset, legacyFolders, el("div", {}, mode));
   fields.addEventListener("submit", (event) => {
     event.preventDefault();
   });
@@ -163,21 +208,56 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
 
   function render(): void {
     const need = needOf(form);
-    const busy = creating !== null;
+    const busy = creating !== null || imported !== null;
     const locked = need !== null || busy;
     const hadFocus = bannerSlot.contains(document.activeElement);
+    const importing = legacy !== null;
+
+    heading.textContent = importing ? "Import project" : "New project";
+    mode.textContent = importing ? "New project instead" : "Import from an older version";
+    legacyFolders.hidden = !importing;
+    for (const { source, path } of legacyPaths) {
+      const chosen = legacy?.[source] ?? null;
+      path.textContent = chosen ?? "Not used";
+      path.toggleAttribute("data-empty", chosen === null);
+    }
 
     create.className = `button button--${locked ? "locked" : "primary"}`;
     create.setAttribute("aria-disabled", locked ? "true" : "false");
     create.replaceChildren(
       ...(locked ? [icon("lock")] : []),
-      el("span", {}, "Create project"),
+      el("span", {}, importing ? "Import project" : "Create project"),
       ...(locked ? [el("span", { class: "visually-hidden" }, " (locked)")] : []),
     );
 
     if (creating !== null) {
       const running = creating;
       tell("creating", () => running.element);
+    } else if (imported !== null) {
+      const { folder, left } = imported;
+      tell(`imported:${folder}`, () =>
+        el(
+          "div",
+          {},
+          actionBanner({
+            tone: "warn",
+            text: notImportedText(left.lines.length + left.more),
+            action: {
+              label: "Open project",
+              variant: "primary",
+              onPress: () => {
+                opened(folder);
+              },
+            },
+          }),
+          el(
+            "ul",
+            { class: "note-list" },
+            ...left.lines.map((line) => el("li", {}, line)),
+            left.more > 0 ? el("li", {}, `and ${String(left.more)} more, in logs/import-report.json`) : null,
+          ),
+        ),
+      );
     } else if (failure !== null) {
       const message = failure;
       tell(`failure:${message}`, () => noteBanner("fail", message));
@@ -202,8 +282,25 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     fields.inert = busy;
   }
 
+  function opened(folder: string): void {
+    form = EMPTY_FORM;
+    legacy = null;
+    imported = null;
+    render();
+    onCreated(folder);
+  }
+
+  async function chooseLegacyFolder(source: LegacySource): Promise<void> {
+    const outcome = await shell.invoke("shell.chooseFolder", { purpose: "legacy" });
+    if (outcome.ok && typeof outcome.result === "string" && legacy !== null && creating === null && imported === null) {
+      legacy = { ...legacy, [source]: outcome.result };
+      failure = null;
+      render();
+    }
+  }
+
   function set(change: Partial<NewProjectForm>): void {
-    if (creating !== null) {
+    if (creating !== null || imported !== null) {
       return;
     }
     form = { ...form, ...change };
@@ -219,10 +316,12 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   }
 
   async function createProject(): Promise<void> {
-    const params = createParams(form);
-    if (params === null || creating !== null) {
+    const method = legacy === null ? "project.create" : "project.import_legacy";
+    const params = legacy === null ? createParams(form) : importParams(form, legacy);
+    if (params === null || creating !== null || imported !== null) {
       return;
     }
+    running = method;
     stopping = false;
     failure = null;
     creating = progressBanner({
@@ -232,22 +331,27 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
         if (!stopping) {
           stopping = true;
           creating?.update("Cancelling", null);
-          void shell.invoke("shell.cancel", { method: "project.create" });
+          void shell.invoke("shell.cancel", { method });
         }
       },
     });
     creating.update(creatingText(0, 0), null);
     render();
-    const outcome = await shell.invoke("project.create", params);
+    const outcome = await shell.invoke(method, params);
     creating = null;
     if (outcome.ok) {
-      const folder = isRecord(outcome.result) ? outcome.result["folder"] : null;
-      form = EMPTY_FORM;
+      const made = isRecord(outcome.result) ? outcome.result["folder"] : null;
+      const folder = typeof made === "string" ? made : params.folder;
+      const left = notImportedOf(outcome.result);
+      if (left.lines.length === 0) {
+        opened(folder);
+        return;
+      }
+      imported = { folder, left };
       render();
-      onCreated(typeof folder === "string" ? folder : params.folder);
       return;
     }
-    failure = outcome.error.code === CANCELLED_CODE ? null : failureSentence(outcome.error, "The project could not be created");
+    failure = outcome.error.code === CANCELLED_CODE ? null : failureSentence(outcome.error, `The project could not be ${method === "project.create" ? "created" : "imported"}`);
     render();
   }
 
@@ -255,8 +359,12 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     void createProject();
   });
   shell.onProgress((progress) => {
-    if (creating !== null && !stopping && progress.method === "project.create") {
-      creating.update(creatingText(progress.current, progress.total), fractionOf(progress.current, progress.total));
+    if (creating !== null && !stopping && progress.method === running) {
+      const text =
+        running === "project.create"
+          ? creatingText(progress.current, progress.total)
+          : importingText(progress.current, progress.total, progress.message);
+      creating.update(text, fractionOf(progress.current, progress.total));
     }
   });
   render();

@@ -54,6 +54,7 @@ export const SERVER_METHODS = [
   "project.open",
   "project.status",
   "project.create",
+  "project.import_legacy",
   "view.build_tiles",
   "view.tiles_status",
   "view.atlas_slice",
@@ -71,7 +72,18 @@ export const SERVER_METHODS = [
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
-export const JOB_METHODS = ["models.fetch", "atlas.fetch", "project.create", "view.build_tiles", ...STEP_METHODS] as const;
+export const JOB_METHODS = [
+  "models.fetch",
+  "atlas.fetch",
+  "project.create",
+  "project.import_legacy",
+  "view.build_tiles",
+  ...STEP_METHODS,
+] as const;
+
+/** The folders of an older version `project.import_legacy` takes beside the images. */
+export const LEGACY_SOURCES = ["max", "sharpened", "alignment", "detections", "counts"] as const;
+export type LegacySource = (typeof LEGACY_SOURCES)[number];
 
 /**
  * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
@@ -113,7 +125,7 @@ export interface EnvironmentStatus {
 
 export const BUILD_ENVIRONMENT = "shell.buildEnvironment";
 
-export const FOLDER_PURPOSES = ["images", "project"] as const;
+export const FOLDER_PURPOSES = ["images", "project", "legacy"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];

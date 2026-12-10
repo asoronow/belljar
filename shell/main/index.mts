@@ -28,6 +28,7 @@ const CANCEL_TIME_LIMIT_MS = 30_000;
 
 const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
   images: { title: "Images folder", buttonLabel: "Choose", properties: ["openDirectory"] },
+  legacy: { title: "Folder of the older version", buttonLabel: "Choose", properties: ["openDirectory"] },
   // The folder of a project may be one made on the spot.
   project: {
     title: "Save the project to",
