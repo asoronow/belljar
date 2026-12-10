@@ -10,7 +10,7 @@ Section images with a background stain, named and ordered as described in [Getti
 
 | Option | What it does |
 | --- | --- |
-| Hemispheres | Whether the sections hold both hemispheres or a single hemisphere. With a single hemisphere, the section images must be in a normal coronal left hemisphere orientation. |
+| Each image shows | A whole section, the left half or the right half. The halves are named by where they lie in the image of a whole coronal section: a left half has the midline on its right edge. Which is the animal's left depends on how the section was mounted. |
 | Section spacing | Optional. The spacing between your sections in microns, which assists the prediction. |
 
 ## Matching the atlas to each section

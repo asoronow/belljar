@@ -21,7 +21,7 @@ test("a form starts with the settings a project has when none are given", () => 
     folder: null,
     age: "adult",
     pixelSize: "",
-    hemispheres: "both",
+    hemispheres: "whole",
     imageType: "auto",
   });
 });
@@ -82,14 +82,14 @@ test("the params carry the folders and every setting, the pixel size null when n
   assert.deepEqual(createParams(CHOSEN), {
     folder: "/data/brain",
     images: "/data/raw",
-    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" },
+    settings: { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
   });
   assert.deepEqual(
-    createParams({ ...CHOSEN, age: "p7_10", pixelSize: "0,65", hemispheres: "one", imageType: "brightfield" }),
+    createParams({ ...CHOSEN, age: "p7_10", pixelSize: "0,65", hemispheres: "left", imageType: "brightfield" }),
     {
       folder: "/data/brain",
       images: "/data/raw",
-      settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "brightfield", hemispheres: "one" },
+      settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "brightfield", hemispheres: "left" },
     },
   );
 });

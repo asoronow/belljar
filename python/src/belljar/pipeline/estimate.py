@@ -28,6 +28,7 @@ from belljar.estimation.predictor import (
 )
 from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
+from belljar.io.project import SLICE_OF_SETTING
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
 from belljar.pipeline.progress import StepCancelled
@@ -291,6 +292,9 @@ class EstimateStep(PipelineStep[EstimateParams]):
             return run.result(success=False, errors=["All estimations failed"])
 
         alignments = _alignments(predictions, params.uncertainty)
+        shown = SLICE_OF_SETTING[run.project.state.settings.hemispheres]
+        for alignment in alignments:
+            alignment["hemisphere"] = shown
         table = _table(alignments, model_path, estimation_config, params.uncertainty)
         output_file = run.project.folder / "estimates" / "estimates.json"
         output_file.parent.mkdir(parents=True, exist_ok=True)

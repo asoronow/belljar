@@ -31,7 +31,8 @@ class SliceRequest:
         ap: Position along the anterior-posterior axis, in planes.
         angle_x: Tilt about the medial-lateral axis, in degrees.
         angle_y: Tilt about the dorsal-ventral axis, in degrees.
-        hemisphere: ``"W"`` for the whole brain, ``"L"`` for its left half.
+        hemisphere: ``"W"`` for the whole slice, ``"L"`` for the half on its
+            left as it is shown, ``"R"`` for the half on its right.
         tilt_model: The model the position and the angles are stated in.
         max_size: The most pixels the longer side of the images has.
     """

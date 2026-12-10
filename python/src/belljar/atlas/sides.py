@@ -2,14 +2,16 @@
 
 Sides
 -----
-Left and right are those of the animal. The volumes of an atlas have the
-medial-lateral axis last and begin at the right of the animal, as the
-BrainGlobe atlases are oriented (``asr``: anterior, superior, right first):
-the low columns are the right side and the high columns the left. A coronal
-slice is shown with its low columns on the left of the image, so the right
-of the animal is on the left of a slice as it is shown. The half the
-hemisphere ``"L"`` of an alignment cuts is the half of the low columns, the
-one on the left of the image, and is the right side of the animal.
+Left and right are those of the image, not of the animal. The volumes of an
+atlas have the medial-lateral axis last, and a coronal slice is shown with
+its low columns on the left: the left side is the one of the low columns and
+the right side the one of the high columns. A section registered to a slice
+has, at each of its pixels, the side of the place in the slice the pixel
+maps to, so the sides of a section meet where the plane between the sides
+of the atlas falls in its image, wherever in the image that is.
+
+Which side is the left of the animal depends on how the section was mounted
+and imaged, which neither the atlas nor the image tells.
 
 The plane between the sides
 ---------------------------
@@ -23,7 +25,7 @@ annotation that names its two sides apart, or holds one side alone, mirrors
 onto itself nowhere: where fewer than ``_MIN_AGREEMENT`` of the labelled
 voxels agree about the best plane, the plane is the middle of the volume.
 
-A column the plane runs through the middle of is on the right.
+A column the plane runs through the middle of is on the left.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from belljar.io.label_files import LEFT_SIDE, RIGHT_SIDE
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-__all__ = ["mirror_plane", "side_of_columns"]
+__all__ = ["mirror_plane", "side_of_columns", "side_of_half"]
 
 _PLANES_READ = 9
 _REACH = 0.03
@@ -83,4 +85,9 @@ def mirror_plane(annotation: NDArray[np.integer], labelled_planes: tuple[int, in
 
 def side_of_columns(width: int, plane: float) -> NDArray[np.uint8]:
     """The side of each column of a volume ``width`` wide whose sides meet at ``plane``."""
-    return np.where(np.arange(width) < plane, RIGHT_SIDE, LEFT_SIDE).astype(np.uint8)
+    return np.where(np.arange(width) < plane, LEFT_SIDE, RIGHT_SIDE).astype(np.uint8)
+
+
+def side_of_half(width: int, half: str) -> NDArray[np.uint8]:
+    """The side of each of the ``width`` columns of the half ``"L"`` or ``"R"`` of a volume."""
+    return np.full(width, LEFT_SIDE if half == "L" else RIGHT_SIDE, dtype=np.uint8)

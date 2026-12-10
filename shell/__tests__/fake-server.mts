@@ -237,7 +237,7 @@ function resetSettings(id: unknown, params: Record<string, unknown>): void {
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
-const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "both" };
+const DEFAULT_SETTINGS = { pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
 
 interface FakeProject {
   name: string;
@@ -278,7 +278,7 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
               [0, 0],
             ],
-            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "one" },
+            settings: { pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
           }),
         ],
         ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],

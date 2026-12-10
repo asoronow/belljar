@@ -19,7 +19,7 @@ with tifffile.TiffFile("Annotation_MyBrain_s001.tif") as file:
 # Do stuff with the annotation
 ```
 
-`about` says what the file was made from: the name and version of the atlas, the width and height of the section image, the hemisphere (`W` for a whole brain, `L` for a left half), and the size of a pixel in micrometres when it was given. The same pixel size is in the resolution tags of the image.
+`about` says what the file was made from: the name and version of the atlas, the width and height of the section image, the part of a section it shows (`W` for a whole section, `L` for the half on the left of the image, `R` for the half on its right), and the size of a pixel in micrometres when it was given. The same pixel size is in the resolution tags of the image.
 
 The file is compressed without loss and stored in tiles, so a viewer can show part of a large section without reading all of it.
 

@@ -135,11 +135,19 @@ class AtlasSource(ABC):
         return mirror_plane(self.annotation, self.labelled_planes)
 
     def hemisphere_sides(self, hemisphere: str = "W") -> NDArray[np.uint8]:
-        """The side of each column of the volume of one hemisphere."""
-        from belljar.atlas.sides import side_of_columns
+        """The side of each column of the volume :meth:`hemisphere_annotation` gives.
 
-        sides = side_of_columns(self.shape[2], self.mirror_plane)
-        return sides[: self.shape[2] // 2] if hemisphere == "L" else sides
+        The columns of the whole volume are told apart by the plane between
+        its sides. A half is the side it is named by throughout: an image
+        of one half of a section shows that side and no other, wherever the
+        plane lies among the columns the half was cut at.
+        """
+        from belljar.atlas.sides import side_of_columns, side_of_half
+
+        if hemisphere == "W":
+            return side_of_columns(self.shape[2], self.mirror_plane)
+        columns = _hemisphere(self.annotation, hemisphere).shape[2]
+        return side_of_half(columns, hemisphere)
 
     @cached_property
     def positions(self) -> PositionAtlas:
@@ -167,7 +175,8 @@ class AtlasSource(ABC):
         """Get atlas volumes for a specific hemisphere.
 
         Args:
-            hemisphere: "W" for whole, "L" for left hemisphere only.
+            hemisphere: "W" for the whole volume, "L" for the half that lies on
+                the left of a slice as it is shown, "R" for the half on its right.
 
         Returns:
             Tuple of (reference, annotation) volumes.
@@ -178,7 +187,7 @@ class AtlasSource(ABC):
         return _hemisphere(self.reference, hemisphere), self.hemisphere_annotation(hemisphere)
 
     def hemisphere_annotation(self, hemisphere: str = "W") -> NDArray:
-        """The annotation of one hemisphere: the first half of its columns for "L"."""
+        """The annotation whole, or one half of its columns: the first for "L", the rest for "R"."""
         return _hemisphere(self.annotation, hemisphere)
 
 
@@ -191,6 +200,10 @@ def painted_reference_has_no_volume(atlas_name: str) -> ValueError:
 
 
 def _hemisphere(volume: NDArray, hemisphere: str) -> NDArray:
+    """A volume, or a row of its columns, whole or as one half of the columns."""
+    middle = volume.shape[-1] // 2
     if hemisphere == "L":
-        return volume[:, :, : volume.shape[2] // 2]
+        return volume[..., :middle]
+    if hemisphere == "R":
+        return volume[..., middle:]
     return volume

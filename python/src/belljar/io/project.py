@@ -49,7 +49,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from belljar.config import AgeRange
 from belljar.io.atomic import file_token, write_durably
@@ -68,6 +75,7 @@ __all__ = [
     "HISTORY_FILE",
     "PROJECT_FILE",
     "SCHEMA_VERSION",
+    "SLICE_OF_SETTING",
     "STEPS",
     "AgeRange",
     "Mismatch",
@@ -153,6 +161,12 @@ class ProjectError(ValueError):
     """A folder is not a project that can be opened, or a change does not fit the project."""
 
 
+_EARLIER_HEMISPHERES = {"both": "whole", "one": "left"}
+
+SLICE_OF_SETTING = {"whole": "W", "left": "L", "right": "R"}
+"""What an alignment names for each value of ``ProjectSettings.hemispheres``."""
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -166,13 +180,25 @@ class ProjectSettings(_Model):
         age: The age range of the animals.
         image_type: How the images show their tissue; ``"auto"`` decides
             image by image.
-        hemispheres: Whether a section holds both hemispheres or one.
+        hemispheres: What of a brain an image shows, by the side of the
+            image it is on: ``"whole"`` for a whole section, ``"left"`` for
+            the half that lies on the left of the image of a whole section,
+            ``"right"`` for the half on its right. Which is the left of the
+            animal depends on how the section was mounted, which the image
+            does not tell. ``"both"`` and ``"one"``, as a project made
+            before the halves were told apart states them, are read as
+            ``"whole"`` and ``"left"``.
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
     age: AgeRange = "adult"
     image_type: PolaritySetting = "auto"
-    hemispheres: Literal["both", "one"] = "both"
+    hemispheres: Literal["whole", "left", "right"] = "whole"
+
+    @field_validator("hemispheres", mode="before")
+    @classmethod
+    def _as_now_named(cls, stated: object) -> object:
+        return _EARLIER_HEMISPHERES.get(stated, stated) if isinstance(stated, str) else stated
 
 
 class StepState(_Model):

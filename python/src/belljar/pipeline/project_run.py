@@ -473,6 +473,7 @@ def _settings(
     if isinstance(params, EstimateProjectParams):
         return {
             "estimation": config.estimation.model_dump(mode="json"),
+            "hemispheres": of_the_project.hemispheres,
             "uncertainty": params.uncertainty,
             "model": _file_identity(params.model_path),
             "gcs_model_uri": params.gcs_model_uri,

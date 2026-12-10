@@ -3,7 +3,8 @@
 An alignment names a plane through the atlas and what of it the section
 shows. The slice is cut in four steps, in this order:
 
-    hemisphere  The whole atlas, or its left half.
+    hemisphere  The whole atlas, or the half on the left or on the right of a
+                slice as it is shown.
     plane       The reference and the annotation along the plane the position
                 and the angles state, in the tilt model the alignment names.
                 A painted reference is painted from the labels of the plane.
@@ -47,8 +48,12 @@ if TYPE_CHECKING:
 
 __all__ = ["HEMISPHERES", "REGIONS", "AtlasSlice", "slice_for_alignment"]
 
-HEMISPHERES = ("W", "L")
-"""The hemispheres an alignment can name: the whole brain, or its left half."""
+HEMISPHERES = ("W", "L", "R")
+"""What an alignment can name: the whole slice, the half on its left, or the half on its right.
+
+Left and right are those of the slice as it is shown, as
+:mod:`belljar.atlas.sides` tells them apart.
+"""
 
 REGIONS = ("A", "C", "NC")
 """The regions an alignment can name: all of the slice, the cerebrum, or all but the cerebrum."""

@@ -8,7 +8,7 @@
       "pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "both"
+      "hemispheres": "whole"
     }
   },
   "project.status": {
@@ -73,7 +73,7 @@
       "pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "both"
+      "hemispheres": "whole"
     },
     "sections": [
       {

@@ -22,7 +22,7 @@ Run [alignment](align.md) on the images in the `DAPI images` folder. A predictor
 - Input: `belljar-sample/DAPI images`
 - Output: `belljar-sample/Alignment`
 
-The sample data is a single hemisphere, so choose the single hemisphere option. For your own data, choose it according to how the tissue was processed: both hemispheres for whole-brain sections.
+The sample data is the left half of a section as the image shows it, so choose the left half. For your own data, choose what each image shows: a whole section, or the half on the left or on the right.
 
 ## 3. Count the cells
 

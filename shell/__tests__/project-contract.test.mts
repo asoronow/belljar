@@ -67,7 +67,7 @@ test("the project the server opens without its sections gives the meta line", as
   assert.equal(opened["folder"], "/fixture/brain");
   assert.equal(
     projectMeta(status, parseSettings(opened)),
-    "3 sections · Adult · Pixel size not set · Both hemispheres · Automatic image type",
+    "3 sections · Adult · Pixel size not set · Whole sections · Automatic image type",
   );
 });
 
