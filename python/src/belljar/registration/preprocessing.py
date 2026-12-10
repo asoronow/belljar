@@ -69,44 +69,6 @@ def match_histograms(
     return matcher.Execute(to_match, match_to)
 
 
-def apply_layer_intensity_adjustments(
-    section: NDArray,
-    label: NDArray,
-    structure_map: dict,
-    adjustments: dict[str, int] | None = None,
-) -> NDArray:
-    """Apply layer-specific intensity adjustments to a tissue section.
-
-    Vectorized replacement for the pixel-by-pixel loop in the original demons.py.
-
-    Args:
-        section: 2D tissue image (uint8).
-        label: 2D annotation image (uint32 region IDs).
-        structure_map: Dict mapping region_id -> {name, ...}.
-        adjustments: Dict mapping layer name substring -> intensity delta.
-                     Defaults to {"layer 4": 15, "layer 5": -7}.
-
-    Returns:
-        Adjusted section image (uint8).
-    """
-    if adjustments is None:
-        adjustments = {"layer 4": 15, "layer 5": -7}
-
-    result = section.astype(np.int16)
-    label_flat = label.ravel()
-
-    # Pre-compute masks for each adjustment layer
-    for layer_name, delta in adjustments.items():
-        layer_mask = np.zeros(label_flat.shape, dtype=bool)
-        for region_id, info in structure_map.items():
-            if layer_name in info["name"].lower():
-                layer_mask |= label_flat == region_id
-        result_flat = result.ravel()
-        result_flat[layer_mask] = np.clip(result_flat[layer_mask] + delta, 0, 255)
-
-    return result.astype(np.uint8)
-
-
 def resize_nearest_neighbor(image: NDArray, new_size: tuple[int, int]) -> NDArray:
     """Resize an image using nearest-neighbor interpolation via SimpleITK.
 

@@ -18,7 +18,6 @@ import SimpleITK as sitk
 from belljar.config import RegistrationConfig
 from belljar.registration.metrics import compute_registration_quality
 from belljar.registration.preprocessing import (
-    apply_layer_intensity_adjustments,
     match_histograms,
     preprocess_for_registration,
     resize_nearest_neighbor,
@@ -173,14 +172,6 @@ def register_to_atlas(
     tissue_resized = cv2.resize(tissue, (res, res))
     section_resized = cv2.resize(section, (res, res))
     label_resized = resize_nearest_neighbor(label, (res, res))
-
-    # Apply layer-specific intensity adjustments (vectorized)
-    section_resized = apply_layer_intensity_adjustments(
-        section_resized,
-        label_resized,
-        structure_map,
-        config.layer_intensity_adjustments,
-    )
 
     fixed = sitk.GetImageFromArray(tissue_resized, isVector=False)
     moving = sitk.GetImageFromArray(section_resized, isVector=False)
