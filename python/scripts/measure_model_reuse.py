@@ -12,6 +12,14 @@ Nothing is downloaded: the atlas files and the weights are read from the
 Belljar home directory given. The real models are loaded, so this is not run
 where they must not be.
 
+Under the home directory the server writes what any align run writes there,
+and only when it is not there yet: the decoded atlas volumes under
+``atlas_cache/``, and in ``models/manifest.json`` and ``nrrd/manifest.json``
+the record that a weight or atlas file was hashed and is the registered one.
+The server writes no log file; its log goes to standard error. The section
+images and everything the runs produce go to a temporary directory that is
+removed at the end.
+
 Usage:
     python scripts/measure_model_reuse.py --home HOME
     python scripts/measure_model_reuse.py --home HOME --sections allen_181 allen_201 --runs 3
@@ -20,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import subprocess
@@ -40,6 +49,8 @@ from run_registration_fixtures import (  # noqa: E402
 )
 
 DEFAULT_SECTIONS = ["allen_181"]
+SHUTDOWN_ID = -1
+SHUTDOWN_SECONDS = 60
 
 
 def call(server: subprocess.Popen[bytes], request_id: int, method: str, params: Any) -> Any:
@@ -132,9 +143,26 @@ def main(argv: list[str] | None = None) -> int:
                     f"{run:>3}  {took:>9.1f}  {sections:>10.1f}  {took - sections:>7.1f}  {aligned}"
                 )
         finally:
-            _pipes(server)[0].close()
-            server.wait(timeout=60)
+            stop(server)
     return 0
+
+
+def stop(server: subprocess.Popen[bytes]) -> None:
+    """Ask the server to shut down and wait for it; kill it if it does not end in time."""
+    stdin, _ = _pipes(server)
+    request = {"jsonrpc": "2.0", "id": SHUTDOWN_ID, "method": "shutdown"}
+    # The answer is not waited for: a server that hangs would never give it. One that ended
+    # already has closed its end of the pipe.
+    with contextlib.suppress(BrokenPipeError, ValueError):
+        stdin.write(json.dumps(request).encode() + b"\n")
+        stdin.flush()
+    with contextlib.suppress(BrokenPipeError, ValueError):
+        stdin.close()
+    try:
+        server.wait(timeout=SHUTDOWN_SECONDS)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
 
 
 if __name__ == "__main__":
