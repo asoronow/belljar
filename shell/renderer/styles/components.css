@@ -606,6 +606,81 @@
   color: var(--dim);
 }
 
+/* The sections of a review, in a strip */
+
+.review-strip {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 6px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.review-strip__section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 132px;
+  min-height: var(--control);
+  padding: 10px 12px;
+  border: 1px solid var(--tone-line);
+  border-radius: var(--corner);
+  background: var(--tone-surface);
+  color: var(--cream);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.review-strip__section[aria-pressed="true"] {
+  box-shadow: inset 0 -3px 0 var(--amber);
+  border-color: var(--amber);
+}
+
+.review-strip__section[data-state="waiting"] {
+  border-style: dashed;
+  background: transparent;
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
+.review-strip__section[data-state="waiting"] .mark {
+  color: var(--dim);
+}
+
+.review-strip__name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.review-opacity__label {
+  color: var(--band-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.review-opacity {
+  width: 140px;
+  accent-color: var(--amber);
+}
+
+.stage__bar .button[aria-pressed="true"] {
+  box-shadow: inset 0 -3px 0 var(--on-amber);
+}
+
+.stage__bar .button--quiet[aria-pressed="true"] {
+  border-color: var(--amber);
+  box-shadow: inset 0 -3px 0 var(--amber);
+}
+
+.stage__bar .button[hidden] {
+  display: none;
+}
+
 /* The sections a run failed for */
 
 .failures {

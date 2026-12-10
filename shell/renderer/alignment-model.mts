@@ -1,0 +1,149 @@
+import { isRecord } from "./json.mjs";
+import type { Size } from "./pyramid.mjs";
+import type { Mark } from "./setup-model.mjs";
+import type { Point } from "./viewer-model.mjs";
+
+export type Verdict = "accepted" | "flagged";
+
+/** One section as the review of the alignment shows it. */
+export interface ReviewSection {
+  readonly stem: string;
+  /** Whether the align step has run for it; a section that is not aligned has nothing to review. */
+  readonly aligned: boolean;
+  readonly review: Verdict | null;
+}
+
+export type ReviewState = Verdict | "aligned" | "waiting";
+
+const MARKS: Readonly<Record<ReviewState, Mark>> = {
+  accepted: { tone: "good", icon: "check", word: "ACCEPTED" },
+  flagged: { tone: "warn", icon: "alert", word: "FLAGGED" },
+  aligned: { tone: "plain", icon: "ring", word: "ALIGNED" },
+  waiting: { tone: "plain", icon: "lock", word: "NOT ALIGNED" },
+};
+
+export function reviewState(section: ReviewSection): ReviewState {
+  if (!section.aligned) {
+    return "waiting";
+  }
+  return section.review ?? "aligned";
+}
+
+export function reviewMark(section: ReviewSection): Mark {
+  return MARKS[reviewState(section)];
+}
+
+/** The sections of a review from the answer of the server, in its order; null when it is no such answer. */
+export function parseReview(result: unknown): readonly ReviewSection[] | null {
+  const sections = isRecord(result) ? result["sections"] : null;
+  if (!Array.isArray(sections)) {
+    return null;
+  }
+  const read: ReviewSection[] = [];
+  for (const told of sections) {
+    if (!isRecord(told) || typeof told["section"] !== "string" || typeof told["aligned"] !== "boolean") {
+      return null;
+    }
+    const review = told["review"];
+    read.push({
+      stem: told["section"],
+      aligned: told["aligned"],
+      review: review === "accepted" || review === "flagged" ? review : null,
+    });
+  }
+  return read;
+}
+
+const ALIGNMENT_HASH = "#alignment/";
+
+export function alignmentHash(folder: string): string {
+  return `${ALIGNMENT_HASH}${encodeURIComponent(folder)}`;
+}
+
+/** The folder a hash of the review names, or null when it names none. */
+export function folderOfAlignmentHash(hash: string): string | null {
+  if (!hash.startsWith(ALIGNMENT_HASH) || hash.length === ALIGNMENT_HASH.length) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(hash.slice(ALIGNMENT_HASH.length));
+  } catch {
+    return null;
+  }
+}
+
+/** What "Accept all" sends: every aligned section nothing was said of yet. A flagged one stays flagged. */
+export function acceptAll(sections: readonly ReviewSection[]): Readonly<Record<string, Verdict>> {
+  return Object.fromEntries(
+    sections.filter((section) => section.aligned && section.review === null).map((section) => [section.stem, "accepted"]),
+  );
+}
+
+/**
+ * The section to show next: the first aligned one after `from` that nothing
+ * was said of, going round; `from` itself when there is no other, and the
+ * first aligned one when `from` names none.
+ */
+export function nextToReview(sections: readonly ReviewSection[], from: string | null): string | null {
+  const at = sections.findIndex((section) => section.stem === from);
+  for (let step = 1; step <= sections.length; step++) {
+    const section = sections[(at + step) % sections.length];
+    if (section?.aligned === true && section.review === null && section.stem !== from) {
+      return section.stem;
+    }
+  }
+  return at >= 0 ? from : (sections.find((section) => section.aligned)?.stem ?? null);
+}
+
+export function reviewSummary(sections: readonly ReviewSection[]): string {
+  const aligned = sections.filter((section) => section.aligned);
+  const count = (verdict: Verdict): number => aligned.filter((section) => section.review === verdict).length;
+  const parts = [`${String(count("accepted"))} / ${String(aligned.length)} accepted`];
+  if (count("flagged") > 0) {
+    parts.push(`${String(count("flagged"))} flagged`);
+  }
+  return parts.join(" · ");
+}
+
+/** The outlines of the labels of a section, and the size of the labels they were drawn from. */
+export interface Outlines extends Size {
+  readonly labels: Size;
+  /** A PNG of the size of the outlines, in base64. */
+  readonly png: string;
+}
+
+function side(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+export function parseOutlines(result: unknown): Outlines | null {
+  if (!isRecord(result) || typeof result["outlines_png"] !== "string") {
+    return null;
+  }
+  const [width, height, labelWidth, labelHeight] = ["width", "height", "label_width", "label_height"].map((name) => side(result[name]));
+  if (width == null || height == null || labelWidth == null || labelHeight == null) {
+    return null;
+  }
+  return { width, height, labels: { width: labelWidth, height: labelHeight }, png: result["outlines_png"] };
+}
+
+/** The pixel of the labels that lies under a pixel of the section, the labels being laid over the whole of it. */
+export function labelPixel(pixel: Point, section: Size, labels: Size): Point {
+  const along = (at: number, of: number, to: number): number => Math.min(to - 1, Math.max(0, Math.floor((at * to) / of)));
+  return { x: along(pixel.x, section.width, labels.width), y: along(pixel.y, section.height, labels.height) };
+}
+
+/** The name of the region the server answered with; empty outside the brain. */
+export function regionText(result: unknown): string {
+  if (!isRecord(result) || typeof result["name"] !== "string") {
+    return "";
+  }
+  return typeof result["acronym"] === "string" && result["acronym"] !== result["name"]
+    ? `${result["acronym"]} · ${result["name"]}`
+    : result["name"];
+}
+
+export function opacityOf(percent: string): number {
+  const value = Number(percent);
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value / 100)) : 1;
+}

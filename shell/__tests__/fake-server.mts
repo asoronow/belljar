@@ -553,6 +553,40 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
   }
 }
 
+/** What the review of the alignment said of sections, by project and section. */
+const verdicts = new Map<string, string>();
+const LABEL_SIZE = { width: 300, height: 220 };
+
+/** The review of the alignment of a project: a section is aligned once the align step ran for it. */
+function alignmentReview(folder: string, project: FakeProject): Record<string, unknown> {
+  const sections = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
+  const alignedTo = project.steps[STEPS.indexOf("align")]?.[0] ?? 0;
+  return {
+    sections: sections.map((stem, index) => ({
+      section: stem,
+      aligned: index < alignedTo || stepsDone.has(`${folder}\nalign\n${stem}`),
+      review: verdicts.get(keyOf(folder, stem)) ?? null,
+    })),
+  };
+}
+
+function reviewSet(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): void {
+  const changes = isRecord(params["sections"]) ? params["sections"] : {};
+  for (const [stem, verdict] of Object.entries(changes)) {
+    const index = Number(stem.slice(1));
+    if (!(stem.startsWith("s") && Number.isInteger(index) && index >= 1 && index <= project.sections)) {
+      refuse(id, `the project has no section '${stem}'`);
+      return;
+    }
+    if (typeof verdict === "string") {
+      verdicts.set(keyOf(folder, stem), verdict);
+    } else {
+      verdicts.delete(keyOf(folder, stem));
+    }
+  }
+  send({ jsonrpc: "2.0", id, result: alignmentReview(folder, project) });
+}
+
 /** The sections whose tiles this server built: asked again, they are current and not built anew. */
 const builtSections = new Set<string>();
 const keyOf = (folder: string, stem: string): string => `${folder}\n${stem}`;
@@ -748,6 +782,44 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       const found = projectAt(id, params);
       if (found !== null) {
         tilesStatus(id, ...found, params);
+      }
+      break;
+    }
+    case "review.alignment.get":
+    case "review.alignment.set":
+    case "view.label_outlines":
+    case "view.label_at": {
+      const found = projectAt(id, { folder: params["project"] });
+      if (found === null) {
+        break;
+      }
+      if (method === "review.alignment.get") {
+        send({ jsonrpc: "2.0", id, result: alignmentReview(...found) });
+      } else if (method === "review.alignment.set") {
+        reviewSet(id, ...found, params);
+      } else if (method === "view.label_outlines") {
+        const longest = Math.max(LABEL_SIZE.width, LABEL_SIZE.height);
+        const scale = Math.min(1, Number(params["max_size"] ?? 1024) / longest);
+        const width = Math.round(LABEL_SIZE.width * scale);
+        const height = Math.round(LABEL_SIZE.height * scale);
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            label_width: LABEL_SIZE.width,
+            label_height: LABEL_SIZE.height,
+            width,
+            height,
+            outlines_png: syntheticOutlines(width, height).toString("base64"),
+          },
+        });
+      } else {
+        const inside = Number(params["x"]) >= LABEL_SIZE.width / 4 && Number(params["x"]) < (LABEL_SIZE.width * 3) / 4;
+        send({
+          jsonrpc: "2.0",
+          id,
+          result: inside ? { id: 315, acronym: "Isocortex", name: "Isocortex" } : { id: 0, acronym: null, name: null },
+        });
       }
       break;
     }
