@@ -196,14 +196,6 @@ class TestDone:
         output.unlink()
         assert not project.is_done("sharpen", "s2")
 
-    def test_remaining_sections_keep_the_order_they_were_asked_in(self, project: Project) -> None:
-        project.output_path("sharpen", "s2").write_bytes(b"")
-        project.mark("sharpen", "s2", "done")
-        project.mark("sharpen", "s10", "done")
-
-        assert project.remaining("sharpen") == ["s1", "s10"]
-        assert project.remaining("sharpen", ["s10", "s2"]) == ["s10"]
-
 
 class TestOrder:
     def test_order_is_set_and_kept(self, project: Project) -> None:

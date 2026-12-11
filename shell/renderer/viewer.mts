@@ -97,12 +97,9 @@ export interface Viewer {
   panBy(dx: number, dy: number): void;
   /** Null until a section is shown and the viewer has a size. */
   view(): View | null;
-  setView(view: View): void;
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
-  /** Stop loading and listening; the viewer is not used again. */
-  destroy(): void;
 }
 
 let made = 0;
@@ -230,7 +227,6 @@ export function createViewer(options: ViewerOptions): Viewer {
   /** Whether the view is the fitted one, which follows the size of the viewer. */
   let fitted = true;
   let smooth = true;
-  let destroyed = false;
   const overlays = new Map<string, LaidOver>();
   const viewListeners = listeners<View>();
   const pointerListeners = listeners<PointerReport>();
@@ -246,7 +242,7 @@ export function createViewer(options: ViewerOptions): Viewer {
     queueMicrotask(() => {
       telling = false;
       const report = { loading: newest?.loading ?? 0, missing: newest?.missing ?? 0 };
-      if (!destroyed && (report.loading !== told.loading || report.missing !== told.missing)) {
+      if (report.loading !== told.loading || report.missing !== told.missing) {
         told = report;
         tilesListeners.tell(report);
       }
@@ -526,7 +522,7 @@ export function createViewer(options: ViewerOptions): Viewer {
 
   /** Make the viewer of the library. It is made when the first section is shown, in the page and with a size. */
   function start(tileSize: number): LibraryViewer | null {
-    if (drawn !== null || destroyed) {
+    if (drawn !== null) {
       return drawn;
     }
     // The library adds a style element of its own unless it finds one it marked, and the policy
@@ -645,7 +641,7 @@ export function createViewer(options: ViewerOptions): Viewer {
   /** Show the source with the channels as they are set, over what is shown until it has loaded. */
   function show(keepView: boolean): void {
     const asked = ++showing;
-    if (destroyed || source === null) {
+    if (source === null) {
       return;
     }
     const viewer = start(source.pyramid.tileSize);
@@ -668,7 +664,7 @@ export function createViewer(options: ViewerOptions): Viewer {
           stopLoads(loads, tiles);
           return;
         }
-        if (asked !== showing || destroyed) {
+        if (asked !== showing) {
           stopLoads(loads, tiles);
           viewer.world.removeItem(image);
           return;
@@ -770,36 +766,9 @@ export function createViewer(options: ViewerOptions): Viewer {
       }
     },
     view: () => view,
-    setView(next) {
-      fitted = false;
-      go(next, true);
-    },
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
-    destroy() {
-      destroyed = true;
-      showing += 1;
-      wanted = null;
-      // Stops the loads and their waits for another try, and the wait of a swap of images.
-      drop(images);
-      stopRatioWatch?.();
-      drawn?.destroy();
-      drawn = null;
-      source = null;
-      view = null;
-      for (const laid of overlays.values()) {
-        laid.canvas.width = 0;
-        laid.canvas.remove();
-      }
-      overlays.clear();
-      scratch.width = 0;
-      scratch.height = 0;
-      held.clear();
-      viewListeners.clear();
-      pointerListeners.clear();
-      tilesListeners.clear();
-    },
   };
 
   element.append(

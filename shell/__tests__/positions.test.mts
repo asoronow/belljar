@@ -13,14 +13,12 @@ import {
   acceptParams,
   acceptedText,
   allAccepted,
-  hasEstimates,
   isDirty,
   keyMove,
   nextUnaccepted,
   parsePositions,
   positionMark,
   positionsFolderOfHash,
-  positionsHash,
   regionTag,
   sliceParams,
   withAngle,
@@ -29,7 +27,6 @@ import {
   withRegion,
   type Positions,
 } from "../renderer/positions-model.mjs";
-import { parseStatus } from "../renderer/projects-model.mjs";
 import { isSuperseded } from "../renderer/section-model.mjs";
 import { invoke, targets } from "./bridge-targets.mjs";
 
@@ -60,9 +57,6 @@ test("the answers of the real server are read as positions", async () => {
   ]);
   assert.deepEqual([got?.apRange, got?.angleRange], [[1, 1319], [-30, 30]]);
   assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, region: "C", hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true });
-  const status = parseStatus(answers["project.status"]);
-  assert.ok(status !== null);
-  assert.equal(hasEstimates(status), false);
 });
 
 test("an answer with anything out of place is no positions", () => {
@@ -184,8 +178,7 @@ test("the params of an accept and of a slice are those the server takes, and the
 });
 
 test("a hash names the project whose positions are shown, and the arrow keys move", () => {
-  assert.equal(positionsHash("/data/brain 6"), "#positions/%2Fdata%2Fbrain%206");
-  assert.equal(positionsFolderOfHash(positionsHash("/data/brain 6")), "/data/brain 6");
+  assert.equal(positionsFolderOfHash("#positions/%2Fdata%2Fbrain%206"), "/data/brain 6");
   assert.equal(positionsFolderOfHash("#positions/"), null);
   assert.equal(positionsFolderOfHash("#project/%2Fdata"), null);
   assert.equal(positionsFolderOfHash("#positions/%E0%A4%A"), null);
@@ -227,10 +220,6 @@ async function shell(env: Record<string, string>): Promise<{ bridge: Bridge; fol
 
 test("positions are read, corrected and saved through the server, and a slice asked for twice is answered once", async () => {
   const { bridge, folder } = await shell({ FAKE_SERVER_ESTIMATED: "1", FAKE_SERVER_SLICE_MS: "150" });
-  const status = await bridge("project.status", { folder });
-  const parsed = status.ok ? parseStatus(status.result) : null;
-  assert.equal(parsed !== null && hasEstimates(parsed), true);
-
   const got = await bridge("review.positions.get", { folder });
   const saved = got.ok ? parsePositions(got.result) : null;
   assert.ok(saved !== null);

@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from belljar.config import AtlasCutConfig, BelljarConfig
-from belljar.registration.dense import load_feature_extractor
+from belljar.registration.features import load_dinov2_extractor
 from belljar.registration.sam import load_sam_predictor
 from belljar.registration.weights import (
     DINOV2_VIT_S14,
@@ -80,7 +80,9 @@ def sam_predictor() -> PointPromptPredictor:
 def feature_extractor(settings: DenseRegistrationConfig) -> FeatureExtractor:
     """The feature model."""
     pytest.importorskip("timm", exc_type=ImportError)
-    return load_feature_extractor(weights_file(DINOV2_VIT_S14), settings)
+    return load_dinov2_extractor(
+        weights_file(DINOV2_VIT_S14), long_side=settings.feature_long_side
+    )
 
 
 def _home_models_dir() -> Path:

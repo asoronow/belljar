@@ -2,7 +2,6 @@
 
 import csv
 import json
-import pickle
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +12,7 @@ import torch
 from belljar.atlas.files import AtlasFile
 from belljar.cli import main
 from belljar.config import AtlasConfig, BelljarConfig
+from belljar.io.detection_files import encode_detections
 from belljar.registration.weights import WeightFile
 from belljar.types import DetectionResult
 from tests.weights_source import LocalSource
@@ -54,8 +54,7 @@ def detections(tmp_path: Path) -> Path:
             image_width=256,
             image_height=256,
         )
-        with open(pred_dir / f"{stem}.pkl", "wb") as f:
-            pickle.dump([result], f)
+        (pred_dir / f"{stem}.json").write_bytes(encode_detections([result]))
     return pred_dir
 
 

@@ -40,7 +40,6 @@ module.exports = {
 			/^\/shell\/tools($|\/)/,
 			/^\/forge\.config\.js$/,
 			/^\/package-lock\.json$/,
-			/^\/yarn\.lock$/,
 			/^\/README\.md$/,
 			/^\/LICENSE$/,
 		],

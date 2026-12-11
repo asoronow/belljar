@@ -160,12 +160,12 @@ def stand_in_loaders(monkeypatch: pytest.MonkeyPatch) -> StandInModels:
         models.torch_threads.append(torch.get_num_threads())
         return synthetic.derivative_features(image, long_side=long_side)
 
-    def load_feature_extractor(weights_path: Path, settings: object) -> FeatureExtractor:
+    def load_dinov2_extractor(weights_path: Path, *, long_side: int) -> FeatureExtractor:
         models.dinov2_paths.append(weights_path)
         return features
 
     monkeypatch.setattr(align_module, "load_sam_predictor", load_sam_predictor)
-    monkeypatch.setattr(align_module, "load_feature_extractor", load_feature_extractor)
+    monkeypatch.setattr(align_module, "load_dinov2_extractor", load_dinov2_extractor)
     return models
 
 

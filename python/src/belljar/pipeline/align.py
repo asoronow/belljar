@@ -57,7 +57,7 @@ from belljar.pipeline.section_alignment import (
 )
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.registration import weights as registration_weights
-from belljar.registration.dense import load_feature_extractor
+from belljar.registration.features import load_dinov2_extractor
 from belljar.registration.sam import load_sam_predictor
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
 
@@ -369,7 +369,9 @@ class AlignStep(PipelineStep[AlignParams]):
                         AUTOMATIC_DEVICE,
                         settings.feature_long_side,
                     ),
-                    lambda: load_feature_extractor(weights.dinov2, settings),
+                    lambda: load_dinov2_extractor(
+                        weights.dinov2, long_side=settings.feature_long_side
+                    ),
                 ),
             ),
             groups,

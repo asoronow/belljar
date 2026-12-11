@@ -771,10 +771,6 @@ class BelljarConfig(StrictModel):
         """
         return self.home_dir / "atlas_cache"
 
-    @property
-    def log_path(self) -> Path:
-        return self.home_dir / "belljar.log"
-
     def with_age_range(self, age_range: str) -> BelljarConfig:
         """Return these settings with the atlas of another age range.
 

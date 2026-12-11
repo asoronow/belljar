@@ -13,8 +13,6 @@ from belljar.atlas.sides import mirror_plane
 from belljar.atlas.slicer import (
     slice_3d_volume,
     slice_3d_volume_linear,
-    slice_atlas_and_annotation,
-    slice_atlas_and_annotation_linear,
 )
 from belljar.io.label_files import LEFT_SIDE, RIGHT_SIDE
 from belljar.types import SliceAlignment
@@ -123,9 +121,8 @@ class TestSlicer:
         band = np.arange(SHAPE[1]) * len(ids) // SHAPE[1]
         for plane in range(SHAPE[0]):
             annotation[plane] = np.roll(np.array(ids, dtype=np.uint32), plane)[band][:, np.newaxis]
-        atlas = np.full(SHAPE, 100, np.uint8)
 
-        _, sliced = slice_atlas_and_annotation(atlas, annotation, 20, x_angle, y_angle, 2.0)
+        sliced = slice_3d_volume(annotation, 20, x_angle, y_angle, 2.0, order=0)
 
         assert sliced.dtype == np.uint32
         assert set(np.unique(sliced)) == set(ids)
@@ -141,9 +138,8 @@ class TestSliceForAlignment:
     ) -> None:
         cut = slice_for_alignment(atlas, _alignment(z_angle=1.5))
 
-        reference, labels = slice_atlas_and_annotation(
-            atlas.reference, atlas.annotation, 14, 3.0, -2.0, 1.5
-        )
+        reference = slice_3d_volume(atlas.reference, 14, 3.0, -2.0, 1.5, order=1)
+        labels = slice_3d_volume(atlas.annotation, 14, 3.0, -2.0, 1.5, order=0)
         assert isinstance(cut, AtlasSlice)
         np.testing.assert_array_equal(cut.reference, rescale_slice(reference))
         np.testing.assert_array_equal(cut.labels, labels)
@@ -154,9 +150,8 @@ class TestSliceForAlignment:
     ) -> None:
         cut = slice_for_alignment(atlas, _alignment(ap_position=14.3, tilt_model="linear"))
 
-        reference, labels = slice_atlas_and_annotation_linear(
-            atlas.reference, atlas.annotation, 14.3, 3.0, -2.0
-        )
+        reference = slice_3d_volume_linear(atlas.reference, 14.3, 3.0, -2.0)
+        labels = slice_3d_volume_linear(atlas.annotation, 14.3, 3.0, -2.0)
         np.testing.assert_array_equal(cut.reference, rescale_slice(reference))
         np.testing.assert_array_equal(cut.labels, labels)
         assert cut.reference.dtype == np.uint8 and cut.labels.dtype == np.uint32

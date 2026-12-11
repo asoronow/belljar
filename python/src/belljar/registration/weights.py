@@ -169,7 +169,7 @@ class RegistrationWeights:
         sam: The Segment Anything checkpoint, for
             :func:`belljar.registration.sam.load_sam_predictor`.
         dinov2: The DINOv2 weights, for
-            :func:`belljar.registration.dense.load_feature_extractor`.
+            :func:`belljar.registration.features.load_dinov2_extractor`.
     """
 
     sam: Path

@@ -7,7 +7,7 @@ import type { Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { acceptParams, parsePositions } from "../renderer/positions-model.mjs";
-import { markOf, parseStatus, stripOf, type ProjectStatus } from "../renderer/projects-model.mjs";
+import { markOf, parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
 import {
   STEP_METHODS,
   failedSections,
@@ -118,7 +118,6 @@ test("with no stack in the project a max projection has no row, and nothing wait
   assert.deepEqual(states(read).slice(0, 2), ["sharpen:optional", "estimate:ready"]);
   assert.equal(nextRow(rows, NONE)?.key, "estimate");
   assert.equal(markOf(read).word, "READY");
-  assert.deepEqual(stripOf(read).map((step) => step.label), ["Estimate", "Align", "Detect", "Count"]);
 });
 
 test("a review needs the user from the first section it has to show until every one is accepted", async () => {

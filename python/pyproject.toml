@@ -68,7 +68,7 @@ packages = ["src/belljar"]
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-src = ["src"]
+src = ["src", "scripts"]
 
 [tool.ruff.lint]
 select = [
@@ -82,7 +82,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["belljar"]
+known-first-party = ["belljar", "belljar_dev"]
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel"]
@@ -94,6 +94,7 @@ include = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = "--tb=short"
 markers = [
     "slow: needs model weights and takes seconds per case (deselect with -m \"not slow\")",

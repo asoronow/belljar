@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import pickle
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -12,6 +11,7 @@ import numpy as np
 import pytest
 
 from belljar.evaluation.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
+from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, read_label_description, read_labels
 from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
@@ -207,8 +207,9 @@ class TestRun:
                 image_width=width,
                 image_height=height,
             )
-            with open(detections / f"Predictions_{name}.pkl", "wb") as file:
-                pickle.dump([detection], file)
+            (detections / f"Predictions_{name}.json").write_bytes(
+                encode_detections([detection])
+            )
 
         result = CountStep(world.config(run.home), atlas_provider=world.atlas()).run(
             NoProgress(),
@@ -270,8 +271,6 @@ class TestSettings:
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
-        (tmp_path / "aligned").mkdir()
-        np.save(tmp_path / "aligned" / "Annotation_intact.npy", np.zeros((2, 2), np.uint32))
 
         result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
             NoProgress(),
@@ -290,7 +289,6 @@ class TestSettings:
             pixel_size_um=0.65,
             schema=2,
         )
-        assert not (tmp_path / "aligned" / "Annotation_intact.npy").exists()
 
 
 class TestWeights:

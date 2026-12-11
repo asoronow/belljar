@@ -15,13 +15,10 @@ it where the platform can, so a reader finds the state before the change or
 after it, and so does a restart after a power cut. It holds one section per line. A process that is
 killed while it writes can leave such a file behind, which nothing reads.
 
-The state is written first and its line of the history after it, flushed to
-the disk before the change is reported as made. A process that is killed
-between the two leaves a state whose last change the history lacks: the
-history can lag the state by one entry, and the state is the one to trust.
-Killed while it appends, it leaves a last line that is cut short. Whoever
-reads the history skips a line that is not JSON; the next line appended
-starts on a line of its own.
+The state is written first and its line of the history after it. The
+history is a log for people and nothing reads it back: a process that is
+killed can leave it without the last change or with a last line cut short,
+and the state is the one to trust.
 
 Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 
@@ -47,7 +44,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -66,7 +63,7 @@ from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Sequence
 
     from belljar.io.atomic import FileToken
     from belljar.pipeline.progress import Progress
@@ -127,27 +124,19 @@ class _Output:
             section.
         per_section: Whether each section has a file of its own. A step
             without one writes a single file for all its sections.
-        earlier: The names earlier versions gave the file. A section that
-            has one of them, and not the file of this version, still has its
-            output.
     """
 
     folder: str
     name: str
     per_section: bool = True
-    earlier: tuple[str, ...] = ()
-
-    def names(self, stem: str) -> tuple[str, ...]:
-        """Every name the output of a section may have, that of this version first."""
-        return tuple(name.format(stem=stem) for name in (self.name, *self.earlier))
 
 
 _OUTPUTS: dict[str, _Output] = {
     "max_projection": _Output("max", "{stem}.tif"),
     "sharpen": _Output("sharpened_detection", "{stem}.tif"),
     "estimate": _Output("estimates", "estimates.json", per_section=False),
-    "align": _Output("annotations", "Annotation_{stem}.tif", earlier=("Annotation_{stem}.npy",)),
-    "detect": _Output("detections", "{stem}.json", earlier=("{stem}.pkl",)),
+    "align": _Output("annotations", "Annotation_{stem}.tif"),
+    "detect": _Output("detections", "{stem}.json"),
     "count": _Output("counts", "count_results.csv", per_section=False),
 }
 
@@ -558,10 +547,11 @@ class Project:
                         folders_made.append(wanted)
                 project._token = write_durably(folder / PROJECT_FILE, project._content(), new=True)
                 files_made.append(folder / PROJECT_FILE)
-                with open(folder / HISTORY_FILE, "xb") as history:
+                with open(folder / HISTORY_FILE, "x", encoding="utf-8", newline="\n") as history:
                     files_made.append(folder / HISTORY_FILE)
-                    line = _history_line("created", name=state.name, sections=len(sections))
-                    _append(history, line)
+                    history.write(
+                        _history_line("created", name=state.name, sections=len(sections))
+                    )
             except BaseException as error:
                 for file_made in files_made:
                     with contextlib.suppress(OSError):
@@ -595,12 +585,7 @@ class Project:
         return cls(folder, *_load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
-        """Where ``step`` leaves its output for the section ``stem``.
-
-        A section whose output an earlier version wrote may have it under
-        another name beside this one; :meth:`is_done` and :meth:`check`
-        take either.
-        """
+        """Where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
 
@@ -623,9 +608,7 @@ class Project:
     def is_done(self, step: StepName, stem: str) -> bool:
         """Whether a step need not be run again for a section.
 
-        It need not when its status says done and its output is in place,
-        which is looked up by its path, and for an output an earlier version
-        wrote by the path it had then.
+        It need not when its status says done and its output is in place.
 
         Raises:
             ProjectError: If there is no such step or section.
@@ -633,24 +616,7 @@ class Project:
         state = self._section(stem).steps.get(step)
         if state is None or state.status != "done":
             return False
-        output = _output(step)
-        folder = self.folder / output.folder
-        return any((folder / name).is_file() for name in output.names(stem))
-
-    def remaining(self, step: StepName, stems: Iterable[str] | None = None) -> list[str]:
-        """The sections among ``stems`` a step has yet to be run for, in the order given.
-
-        Args:
-            step: The step.
-            stems: The sections asked about; all of them, in the order of
-                the project, when None. One file is looked up per section,
-                and one more where it has the output of an earlier version.
-
-        Raises:
-            ProjectError: If there is no such step or section.
-        """
-        asked = [section.stem for section in self.state.sections] if stems is None else stems
-        return [stem for stem in asked if not self.is_done(step, stem)]
+        return self.output_path(step, stem).is_file()
 
     def mark(
         self,
@@ -946,10 +912,7 @@ class Project:
         as empty: what the project expects in it is reported missing. An
         output that every section of a step shares is reported once when it
         is missing, and never as unrecorded: its being there says nothing of
-        any one section. An output an earlier version wrote under another
-        name counts as the output of its section: it is not reported
-        missing, and when its step is not marked done it is the file
-        reported as unrecorded.
+        any one section.
 
         Returns:
             The mismatches, section by section in the order of the project;
@@ -979,15 +942,11 @@ class Project:
                         shared_reported.add(step)
                         found.append(Mismatch("output_missing", None, step, path))
                     continue
-                there = [
-                    path.with_name(name)
-                    for name in _OUTPUTS[step].names(section.stem)
-                    if present(path.with_name(name))
-                ]
+                there = present(path)
                 if done and not there:
                     found.append(Mismatch("output_missing", section.stem, step, path))
                 elif not done and there:
-                    found.append(Mismatch("output_unrecorded", section.stem, step, there[0]))
+                    found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
     def _section(self, stem: str) -> Section:
@@ -1016,8 +975,11 @@ class Project:
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
         return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
 
-    def note(self, event: str, **details: Any) -> None:
-        """Add a line to the history for a change to a file of the project other than its state.
+    def _save(self) -> None:
+        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
+
+    def record(self, event: str, **details: Any) -> None:
+        """Add a line to the history of the project.
 
         Args:
             event: What happened, in a word.
@@ -1026,35 +988,13 @@ class Project:
         with self._lock:
             self._record(event, **details)
 
-    def _save(self) -> None:
-        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
-
-    def record(self, event: str, **details: Any) -> None:
-        """Add a line to the history of the project, for a change kept beside ``project.json``."""
-        with self._lock:
-            self._record(event, **details)
-
     def _record(self, event: str, **details: Any) -> None:
-        line = _history_line(event, **details)
-        with open(self.folder / HISTORY_FILE, "ab+") as history:
-            # A line cut short by a process that was killed is closed, so that this one does
-            # not run on from it.
-            if history.seek(0, os.SEEK_END) > 0:
-                history.seek(-1, os.SEEK_END)
-                if history.read(1) != b"\n":
-                    line = b"\n" + line
-            _append(history, line)
+        with open(self.folder / HISTORY_FILE, "a", encoding="utf-8", newline="\n") as history:
+            history.write(_history_line(event, **details))
 
 
-def _history_line(event: str, **details: Any) -> bytes:
-    line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
-    return f"{line}\n".encode()
-
-
-def _append(history: BinaryIO, line: bytes) -> None:
-    history.write(line)
-    history.flush()
-    os.fsync(history.fileno())
+def _history_line(event: str, **details: Any) -> str:
+    return json.dumps({"time": _now(), "event": event, **details}, allow_nan=False) + "\n"
 
 
 def _refuse_project(folder: Path) -> None:

@@ -26,18 +26,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
-import sys
 import time
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from measure_model_reuse import linked_home, stop  # noqa: E402
-
-from belljar.config import BelljarConfig  # noqa: E402
-from belljar.estimation.model_manager import DEFAULT_MODEL_NAME, INSTALLED_MODEL_NAME  # noqa: E402
+from belljar.config import BelljarConfig
+from belljar.estimation.model_manager import DEFAULT_MODEL_NAME, INSTALLED_MODEL_NAME
+from belljar_dev.server_process import Server, linked_home
 
 STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"]
 AGAIN = ["align_again", "align_edited", "count_flagged"]
@@ -51,54 +46,6 @@ OUTPUT_FOLDERS = [
     "counts",
     "review",
 ]
-
-
-class Server:
-    """A server on pipes, asked one request at a time."""
-
-    def __init__(self) -> None:
-        self._process = subprocess.Popen(
-            [sys.executable, "-m", "belljar.server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
-        )
-        self._next = 0
-
-    def ask(self, method: str, params: Any) -> dict[str, Any]:
-        """The answer to a request, as ``{"result": ...}`` or ``{"error": ...}``.
-
-        Raises:
-            RuntimeError: If the server ends before it answers.
-        """
-        stdin, stdout = self._pipes()
-        self._next += 1
-        request = {"jsonrpc": "2.0", "id": self._next, "method": method, "params": params}
-        stdin.write(json.dumps(request).encode() + b"\n")
-        stdin.flush()
-        while True:
-            line = stdout.readline()
-            if not line:
-                raise RuntimeError(f"the server ended before it answered {method}")
-            frame: dict[str, Any] = json.loads(line)
-            if frame.get("id") == self._next:
-                return frame
-
-    def result(self, method: str, params: Any) -> Any:
-        """The result of a request that must not fail.
-
-        Raises:
-            RuntimeError: If the server answers with an error.
-        """
-        frame = self.ask(method, params)
-        if "error" in frame:
-            raise RuntimeError(f"{method}: {frame['error']['message']}")
-        return frame["result"]
-
-    def stop(self) -> None:
-        stop(self._process)
-
-    def _pipes(self) -> tuple[IO[bytes], IO[bytes]]:
-        if self._process.stdin is None or self._process.stdout is None:
-            raise RuntimeError("the server was started without pipes")
-        return self._process.stdin, self._process.stdout
 
 
 def link_app_models(home: Path, linked: Path) -> None:

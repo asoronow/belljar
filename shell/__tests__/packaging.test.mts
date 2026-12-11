@@ -66,7 +66,6 @@ for (const dropped of [
   "/docs/guide/align.md",
   "/forge.config.js",
   "/package-lock.json",
-  "/yarn.lock",
   "/.env",
   "/.env.test",
   "/README.md",

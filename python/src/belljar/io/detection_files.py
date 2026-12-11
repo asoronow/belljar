@@ -37,11 +37,6 @@ nothing is converted to text.
 JSON is chosen over a table of one row per cell because a channel without a
 cell still has to state the size of its image and the settings of its run,
 which a table of cells has no row for.
-
-Earlier versions wrote ``<section>.pkl``, a pickle of the same values. Such
-a file is read by :func:`read_detection_pickle` alone, which resolves no
-name in it but that of the class the values were kept in, so a file that
-carries anything else is refused before any of it runs.
 """
 
 from __future__ import annotations
@@ -66,7 +61,6 @@ __all__ = [
     "DETECTIONS_SCHEMA",
     "encode_detections",
     "read_desktop_detection_pickle",
-    "read_detection_pickle",
     "read_detections",
 ]
 
@@ -80,8 +74,6 @@ _MAX_CELLS = 5_000_000
 _MAX_SIDE = 1_000_000
 _MAX_NAME = 200
 
-_PICKLED_AS = {("belljar.types", "DetectionResult"): DetectionResult}
-
 
 def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
     """The bytes of the detections file of an image.
@@ -89,7 +81,11 @@ def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
     Raises:
         ValueError: If the channels are not what a detections file may hold.
     """
-    checked = _all_checked([_stated(channel) for channel in channels], "the detections")
+    stated = [
+        {field.name: getattr(channel, field.name) for field in dataclasses.fields(channel)}
+        for channel in channels
+    ]
+    checked = _all_checked(stated, "the detections")
     entries = [_entry(channel) for channel in checked]
     stated = {"format": DETECTIONS_FORMAT, "schema": DETECTIONS_SCHEMA, "channels": entries}
     return (json.dumps(stated, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
@@ -123,23 +119,6 @@ def read_detections(path: Path) -> list[DetectionResult]:
     if not all(isinstance(entry, dict) for entry in channels[: _MAX_CHANNELS + 1]):
         raise ValueError(f"{path.name} holds a channel that is no object")
     return _all_checked(channels, path.name)
-
-
-def read_detection_pickle(path: Path) -> list[DetectionResult]:
-    """The cells of each channel of an image, from the ``.pkl`` file an earlier version wrote.
-
-    Raises:
-        belljar.io.restricted_pickle.ForbiddenPickle: If the file names
-            anything but the class the detections were kept in and what
-            numpy rebuilds its values with. Nothing it names has been run.
-        ValueError: If what it holds is not the detections of an image.
-        OSError: If the file cannot be read.
-    """
-    _check_size(path)
-    held = load_restricted(path, _PICKLED_AS)
-    if not isinstance(held, list) or not all(isinstance(item, DetectionResult) for item in held):
-        raise ValueError(f"{path.name} does not hold the detections of an image")
-    return _all_checked([_stated(item) for item in held], path.name)
 
 
 class _DesktopDetections:
@@ -197,19 +176,6 @@ def read_desktop_detection_pickle(path: Path, image_size: tuple[int, int]) -> li
             }
         )
     return _all_checked(channels, path.name)
-
-
-def _stated(channel: DetectionResult) -> dict[str, object]:
-    """The values of a channel by field, a field the record lacks at the default of the class.
-
-    A record unpickled from a version that had fewer fields holds no value
-    for the later ones.
-    """
-    return {
-        field.name: getattr(channel, field.name)
-        for field in dataclasses.fields(DetectionResult)
-        if hasattr(channel, field.name)
-    }
 
 
 def _entry(channel: DetectionResult) -> dict[str, object]:

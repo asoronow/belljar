@@ -290,7 +290,7 @@ def _bring_in(
         "unmatched": work.unmatched,
     }
     _write_json(project.folder / "logs" / REPORT_FILE, report)
-    project.note("imported", **report["imported"], unmatched=len(work.unmatched))
+    project.record("imported", **report["imported"], unmatched=len(work.unmatched))
     progress.report(len(sections), len(sections), "Project imported")
     return report
 
