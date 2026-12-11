@@ -6,6 +6,7 @@ import "./Field.css";
 export interface FieldProps {
   readonly label: string;
   readonly value: string;
+  /** Called with the text of the field at each keystroke. */
   onChange(value: string): void;
   /** A number is typed in a narrow field with the keys of numbers. */
   readonly kind?: "text" | "number";

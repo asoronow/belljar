@@ -15,6 +15,7 @@ export interface SegmentedChoiceProps<Value extends string> {
   readonly labelledBy: string;
   readonly options: readonly ChoiceOption<Value>[];
   readonly value: Value;
+  /** Called with the choice the user takes; never for the one already taken. */
   onChange(value: Value): void;
   /** Set the labels in the fixed-width face, for values that are read as codes. */
   readonly mono?: boolean;
