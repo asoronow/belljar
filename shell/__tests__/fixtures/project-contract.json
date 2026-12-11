@@ -11,6 +11,7 @@
       "image_type": "auto",
       "hemispheres": "whole",
       "detection_multichannel": false,
+      "section_spacing_um": null,
       "sharpen": {
         "equalize": true,
         "radius": 3.0,
@@ -455,6 +456,7 @@
       "image_type": "auto",
       "hemispheres": "whole",
       "detection_multichannel": false,
+      "section_spacing_um": null,
       "sharpen": {
         "equalize": true,
         "radius": 3.0,
@@ -544,6 +546,7 @@
     "image_type": "auto",
     "hemispheres": "whole",
     "detection_multichannel": false,
+    "section_spacing_um": null,
     "sharpen": {
       "equalize": true,
       "radius": 3.0,
@@ -575,6 +578,7 @@
       "image_type": "auto",
       "hemispheres": "whole",
       "detection_multichannel": false,
+      "section_spacing_um": null,
       "sharpen": {
         "equalize": true,
         "radius": 3.0,
@@ -683,6 +687,7 @@
       "image_type": "auto",
       "hemispheres": "whole",
       "detection_multichannel": false,
+      "section_spacing_um": null,
       "sharpen": {
         "equalize": true,
         "radius": 3.0,

@@ -137,6 +137,7 @@ from belljar.io.positions import (
     accepted_positions,
     get_positions,
     partial_regions,
+    repredict_positions,
     set_positions,
 )
 from belljar.io.project import (
@@ -506,6 +507,7 @@ class BelljarServer:
         self.register_control("review.detections.get", _review_detections_get)
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
+        self.register_control("review.positions.repredict", _positions_repredict)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
@@ -2388,13 +2390,40 @@ def _positions_set(params: Any) -> dict[str, Any]:
         return set_positions(Project.open(request.folder), request.sections)
 
 
+def _positions_repredict(params: Any) -> dict[str, Any]:
+    """Predict the positions of the sections not yet accepted from the accepted ones.
+
+    The method is ``review.positions.repredict``. Params: ``{"folder":
+    str}``. The accepted sections, taken in the order of the project, give
+    a smooth trend of position along the series, and every section that is
+    not accepted is moved onto it. Accepted sections never move, the angles
+    and the region of a moved section stay as they were, and a moved
+    section is not marked accepted. With the ``section_spacing_um`` setting
+    of the project set, no section is moved nearer the front of the atlas
+    than a tenth of it, in planes. Nothing moves while fewer than two
+    sections are accepted. A section that moved is aligned again by the
+    next run of the align step.
+
+    Answers as ``review.positions.get``, and with ``"repredicted":
+    [str]``, the sections that moved.
+
+    Errors: -32602 for a project that cannot be read or has no estimates.
+    """
+    request = _project_request(_ProjectParams, "review.positions.repredict", params)
+    with _project_errors(), project_lock(request.folder):
+        return repredict_positions(Project.open(request.folder))
+
+
 def _project_set_settings(params: Any) -> dict[str, Any]:
     """Merge a partial update into the settings of a project (``project.set_settings``).
 
     Params: ``{"folder": str, "settings": {...}}``; nested objects merge
     field by field, as ``config.set`` merges the settings of the server.
-    The settings are those of `belljar.io.project.ProjectSettings`. Those
-    of the steps are nested under the name of each:
+    The settings are those of `belljar.io.project.ProjectSettings`.
+    ``section_spacing_um`` is the distance between one section and the
+    next in micrometres, a whole number from 10 to 200 or null, and null
+    unless set; ``review.positions.repredict`` reads it. The settings of
+    the steps are nested under the name of each:
 
     ``sharpen``
         ``{"equalize": bool, "radius": float, "amount": float}``, as

@@ -209,6 +209,11 @@ class ProjectSettings(_Model):
             channels, each counted on its own. A max projection then keeps
             the channels of a stack apart; without it a detection TIFF of
             several channels is refused.
+        section_spacing_um: Distance between one section and the next, in
+            micrometres, a whole number from 10 to 200; None, the default,
+            while it has not been given. Positions that are predicted again
+            from the accepted ones are then no nearer the front of the atlas
+            than a tenth of it, in planes.
         sharpen: How the detection images are sharpened.
         detect: How cells are detected, and with which model.
         count: How cells are counted and told to be the same cell in two
@@ -221,6 +226,7 @@ class ProjectSettings(_Model):
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["whole", "left", "right"] = "whole"
     detection_multichannel: bool = False
+    section_spacing_um: int | None = Field(default=None, ge=10, le=200)
     sharpen: SharpenOptions = Field(default_factory=SharpenOptions)
     detect: DetectSettings = Field(default_factory=DetectSettings)
     count: CountOptions = Field(default_factory=CountOptions)

@@ -6,6 +6,7 @@ import json
 import os
 from dataclasses import asdict
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -26,12 +27,11 @@ from belljar.server import BelljarServer
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 from tests import count_synthetic as synthetic
 from tests.project_images import write_folder, write_png
-from tests.project_synthetic import write_estimates
+from tests.project_synthetic import make, write_estimates
 from tests.server_client import Client
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 INVALID_PARAMS = -32602
 
@@ -42,6 +42,7 @@ DEFAULT_SETTINGS = {
     "image_type": "auto",
     "hemispheres": "whole",
     "detection_multichannel": False,
+    "section_spacing_um": None,
     "sharpen": {"equalize": True, "radius": 3.0, "amount": 2.0},
     "detect": {
         "confidence": None,
@@ -407,6 +408,46 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
         "sections": 2,
         "edited": 1,
     }
+
+
+def test_sections_not_accepted_are_predicted_again_from_the_accepted_ones(
+    client: Client, tmp_path: Path, home: Path
+) -> None:
+    folder = Path(str(make(tmp_path / "series", "aligned", home, sections=4)["project"]))
+    asked = {"folder": str(folder)}
+    accepted = [_position("s1", 400.0), _position("s2", 450.0)]
+    _result(client, "review.positions.set", {**asked, "sections": accepted})
+    kept = [(folder / "estimates" / f"{stem}.json").read_bytes() for stem in ("s1", "s2")]
+    due_before = _result(client, "project.status", asked)["due"]
+
+    answered = _result(client, "review.positions.repredict", asked)
+
+    rows = {row["section"]: row for row in answered["sections"]}
+    assert answered["repredicted"] == ["s3", "s4"]
+    assert [rows[stem]["ap"] for stem in ("s3", "s4")] == pytest.approx([475.0, 1525 / 3])
+    assert (rows["s3"]["angle_x"], rows["s3"]["accepted"]) == (2.0, False)
+    assert [(folder / "estimates" / f"{stem}.json").read_bytes() for stem in ("s1", "s2")] == kept
+    placed = json.loads(estimate_file(Project.open(folder), "s3").read_text())["alignment"]
+    assert (placed["ap_position"], placed["anchoring_vectors"]) == (pytest.approx(475.0), None)
+    assert (due_before, _result(client, "project.status", asked)["due"]) == ({}, {"align": ["s3"]})
+    assert _result(client, "review.positions.repredict", asked)["repredicted"] == []
+
+
+def test_the_spacing_of_the_sections_keeps_predicted_positions_off_the_front(
+    client: Client, folder: Path
+) -> None:
+    write_estimates(folder, ["s1", "s2", "s10"])
+    asked = {"folder": str(folder)}
+    accepted = [_position("s1", 60.0), _position("s2", 30.0)]
+    _result(client, "review.positions.set", {**asked, "sections": accepted})
+
+    settings = _result(
+        client, "project.set_settings", {**asked, "settings": {"section_spacing_um": 150}}
+    )
+    answered = _result(client, "review.positions.repredict", asked)
+
+    assert settings["section_spacing_um"] == 150
+    assert answered["sections"][2]["ap"] == 15.0
 
 
 def test_set_writes_the_region_of_a_section_and_get_returns_it(

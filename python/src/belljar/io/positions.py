@@ -6,7 +6,8 @@ This module owns the ``estimates`` folder of a project. It holds one
 ``estimates.json``, the table of all of them; and ``review.json``, which
 says which sections a review corrected and which it accepted, and when the
 positions were last saved from one. A correction is written into the file
-of its section, so that the next alignment of that section uses it.
+of its section, so that the next alignment of that section uses it, and so
+is a position predicted again from the accepted ones.
 """
 
 from __future__ import annotations
@@ -352,3 +353,61 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
     write_json(_review_file(project), review)
     project.record("positions", sections=len(positions), edited=len(edited))
     return _answer(alignments, atlas, review)
+
+
+def repredict_positions(project: Project) -> dict[str, Any]:
+    """Move the sections no review accepted onto the trend of those one did.
+
+    The trend is that of `belljar.estimation.position_trend.positions_on_trend`
+    over the accepted sections, each at its place among the estimated
+    sections in the order of the project. A section that is not accepted
+    takes the position the trend gives its place, no less than a tenth of
+    the section spacing of the project when one is set, and within the
+    planes that hold the brain. Its angles, its region and its marks stay,
+    and it loses what the estimator said of its own prediction. Accepted
+    sections are left as they are, and nothing changes while fewer than two
+    sections are accepted. Only the files of the sections that move are
+    written, then the table of all positions; one line is added to the
+    history of the project when a section moved.
+
+    Returns:
+        What `get_positions` returns, and ``repredicted``, the sections that
+        moved, in the order of the project.
+
+    Raises:
+        ProjectError: If there are no estimates, or they cannot be read.
+    """
+    from belljar.estimation.position_trend import positions_on_trend
+
+    alignments, atlas = _read(project)
+    review = _review(project)
+    accepted = _named(review, "accepted") | _named(review, "edited")
+    known = [place for place, held in enumerate(alignments) if held.section_name in accepted]
+    wanted = [place for place in range(len(alignments)) if place not in known]
+    moved: list[SliceAlignment] = []
+    if len(known) >= 2:
+        spacing = project.state.settings.section_spacing_um
+        least = atlas.first_plane if spacing is None else max(atlas.first_plane, spacing // 10)
+        predicted = positions_on_trend(
+            known, [alignments[place].ap_position for place in known], wanted
+        )
+        for place, position in zip(wanted, predicted, strict=True):
+            alignment = alignments[place]
+            position = min(max(position, least), atlas.last_plane)
+            if not math.isclose(position, alignment.ap_position, abs_tol=1e-9):
+                alignment.ap_position = position
+                alignment.anchoring_vectors = None
+                alignment.uncertainty = None
+                moved.append(alignment)
+    if moved:
+        write_estimates(
+            project,
+            [asdict(alignment) for alignment in alignments],
+            asdict(atlas),
+            only={alignment.section_name for alignment in moved},
+        )
+        project.record("positions", repredicted=len(moved))
+    return {
+        **_answer(alignments, atlas, review),
+        "repredicted": [alignment.section_name for alignment in moved],
+    }
