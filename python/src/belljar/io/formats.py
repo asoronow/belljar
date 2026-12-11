@@ -130,6 +130,11 @@ def list_images(directory: Path) -> list[Path]:
     return _list_matching(directory, is_supported_image)
 
 
+def list_tiffs(directory: Path) -> list[Path]:
+    """List the TIFF files in a directory, sorted by name."""
+    return _list_matching(directory, is_tiff)
+
+
 def read_image(path: Path, grayscale: bool = False) -> NDArray:
     """Read an image file, handling TIFF and standard formats.
 

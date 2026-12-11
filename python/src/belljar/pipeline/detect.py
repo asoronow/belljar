@@ -61,7 +61,7 @@ def write_detection_pictures(
 class DetectStep(PipelineStep[DetectParams]):
     """Detect cells/neurons in tissue images using YOLO + SAHI."""
 
-    def _model(self, model_path: Path) -> DetectionModel:
+    def detector(self, model_path: Path) -> DetectionModel:
         """Return the detection model of a weight file, from the holder of the step."""
         config = self.config.detection
         # The confidence threshold is set in the model when it is made.
@@ -85,7 +85,7 @@ class DetectStep(PipelineStep[DetectParams]):
             raise cannot_run(
                 error, "The detection model is not ready on this machine.", "weights_missing"
             ) from error
-        model = self._model(model_path)
+        model = self.detector(model_path)
 
         def detect(planned: Planned) -> dict[str, Any]:
             channels = detection_planes(planned.inputs["image"])

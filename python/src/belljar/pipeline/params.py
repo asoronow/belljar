@@ -143,12 +143,10 @@ class DetectParams(StepParams):
     model_path: Path | None = None
 
 
-class CountParams(_WholeProjectParams):
-    """What the count step is asked for.
+class CountOptions(BaseModel):
+    """How cells are counted, wherever the files of the sections are.
 
     Attributes:
-        pixel_size_um: Size in micrometres of one pixel of the alignment
-            images; what the project states when None.
         include_layers: Whether layers are counted as regions of their own
             or as part of the area above them.
         colocalization_method: The rule by which cells of two channels are
@@ -158,6 +156,8 @@ class CountParams(_WholeProjectParams):
             below 1 for ``iou``. None takes the one of
             ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     include_layers: bool = False
     colocalization_method: ColocalizationMethod = "centroid_distance"
@@ -172,7 +172,6 @@ class CountParams(_WholeProjectParams):
             "centroid_in_box."
         ),
     )
-    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("colocalization_threshold")
     @classmethod
@@ -194,3 +193,17 @@ class CountParams(_WholeProjectParams):
         if self.colocalization_threshold is not None:
             return self.colocalization_threshold
         return COLOCALIZATION_THRESHOLDS.get(self.colocalization_method)
+
+
+# The options come first among the bases so that their fields follow those of the project.
+class CountParams(CountOptions, _WholeProjectParams):
+    """What the count step is asked for.
+
+    The options of the count are those of `CountOptions`.
+
+    Attributes:
+        pixel_size_um: Size in micrometres of one pixel of the alignment
+            images; what the project states when None.
+    """
+
+    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)

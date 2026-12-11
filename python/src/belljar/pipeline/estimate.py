@@ -41,6 +41,8 @@ from belljar.types import ADULT_POSITION_ATLAS
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from torch import nn
+
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import ProjectRun
     from belljar.pipeline.shared_models import HeldModel
@@ -49,7 +51,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _json_default(obj: Any) -> Any:
+def json_default(obj: Any) -> Any:
     """Convert a numpy value to what JSON can hold."""
     if isinstance(obj, np.floating):
         return float(obj)
@@ -130,15 +132,29 @@ def _stated(predictions: list[dict[str, Any]], hemisphere: str) -> list[dict[str
     return alignments
 
 
-def _image_for(model: Any, path: Path) -> Any:
+def estimator_image(model: Any, path: Path) -> Any:
+    """Read the image of a section as the estimator ``model`` was trained to take it."""
     if is_first_version(model):
         return read_as_first_version(path)
     return read_image(path, grayscale=True)
 
 
-def _alignments_for(
+def alignments_of(
     model: Any, predictions: list[dict[str, Any]], use_uncertainty: bool, hemisphere: str
 ) -> list[dict[str, Any]]:
+    """State the predictions of a set of sections as alignments, the way ``model`` has them made.
+
+    Args:
+        model: The estimator that predicted.
+        predictions: What it predicted, each with its ``section_name``.
+        use_uncertainty: Whether the predictions carry a spread, which then
+            weighs the smoothing of the angles.
+        hemisphere: What the sections hold: ``"W"``, ``"L"`` or ``"R"``.
+
+    Returns:
+        One alignment per prediction, as the fields of
+        `belljar.types.SliceAlignment`.
+    """
     if is_first_version(model):
         return _alignments_as_first_version(predictions, hemisphere)
     return _alignments(predictions, use_uncertainty, hemisphere)
@@ -150,11 +166,42 @@ def _preprocessing_of(model: Any, estimation_config: Any) -> str:
     return str(estimation_config.preprocessing)
 
 
+def estimates_metadata(
+    model: Any, model_path: Path, estimation_config: Any, uncertainty: bool, total: int
+) -> dict[str, Any]:
+    """Return what a table of estimates says of how its positions were made.
+
+    Args:
+        model: The estimator that predicted.
+        model_path: The weight file it was loaded from.
+        estimation_config: The settings of the estimation.
+        uncertainty: Whether each position was predicted with its spread.
+        total: The number of sections in the table.
+    """
+    return {
+        "total_sections": total,
+        "model_path": str(model_path),
+        "preprocessing": _preprocessing_of(model, estimation_config),
+        "uncertainty": uncertainty,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 class EstimateStep(PipelineStep[EstimateParams]):
     """Estimate slice positions and orientations for tissue sections."""
 
     def held_models(self) -> tuple[HeldModel[object], ...]:
         return (self.models.estimator,)
+
+    def estimator(self, model_path: Path) -> nn.Module:
+        """Return the estimator of a weight file, from the holder of the step."""
+        estimation_config = self.config.estimation
+        # The checkpoint is read into a model built with or without the layer that makes the
+        # direction vectors orthogonal.
+        return self.models.estimator.model(
+            (weights_key(model_path), estimation_config.orthogonalize_directions),
+            lambda: load_model(model_path, estimation_config),
+        )
 
     def run_sections(
         self, progress: Progress, params: EstimateParams, run: ProjectRun
@@ -164,13 +211,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         except (FileNotFoundError, RegisteredFileError) as error:
             raise cannot_run(error, reason="weights_missing") from error
         estimation_config = self.config.estimation
-        model = self.models.estimator.model(
-            (
-                weights_key(model_path),
-                estimation_config.orthogonalize_directions,
-            ),
-            lambda: load_model(model_path, estimation_config),
-        )
+        model = self.estimator(model_path)
         predict = predict_with_uncertainty if params.uncertainty else predict_slice_position
 
         predictions: list[dict[str, Any]] = []
@@ -180,7 +221,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
             progress.raise_if_cancelled()
             progress.report(index, total, f"Estimating {planned.stem}", section=planned.stem)
             try:
-                image = _image_for(model, planned.inputs["image"])
+                image = estimator_image(model, planned.inputs["image"])
                 pred = predict(image, model, estimation_config)
                 pred["section_name"] = planned.stem
                 predictions.append(pred)
@@ -193,7 +234,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
             return run.result(success=False, errors=["All estimations failed"])
 
         shown = SLICE_OF_SETTING[run.project.state.settings.hemispheres]
-        alignments = _alignments_for(model, predictions, params.uncertainty, shown)
+        alignments = alignments_of(model, predictions, params.uncertainty, shown)
         edited = edited_alignments(run.project)
         kept = [a["section_name"] for a in alignments if a["section_name"] in edited]
         alignments = [{**edited.get(a["section_name"], a), "hemisphere": shown} for a in alignments]
@@ -201,14 +242,10 @@ class EstimateStep(PipelineStep[EstimateParams]):
             run.project,
             alignments,
             asdict(ADULT_POSITION_ATLAS),
-            {
-                "total_sections": len(alignments),
-                "model_path": str(model_path),
-                "preprocessing": _preprocessing_of(model, estimation_config),
-                "uncertainty": params.uncertainty,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            },
-            default=_json_default,
+            estimates_metadata(
+                model, model_path, estimation_config, params.uncertainty, len(alignments)
+            ),
+            default=json_default,
         )
         run.finish_together(
             {

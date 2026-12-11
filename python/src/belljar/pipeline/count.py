@@ -537,7 +537,8 @@ def _rolled_up(per_label: Mapping[int, int], hierarchy: RegionHierarchy) -> _Tal
     return tally
 
 
-def _unnamed_warning(section: str, counts: SectionCounts) -> str:
+def unnamed_warning(section: str, counts: SectionCounts) -> str:
+    """Say how much of a section is on labels the atlas does not name."""
     listed = ", ".join(str(label) for label in counts.unnamed_labels[:_LABELS_LISTED])
     more = len(counts.unnamed_labels) - _LABELS_LISTED
     return (
@@ -545,6 +546,28 @@ def _unnamed_warning(section: str, counts: SectionCounts) -> str:
         f"labels the atlas does not name and count for no region: {listed}"
         + (f" and {more} more" if more > 0 else "")
     )
+
+
+def write_count_tables(output_dir: Path, counted: Sequence[SectionCounts]) -> Path:
+    """Write ``count_results.csv`` and ``colocalization.csv`` of counted sections, both or neither.
+
+    Args:
+        output_dir: Where the tables are written; it exists.
+        counted: The counts of the sections, in the order of their rows.
+
+    Returns:
+        The path of ``count_results.csv``.
+    """
+    csv_path = output_dir / COUNT_RESULTS_NAME
+    with (
+        written_whole(csv_path) as count_part,
+        written_whole(output_dir / COLOCALIZATION_NAME) as colocalization_part,
+    ):
+        write_count_table(count_part, (row for counts in counted for row in counts.rows))
+        write_colocalization_table(
+            colocalization_part, (row for counts in counted for row in counts.colocalization)
+        )
+    return csv_path
 
 
 class CountStep(PipelineStep[CountParams]):
@@ -599,7 +622,7 @@ class CountStep(PipelineStep[CountParams]):
                 continue
             counted[planned.stem] = counts
             if counts.unnamed_labels:
-                warnings.append(_unnamed_warning(planned.stem, counts))
+                warnings.append(unnamed_warning(planned.stem, counts))
 
         if not counted:
             run.finish_together({}, failures)
@@ -611,18 +634,7 @@ class CountStep(PipelineStep[CountParams]):
         progress.report(total, total, "Writing output")
         output_dir = run.project.folder / "counts"
         output_dir.mkdir(parents=True, exist_ok=True)
-        csv_path = output_dir / COUNT_RESULTS_NAME
-        with (
-            written_whole(csv_path) as count_part,
-            written_whole(output_dir / COLOCALIZATION_NAME) as colocalization_part,
-        ):
-            write_count_table(
-                count_part, (row for counts in counted.values() for row in counts.rows)
-            )
-            write_colocalization_table(
-                colocalization_part,
-                (row for counts in counted.values() for row in counts.colocalization),
-            )
+        csv_path = write_count_tables(output_dir, list(counted.values()))
         run.finish_together(
             {
                 stem: {"assigned": counts.assigned, "outside": counts.outside}

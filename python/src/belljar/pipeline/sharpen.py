@@ -60,7 +60,7 @@ def enhance_contrast(image: NDArray, saturation_level: float = 0.05) -> NDArray:
     return rescaled.reshape(image.shape).astype(image.dtype)
 
 
-def _read(path: Path) -> NDArray:
+def read_grey(path: Path) -> NDArray:
     """Read an image of any kind a project takes as one grey plane, keeping its depth."""
     if is_tiff(path):
         return read_tiff(path)
@@ -118,7 +118,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
         self, progress: Progress, params: SharpenParams, run: ProjectRun
     ) -> StepResult:
         def sharpen(planned: Planned) -> dict[str, Any]:
-            img = _read(planned.inputs["image"])
+            img = read_grey(planned.inputs["image"])
             result = sharpen_image(
                 img, equalize=params.equalize, radius=params.radius, amount=params.amount
             )

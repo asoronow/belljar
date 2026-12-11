@@ -186,7 +186,6 @@ def write_estimates(
         The path of the table.
     """
     table_file = _table_file(project)
-    table_file.parent.mkdir(parents=True, exist_ok=True)
     if metadata is None:
         try:
             metadata = _json(table_file).get("metadata")
@@ -201,6 +200,36 @@ def write_estimates(
                 default=default,
                 allow_nan=True,
             )
+    return write_estimates_table(table_file, alignments, atlas, metadata, default=default)
+
+
+def write_estimates_table(
+    table_file: Path,
+    alignments: Sequence[Mapping[str, Any]],
+    atlas: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    default: Callable[[Any], Any] | None = None,
+) -> Path:
+    """Write the table of the positions of a set of sections, as ``estimates.json`` holds it.
+
+    A position that is not a number is written as NaN and read back as one.
+
+    Args:
+        table_file: Where the table goes; its directory is made when it is
+            not there.
+        alignments: The alignment of every section that has one, as the
+            fields of `belljar.types.SliceAlignment`.
+        atlas: The atlas whose planes the positions count, as the fields of
+            `belljar.types.PositionAtlas`.
+        metadata: What the table says of how the positions were made; left
+            out when None.
+        default: Converts a value JSON has no form for.
+
+    Returns:
+        ``table_file``.
+    """
+    table_file.parent.mkdir(parents=True, exist_ok=True)
     table = {"alignments": list(alignments), "positions_atlas": atlas}
     if metadata is not None:
         table["metadata"] = metadata
