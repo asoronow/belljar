@@ -3,33 +3,29 @@
 from __future__ import annotations
 
 import gc
+import hashlib
 import json
 import os
 import time
 import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
-from unittest.mock import MagicMock
 
-import numpy as np
 import pytest
 
 from belljar.atlas import files as atlas_files
-from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig
-from belljar.io.detection_files import encode_detections
 from belljar.io.positions import SectionPosition, set_positions
-from belljar.io.project import Project
+from belljar.io.project import STEPS, Project
 from belljar.io.verified_files import FileUnavailableError
-from belljar.pipeline.count import CountStep
 from belljar.pipeline.estimate import _alignments_as_first_version
-from belljar.pipeline.params import CountParams
+from belljar.pipeline.not_ready import cannot_run
 from belljar.pipeline.progress import NoProgress, StepCancelled, stage
-from belljar.pipeline.project_run import plan, run_in_project
+from belljar.pipeline.project_run import plan, run_in_project, settings_text
 from belljar.pipeline.shared_models import HeldModel
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import STEP_NAMES, params_model, step_class, step_spec
 from belljar.server import BelljarServer, _step_result_to_dict
-from belljar.types import DetectionResult, StepResult
+from tests import count_synthetic
 from tests.progress_recording import RecordingProgress
 from tests.project_images import write_tiff
 from tests.server_client import Client
@@ -37,6 +33,8 @@ from tests.server_client import Client
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from belljar.types import StepResult
 
 STEMS = ["s1", "s2", "s3"]
 
@@ -58,7 +56,7 @@ def _run(
     make: Callable[[BelljarConfig], Any] | None = None,
     **asked: Any,
 ) -> StepResult:
-    params = project_params_model(name).model_validate({"project": folder, **asked})
+    params = params_model(name).model_validate({"project": folder, **asked})
     config = BelljarConfig(home_dir=folder.parent / "home")
     return run_in_project(name, config, params, progress or NoProgress(), make or step_class(name))
 
@@ -126,7 +124,7 @@ class TestSectionBySection:
             "max_projection",
             Project.open(stacks),
             BelljarConfig(),
-            project_params_model("max_projection")(project=stacks),
+            params_model("max_projection")(project=stacks),
         ).remaining == ["s2"]
 
     def test_cancel_keeps_the_sections_done_and_leaves_the_next_untouched(
@@ -149,7 +147,7 @@ class TestSectionBySection:
         self, stacks: Path
     ) -> None:
         class Staged:
-            def run_in_project(self, progress: Any, params: Any, run: Any) -> StepResult:
+            def run(self, progress: Any, params: Any, run: Any) -> StepResult:
                 def work(planned: Any) -> dict[str, Any]:
                     stage("Refining")
                     planned.output.write_bytes(b"written")
@@ -170,6 +168,36 @@ class TestSectionBySection:
         ]
         assert _state(stacks, "sharpen", "s2") is None
         assert not (stacks / "sharpened_detection" / "s2.tif").exists()
+
+
+SETTINGS_DIGESTS = {
+    "max_projection": "888cd3bf4cca5446",
+    "sharpen": "3e524ebab7e95597",
+    "estimate": "ff73580625239ba6",
+    "align": "f9b1fb4a46b0f367",
+    "detect": "30ef693b9112d655",
+    "count": "b17c6e7f5b92ab47",
+}
+"""The first digits of the SHA-256 of what the digest of each step takes of the settings.
+
+A change here makes every project do the sections of that step again, once.
+"""
+
+
+def test_steps_are_declared_in_the_order_a_project_keeps_them_with_collate_last() -> None:
+    assert (*STEPS, "collate") == STEP_NAMES
+
+
+@pytest.mark.parametrize("name", STEPS)
+def test_what_a_digest_takes_of_the_settings_is_what_projects_at_hand_were_made_with(
+    stacks: Path, name: str
+) -> None:
+    spec = step_spec(name)
+    config = BelljarConfig(home_dir="/nonexistent/belljar-home")
+
+    text = settings_text(spec, Project.open(stacks), config, spec.params(project=stacks))
+
+    assert hashlib.sha256(text.encode()).hexdigest()[:16] == SETTINGS_DIGESTS[name]
 
 
 class TestWholeProject:
@@ -261,7 +289,7 @@ class TestWholeProject:
     ) -> None:
         _run("estimate", stacks)
 
-        params = project_params_model("align")(project=stacks)
+        params = params_model("align")(project=stacks)
 
         def due() -> list[str]:
             return plan("align", Project.open(stacks), BelljarConfig(), params).remaining
@@ -313,11 +341,11 @@ class TestNotReady:
             cause = FileUnavailableError(
                 "Run `belljar atlas fetch`.", atlas_files.ANNOTATION_2022
             )
-            raise align._CannotRun(str(cause)) from cause
+            raise cannot_run(cause) from cause
 
         monkeypatch.setattr(align.AlignStep, "_ready_atlas", unready)
 
-    def test_run_in_a_project_tells_the_reason_and_keeps_the_command_for_the_cli(
+    def test_run_tells_the_reason_in_a_sentence_that_names_no_command(
         self, stacks: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._cannot_run(monkeypatch)
@@ -328,9 +356,8 @@ class TestNotReady:
 
         result = _run("align", stacks, alignments=alignments)
 
-        assert not result.success and result.errors == ["Run `belljar atlas fetch`."]
         told = _step_result_to_dict(result)
-        assert told["reason"] == "atlas_missing"
+        assert not result.success and told["reason"] == "atlas_missing"
         assert told["errors"] == ["The atlas for adult brains is not ready on this machine."]
         assert {row["reason"] for row in told["sections"]} == {"atlas_missing"}
         assert _state(stacks, "align", "s1") is None
@@ -345,7 +372,6 @@ class TestNotReady:
         told = _step_result_to_dict(result)
         assert not result.success and told["reason"] == "weights_missing"
         assert told["errors"] == ["The detection model is not ready on this machine."]
-        assert result.errors[0].endswith(str(stacks.parent / "home" / "models" / "chaosdruid.pt"))
         assert {row["reason"] for row in told["sections"]} == {"weights_missing"}
 
 
@@ -377,46 +403,16 @@ class TestServer:
         assert [answer["error"]["code"] for answer in (none, unknown, mixed)] == [-32602] * 3
 
 
-def _provider() -> AtlasProvider:
-    atlas = MagicMock()
-    atlas.structures = {
-        5: {"name": "Top", "acronym": "TOP", "structure_id_path": [997, 5], "rgb_triplet": [0] * 3}
-    }
-    provider = AtlasProvider("stand_in")
-    provider._atlas = atlas
-    return provider
-
-
-def _detections_and_labels(root: Path) -> tuple[Path, Path]:
-    detections, labels = root / "detections", root / "labels"
-    detections.mkdir()
-    labels.mkdir()
-    found = DetectionResult(
-        boxes=[[2.0, 2.0, 6.0, 6.0]], scores=[0.9], image_width=40, image_height=40
-    )
-    for name in STEMS:
-        (detections / f"{name}.json").write_bytes(encode_detections([found]))
-        np.save(labels / f"Annotation_{name}.npy", np.full((40, 40), 5, dtype=np.uint32))
-    return detections, labels
-
-
 def test_cancelled_count_writes_no_results(tmp_path: Path) -> None:
-    detections, labels = _detections_and_labels(tmp_path)
+    for stem in STEMS:
+        count_synthetic.write_section(tmp_path, stem)
     progress = RecordingProgress(cancel_at="s3")
 
     with pytest.raises(StepCancelled):
-        CountStep(BelljarConfig(), atlas_provider=_provider()).run(
-            progress,
-            CountParams(
-                predictions_dir=detections,
-                annotations_dir=labels,
-                output_dir=tmp_path / "out",
-                pixel_size_um=0.65,
-            ),
-        )
+        count_synthetic.count_in_project(tmp_path, None, progress)
 
     assert progress.sections == STEMS
-    assert list((tmp_path / "out").iterdir()) == []
+    assert not list((tmp_path / "project" / "counts").glob("*.csv"))
 
 
 class Model:

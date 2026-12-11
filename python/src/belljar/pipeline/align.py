@@ -3,36 +3,21 @@
 A run sets up once what its sections share: the atlas, the weights and the
 models of the dense registration, and its refinement. The models are taken
 from the holder of the step, which loads each once for the weight file as it
-is on the disk and hands it to every run after. A run that took them and
-failed, by an error or by aligning no section, lets them go, and a run that
-was cancelled keeps them. Each section then goes
-through :class:`belljar.pipeline.section_alignment.SectionAligner`, which
-writes its files and its report; that module describes both.
+is on the disk and hands it to every run after. Each section then goes
+through `belljar.pipeline.section_alignment.SectionAligner`, which writes its
+files and its report; that module describes both.
 
-When the weight files of the dense registration are not in the models
-directory and cannot be fetched, the whole run is registered by the classical
-registration, which needs none, and every report says so; with
-``align.classical_fallback`` off the run fails with the reason. A weight file that
-is not the registered one stops the run, and so does a model that cannot be
-loaded from its verified file, or whose library is missing: neither is a
-reason to register by other means without being asked. A section that cannot
-be aligned is reported in a warning and the run goes on with the next.
-
-Every alignment of a run answers for the files of its section: what an
-earlier run left of them is removed before the section is aligned, so a
-section that fails, or has no image, has no file in the output directory
-afterwards, and one that succeeds has all of its files from this run.
-
-Outputs are flat files named ``<Kind>_<section>.<ext>`` in the output
-directory, the layout the count step and the v1 adjust/count tools pair by
-section stem.
+A weight file that is missing or is not the registered one stops the run,
+and so does a model that cannot be loaded from its verified file, or whose
+library is missing. A section that cannot be aligned is marked failed and
+the run goes on with the next.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import torch
@@ -42,195 +27,106 @@ from belljar.atlas.provider import AtlasProvider
 from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import ADULT
 from belljar.io import model_files
-from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import (
     RegisteredFileError,
     ensure_file,
 )
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.not_ready import not_ready
-from belljar.pipeline.params import AlignParams, AlignProjectParams, expect
-from belljar.pipeline.progress import decode_progress, download_progress
+from belljar.pipeline.not_ready import cannot_run
+from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import (
+    StepCancelled,
+    StepError,
+    decode_progress,
+    download_progress,
+)
 from belljar.pipeline.section_alignment import (
     DenseRegistrar,
     SectionAligner,
-    SectionFiles,
     check_warning,
     section_summary,
 )
-from belljar.pipeline.shared_models import released_on_failure, weights_key
+from belljar.pipeline.shared_models import weights_key
 from belljar.registration.features import load_dinov2_extractor
 from belljar.registration.sam import load_sam_predictor
-from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
+from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from belljar.atlas.source import AtlasSource
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
-    from belljar.types import PositionAtlas
+    from belljar.pipeline.shared_models import HeldModel
+    from belljar.types import PositionAtlas, StepResult
 
 logger = logging.getLogger(__name__)
 
 _Model = TypeVar("_Model")
 
-_MOST_FAILURES_AS_ERRORS = 5
 
-
-
-class _CannotRun(Exception):
-    """The run cannot start; the message is the error the step returns."""
 
 
 class AlignStep(PipelineStep[AlignParams]):
     """Register tissue sections to atlas slices."""
 
-    @property
-    def name(self) -> str:
-        return "Align"
+    def held_models(self) -> tuple[HeldModel[object], ...]:
+        return (self.models.segmentation, self.models.features)
 
-    def run(self, progress: Progress, params: AlignParams) -> StepResult:
-        """Align every section that has an alignment and an image.
+    def run(self, progress: Progress, params: AlignParams, run: ProjectRun) -> StepResult:
+        """Align the planned sections under the thread count of the settings."""
+        with self._torch_threads():
+            return super().run(progress, params, run)
 
-        The result's ``metrics`` hold ``sections_processed`` and
-        ``sections_total``, the ``method`` of the run with its
-        ``fallback_reason``, and ``per_section``, one row per aligned section
-        as :func:`belljar.pipeline.section_alignment.section_summary` gives
-        it. Its ``warnings`` name the sections that failed and those that
-        want looking at. A position stated in planes of an atlas whose brain
-        lies between other planes than that of the run is converted to the
-        atlas of the run, as ``AlignParams.positions_atlas`` describes,
-        and its section is among those that want looking at. When no section
-        was aligned the step fails, and its
-        ``errors`` say why the first few sections failed and how many more
-        did.
+    @contextlib.contextmanager
+    def aligning(
+        self, progress: Progress, positions_atlas: PositionAtlas | None = None
+    ) -> Iterator[SectionAligner]:
+        """Give the aligner of a run, for sections aligned outside a project.
+
+        The block runs under the thread count of the settings, and what it
+        raises lets go of the models.
+
+        Args:
+            progress: Told of a download or a decoding the set-up waits on.
+            positions_atlas: The atlas whose planes the positions count, as
+                `belljar.pipeline.params.AlignParams` describes.
+
+        Raises:
+            StepError: If the atlas, the positions or the registration
+                would fail every section in turn.
         """
-        params.output_dir.mkdir(parents=True, exist_ok=True)
-        images = list_images(params.input_dir)
-        if not images:
-            return StepResult(success=False, errors=["No image files found in input directory"])
+        with self._torch_threads():
+            try:
+                yield self._aligner(progress, positions_atlas)
+            except StepCancelled:
+                raise
+            except BaseException:
+                for held in self.held_models():
+                    held.release()
+                raise
 
-        return self._guarded(lambda: self._align(progress, params, images))
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
-    ) -> StepResult:
-        asked = expect(params, AlignProjectParams)
-        return self._guarded(lambda: self._align_in_project(progress, asked, run))
-
-    def _guarded(self, work: Callable[[], StepResult]) -> StepResult:
-        """Do the work of a run, and let go of the models it took when it fails."""
+    @contextlib.contextmanager
+    def _torch_threads(self) -> Iterator[None]:
         # The number of threads decides the last bits of every sum torch splits among them,
         # and the fits carry those into where label boundaries fall.
         threads_before = torch.get_num_threads()
         torch.set_num_threads(self.config.align.torch_threads)
         try:
-            return released_on_failure(work, self.models.segmentation, self.models.features)
+            yield
         finally:
             torch.set_num_threads(threads_before)
 
-    def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
-        try:
-            aligner, registrar, warnings = self._prepared(progress, params.positions_atlas)
-        except _CannotRun as error:
-            described = None if error.__cause__ is None else not_ready(error.__cause__)
-            return StepResult(
-                success=False,
-                errors=[str(error)],
-                reason=None if described is None else str(described.data["reason"]),
-                shown=None if described is None else described.message,
-            )
-
-        image_of: dict[str, Path] = {}
-        for image in images:
-            image_of.setdefault(image.stem, image)
-        polarity = None if params.polarity == "auto" else params.polarity
-        total = len(params.alignments)
-        summaries: list[dict[str, Any]] = []
-        # A failure is a warning of its section, and an error of the run when every section has
-        # one.
-        failures: list[str] = []
-        for index, alignment in enumerate(params.alignments):
-            name = alignment.section_name
-            progress.raise_if_cancelled()
-            progress.report(index, total, f"Registering {name}", section=section_stem(Path(name)))
-            # Whatever goes wrong with one section, the others are still aligned.
-            try:
-                SectionFiles(params.output_dir, name).remove()
-                image = image_of.get(name)
-                if image is None:
-                    failures.append(f"No image file found for {name}")
-                    warnings.append(failures[-1])
-                    continue
-                report = aligner.align_file(
-                    image, alignment, params.output_dir, polarity, params.pixel_size_um
-                )
-            except Exception as error:
-                failures.append(f"Failed to register {name}: {error}")
-                warnings.append(failures[-1])
-                logger.exception("Registration failed for %s", name)
-                continue
-            summaries.append(section_summary(report))
-            check = check_warning(report)
-            if check is not None:
-                warnings.append(check)
-        progress.report(total, total, "Done")
-
-        return StepResult(
-            success=bool(summaries),
-            output_path=str(params.output_dir),
-            errors=[] if summaries else _no_section_aligned(failures),
-            metrics={
-                "sections_processed": len(summaries),
-                "sections_total": total,
-                "per_section": summaries,
-            },
-            warnings=warnings,
-        )
-
-    def _prepared(
-        self, progress: Progress, positions_atlas: PositionAtlas | None
-    ) -> tuple[SectionAligner, DenseRegistrar, list[str]]:
-        """Make the aligner of a run, with its registration and the warnings the run starts with.
-
-        Raises:
-            _CannotRun: If the atlas, the positions or the registration
-                would fail every section in turn.
-        """
-        if positions_atlas is None and self.config.atlas.age_range != ADULT:
-            # Only the estimator places sections without naming an atlas, and it places them
-            # in the adult one.
-            positions_atlas = ADULT_POSITION_ATLAS
-        atlas = self._ready_atlas(progress)
-        self._check_positions(atlas, positions_atlas)
-        groups = StructureGroups.from_structure_map(atlas.structure_map)
-        registrar = self._registrar(atlas, groups, progress)
-        aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
-
-        warnings: list[str] = []
-        missing_groups = groups.missing()
-        if missing_groups:
-            logger.warning(
-                "The atlas %s has no structures for %s; the measures that read them are not "
-                "taken",
-                atlas.atlas_name,
-                ", ".join(missing_groups),
-            )
-        return aligner, registrar, warnings
-
-    def _align_in_project(
-        self, progress: Progress, params: AlignProjectParams, run: ProjectRun
+    def run_sections(
+        self, progress: Progress, params: AlignParams, run: ProjectRun
     ) -> StepResult:
-        try:
-            aligner, registrar, warnings = self._prepared(progress, params.positions_atlas)
-        except _CannotRun as error:
-            return run.cannot_run(error.__cause__, str(error))
+        aligner = self._aligner(progress, params.positions_atlas)
         output_dir = run.project.folder / "annotations"
         setting = params.polarity or run.project.state.settings.image_type
         polarity = None if setting == "auto" else setting
         given = {alignment.section_name: alignment for alignment in params.alignments or []}
+        warnings: list[str] = []
 
         def align(planned: Planned) -> dict[str, Any]:
             alignment = given.get(planned.stem)
@@ -245,12 +141,32 @@ class AlignStep(PipelineStep[AlignParams]):
             return {name: value for name, value in summary.items() if name != "section"}
 
         run.each(progress, "Registering", align)
-        return run.result(
-            output_path=output_dir,
-            metrics={
-            },
-            warnings=warnings,
-        )
+        return run.result(output_path=output_dir, warnings=warnings)
+
+    def _aligner(self, progress: Progress, positions_atlas: PositionAtlas | None) -> SectionAligner:
+        """Make the aligner of a run, with its atlas ready and its models loaded.
+
+        Raises:
+            StepError: If the atlas, the positions or the registration
+                would fail every section in turn.
+        """
+        if positions_atlas is None and self.config.atlas.age_range != ADULT:
+            # Only the estimator places sections without naming an atlas, and it places them
+            # in the adult one.
+            positions_atlas = ADULT_POSITION_ATLAS
+        atlas = self._ready_atlas(progress)
+        self._check_positions(atlas, positions_atlas)
+        groups = StructureGroups.from_structure_map(atlas.structure_map)
+        registrar = self._registrar(groups, progress)
+        missing_groups = groups.missing()
+        if missing_groups:
+            logger.warning(
+                "The atlas %s has no structures for %s; the measures that read them are not "
+                "taken",
+                atlas.atlas_name,
+                ", ".join(missing_groups),
+            )
+        return SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
 
     def _ready_atlas(self, progress: Progress) -> AtlasSource:
         """The atlas of the run, with the volumes of the one kept as files checked and decoded.
@@ -259,7 +175,7 @@ class AlignStep(PipelineStep[AlignParams]):
         unless ``align.fetch_weights`` is off.
 
         Raises:
-            _CannotRun: If an atlas file is missing or is not the registered
+            StepError: If an atlas file is missing or is not the registered
                 one, a volume cannot be decoded, or a BrainGlobe atlas is
                 missing and was not downloaded: each would fail every section
                 in turn.
@@ -271,7 +187,7 @@ class AlignStep(PipelineStep[AlignParams]):
             elif isinstance(atlas, AtlasProvider):
                 atlas.prepare(fetch=self.config.align.fetch_weights)
         except (RegisteredFileError, ValueError, OSError) as error:
-            raise _CannotRun(str(error)) from error
+            raise cannot_run(error) from error
         return atlas
 
     @staticmethod
@@ -279,7 +195,7 @@ class AlignStep(PipelineStep[AlignParams]):
         """Find where the brain of the atlas lies and hold the atlas of the positions against it.
 
         Raises:
-            _CannotRun: If the atlas has no brain to place a section along,
+            StepError: If the atlas has no brain to place a section along,
                 or the positions are stated in an atlas of its name with
                 other planes: no section could be placed.
         """
@@ -288,21 +204,17 @@ class AlignStep(PipelineStep[AlignParams]):
             if positions_atlas is not None:
                 positions_atlas.lies_as(of_the_run)
         except ValueError as error:
-            raise _CannotRun(
+            raise StepError(
                 f"The positions of the sections cannot be placed in the atlas "
                 f"{atlas.atlas_name}: {error}"
             ) from error
 
-    def _registrar(
-        self, atlas: AtlasSource, groups: StructureGroups, progress: Progress
-    ) -> DenseRegistrar:
-        """The registration of the run: the dense one, or the classical one without the weights.
+    def _registrar(self, groups: StructureGroups, progress: Progress) -> DenseRegistrar:
+        """Make the registration of the run, with its weight files checked and its models loaded.
 
         Raises:
-            _CannotRun: If a weight file is not the registered one, a model
-                cannot be loaded from its verified file, or the weights are
-                unavailable and the settings forbid the classical
-                registration in their place.
+            StepError: If a weight file is missing or is not the registered
+                one, or a model cannot be loaded from its verified file.
         """
         try:
             sam, dinov2 = (
@@ -315,7 +227,7 @@ class AlignStep(PipelineStep[AlignParams]):
                 for file in (model_files.SAM_VIT_B, model_files.DINOV2_VIT_S14)
             )
         except RegisteredFileError as error:
-            raise _CannotRun(str(error)) from error
+            raise cannot_run(error) from error
         settings = self.config.dense_registration
         models = self.models
         return DenseRegistrar(
@@ -353,7 +265,7 @@ def _loaded(what: str, weights_path: Path, load: Callable[[], _Model]) -> _Model
         load: Loads the model.
 
     Raises:
-        _CannotRun: If a library the model needs cannot be imported, or the
+        StepError: If a library the model needs cannot be imported, or the
             file cannot be read as the weights of the model. The message
             names the library or the file.
     """
@@ -361,7 +273,7 @@ def _loaded(what: str, weights_path: Path, load: Callable[[], _Model]) -> _Model
         return load()
     except ImportError as error:
         library = error.name or "a library it needs"
-        raise _CannotRun(
+        raise StepError(
             f"The {what} of the dense registration needs {library}, which could not be "
             f"imported ({error}). Install the dependencies of belljar."
         ) from error
@@ -369,20 +281,6 @@ def _loaded(what: str, weights_path: Path, load: Callable[[], _Model]) -> _Model
         reason = str(error)
         if str(weights_path) not in reason:
             reason = f"{weights_path}: {reason}"
-        raise _CannotRun(
+        raise StepError(
             f"The {what} of the dense registration could not be loaded. {reason}"
         ) from error
-
-
-def _no_section_aligned(failures: list[str]) -> list[str]:
-    """The errors of a run in which no section was aligned: its first failures, and the count."""
-    if not failures:
-        return ["No section was aligned: the alignments name none"]
-    shown = failures[:_MOST_FAILURES_AS_ERRORS]
-    more = len(failures) - len(shown)
-    if more:
-        shown.append(
-            f"and {more} more {'section' if more == 1 else 'sections'} failed; the warnings "
-            "name every one"
-        )
-    return shown

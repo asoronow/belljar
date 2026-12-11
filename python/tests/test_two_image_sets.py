@@ -12,7 +12,7 @@ from belljar.config import BelljarConfig
 from belljar.io.project import PROJECT_FILE, Project, ProjectError, ProjectSettings
 from belljar.pipeline.progress import NoProgress, stage
 from belljar.pipeline.project_run import detection_pixel_size, plan, run_in_project
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import params_model, step_class
 from belljar.viewer.tile_status import tiles_status
 from belljar.viewer.tiles import build_tiles
 from tests import count_synthetic as synthetic
@@ -38,7 +38,7 @@ def folders(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _params(name: str, folder: Path, **asked: Any) -> Any:
-    return project_params_model(name).model_validate({"project": folder, **asked})
+    return params_model(name).model_validate({"project": folder, **asked})
 
 
 def _run(name: str, folder: Path, make: Any = None, **asked: Any) -> Any:

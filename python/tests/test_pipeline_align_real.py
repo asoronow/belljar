@@ -1,8 +1,7 @@
-"""The align step with the real atlas and the real models, against the registration fixtures.
+"""The aligner of the align step with the real atlas and models, on the registration fixtures.
 
-Two sections, one intact and one damaged, go through the whole step from an image
-file to the files in the output directory, and come out close to what was recorded
-for them.
+Two sections, one intact and one damaged, go from an image file to the files in the
+output directory, and come out close to what was recorded for them.
 
 These tests need the fixture folder, the atlas files in ``~/.belljar/nrrd``, the
 weights of both models and their libraries. They are skipped without any of them,
@@ -24,10 +23,10 @@ from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.io.label_files import read_labels
 from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
-from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.section_alignment import check_warning
 from belljar.registration.measures import tissue_reference_mask
-from belljar.types import SliceAlignment, StepResult
+from belljar.types import SliceAlignment
 from tests import registration_fixtures as fixtures
 from tests import registration_recorded as recorded_runs
 
@@ -90,9 +89,9 @@ def manifest() -> fixtures.RegistrationManifest:
 
 @dataclass(frozen=True, eq=False)
 class Run:
-    """The step run over the two sections."""
+    """The two sections aligned, with the report of each."""
 
-    result: StepResult
+    reports: dict[str, dict[str, Any]]
     output_dir: Path
     sections: dict[str, fixtures.FixtureSection]
     threads_before: int
@@ -130,13 +129,7 @@ class TestStep:
         }
         for stem, section in sections.items():
             assert cv2.imwrite(str(folder / "sections" / f"{stem}.png"), section.tissue)
-        params = AlignParams(
-            input_dir=folder / "sections",
-            output_dir=folder / "aligned",
-            alignments=[
-                _alignment(stem, section.manifest_row) for stem, section in sections.items()
-            ],
-        )
+        (folder / "aligned").mkdir()
         config = BelljarConfig(
             home_dir=real_atlas_home,
             dense_registration=SETTINGS,
@@ -145,9 +138,17 @@ class TestStep:
         )
 
         threads_before = torch.get_num_threads()
-        result = AlignStep(config).run(NoProgress(), params)
+        with AlignStep(config).aligning(NoProgress()) as aligner:
+            reports = {
+                stem: aligner.align_file(
+                    folder / "sections" / f"{stem}.png",
+                    _alignment(stem, section.manifest_row),
+                    folder / "aligned",
+                )
+                for stem, section in sections.items()
+            }
         return Run(
-            result=result,
+            reports=reports,
             output_dir=folder / "aligned",
             sections=sections,
             threads_before=threads_before,
@@ -155,13 +156,11 @@ class TestStep:
         )
 
     def test_both_sections_are_aligned_by_the_dense_registration(self, run: Run) -> None:
-        result = run.result
-
-        assert result.success and result.errors == []
-        assert result.warnings == []
-        assert result.metrics["sections_processed"] == result.metrics["sections_total"] == 2
-        assert result.metrics["method"] == "dense"
-        assert [row["section"] for row in result.metrics["per_section"]] == list(STEMS)
+        assert list(run.reports) == list(STEMS)
+        for stem, report in run.reports.items():
+            assert report == run.report(stem)
+            assert report["method"]["name"] == "dense"
+            assert check_warning(report) is None
         assert run.threads_after == run.threads_before
 
     @pytest.mark.parametrize("stem", STEMS)

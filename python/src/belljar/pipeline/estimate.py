@@ -27,26 +27,24 @@ from belljar.estimation.predictor import (
     predict_with_uncertainty,
     read_as_first_version,
 )
-from belljar.io.atomic import write_json
-from belljar.io.formats import list_images, read_image, section_stem
+from belljar.io.formats import read_image
 from belljar.io.model_files import PREDICTOR, model_file
+from belljar.io.positions import edited_alignments, write_estimates
 from belljar.io.project import SLICE_OF_SETTING
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
-from belljar.pipeline.project_run import (
-    edited_alignments,
-    estimate_file,
-)
-from belljar.pipeline.shared_models import released_on_failure, weights_key
-from belljar.types import ADULT_POSITION_ATLAS, StepResult
+from belljar.pipeline.not_ready import cannot_run
+from belljar.pipeline.params import EstimateParams
+from belljar.pipeline.shared_models import weights_key
+from belljar.types import ADULT_POSITION_ATLAS
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import ProjectRun
+    from belljar.pipeline.shared_models import HeldModel
+    from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
 
@@ -152,147 +150,19 @@ def _preprocessing_of(model: Any, estimation_config: Any) -> str:
     return str(estimation_config.preprocessing)
 
 
-def _table(
-    alignments: list[dict[str, Any]],
-    model_path: Path,
-    preprocessing: str,
-    use_uncertainty: bool,
-) -> dict[str, Any]:
-    """What ``estimates.json`` holds of a set of sections."""
-    return {
-        "alignments": alignments,
-        "positions_atlas": asdict(ADULT_POSITION_ATLAS),
-        "metadata": {
-            "total_sections": len(alignments),
-            "model_path": str(model_path),
-            "preprocessing": preprocessing,
-            "uncertainty": use_uncertainty,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        },
-    }
-
-
-def _write_json(path: Path, content: dict[str, Any]) -> None:
-    # An estimate that is not a number is written as NaN and read back as one.
-    write_json(path, content, default=_json_default, allow_nan=True)
-
-
 class EstimateStep(PipelineStep[EstimateParams]):
     """Estimate slice positions and orientations for tissue sections."""
 
-    @property
-    def name(self) -> str:
-        return "Estimate"
+    def held_models(self) -> tuple[HeldModel[object], ...]:
+        return (self.models.estimator,)
 
-    def run(self, progress: Progress, params: EstimateParams) -> StepResult:
-        """Estimate where every section lies.
-
-        The estimator is taken from the holder of the step. A run that
-        fails, by an error or by estimating no section, lets it go, and a
-        run that was cancelled keeps it.
-        """
-        return released_on_failure(
-            lambda: self._estimate(progress, params), self.models.estimator
-        )
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
-    ) -> StepResult:
-        asked = expect(params, EstimateProjectParams)
-        return released_on_failure(
-            lambda: self._estimate_in_project(progress, asked, run), self.models.estimator
-        )
-
-    def _estimate(self, progress: Progress, params: EstimateParams) -> StepResult:
-        input_dir = params.input_dir
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        use_uncertainty = params.uncertainty
-
-        try:
-            model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
-        except (FileNotFoundError, RegisteredFileError) as e:
-            return StepResult(success=False, errors=[str(e)])
-
-        estimation_config = self.config.estimation
-        # The checkpoint is read into a model built with or without the layer that
-        # makes the direction vectors orthogonal.
-        model = self.models.estimator.model(
-            (
-                weights_key(model_path),
-                estimation_config.orthogonalize_directions,
-            ),
-            lambda: load_model(model_path, estimation_config),
-        )
-        logger.info("Model loaded from %s", model_path)
-
-        files = list_images(input_dir)
-        if not files:
-            return StepResult(
-                success=False, errors=["No image files found in input directory"]
-            )
-
-        progress.report(0, len(files), "Starting estimation")
-
-        predictions: list[dict[str, Any]] = []
-        warnings: list[str] = []
-
-        for i, img_path in enumerate(files):
-            progress.raise_if_cancelled()
-            progress.report(
-                i, len(files), f"Estimating {img_path.stem}", section=section_stem(img_path)
-            )
-            try:
-                image = _image_for(model, img_path)
-
-                if use_uncertainty:
-                    pred = predict_with_uncertainty(image, model, estimation_config)
-                else:
-                    pred = predict_slice_position(image, model, estimation_config)
-
-                pred["section_name"] = img_path.stem
-                predictions.append(pred)
-
-            except Exception as e:
-                warnings.append(f"Failed to estimate {img_path.stem}: {e}")
-                logger.exception("Estimation failed for %s", img_path.stem)
-
-        if not predictions:
-            return StepResult(
-                success=False,
-                errors=["All estimations failed"],
-                warnings=warnings,
-            )
-
-        alignments = _alignments_for(model, predictions, use_uncertainty, params.hemisphere)
-
-        output_file = output_dir / "estimates.json"
-        output_data = _table(
-            alignments, model_path, _preprocessing_of(model, estimation_config), use_uncertainty
-        )
-        _write_json(output_file, output_data)
-
-        progress.report(len(files), len(files), "Done")
-
-        return StepResult(
-            success=True,
-            output_path=str(output_file),
-            metrics={
-                "sections_estimated": len(predictions),
-                "sections_total": len(files),
-                "sections_failed": len(files) - len(predictions),
-            },
-            warnings=warnings,
-        )
-
-    def _estimate_in_project(
-        self, progress: Progress, params: EstimateProjectParams, run: ProjectRun
+    def run_sections(
+        self, progress: Progress, params: EstimateParams, run: ProjectRun
     ) -> StepResult:
         try:
             model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
-        except (FileNotFoundError, RegisteredFileError) as e:
-            return run.cannot_run(e, str(e), "weights_missing")
+        except (FileNotFoundError, RegisteredFileError) as error:
+            raise cannot_run(error, reason="weights_missing") from error
         estimation_config = self.config.estimation
         model = self.models.estimator.model(
             (
@@ -327,20 +197,19 @@ class EstimateStep(PipelineStep[EstimateParams]):
         edited = edited_alignments(run.project)
         kept = [a["section_name"] for a in alignments if a["section_name"] in edited]
         alignments = [{**edited.get(a["section_name"], a), "hemisphere": shown} for a in alignments]
-        table = _table(
+        output_file = write_estimates(
+            run.project,
             alignments,
-            model_path,
-            _preprocessing_of(model, estimation_config),
-            params.uncertainty,
+            asdict(ADULT_POSITION_ATLAS),
+            {
+                "total_sections": len(alignments),
+                "model_path": str(model_path),
+                "preprocessing": _preprocessing_of(model, estimation_config),
+                "uncertainty": params.uncertainty,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            },
+            default=_json_default,
         )
-        output_file = run.project.folder / "estimates" / "estimates.json"
-        output_file.parent.mkdir(parents=True, exist_ok=True)
-        for alignment in alignments:
-            _write_json(
-                estimate_file(run.project, alignment["section_name"]),
-                {"alignment": alignment, "positions_atlas": table["positions_atlas"]},
-            )
-        _write_json(output_file, table)
         run.finish_together(
             {
                 alignment["section_name"]: {

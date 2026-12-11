@@ -75,8 +75,7 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     -32602 and changes nothing.
 ``pipeline.validate``
     Params ``{"step": <name>, "params": {...}}``; checks the params of a step
-    and that its inputs are there, without running it: ``{"valid": bool,
-    "errors": [str]}``.
+    without running it: ``{"valid": bool, "errors": [str]}``.
 ``models.status``, ``atlas.status``
     The weight files and the atlas files as they stand, without hashing any.
     ``atlas.status`` also tells for every age range whether its atlas is on
@@ -473,14 +472,12 @@ from belljar.io.review import Verdict, read_alignment_review, set_alignment_revi
 from belljar.io.user_settings import NotASetting, UserSettings, validation_problems
 from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.not_ready import not_ready as _not_ready
-from belljar.pipeline.params import ProjectStepParams
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.project_run import due, redo_after, run_in_project
 from belljar.pipeline.shared_models import SharedModels
 from belljar.pipeline.steps import (
     STEP_NAMES,
     params_model,
-    project_params_model,
     step_class,
 )
 from belljar.types import TiltModel
@@ -988,10 +985,11 @@ class BelljarServer:
         return self._settings_get()
 
     def _validate_step(self, params: Any) -> dict[str, Any]:
-        """Check a step's params and inputs without running it or importing it.
+        """Check what a step would be asked for, without running or importing the step.
 
-        Params: ``{"step": <name>, "params": {...}}``. Model errors and
-        filesystem errors are both returned in ``errors``.
+        Params: ``{"step": <name>, "params": {...}}``. Answers ``{"valid":
+        bool, "errors": [str]}``, with one error for each field that is
+        wrong.
         """
         request = _require_object(params)
         step_name = request.get("step")
@@ -1002,34 +1000,28 @@ class BelljarServer:
         except KeyError:
             raise InvalidParams(f"Unknown pipeline step: {step_name}") from None
         try:
-            model = model_class.model_validate(request.get("params", {}))
+            model_class.model_validate(request.get("params", {}))
         except ValidationError as e:
             return {"valid": False, "errors": _validation_messages(e)}
-        errors = model.input_errors()
-        return {"valid": len(errors) == 0, "errors": errors}
+        return {"valid": True, "errors": []}
 
     def _pipeline_job(self, step_name: str) -> JobHandler:
         def accept(params: Any) -> JobRun:
-            asked = _require_object(params)
-            of_step = project_params_model if "project" in asked else params_model
             try:
-                model = of_step(step_name).model_validate(asked)
+                model = params_model(step_name).model_validate(_require_object(params))
             except ValidationError as e:
                 raise _invalid_params(f"pipeline.{step_name}", e) from e
             config = self.config
 
             def run(progress: Progress) -> dict[str, Any]:
-                if isinstance(model, ProjectStepParams):
-                    with _project_errors():
-                        result = run_in_project(
-                            step_name,
-                            config,
-                            model,
-                            progress,
-                            lambda settings: self._step(step_name, settings),
-                        )
-                else:
-                    result = self._step(step_name, config).run(progress, model)
+                with _project_errors():
+                    result = run_in_project(
+                        step_name,
+                        config,
+                        model,
+                        progress,
+                        lambda settings: self._step(step_name, settings),
+                    )
                 return _step_result_to_dict(result)
 
             return run
@@ -2210,7 +2202,7 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
         "success": result.success,
         "output_path": result.output_path,
         "metrics": strict(result.metrics),
-        "errors": result.errors if result.shown is None else [result.shown],
+        "errors": result.errors,
         "warnings": result.warnings,
     }
     if result.reason is not None:

@@ -1,19 +1,26 @@
 """What to tell of an atlas or a model that a run found not ready.
 
 The sentences name no command, so that they fit a window as well as a
-terminal; the command line keeps the wording of the error itself.
+terminal.
 """
 
 from __future__ import annotations
 
-import sys
+import logging
 from dataclasses import dataclass
 from typing import Any
 
 from belljar.config import ADULT, AGE_RANGE_ATLASES
-from belljar.io.verified_files import FileMismatchError, FileUnavailableError
+from belljar.io.verified_files import (
+    AtlasUnavailableError,
+    FileMismatchError,
+    FileUnavailableError,
+)
+from belljar.pipeline.progress import FAILED, StepError
 
-__all__ = ["NotReady", "not_ready"]
+__all__ = ["NotReady", "cannot_run", "not_ready"]
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -56,12 +63,9 @@ def not_ready(error: BaseException) -> NotReady | None:
                 },
             )
         return None
-    # The module is imported by whatever raised the error, and by nothing a light request
-    # needs.
-    provider = sys.modules.get("belljar.atlas.provider")
-    if provider is None or not isinstance(error, provider.AtlasUnavailableError):
+    if not isinstance(error, AtlasUnavailableError):
         return None
-    atlas_name = getattr(error, "atlas_name", None)
+    atlas_name = error.atlas_name
     for age_range, atlas in AGE_RANGE_ATLASES.items():
         if atlas.atlas_name == atlas_name:
             return NotReady(
@@ -72,3 +76,24 @@ def not_ready(error: BaseException) -> NotReady | None:
         f"The atlas {atlas_name} is not ready on this machine.",
         {"reason": "atlas_missing", "age_range": None, "atlas_name": atlas_name},
     )
+
+
+def cannot_run(
+    error: BaseException, sentence: str | None = None, reason: str = FAILED
+) -> StepError:
+    """Return the error of a step that what ``error`` tells of keeps from running.
+
+    The words of ``error``, which may name a path or a command, go to the
+    log.
+
+    Args:
+        error: What stood in the way.
+        sentence: What to tell of it when it is no atlas or model that is
+            not ready; the words of ``error`` when None.
+        reason: The reason code in that case.
+    """
+    logger.error("%s", error)
+    described = not_ready(error)
+    if described is not None:
+        return StepError(described.message, str(described.data["reason"]))
+    return StepError(sentence or str(error), reason)

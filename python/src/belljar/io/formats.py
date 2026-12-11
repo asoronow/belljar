@@ -10,7 +10,7 @@ import numpy as np
 from belljar.io.tiff_files import read_tiff
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -99,28 +99,6 @@ def list_images(directory: Path) -> list[Path]:
         Sorted list of image file paths.
     """
     return _list_matching(directory, is_supported_image)
-
-
-def list_tiffs(directory: Path) -> list[Path]:
-    """List the TIFF files in a directory, sorted by name."""
-    return _list_matching(directory, is_tiff)
-
-
-def check_unique_stems(paths: Iterable[Path]) -> None:
-    """Raise ValueError when two inputs share a section stem.
-
-    Both would be written to the same <stem>.tif and the second would silently
-    replace the first.
-    """
-    by_stem: dict[str, list[str]] = {}
-    for path in paths:
-        by_stem.setdefault(section_stem(path), []).append(path.name)
-    collisions = {stem: names for stem, names in by_stem.items() if len(names) > 1}
-    if collisions:
-        lines = ["Input files would overwrite each other's output:"]
-        for stem in sorted(collisions):
-            lines.append(f"  {stem}.tif <- " + ", ".join(collisions[stem]))
-        raise ValueError("\n".join(lines))
 
 
 def read_image(path: Path, grayscale: bool = False) -> NDArray:

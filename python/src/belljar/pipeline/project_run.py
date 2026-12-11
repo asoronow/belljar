@@ -3,24 +3,8 @@
 A step asked for by the folder of a project reads every section from the
 fixed paths of the project, writes its output at the fixed path of the step,
 and marks the section in ``project.json``. No folder is listed: a file is
-found by its path or it is not there.
-
-The steps depend on one another through the files they read::
-
-    max_projection  the image as it was read, where it has more planes than one
-    sharpen         the detection image: its max projection when it is a stack
-    estimate        the alignment image: its max projection when it is a stack
-    align           the same image, and the estimate of the section
-    detect          the sharpened detection image, else the image sharpen reads
-    count           the detections and the annotation of every section that the
-                review of the alignment has not flagged
-    collate         the table of the counts
-
-A stack is read by no step but ``max_projection``: a step that reads an image
-is refused for a section whose image is a stack with no max projection, and
-``estimate`` for the project while it has such a section. No step waits on
-``sharpen``. Sharpening, detection and counting are for the sections that have a detection
-image, and are refused in a project that has none.
+found by its path or it is not there. What each step reads, and what decides
+its output, is declared in `belljar.pipeline.steps`.
 
 A section is passed over when the project says the step is done for it, the
 output is in its place, and the digest kept with that state is the one the
@@ -31,10 +15,9 @@ and time of change. A step that is run again rewrites its output, so the
 steps that read it find another file and have the section to do again; a
 better image that has appeared since does the same.
 
-``estimate`` and ``count`` work on the project as a whole: the one smooths
-its positions across the sections and the other writes one table. Their
-digest is over the files of every section, and when it differs for any of
-them all are done again; their state says ``"unit": "project"``.
+A step of the whole project has one digest over the files of every section,
+and when it differs for any of them all are done again; its state says
+``"unit": "project"``.
 
 This module imports none of the libraries the steps compute with, so that a
 run with nothing left to do is answered without them.
@@ -47,39 +30,34 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from belljar.io.label_edits import label_edits_path
 from belljar.io.project import STEPS, Project, ProjectError, applies
-from belljar.io.review import read_alignment_review
 from belljar.io.verified_files import file_identity
 from belljar.pipeline.not_ready import not_ready
-from belljar.pipeline.params import (
-    AlignProjectParams,
-    CountProjectParams,
-    DetectProjectParams,
-    EstimateProjectParams,
-    ProjectStepParams,
-    SharpenProjectParams,
+from belljar.pipeline.progress import (
+    FAILED,
+    FLAGGED,
+    INPUT_MISSING,
+    NOT_PROJECTED,
+    StepCancelled,
+    StepError,
+    stages_told_to,
 )
-from belljar.pipeline.progress import StepCancelled, stages_told_to
-from belljar.pipeline.steps import project_params_model
+from belljar.pipeline.steps import StepSpec, step_spec
 from belljar.types import StepResult
-from belljar.viewer.tile_status import best_image
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from belljar.config import BelljarConfig
     from belljar.io.project import Section, StepName
     from belljar.pipeline.base import PipelineStep
+    from belljar.pipeline.params import StepParams
     from belljar.pipeline.progress import Progress
 
 __all__ = [
-    "DEPENDS_ON",
-    "STEP_ORDER",
-    "STEP_VERSIONS",
     "Planned",
     "ProjectRun",
     "due",
@@ -90,45 +68,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-STEP_ORDER = ("max_projection", "sharpen", "estimate", "align", "detect", "count", "collate")
-"""The steps in the order they run."""
-
-DEPENDS_ON: dict[str, tuple[str, ...]] = {
-    "max_projection": (),
-    "sharpen": ("max_projection",),
-    "estimate": ("max_projection",),
-    "align": ("max_projection", "estimate"),
-    "detect": ("max_projection", "sharpen"),
-    "count": ("align", "detect"),
-    "collate": ("count",),
-}
-"""The steps whose output each step reads; a section they do again is one it has to do again."""
-
-STEP_VERSIONS: dict[str, int] = dict.fromkeys(STEP_ORDER, 1)
-"""Raised for a step when what it writes changes, so that every section is done again."""
-
-PROJECT_UNIT = frozenset({"estimate", "count"})
-"""The steps that work on the sections of a project together."""
-
 Outcome = Literal["done", "skipped", "failed", "cancelled"]
 
-INPUT_MISSING = "input_missing"
-FLAGGED = "flagged"
-NOT_A_STACK = "not_a_stack"
-NO_DETECTION_IMAGE = "no_detection_image"
-NOT_PROJECTED = "not_projected"
-FAILED = "failed"
-
 _DIGEST_LENGTH = 16
-
-
-class _NoInput(Exception):
-    """A section lacks a file the step reads; the message is a sentence fit to show."""
-
-    def __init__(self, message: str, reason: str = INPUT_MISSING, *, failure: bool = True) -> None:
-        super().__init__(message)
-        self.reason = reason
-        self.failure = failure
 
 
 @dataclass(frozen=True)
@@ -246,34 +188,16 @@ class ProjectRun:
                 sentence = (failures or {}).get(planned.stem, "The step failed for this section.")
                 marks[planned.stem] = ("failed", {"reason": FAILED, "error": sentence, **kept})
                 self.outcomes[planned.stem] = ("failed", FAILED, sentence)
-        self.project.mark_many(_step_name(self.step), marks)
+        self.project.mark_many(_kept_step(self.step), marks)
 
-    def cannot_run(
-        self,
-        error: BaseException | None,
-        said: str,
-        reason: str = FAILED,
-        shown: str | None = None,
-    ) -> StepResult:
-        """The result of a run that could do no section, for a reason that holds for all of them.
+    def cannot_run(self, error: StepError) -> StepResult:
+        """Return the result of a run that could do no section, for a reason that holds for all.
 
         Nothing is marked: the sections stand as they stood.
-
-        Args:
-            error: What stood in the way, when an exception tells it.
-            said: The error in the words of the command line.
-            reason: The reason code, unless the error tells of an atlas or a
-                model that is not ready, which has its own.
-            shown: The sentence fit to show, when it is another than ``said``
-                and the error tells none.
         """
-        described = None if error is None else not_ready(error)
-        if described is not None:
-            reason = str(described.data["reason"])
-        shown = (shown or said) if described is None else described.message
         for planned in self.planned:
-            self.outcomes[planned.stem] = ("failed", reason, shown)
-        return self.result(success=False, errors=[said], reason=reason, shown=shown)
+            self.outcomes[planned.stem] = ("failed", error.reason, str(error))
+        return self.result(success=False, errors=[str(error)], reason=error.reason)
 
     def result(
         self,
@@ -284,7 +208,6 @@ class ProjectRun:
         errors: list[str] | None = None,
         warnings: list[str] | None = None,
         reason: str | None = None,
-        shown: str | None = None,
     ) -> StepResult:
         """The result of the run, with the outcome of every section asked for.
 
@@ -313,7 +236,6 @@ class ProjectRun:
             warnings=[*self._warnings, *(warnings or [])],
             sections=self.sections(),
             reason=reason,
-            shown=shown,
         )
 
     def sections(self, rest: Outcome = "cancelled") -> list[dict[str, Any]]:
@@ -326,13 +248,13 @@ class ProjectRun:
 
     def _mark(self, planned: Planned, status: Literal["done", "failed"], summary: Any) -> None:
         kept = {**summary, "digest": planned.digest}
-        self.project.mark(_step_name(self.step), planned.stem, status, kept)
+        self.project.mark(_kept_step(self.step), planned.stem, status, kept)
 
 
 def run_in_project(
     step_name: str,
     config: BelljarConfig,
-    params: ProjectStepParams,
+    params: StepParams,
     progress: Progress,
     make_step: Callable[[BelljarConfig], PipelineStep[Any]],
 ) -> StepResult:
@@ -356,99 +278,102 @@ def run_in_project(
         StepCancelled: If the run was cancelled. Its ``sections`` tell what
             became of every section asked for.
     """
+    spec = step_spec(step_name)
     project = Project.open(params.project)
-    needed = "count" if step_name == "collate" else step_name
-    if needed != "max_projection" and not any(
-        applies(needed, section) for section in project.state.sections
+    if spec.for_detection_images and not any(
+        section.detection is not None for section in project.state.sections
     ):
         raise ProjectError("the project has no detection images, so this step does not apply")
     try:
         config = config.with_age_range(project.state.settings.age)
     except ValueError as error:
         raise ProjectError(f"the age range of the project cannot be used: {error}") from error
-    if step_name == "collate":
-        return make_step(config).run_in_project(progress, params, ProjectRun(project, step_name))
     run = plan(step_name, project, config, params)
-    if step_name == "estimate":
+    if spec.whole_project:
         stacks = [told[2] for told in run.outcomes.values() if told[1] == NOT_PROJECTED]
         if stacks and stacks[0] is not None:
-            return run.cannot_run(None, stacks[0], NOT_PROJECTED)
-    if not run.planned:
+            return run.cannot_run(StepError(stacks[0], NOT_PROJECTED))
+    if spec.inputs is not None and not run.planned:
         return run.result()
     try:
-        return make_step(config).run_in_project(progress, params, run)
+        return make_step(config).run(progress, params, run)
+    except StepError as error:
+        return run.cannot_run(error)
     except StepCancelled as cancelled:
         cancelled.sections = run.sections()
         raise
 
 
-def plan(
-    step_name: str, project: Project, config: BelljarConfig, params: ProjectStepParams
-) -> ProjectRun:
-    """Tell which sections a run has to do, looking each file up by its path.
-
-    Raises:
-        ProjectError: If the project has no section of a stem given.
-    """
-    sections = project.sections_named(params.sections)
-    by_stem = {section.stem: section for section in sections}
-    stems = [section.stem for section in sections]
-    run = ProjectRun(project, step_name, _asked=stems)
-    settings = json.dumps(
+def settings_text(
+    spec: StepSpec, project: Project, config: BelljarConfig, params: StepParams
+) -> str:
+    """Return what a digest takes of a step: its name, its version and what decides its output."""
+    return json.dumps(
         {
-            "step": step_name,
-            "version": STEP_VERSIONS[step_name],
-            "settings": _settings(step_name, project, config, params),
+            "step": spec.name,
+            "version": spec.version,
+            "settings": spec.settings(config, project, params),
         },
         sort_keys=True,
         default=str,
     )
-    step = _step_name(step_name)
 
-    # A section flagged in the review of the alignment is not counted; it is out of the
-    # digest too, so that the table is written again when a flag is set or taken away.
-    flagged = read_alignment_review(project) if step_name == "count" else {}
-    together = step_name in PROJECT_UNIT
-    kept = set() if params.force else _imported_and_current(step_name, project, stems)
+
+def plan(
+    step_name: str, project: Project, config: BelljarConfig, params: StepParams
+) -> ProjectRun:
+    """Tell which sections a run has to do, looking each file up by its path.
+
+    A step that is not run section by section has an empty plan.
+
+    Raises:
+        ProjectError: If the project has no section of a stem given.
+    """
+    spec = step_spec(step_name)
+    sections = project.sections_named(params.sections)
+    stems = [section.stem for section in sections]
+    if spec.inputs is None:
+        return ProjectRun(project, step_name)
+    step = _kept_step(step_name)
+    run = ProjectRun(project, step, _asked=stems)
+    settings = settings_text(spec, project, config, params)
+
+    # A section that is left out is out of the digest too, so that the table is written
+    # again when it is taken in.
+    left_out = spec.left_out(project)
+    kept = set() if params.force else _imported_and_current(spec, project, sections)
     # A step of the whole project writes one file of all its sections, so what was brought in
     # stands only while every section it would write is one brought in.
-    if together and any(
-        stem not in kept and flagged.get(stem) != "flagged" for stem in stems
-    ):
+    if spec.whole_project and any(stem not in kept and stem not in left_out for stem in stems):
         kept = set()
-    read: dict[str, tuple[dict[str, Path], list[Any]]] = {}
-    for stem in stems:
+    read: dict[str, tuple[Section, dict[str, Path], list[Any]]] = {}
+    for section in sections:
+        stem = section.stem
         if stem in kept:
             run.outcomes[stem] = ("skipped", None, None)
             continue
-        if flagged.get(stem) == "flagged":
-            run.outcomes[stem] = (
-                "skipped",
-                FLAGGED,
-                "The section is flagged in the review of the alignment.",
-            )
+        if stem in left_out:
+            run.outcomes[stem] = ("skipped", FLAGGED, left_out[stem])
             continue
         try:
-            inputs = _inputs(step_name, project, by_stem[stem], params)
+            if not applies(step_name, section):
+                raise StepError(spec.not_for[1], spec.not_for[0], skip=True)
+            inputs = spec.inputs(project, section, params)
             identities: list[Any] = [_identity(what, path) for what, path in inputs.items()]
-            if step_name == "count":
-                # The labels are counted as a person edited them.
-                identities.append(file_identity(label_edits_path(project, stem)))
-            read[stem] = (inputs, identities)
-        except _NoInput as missing:
-            outcome: Outcome = "failed" if missing.failure else "skipped"
+            identities += [file_identity(path) for path in spec.also_reads(project, stem)]
+            read[stem] = (section, inputs, identities)
+        except StepError as missing:
+            outcome: Outcome = "skipped" if missing.skip else "failed"
             run.outcomes[stem] = (outcome, missing.reason, str(missing))
 
-    shared = _digest(settings, [[stem, identities] for stem, (_, identities) in read.items()])
+    shared = _digest(settings, [[stem, identities] for stem, (_, _, identities) in read.items()])
     current: list[str] = []
-    for stem, (inputs, identities) in read.items():
-        digest = shared if together else _digest(settings, identities)
-        output = project.output_path(step, stem)
-        if step_name == "max_projection" and "image" not in inputs:
-            output = project.detection_max_path(stem)
+    for stem, (section, inputs, identities) in read.items():
+        digest = shared if spec.whole_project else _digest(settings, identities)
+        output = spec.output(project, section, inputs) or project.output_path(step, stem)
         planned = Planned(stem, inputs, output, digest)
         run.planned.append(planned)
-        state = by_stem[stem].steps.get(step)
+        state = section.steps.get(step)
         if (
             not params.force
             and state is not None
@@ -457,7 +382,7 @@ def plan(
             and output.is_file()
         ):
             current.append(stem)
-    if together and len(current) < len(run.planned):
+    if spec.whole_project and len(current) < len(run.planned):
         current = []
     for stem in current:
         run.outcomes[stem] = ("skipped", None, None)
@@ -491,16 +416,16 @@ def due(project: Project, config: BelljarConfig) -> dict[str, list[str]]:
         return {}
     found: dict[str, list[str]] = {}
     for step in STEPS:
-        params = project_params_model(step)(project=project.folder)
-        again = set(plan(step, project, config, params).remaining)
-        for earlier in DEPENDS_ON[step]:
+        spec = step_spec(step)
+        again = set(plan(step, project, config, spec.params(project=project.folder)).remaining)
+        for earlier in spec.reads:
             # A max projection run again leaves an image it would write the same as it is.
             if earlier != "max_projection":
                 again.update(found.get(earlier, ()))
         done = _done(project, step)
         stems = [stem for stem in done if stem in again]
         if stems:
-            found[step] = done if step in PROJECT_UNIT else stems
+            found[step] = done if spec.whole_project else stems
     return found
 
 
@@ -538,85 +463,32 @@ def imported_summary(step_name: str, project: Project, section: Section) -> dict
     earlier step does: the position an alignment was made at, the cells and
     the labels a count was made of.
     """
-    return {"imported": True, "digest": _imported_digest(step_name, project, section)}
+    return {"imported": True, "digest": _imported_digest(step_spec(step_name), project, section)}
 
 
-def _imported_digest(step_name: str, project: Project, section: Section) -> str:
-    files = {"image": Path(section.source)}
-    if step_name in ("sharpen", "detect") and section.detection is not None:
-        files["image"] = Path(section.detection.source)
-    if step_name == "align":
-        files["estimate"] = estimate_file(project, section.stem)
-    if step_name == "count":
-        files["detections"] = project.output_path("detect", section.stem)
-        files["annotation"] = project.output_path("align", section.stem)
+def _imported_digest(spec: StepSpec, project: Project, section: Section) -> str:
+    files = spec.imported_inputs(project, section)
     identities = [[what, file_identity(path)] for what, path in files.items()]
-    return _digest(f"imported {step_name}", identities)
+    return _digest(f"imported {spec.name}", identities)
 
 
-def _imported_and_current(step_name: str, project: Project, stems: Sequence[str]) -> set[str]:
-    """The sections whose output of a step was brought in and still stands."""
-    step = _step_name(step_name)
-    by_stem = {section.stem: section for section in project.state.sections}
+def _imported_and_current(
+    spec: StepSpec, project: Project, sections: Sequence[Section]
+) -> set[str]:
+    """Return the sections whose output of a step was brought in and still stands."""
+    step = _kept_step(spec.name)
     current: set[str] = set()
-    for stem in stems:
-        section = by_stem[stem]
+    for section in sections:
         state = section.steps.get(step)
         if (
             state is not None
             and state.status == "done"
             and state.summary.get("imported") is True
-            and state.summary.get("digest") == _imported_digest(step_name, project, section)
-            and project.output_path(step, stem).is_file()
+            and state.summary.get("digest") == _imported_digest(spec, project, section)
+            and project.output_path(step, section.stem).is_file()
         ):
-            current.add(stem)
+            current.add(section.stem)
     return current
-
-
-def _inputs(
-    step_name: str, project: Project, section: Section, params: ProjectStepParams
-) -> dict[str, Path]:
-    """The files a step reads for a section.
-
-    Raises:
-        _NoInput: If one of them is not there.
-    """
-    source = Path(section.source)
-    detection = None if section.detection is None else Path(section.detection.source)
-    if not applies(step_name, section):
-        if step_name == "max_projection":
-            raise _NoInput("The section has no planes to project.", NOT_A_STACK, failure=False)
-        raise _NoInput("The section has no detection image.", NO_DETECTION_IMAGE, failure=False)
-    if step_name == "max_projection":
-        inputs = {}
-        if section.planes > 1:
-            inputs["image"] = source
-        if section.detection is not None and section.detection.planes > 1:
-            inputs["detection"] = Path(section.detection.source)
-        return inputs
-    if detection is not None and step_name in ("sharpen", "detect"):
-        flat = project.detection_max(section.stem)
-        if section.detection is not None and section.detection.planes > 1 and flat is None:
-            raise _NoInput(f"Run max projection first: {detection.name} is a stack", NOT_PROJECTED)
-        if step_name == "detect" and project.is_done("sharpen", section.stem):
-            return {"image": project.output_path("sharpen", section.stem)}
-        return {"image": flat or detection}
-    if step_name in ("estimate", "align"):
-        if section.planes > 1 and not project.is_done("max_projection", section.stem):
-            raise _NoInput(f"Run max projection first: {source.name} is a stack", NOT_PROJECTED)
-        try:
-            inputs = {"image": best_image(project, section).path}
-        except FileNotFoundError:
-            raise _NoInput("The image of the section is not there.") from None
-        if step_name == "align" and not _given_alignment(params, section.stem):
-            inputs["estimate"] = estimate_file(project, section.stem)
-        return inputs
-    if step_name == "count":
-        return {
-            "detections": project.output_path("detect", section.stem),
-            "annotation": project.output_path("align", section.stem),
-        }
-    raise ProjectError(f"the step {step_name} is not run section by section")
 
 
 _MISSING = {
@@ -632,85 +504,18 @@ def _identity(what: str, path: Path) -> list[Any]:
     """A file as a digest takes it: its path, its size and its time of change.
 
     Raises:
-        _NoInput: If the file is not there.
+        StepError: If the file is not there.
     """
     try:
         stat = path.stat()
     except OSError:
-        raise _NoInput(_MISSING[what]) from None
+        raise StepError(_MISSING[what], INPUT_MISSING) from None
     return [what, str(path), stat.st_size, stat.st_mtime_ns]
 
 
 def _digest(settings: str, identities: Sequence[Any]) -> str:
     content = settings + json.dumps(identities, sort_keys=True)
     return hashlib.sha256(content.encode()).hexdigest()[:_DIGEST_LENGTH]
-
-
-def _settings(
-    step_name: str, project: Project, config: BelljarConfig, params: ProjectStepParams
-) -> dict[str, Any]:
-    """The parameters and settings that decide what a step writes."""
-    of_the_project = project.state.settings
-    if isinstance(params, SharpenProjectParams):
-        return params.model_dump(include={"equalize", "radius", "amount"})
-    if isinstance(params, EstimateProjectParams):
-        return {
-            "estimation": config.estimation.model_dump(mode="json"),
-            "hemispheres": of_the_project.hemispheres,
-            "uncertainty": params.uncertainty,
-            "model": file_identity(params.model_path),
-            # Part of the digest of estimates that projects hold: without the key they
-            # would all read as out of date.
-            "gcs_model_uri": None,
-        }
-    if isinstance(params, AlignProjectParams):
-        from belljar.io.model_files import REGISTRATION_WEIGHTS
-
-        given = params.alignments or []
-        return {
-            **{
-                name: getattr(config, name).model_dump(mode="json")
-                for name in ("atlas", "dense_registration", "atlas_cut", "align")
-            },
-            "polarity": params.polarity or of_the_project.image_type,
-            "positions_atlas": params.positions_atlas,
-            "alignments": {alignment.section_name: alignment for alignment in given},
-            "weights": [
-                file_identity(config.models_dir / weight.file_name)
-                for weight in REGISTRATION_WEIGHTS
-            ],
-        }
-    if isinstance(params, DetectProjectParams):
-        return {
-            "detection": config.detection.model_dump(mode="json"),
-            "model": file_identity(detection_model(config, params)),
-        }
-    if isinstance(params, CountProjectParams):
-        return {
-            "atlas": config.atlas.model_dump(mode="json"),
-            "pixel_size_um": params.pixel_size_um or of_the_project.pixel_size_um,
-            "detection_pixel_size_um": of_the_project.detection_pixel_size_um,
-            "include_layers": params.include_layers,
-            "colocalization_method": params.colocalization_method,
-            "colocalization_threshold": params.colocalization_threshold_in_use,
-            "tables": "counts",
-        }
-    if step_name == "max_projection" and of_the_project.detection_multichannel:
-        # Stated only when set, so that a projection made before the setting was there stands.
-        return {"detection_multichannel": True}
-    return {}
-
-
-def detection_model(config: BelljarConfig, params: DetectProjectParams) -> Path:
-    """The weights a detection in a project uses: those given, else those of the settings."""
-    if params.model_path is not None:
-        return params.model_path
-    return config.models_dir / config.detection.model_name
-
-
-def estimate_file(project: Project, stem: str) -> Path:
-    """Where the estimate step leaves what it found of one section."""
-    return project.folder / "estimates" / f"{stem}.json"
 
 
 def detection_pixel_size(
@@ -744,39 +549,10 @@ def detection_pixel_size(
     return of_alignment * section.width / section.detection.width
 
 
-def _edits_file(project: Project) -> Path:
-    return project.folder / "estimates" / "review.json"
-
-
-def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
-    """The alignment of each section a review corrected or accepted, as its file holds it."""
-    try:
-        review = json.loads(_edits_file(project).read_text(encoding="utf-8"))
-        named = [*review["edited"], *review.get("accepted", [])]
-        stems = [stem for stem in dict.fromkeys(named) if isinstance(stem, str)]
-    except (OSError, ValueError, KeyError, TypeError):
-        return {}
-    held: dict[str, dict[str, Any]] = {}
-    for stem in stems:
-        try:
-            alignment = json.loads(estimate_file(project, stem).read_text(encoding="utf-8"))[
-                "alignment"
-            ]
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if isinstance(alignment, dict):
-            held[stem] = alignment
-    return held
-
-
-def _given_alignment(params: ProjectStepParams, stem: str) -> bool:
-    return isinstance(params, AlignProjectParams) and any(
-        alignment.section_name == stem for alignment in params.alignments or []
-    )
-
-
 def _reason_of(error: BaseException) -> tuple[str, str]:
     """A reason code and a sentence fit to show for what the work of a section raised."""
+    if isinstance(error, StepError):
+        return error.reason, str(error)
     described = not_ready(error)
     if described is not None:
         return str(described.data["reason"]), described.message
@@ -798,8 +574,8 @@ _CAUSES = {
 stops it is told as a failure and no more: the words of an exception are for the log."""
 
 
-def _step_name(step: str) -> StepName:
-    for name in ("max_projection", "sharpen", "estimate", "align", "detect", "count"):
+def _kept_step(step: str) -> StepName:
+    for name in STEPS:
         if name == step:
             return name
     raise ProjectError(f"the project keeps no state of the step {step}")

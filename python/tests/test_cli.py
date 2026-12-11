@@ -1,6 +1,8 @@
 """Tests for the belljar command-line interface."""
 
+import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -8,10 +10,67 @@ from belljar.atlas.files import AtlasFile
 from belljar.cli import main
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.io.model_files import WeightFile
+from belljar.io.project import Project
+from belljar.pipeline import project_run
+from belljar.types import StepResult
+from tests.project_images import write_png
 from tests.weights_source import LocalSource
 
-CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-STEMS = ["sec_a", "sec_b"]
+
+class TestRun:
+    @pytest.fixture
+    def config(self, tmp_path: Path) -> str:
+        path = tmp_path / "config.json"
+        BelljarConfig(home_dir=tmp_path / "home").save(path)
+        return str(path)
+
+    @pytest.fixture
+    def brain(self, tmp_path: Path) -> Path:
+        images = [write_png(tmp_path / f"{stem}.png") for stem in ("s1", "s2")]
+        return Project.create(tmp_path / "brain", images).folder
+
+    def test_steps_are_run_in_order_in_the_project_each_asked_what_the_options_say(
+        self, config: str, brain: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[tuple[str, dict[str, Any]]] = []
+
+        def ran(name: str, settings: Any, params: Any, progress: Any, make: Any) -> StepResult:
+            asked.append((name, params.model_dump(exclude_unset=True, exclude={"project"})))
+            assert params.project == brain
+            return StepResult(success=True)
+
+        monkeypatch.setattr(project_run, "run_in_project", ran)
+
+        code = main(
+            ["--config", config, "run", "--project", str(brain), "--polarity", "brightfield"]
+            + ["--detection-model", "cells.pt", "--pixel-size-um", "0.65", "--include-layers"]
+        )
+
+        assert code == 0
+        assert asked == [
+            ("estimate", {"model_path": None, "uncertainty": False}),
+            ("align", {"polarity": "brightfield"}),
+            ("detect", {"model_path": Path("cells.pt")}),
+            ("count", {"include_layers": True, "pixel_size_um": 0.65}),
+            ("collate", {"include_layers": True}),
+        ]
+
+    def test_run_stops_at_the_step_that_fails_and_says_why(
+        self, config: str, brain: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.ERROR):
+            code = main(["--config", config, "run", "--project", str(brain)])
+
+        assert code == 1
+        assert "Step 'estimate' failed" in caplog.text
+        assert "Step 'align'" not in caplog.text
+        assert Project.open(brain).state.sections[0].steps == {}
+
+    def test_run_without_a_project_is_refused(self, config: str) -> None:
+        with pytest.raises(SystemExit) as refused:
+            main(["--config", config, "run"])
+
+        assert refused.value.code == 2
 
 
 class TestModels:

@@ -8,25 +8,20 @@ import numpy as np
 import pytest
 
 from belljar.atlas.section_slice import slice_for_alignment
-from belljar.config import BelljarConfig
 from belljar.detection.colocalization import as_boxes, colocalized
 from belljar.io.count_tables import (
     COLLATED_COLUMNS,
     COLOCALIZATION_COLUMNS,
     COUNT_TABLE_COLUMNS,
     CountRow,
+    CountTableError,
+    write_collated_table,
     write_count_table,
 )
 from belljar.io.label_files import LabelDescription, encode_label_file
-from belljar.pipeline.collate import CollateStep
-from belljar.pipeline.count import CountStep, SectionPairingError, pair_section_files
-from belljar.pipeline.params import (
-    COLOCALIZATION_THRESHOLDS,
-    CollateParams,
-    ColocalizationMethod,
-    CountParams,
-)
-from belljar.pipeline.progress import NoProgress
+from belljar.io.project import Project
+from belljar.pipeline.collate import collate_counts
+from belljar.pipeline.params import COLOCALIZATION_THRESHOLDS, ColocalizationMethod
 from belljar.registration.preprocessing import resize_nearest_neighbor
 from belljar.types import DetectionResult, SliceAlignment, StepResult
 from tests import count_synthetic as synthetic
@@ -38,22 +33,11 @@ if TYPE_CHECKING:
 
 
 def _run(root: Path, progress: Any = None, **params: Any) -> StepResult:
-    return CountStep(BelljarConfig(), atlas_provider=synthetic.atlas()).run(
-        progress or NoProgress(),
-        CountParams.model_validate(
-            {
-                "predictions_dir": root / "detections",
-                "annotations_dir": root / "aligned",
-                "output_dir": root / "out",
-                "pixel_size_um": synthetic.PIXEL_SIZE_UM,
-                **params,
-            }
-        ),
-    )
+    return synthetic.count_in_project(root, None, progress, **params)
 
 
 def _counts(root: Path) -> list[dict[str, str]]:
-    return synthetic.read_table(root / "out" / "count_results.csv")
+    return synthetic.read_table(root / "project" / "counts" / "count_results.csv")
 
 
 def _by_region(rows: list[dict[str, str]], channel: int, column: str) -> dict[str, str]:
@@ -75,7 +59,8 @@ class TestTable:
         result = _run(section, include_layers=True)
 
         assert result.success and result.warnings == []
-        assert synthetic.header(section / "out" / "count_results.csv") == list(COUNT_TABLE_COLUMNS)
+        path = section / "project" / "counts" / "count_results.csv"
+        assert synthetic.header(path) == list(COUNT_TABLE_COLUMNS)
         assert list(COUNT_TABLE_COLUMNS) == [
             "section",
             "region_id",
@@ -130,11 +115,10 @@ class TestRollUp:
         outside = sum(int(row["count"]) for row in rows if row["region_id"] == "0")
         roots = sum(int(row["count"]) for row in rows if row["depth"] == "0")
         assert (cells, outside, roots) == (15, 3, 12)
-        assert result.metrics == {
-            "sections_counted": 1,
-            "total_detections_assigned": 12,
-            "detections_outside_tissue": 3,
-        }
+        (counted,) = Project.open(section / "project").state.sections
+        summary = counted.steps["count"].summary
+        assert (summary["assigned"], summary["outside"]) == (12, 3)
+        assert result.metrics["sections_done"] == 1
 
 
 class TestPhysicalUnits:
@@ -150,7 +134,7 @@ class TestColocalizationTable:
     def test_table_has_a_row_per_section_and_ordered_pair_of_channels(self, section: Path) -> None:
         _run(section)
 
-        path = section / "out" / "colocalization.csv"
+        path = section / "project" / "counts" / "colocalization.csv"
         assert synthetic.header(path) == list(COLOCALIZATION_COLUMNS)
         assert list(COLOCALIZATION_COLUMNS) == [
             "section",
@@ -209,13 +193,13 @@ class TestRun:
         result = _run(sections, progress)
 
         assert result.success
-        assert result.output_path == str(sections / "out" / "count_results.csv")
+        assert result.output_path == str(sections / "project" / "counts" / "count_results.csv")
         assert progress.reports == [
             *(Report(index, 3, f"Counting s{index + 1}", f"s{index + 1}") for index in range(3)),
             Report(3, 3, "Writing output"),
             Report(3, 3, "Done"),
         ]
-        assert sorted(path.name for path in (sections / "out").iterdir()) == [
+        assert sorted(path.name for path in (sections / "project" / "counts").iterdir()) == [
             "colocalization.csv",
             "count_results.csv",
         ]
@@ -237,7 +221,7 @@ class TestRun:
             "they are not of the same image"
         ]
         assert {row["section"] for row in _counts(sections)} == {"s1", "s3"}
-        assert result.metrics["sections_counted"] == 2
+        assert result.metrics["sections_done"] == 2
 
 
 ROOT, OUTER, ON_LEFT, MIDLINE, ON_RIGHT = 997, 40, 10, 30, 20
@@ -309,17 +293,9 @@ def _counted(
     (tmp_path / "aligned" / "Annotation_s1.tif").write_bytes(
         encode_label_file(labels, described, sides)
     )
-    result = CountStep(BelljarConfig(), atlas_provider=atlas).run(
-        NoProgress(),
-        CountParams(
-            predictions_dir=tmp_path / "detections",
-            annotations_dir=tmp_path / "aligned",
-            output_dir=tmp_path / "out",
-            pixel_size_um=1.0,
-        ),
-    )
+    result = synthetic.count_in_project(tmp_path, atlas, pixel_size_um=1.0)
     assert result.success and result.warnings == []
-    return synthetic.read_table(tmp_path / "out" / "count_results.csv")
+    return synthetic.read_table(tmp_path / "project" / "counts" / "count_results.csv")
 
 
 def _of(rows: list[dict[str, str]], column: str) -> dict[tuple[str, str], int]:
@@ -436,37 +412,6 @@ def test_shared_cells_are_those_of_comparing_every_cell_with_every_other() -> No
         )
 
 
-def _touch(directory, names):
-    directory.mkdir()
-    for name in names:
-        (directory / name).write_bytes(b"")
-    return directory
-
-
-def test_pair_section_files_returns_pairs_in_stem_order(tmp_path):
-    stems = ["s05", "s01", "s03", "s02", "s04"]
-    pred_dir = _touch(tmp_path / "pred", [f"{s}.json" for s in stems])
-    ann_dir = _touch(tmp_path / "ann", [f"{s}.npy" for s in stems])
-
-    pairs = pair_section_files(pred_dir, ann_dir)
-
-    assert [stem for stem, _, _ in pairs] == ["s01", "s02", "s03", "s04", "s05"]
-    assert [p.name for _, p, _ in pairs] == [f"s0{i}.json" for i in range(1, 6)]
-    assert [a.name for _, _, a in pairs] == [f"s0{i}.npy" for i in range(1, 6)]
-
-
-def test_pair_section_files_rejects_orphan_and_never_pairs_by_position(tmp_path):
-    stems = ["s01", "s02", "s03", "s04", "s05"]
-    pred_dir = _touch(tmp_path / "pred", [f"{s}.json" for s in stems + ["orphan"]])
-    ann_dir = _touch(tmp_path / "ann", [f"{s}.npy" for s in stems])
-
-    with pytest.raises(SectionPairingError) as excinfo:
-        pair_section_files(pred_dir, ann_dir)
-
-    assert "orphan" in str(excinfo.value)
-    assert "s01" not in str(excinfo.value)
-
-
 REGION = CountRow(
     section="s1",
     region_id=11,
@@ -522,7 +467,7 @@ def counted(tmp_path: Path) -> Path:
     synthetic.write_section(root, "s2", synthetic.detections(SECOND_SECTION))
     result = _run(root, include_layers=True)
     assert result.success, result.errors
-    return root / "out" / "count_results.csv"
+    return root / "project" / "counts" / "count_results.csv"
 
 
 @pytest.fixture
@@ -532,13 +477,11 @@ def earlier(tmp_path: Path) -> Path:
     return path
 
 
-def _collate(tmp_path: Path, inputs: list[Path], include_layers: bool = True) -> StepResult:
-    return CollateStep(BelljarConfig(), atlas_provider=synthetic.atlas()).run(
-        NoProgress(),
-        CollateParams(
-            input_csv=inputs, output_dir=tmp_path / "results", include_layers=include_layers
-        ),
-    )
+def _collate(tmp_path: Path, inputs: list[Path], include_layers: bool = True) -> None:
+    """Write the collated table of count files as the collate step writes that of a project."""
+    rows = collate_counts(inputs, synthetic.atlas().structure_map, include_layers)
+    (tmp_path / "results").mkdir(exist_ok=True)
+    write_collated_table(tmp_path / "results" / "collated_results.csv", rows)
 
 
 def _collated(tmp_path: Path) -> list[dict[str, str]]:
@@ -549,9 +492,8 @@ class TestTableOfTheCountStep:
     def test_table_has_a_row_per_region_and_channel_summed_over_sections(
         self, counted: Path, tmp_path: Path
     ) -> None:
-        result = _collate(tmp_path, [counted])
+        _collate(tmp_path, [counted])
 
-        assert result.success and result.warnings == []
         path = tmp_path / "results" / "collated_results.csv"
         assert synthetic.header(path) == list(COLLATED_COLUMNS)
         rows = _collated(tmp_path)
@@ -596,14 +538,11 @@ class TestLayoutOfEarlierVersions:
 
 class TestRefusals:
     @pytest.mark.parametrize("text", ["", "Region Acronym,Region Name,Total Count\nA,Area A,3\n"])
-    def test_file_that_is_no_count_file_fails_the_step_and_leaves_no_table(
+    def test_file_that_is_no_count_file_is_refused(
         self, tmp_path: Path, text: str
     ) -> None:
         path = tmp_path / "other.csv"
         path.write_text(text, encoding="utf-8")
 
-        result = _collate(tmp_path, [path])
-
-        assert result.success is False
-        assert result.errors[0].startswith("other.csv is not a count file")
-        assert list((tmp_path / "results").iterdir()) == []
+        with pytest.raises(CountTableError, match="other.csv is not a count file"):
+            _collate(tmp_path, [path])

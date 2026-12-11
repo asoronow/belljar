@@ -13,12 +13,13 @@ import pytest
 from belljar.atlas import factory
 from belljar.config import BelljarConfig
 from belljar.io.label_edits import label_edits_path
+from belljar.io.positions import estimate_file
 from belljar.io.project import HISTORY_FILE, PROJECT_FILE, Project
 from belljar.io.recent_projects import RECENT_FILE
 from belljar.io.user_settings import SETTINGS_FILE
 from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.project_run import estimate_file, run_in_project
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.project_run import run_in_project
+from belljar.pipeline.steps import params_model, step_class
 from belljar.server import BelljarServer
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 from tests import count_synthetic as synthetic
@@ -480,7 +481,7 @@ def test_an_edit_that_cannot_be_applied_is_refused_and_nothing_is_kept(
 
 def test_count_reads_the_edited_labels_and_falls_due_when_they_change(aligned: Path) -> None:
     def count() -> dict[str, list[dict[str, str]]]:
-        params = project_params_model("count").model_validate(
+        params = params_model("count").model_validate(
             {"project": aligned, "pixel_size_um": synthetic.PIXEL_SIZE_UM}
         )
         run_in_project(

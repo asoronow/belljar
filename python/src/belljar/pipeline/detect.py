@@ -17,25 +17,26 @@ from belljar.detection.detector import (
     load_image,
 )
 from belljar.io.atomic import write_whole
-from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
-from belljar.io.formats import list_images, section_stem
+from belljar.io.detection_files import encode_detections
 from belljar.io.model_files import model_file
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
+from belljar.pipeline.not_ready import cannot_run
+from belljar.pipeline.params import DetectParams
 from belljar.pipeline.progress import stage
-from belljar.pipeline.shared_models import released_on_failure, weights_key
-from belljar.types import DetectionResult, StepResult
+from belljar.pipeline.shared_models import weights_key
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
     from sahi.models.base import DetectionModel
 
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
+    from belljar.pipeline.shared_models import HeldModel
+    from belljar.types import DetectionResult, StepResult
 
 logger = logging.getLogger(__name__)
 
@@ -50,23 +51,26 @@ def _channels(path: Path) -> list[NDArray]:
     return [img]
 
 
+def write_detection_pictures(
+    image: Path, results: Sequence[DetectionResult], folder: Path
+) -> None:
+    """Write the image of each channel with the boxes of its cells drawn on it.
+
+    Args:
+        image: The image the cells were detected in.
+        results: The cells of each of its channels, in order.
+        folder: Where ``<stem>_ch<channel>_detections.png`` is written for
+            each channel that has a cell.
+    """
+    channels = _channels(image)
+    for index, result in enumerate(results):
+        if result.boxes:
+            picture = folder / f"{image.stem}_ch{index}_detections.png"
+            export_bboxes(_prepare_for_detection(channels[index]), result.boxes, picture)
+
+
 class DetectStep(PipelineStep[DetectParams]):
     """Detect cells/neurons in tissue images using YOLO + SAHI."""
-
-    @property
-    def name(self) -> str:
-        return "Detect"
-
-    def run(self, progress: Progress, params: DetectParams) -> StepResult:
-        """Detect the cells of every image.
-
-        The detection model is taken from the holder of the step. A run that
-        fails, by an error or by detecting in no image, lets it go, and a
-        run that was cancelled keeps it.
-        """
-        return released_on_failure(
-            lambda: self._detect(progress, params), self.models.detector
-        )
 
     def _model(self, model_path: Path) -> DetectionModel:
         """The detection model of a weight file, from the holder of the step."""
@@ -77,95 +81,21 @@ class DetectStep(PipelineStep[DetectParams]):
             lambda: create_detection_model(model_path, config),
         )
 
-    def _detect(self, progress: Progress, params: DetectParams) -> StepResult:
-        input_dir = params.input_dir
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-        model_path = params.model_path
-        save_visualizations = params.save_visualizations
+    def held_models(self) -> tuple[HeldModel[object], ...]:
+        return (self.models.detector,)
 
-        config = self.config.detection
-
-        model = self._model(model_path)
-
-        files = list_images(input_dir)
-        if not files:
-            return StepResult(
-                success=False,
-                errors=["No supported image files found in input directory"],
-            )
-
-        warnings: list[str] = []
-        total_detections = 0
-        processed = 0
-
-        for i, file_path in enumerate(files):
-            progress.raise_if_cancelled()
-            progress.report(
-                i, len(files), f"Detecting in {file_path.name}", section=section_stem(file_path)
-            )
-            try:
-                channels = _channels(file_path)
-
-                channel_results: list[DetectionResult] = []
-                for ch_idx, channel_img in enumerate(channels):
-                    result = detect_neurons(channel_img, model, config, channel_index=ch_idx)
-                    channel_results.append(result)
-                    total_detections += result.count
-
-                detections_path = output_dir / f"{file_path.stem}.{DETECTIONS_EXTENSION}"
-                write_whole(detections_path, encode_detections(channel_results))
-
-                if save_visualizations and channel_results:
-                    for ch_idx, result in enumerate(channel_results):
-                        if result.boxes:
-                            vis_img = _prepare_for_detection(channels[ch_idx])
-                            vis_path = output_dir / f"{file_path.stem}_ch{ch_idx}_detections.png"
-                            export_bboxes(vis_img, result.boxes, vis_path)
-
-                processed += 1
-
-            except Exception as e:
-                warnings.append(f"Failed to process {file_path.name}: {e}")
-                logger.exception("Detection failed for %s", file_path.name)
-
-        progress.report(len(files), len(files), "Done")
-
-        return StepResult(
-            success=processed > 0,
-            output_path=str(output_dir),
-            metrics={
-                "files_processed": processed,
-                "files_total": len(files),
-                "total_detections": total_detections,
-            },
-            warnings=warnings,
-        )
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
-    ) -> StepResult:
-        """Detect the cells of the planned sections, with the model as :meth:`run` keeps it."""
-        asked = expect(params, DetectProjectParams)
-        return released_on_failure(
-            lambda: self._detect_in_project(progress, asked, run), self.models.detector
-        )
-
-    def _detect_in_project(
-        self, progress: Progress, asked: DetectProjectParams, run: ProjectRun
+    def run_sections(
+        self, progress: Progress, params: DetectParams, run: ProjectRun
     ) -> StepResult:
         config = self.config.detection
         try:
-            model_path = model_file(config.model_name, self.config.models_dir, asked.model_path)
+            model_path = model_file(config.model_name, self.config.models_dir, params.model_path)
         except RegisteredFileError as error:
-            return run.cannot_run(error, str(error))
+            raise cannot_run(error) from error
         except FileNotFoundError as error:
-            return run.cannot_run(
-                None,
-                str(error),
-                "weights_missing",
-                "The detection model is not ready on this machine.",
-            )
+            raise cannot_run(
+                error, "The detection model is not ready on this machine.", "weights_missing"
+            ) from error
         model = self._model(model_path)
 
         def detect(planned: Planned) -> dict[str, Any]:

@@ -1,19 +1,15 @@
-"""Typed parameters for each pipeline step.
+"""What each pipeline step is asked for.
 
-The CLI and the JSON-RPC server both build these models, so a request is
-checked once, before a step runs, and every step reads validated fields
-instead of raw keyword arguments.
-
-A model also tells what on disk stands in the way of a run, through
-:meth:`StepParams.input_errors`. Both checks are made here, and this module
-imports none of the libraries the steps compute with, so that a form can be
-checked without loading them.
+The command line and the JSON-RPC server both build these models, so a
+request is checked once, before a step runs. This module imports none of the
+libraries the steps compute with, so that a request can be checked without
+loading them.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, TypeVar
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
@@ -25,7 +21,7 @@ PolaritySetting = Literal["auto", "fluorescence", "brightfield"]
 ``"fluorescence"`` is bright tissue on a dark slide and ``"brightfield"`` dark
 tissue on a bright one, the values of
 :class:`belljar.imaging.polarity.Polarity`. ``"auto"`` leaves it to be decided
-image by image, from the metadata of the file and its pixels.
+image by image, from its pixels.
 """
 
 ColocalizationMethod = Literal["centroid_distance", "centroid_in_box", "iou"]
@@ -51,67 +47,74 @@ IOU_THRESHOLD_FLOOR = 0.05
 
 
 class StepParams(BaseModel):
-    """Base for step parameter models; unknown fields are an error."""
+    """What a step is asked for; an unknown field is an error.
+
+    Attributes:
+        project: The folder of the project.
+        sections: The stems of the sections to run the step for; every
+            section of the project when None.
+        force: Whether a section is done again though the project says it is
+            done as it would be done now.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    def input_errors(self) -> list[str]:
-        """Tell what stands in the way of a run that the types of the fields cannot.
-
-        Returns:
-            One message per input that is not there; none when the step can
-            start.
-        """
-        return []
+    project: Path
+    sections: list[str] | None = None
+    force: bool = False
 
 
-def _input_dir_errors(input_dir: Path) -> list[str]:
-    if input_dir.is_dir():
-        return []
-    return [f"Input directory does not exist: {input_dir}"]
+class _WholeProjectParams(StepParams):
+    """What a step that works on all sections of a project together is asked for.
+
+    Its table holds every section, so it is never run for some of them.
+    """
+
+    @field_validator("sections")
+    @classmethod
+    def _no_sections(cls, sections: list[str] | None) -> None:
+        if sections is not None:
+            raise ValueError("this step runs for the whole project and takes no sections")
 
 
 class MaxProjectionParams(StepParams):
-    input_dir: Path
-    output_dir: Path
-
-    def input_errors(self) -> list[str]:
-        return _input_dir_errors(self.input_dir)
+    """What the max projection step is asked for."""
 
 
 class SharpenParams(StepParams):
-    input_dir: Path
-    output_dir: Path
-    equalize: bool = False
+    """What the sharpen step is asked for.
+
+    Attributes:
+        equalize: Whether the contrast is equalised tile by tile first.
+        radius: Radius of the unsharp mask, in pixels.
+        amount: How strongly the unsharp mask is applied.
+    """
+
+    equalize: bool = True
     radius: float = 3.0
     amount: float = 2.0
 
-    def input_errors(self) -> list[str]:
-        return _input_dir_errors(self.input_dir)
 
+class EstimateParams(_WholeProjectParams):
+    """What the estimate step is asked for.
 
-class EstimateParams(StepParams):
-    input_dir: Path
-    output_dir: Path
+    Attributes:
+        model_path: The weights of the estimator; the registered file in
+            the models folder when None.
+        uncertainty: Whether each position is predicted several times with
+            dropout and the spread kept with it.
+    """
+
     model_path: Path | None = None
     uncertainty: bool = False
-    hemisphere: Literal["W", "L", "R"] = "W"
-
-    def input_errors(self) -> list[str]:
-        errors = _input_dir_errors(self.input_dir)
-        # A model given explicitly must exist; otherwise the cache or GCS is tried at run time.
-        if self.model_path is not None and not self.model_path.exists():
-            errors.append(f"Model file not found: {self.model_path}")
-        return errors
 
 
 class AlignParams(StepParams):
     """What the align step is asked for.
 
     Attributes:
-        input_dir: Directory of the section images.
-        output_dir: Where the files of the sections are written.
-        alignments: Where each section lies.
+        alignments: Where sections lie, each named by its stem. A section
+            without one is placed where the estimate step put it.
         positions_atlas: The atlas whose planes the positions of
             ``alignments`` count. Alignments that name none are in the planes
             of the atlas of the run when the run is for an adult, whatever
@@ -119,42 +122,42 @@ class AlignParams(StepParams):
             ``belljar.types.ADULT_POSITION_ATLAS`` when the run is for a
             young age range. When the step aligns to an atlas whose brain
             lies between other planes it converts each position, as
-            :meth:`belljar.types.PositionAtlas.plane_in` does.
-        polarity: How the images show their tissue.
-        pixel_size_um: Size in micrometres of one pixel of the images, when
-            it is known. The label file of each section then states it;
-            nothing else of the step depends on it.
+            `belljar.types.PositionAtlas.plane_in` does.
+        polarity: How the images show their tissue; what the project states
+            when None.
     """
 
-    input_dir: Path
-    output_dir: Path
-    alignments: list[SliceAlignment]
+    alignments: list[SliceAlignment] | None = None
     positions_atlas: PositionAtlas | None = None
-    polarity: PolaritySetting = "auto"
-    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-
-    def input_errors(self) -> list[str]:
-        errors = _input_dir_errors(self.input_dir)
-        if not self.alignments:
-            errors.append("alignments list is empty")
-        return errors
+    polarity: PolaritySetting | None = None
 
 
 class DetectParams(StepParams):
-    input_dir: Path
-    output_dir: Path
-    model_path: Path
-    save_visualizations: bool = True
+    """What the detect step is asked for.
 
-    def input_errors(self) -> list[str]:
-        errors = _input_dir_errors(self.input_dir)
-        if not self.model_path.is_file():
-            errors.append(f"Model file does not exist: {self.model_path}")
-        return errors
+    Attributes:
+        model_path: The weights of the detection model; the file the
+            settings name in the models folder when None.
+    """
+
+    model_path: Path | None = None
 
 
-class _CountOptions(StepParams):
-    """How cells are counted, wherever the files of the sections are."""
+class CountParams(_WholeProjectParams):
+    """What the count step is asked for.
+
+    Attributes:
+        pixel_size_um: Size in micrometres of one pixel of the alignment
+            images; what the project states when None.
+        include_layers: Whether layers are counted as regions of their own
+            or as part of the area above them.
+        colocalization_method: The rule by which cells of two channels are
+            the same cell.
+        colocalization_threshold: The threshold of that rule: micrometres for
+            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
+            below 1 for ``iou``. None takes the one of
+            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
+    """
 
     include_layers: bool = False
     colocalization_method: ColocalizationMethod = "centroid_distance"
@@ -169,6 +172,7 @@ class _CountOptions(StepParams):
             "centroid_in_box."
         ),
     )
+    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     @field_validator("colocalization_threshold")
     @classmethod
@@ -192,163 +196,11 @@ class _CountOptions(StepParams):
         return COLOCALIZATION_THRESHOLDS.get(self.colocalization_method)
 
 
-class CountParams(_CountOptions):
-    """What the count step is asked for.
-
-    Attributes:
-        predictions_dir: Directory of the prediction files, one per section.
-        annotations_dir: Directory of the annotation files of the same
-            sections.
-        output_dir: Where the tables are written.
-        pixel_size_um: Size in micrometres of one pixel of the images the
-            cells were detected on.
-        include_layers: Whether layers are counted as regions of their own
-            or as part of the area above them.
-        colocalization_method: The rule by which cells of two channels are
-            the same cell.
-        colocalization_threshold: The threshold of that rule: micrometres for
-            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
-            below 1 for ``iou``. None takes the one of
-            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
-    """
-
-    predictions_dir: Path
-    annotations_dir: Path
-    output_dir: Path
-    pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
-
-    def input_errors(self) -> list[str]:
-        errors: list[str] = []
-        if not self.predictions_dir.is_dir():
-            errors.append(f"Predictions directory does not exist: {self.predictions_dir}")
-        if not self.annotations_dir.is_dir():
-            errors.append(f"Annotations directory does not exist: {self.annotations_dir}")
-        return errors
-
-
 class CollateParams(StepParams):
     """What the collate step is asked for.
 
     Attributes:
-        input_csv: The count file to collate, or several of them.
-        output_dir: Where the table is written.
         include_layers: Whether layers keep rows of their own.
     """
 
-    input_csv: Path | list[Path]
-    output_dir: Path
     include_layers: bool = False
-
-    @property
-    def input_csvs(self) -> list[Path]:
-        """The count files, in the order given."""
-        return self.input_csv if isinstance(self.input_csv, list) else [self.input_csv]
-
-    def input_errors(self) -> list[str]:
-        if not self.input_csvs:
-            return ["No input CSV was given"]
-        return [
-            f"Input CSV does not exist: {path}" for path in self.input_csvs if not path.is_file()
-        ]
-
-
-class ProjectStepParams(StepParams):
-    """What a step run in a project is asked for.
-
-    Attributes:
-        project: The folder of the project.
-        sections: The stems of the sections to run the step for; every
-            section of the project when None.
-        force: Whether a section is done again though the project says it is
-            done as it would be done now.
-    """
-
-    project: Path
-    sections: list[str] | None = None
-    force: bool = False
-
-
-class MaxProjectionProjectParams(ProjectStepParams):
-    pass
-
-
-class SharpenProjectParams(ProjectStepParams):
-    equalize: bool = True
-    radius: float = 3.0
-    amount: float = 2.0
-
-
-class _WholeProjectParams(ProjectStepParams):
-    """What a step that works on all sections of a project together is asked for.
-
-    Its table holds every section, so it is never run for some of them.
-    """
-
-    @field_validator("sections")
-    @classmethod
-    def _no_sections(cls, sections: list[str] | None) -> None:
-        if sections is not None:
-            raise ValueError("this step runs for the whole project and takes no sections")
-
-
-class EstimateProjectParams(_WholeProjectParams):
-    """What the estimate step is asked for in a project."""
-
-    model_path: Path | None = None
-    uncertainty: bool = False
-
-
-class AlignProjectParams(ProjectStepParams):
-    """What the align step is asked for in a project.
-
-    Attributes:
-        alignments: Where sections lie, each named by its stem. A section
-            without one is placed where the estimate step put it.
-        positions_atlas: As in :class:`AlignParams`.
-        polarity: How the images show their tissue; what the project states
-            when None.
-    """
-
-    alignments: list[SliceAlignment] | None = None
-    positions_atlas: PositionAtlas | None = None
-    polarity: PolaritySetting | None = None
-
-
-class DetectProjectParams(ProjectStepParams):
-    """What the detect step is asked for in a project.
-
-    Attributes:
-        model_path: The weights of the detection model; the file the
-            settings name in the models folder when None.
-    """
-
-    model_path: Path | None = None
-
-
-class CountProjectParams(_WholeProjectParams, _CountOptions):
-    """What the count step is asked for in a project.
-
-    Attributes:
-        pixel_size_um: Size of a pixel in micrometres; what the project
-            states when None.
-    """
-
-    pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-
-
-class CollateProjectParams(ProjectStepParams):
-    include_layers: bool = False
-
-
-_Asked = TypeVar("_Asked", bound=ProjectStepParams)
-
-
-def expect(params: ProjectStepParams, model: type[_Asked]) -> _Asked:
-    """Return ``params`` as the model a step takes in a project.
-
-    Raises:
-        TypeError: If they are of another model.
-    """
-    if not isinstance(params, model):
-        raise TypeError(f"{type(params).__name__} given where {model.__name__} is taken")
-    return params

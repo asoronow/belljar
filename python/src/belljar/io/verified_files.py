@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MANIFEST_NAME",
+    "AtlasUnavailableError",
     "FileMismatchError",
     "FileState",
     "FileStatus",
@@ -70,6 +71,18 @@ def file_identity(path: Path | None) -> list[Any] | None:
     except OSError:
         return [str(path), None, None]
     return [str(path), stat.st_size, stat.st_mtime_ns]
+
+
+class AtlasUnavailableError(OSError):
+    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded.
+
+    Attributes:
+        atlas_name: The name of the atlas.
+    """
+
+    def __init__(self, message: str, atlas_name: str) -> None:
+        super().__init__(message)
+        self.atlas_name = atlas_name
 
 
 class RegisteredFileError(Exception):

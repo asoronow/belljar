@@ -15,20 +15,19 @@ from skimage.filters import unsharp_mask
 from skimage.morphology import disk, white_tophat
 
 from belljar.io.atomic import written_whole
-from belljar.io.formats import check_unique_stems, is_tiff, list_images, section_stem
+from belljar.io.formats import is_tiff
 from belljar.io.tiff_files import read_tiff, write_tiff
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import SharpenParams, SharpenProjectParams, expect
-from belljar.types import StepResult
+from belljar.pipeline.params import SharpenParams
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
+    from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
 
@@ -115,65 +114,13 @@ def sharpen_image(
 class SharpenStep(PipelineStep[SharpenParams]):
     """Sharpen the images cells are detected in."""
 
-    @property
-    def name(self) -> str:
-        return "Sharpen"
-
-    def run(self, progress: Progress, params: SharpenParams) -> StepResult:
-        input_dir = params.input_dir
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        equalize = params.equalize
-        radius = params.radius
-        amount = params.amount
-
-        files = list_images(input_dir)
-        if not files:
-            return StepResult(
-                success=False,
-                errors=["No supported image files found in input directory"],
-            )
-        try:
-            check_unique_stems(files)
-        except ValueError as e:
-            return StepResult(success=False, errors=[str(e)])
-
-        warnings: list[str] = []
-        processed = 0
-
-        for i, file_path in enumerate(files):
-            progress.raise_if_cancelled()
-            section = section_stem(file_path)
-            progress.report(i, len(files), f"Sharpening {file_path.name}", section=section)
-            try:
-                img = _read(file_path)
-                result = sharpen_image(img, equalize=equalize, radius=radius, amount=amount)
-                with written_whole(output_dir / f"{section}.tif") as part:
-                    write_tiff(part, result)
-                processed += 1
-            except Exception as e:
-                warnings.append(f"Failed to process {file_path.name}: {e}")
-                logger.warning("Failed to process %s: %s", file_path.name, e)
-
-        progress.report(len(files), len(files), "Done")
-
-        return StepResult(
-            success=processed > 0,
-            output_path=str(output_dir),
-            metrics={"files_processed": processed, "files_total": len(files)},
-            warnings=warnings,
-        )
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    def run_sections(
+        self, progress: Progress, params: SharpenParams, run: ProjectRun
     ) -> StepResult:
-        asked = expect(params, SharpenProjectParams)
-
         def sharpen(planned: Planned) -> dict[str, Any]:
             img = _read(planned.inputs["image"])
             result = sharpen_image(
-                img, equalize=asked.equalize, radius=asked.radius, amount=asked.amount
+                img, equalize=params.equalize, radius=params.radius, amount=params.amount
             )
             with written_whole(planned.output) as part:
                 write_tiff(part, result)

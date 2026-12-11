@@ -164,7 +164,5 @@ class StepResult:
     # Of a run in a project: what became of every section asked for, each as
     # {"section", "outcome": "done" | "skipped" | "failed" | "cancelled", "reason", "error"}.
     sections: list[dict[str, Any]] | None = None
-    # Why a run could do nothing, as a code, and in a sentence that names no command; ``errors``
-    # keep the wording of the command line.
+    # Why a run could do nothing, as a code; ``errors`` hold the sentence.
     reason: str | None = None
-    shown: str | None = None

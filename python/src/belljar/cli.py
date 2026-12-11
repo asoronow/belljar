@@ -1,19 +1,8 @@
-"""Command-line interface for the belljar pipeline.
-
-Provides subcommands for each pipeline step, a full pipeline run,
-and the JSON-RPC server. Every subcommand builds the same params model
-the JSON-RPC server builds, so the two entry points validate identically.
+"""Command-line interface of belljar.
 
 Usage:
-    belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
-    belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
+    belljar run --project FOLDER [--model-path model.pt] [--detection-model yolo.pt]
         [--polarity brightfield] [--age-range p11_17] [--no-fetch]
-    belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
-    belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
-        --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
-    belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
-    belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
-        --detection-model yolo.pt --pixel-size-um UM
     belljar server
     belljar models status
     belljar models fetch
@@ -38,25 +27,17 @@ from belljar.io.verified_files import ensure_files, file_status
 from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
     IOU_THRESHOLD_FLOOR,
-    AlignParams,
-    CollateParams,
     ColocalizationMethod,
     CountParams,
-    DetectParams,
-    EstimateParams,
-    MaxProjectionParams,
     PolaritySetting,
-    SharpenParams,
-    StepParams,
 )
 from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import params_model, step_class
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
     from belljar.io.verified_files import RegisteredFile
-    from belljar.pipeline.base import PipelineStep
     from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
@@ -81,144 +62,6 @@ class _ConsoleProgress(NoProgress):
 _progress = _ConsoleProgress()
 
 
-class InputError(Exception):
-    """An input file could not be read or does not have the expected shape."""
-
-
-def _load_estimates(estimates_path: Path) -> dict[str, Any]:
-    """Read from an estimates file what the align step takes from it.
-
-    Returns:
-        Its ``alignments`` and, when the file names it, the
-        ``positions_atlas`` their positions are stated in.
-    """
-    try:
-        with open(estimates_path) as f:
-            data = json.load(f)
-    except (OSError, ValueError) as e:
-        raise InputError(f"Could not read {estimates_path}: {e}") from e
-    if not isinstance(data, dict) or "alignments" not in data:
-        raise InputError(f"{estimates_path} has no 'alignments' list")
-    return {key: data[key] for key in ("alignments", "positions_atlas") if key in data}
-
-
-def _max_projection_params(args: argparse.Namespace) -> StepParams:
-    return MaxProjectionParams(input_dir=args.input_dir, output_dir=args.output_dir)
-
-
-def _sharpen_params(args: argparse.Namespace) -> StepParams:
-    return SharpenParams(
-        input_dir=args.input_dir,
-        output_dir=args.output_dir,
-        equalize=args.equalize,
-        radius=args.radius,
-        amount=args.amount,
-    )
-
-
-def _estimate_params(args: argparse.Namespace) -> StepParams:
-    return EstimateParams(
-        input_dir=args.input_dir,
-        output_dir=args.output_dir,
-        model_path=args.model_path,
-        uncertainty=args.uncertainty,
-        hemisphere=args.hemisphere,
-    )
-
-
-def _align_params(args: argparse.Namespace) -> StepParams:
-    return _align_params_from(
-        args.input_dir, args.output_dir, args.estimates, args.polarity, args.pixel_size_um
-    )
-
-
-def _align_params_from(
-    input_dir: Path, output_dir: Path, estimates: Path, polarity: str, pixel_size_um: float | None
-) -> AlignParams:
-    return AlignParams.model_validate(
-        {
-            "input_dir": input_dir,
-            "output_dir": output_dir,
-            **_load_estimates(estimates),
-            "polarity": polarity,
-            "pixel_size_um": pixel_size_um,
-        }
-    )
-
-
-def _detect_params(args: argparse.Namespace) -> StepParams:
-    return DetectParams(
-        input_dir=args.input_dir,
-        output_dir=args.output_dir,
-        model_path=args.model_path,
-        save_visualizations=not args.no_visualizations,
-    )
-
-
-def _count_params(args: argparse.Namespace) -> StepParams:
-    return _count_params_from(args.predictions_dir, args.annotations_dir, args.output_dir, args)
-
-
-def _count_params_from(
-    predictions_dir: Path, annotations_dir: Path, output_dir: Path, args: argparse.Namespace
-) -> CountParams:
-    # An option that was not given is left out, so that the model reports a pixel size as
-    # missing and takes its own colocalization rule and threshold.
-    options = {
-        "pixel_size_um": args.pixel_size_um,
-        "colocalization_method": args.colocalization,
-        "colocalization_threshold": args.colocalization_threshold,
-    }
-    return CountParams.model_validate(
-        {
-            "predictions_dir": predictions_dir,
-            "annotations_dir": annotations_dir,
-            "output_dir": output_dir,
-            "include_layers": args.include_layers,
-            **{name: value for name, value in options.items() if value is not None},
-        }
-    )
-
-
-def _collate_params(args: argparse.Namespace) -> StepParams:
-    return CollateParams(
-        input_csv=args.input_csv,
-        output_dir=args.output_dir,
-        include_layers=args.include_layers,
-    )
-
-
-_PARAM_BUILDERS: dict[str, Callable[[argparse.Namespace], StepParams]] = {
-    "max_projection": _max_projection_params,
-    "sharpen": _sharpen_params,
-    "estimate": _estimate_params,
-    "align": _align_params,
-    "detect": _detect_params,
-    "count": _count_params,
-    "collate": _collate_params,
-}
-
-
-def build_step_params(args: argparse.Namespace) -> StepParams:
-    """Build the params model for the subcommand in ``args``."""
-    return _PARAM_BUILDERS[args.command](args)
-
-
-def _make_step(step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
-    return step_class(step_name)(config)
-
-
-def _execute(step: PipelineStep[Any], params: StepParams) -> bool:
-    """Validate then run one step, logging the outcome."""
-    errors = params.input_errors()
-    if errors:
-        for err in errors:
-            logger.error("Validation error: %s", err)
-        return False
-
-    return _logged(step.name, step.run(_progress, params))
-
-
 def _logged(name: str, result: StepResult) -> bool:
     """Log the outcome of a step and tell whether it succeeded."""
     if result.success:
@@ -238,45 +81,13 @@ def _logged(name: str, result: StepResult) -> bool:
     return result.success
 
 
-def _run_step(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Run a single pipeline step from CLI args."""
-    try:
-        params = build_step_params(args)
-    except ValidationError as e:
-        logger.error("Invalid arguments: %s", e)
-        return 1
-    except InputError as e:
-        logger.error("%s", e)
-        return 1
-    return 0 if _execute(_make_step(args.command, config), params) else 1
-
-
-def _run_full_pipeline(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Run estimate -> align -> detect -> count -> collate; 1 on any failure."""
-    try:
-        if args.project is not None:
-            return _run_project_steps(args, config)
-        if args.input_dir is None or args.output_dir is None:
-            logger.error("run takes --project, or --input-dir with --output-dir")
-            return 1
-        if args.detection_model is None and args.detections_dir is None:
-            logger.error("one of --detection-model and --detections-dir is required")
-            return 1
-        return _run_pipeline_steps(args, config)
-    except ValidationError as e:
-        logger.error("Invalid arguments: %s", e)
-        return 1
-    except InputError as e:
-        logger.error("%s", e)
-        return 1
-
-
 def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     """Run the steps in a project, each for the sections it has yet to be run for.
 
     Detection runs when a detection model is given, and the cells of an
     earlier run are counted otherwise.
     """
+    # Imported here: the other commands have no use for the project model.
     from belljar.io.project import ProjectError
     from belljar.pipeline.project_run import run_in_project
 
@@ -302,16 +113,14 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     if args.detection_model is None:
         del steps["detect"]
     for name, options in steps.items():
-        params = project_params_model(name).model_validate({"project": args.project, **options})
+        try:
+            params = params_model(name).model_validate({"project": args.project, **options})
+        except ValidationError as e:
+            logger.error("Invalid arguments: %s", e)
+            return 1
         logger.info("=== %s ===", name)
         try:
-            result = run_in_project(
-                name,
-                config,
-                params,
-                _progress,
-                lambda settings, name=name: _make_step(name, settings),
-            )
+            result = run_in_project(name, config, params, _progress, step_class(name))
         except ProjectError as e:
             logger.error("%s", e)
             return 1
@@ -319,67 +128,6 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
             logger.info("  %s: %s", told["section"], told["outcome"])
         if not _logged(name, result):
             return 1
-    return 0
-
-
-def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """``--detections-dir`` reuses existing detection results in place of detect."""
-    input_dir: Path = args.input_dir
-    output_dir: Path = args.output_dir
-
-    estimates_dir = output_dir / "estimates"
-    aligned_dir = output_dir / "aligned"
-    detections_dir: Path = args.detections_dir or output_dir / "detections"
-    counts_dir = output_dir / "counts"
-    results_dir = output_dir / "results"
-    # Built before anything is written, so that a run without a pixel size leaves no trace.
-    count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    logger.info("=== Step 1/5: Estimate ===")
-    estimate = EstimateParams(
-        input_dir=input_dir,
-        output_dir=estimates_dir,
-        model_path=args.model_path,
-        uncertainty=args.uncertainty,
-    )
-    if not _execute(_make_step("estimate", config), estimate):
-        return 1
-
-    logger.info("=== Step 2/5: Align ===")
-    align = _align_params_from(
-        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity, args.pixel_size_um
-    )
-    if not _execute(_make_step("align", config), align):
-        return 1
-
-    if args.detections_dir is None:
-        logger.info("=== Step 3/5: Detect ===")
-        detect = DetectParams(
-            input_dir=input_dir,
-            output_dir=detections_dir,
-            model_path=args.detection_model,
-        )
-        if not _execute(_make_step("detect", config), detect):
-            return 1
-    else:
-        logger.info("=== Step 3/5: Detect (using %s) ===", detections_dir)
-
-    logger.info("=== Step 4/5: Count ===")
-    if not _execute(_make_step("count", config), count):
-        return 1
-
-    logger.info("=== Step 5/5: Collate ===")
-    collate = CollateParams(
-        input_csv=counts_dir / "count_results.csv",
-        output_dir=results_dir,
-        include_layers=args.include_layers,
-    )
-    if not _execute(_make_step("collate", config), collate):
-        return 1
-
-    logger.info("=== Pipeline complete ===")
-    logger.info("Results: %s", results_dir)
     return 0
 
 
@@ -530,11 +278,6 @@ def _add_count_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: str) -> None:
-    parser.add_argument("--input-dir", type=Path, required=True, help=input_help)
-    parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
-
-
 def _add_age_range_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--age-range",
@@ -582,117 +325,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    sections_help = "Directory of tissue section images."
-
-    mxp = subparsers.add_parser("max_projection", help="Max-project z-stacks to 2D images.")
-    _add_io_dirs(mxp, "Directory of z-stack TIFFs.", "Output directory for projected images.")
-
-    shp = subparsers.add_parser("sharpen", help="Sharpen tissue images.")
-    _add_io_dirs(shp, sections_help, "Output directory for sharpened images.")
-    shp.add_argument("--equalize", action="store_true", help="Apply CLAHE before sharpening.")
-    shp.add_argument("--radius", type=float, default=3.0, help="Unsharp mask radius.")
-    shp.add_argument("--amount", type=float, default=2.0, help="Unsharp mask amount.")
-
-    est = subparsers.add_parser("estimate", help="Estimate slice positions and angles.")
-    _add_io_dirs(est, sections_help, "Output directory for estimates JSON.")
-    est.add_argument(
-        "--model-path", type=Path, default=None, help="Path to estimator model checkpoint."
-    )
-    est.add_argument(
-        "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."
-    )
-    est.add_argument(
-        "--hemisphere",
-        choices=["W", "L", "R"],
-        default="W",
-        help="What the sections hold: the whole brain (W), its left half (L) or its right (R).",
-    )
-
-    aln = subparsers.add_parser("align", help="Register tissue sections to atlas.")
-    _add_io_dirs(aln, sections_help, "Output directory for registration results.")
-    aln.add_argument(
-        "--estimates", type=Path, required=True, help="Path to estimates.json from estimate step."
-    )
-    aln.add_argument(
-        "--pixel-size-um",
-        type=float,
-        default=None,
-        metavar="UM",
-        help=(
-            "Size in micrometres of one pixel of the section images, a finite number above "
-            "zero. The label file of each section then states it."
-        ),
-    )
-    _add_align_options(aln)
-
-    det = subparsers.add_parser("detect", help="Detect cells in tissue sections.")
-    _add_io_dirs(det, sections_help, "Output directory for detection results.")
-    det.add_argument(
-        "--model-path", type=Path, required=True, help="Path to the YOLO detection model."
-    )
-    det.add_argument(
-        "--no-visualizations", action="store_true", help="Skip writing detection overlay PNGs."
-    )
-
-    cnt = subparsers.add_parser("count", help="Count detected cells per brain region.")
-    cnt.add_argument(
-        "--predictions-dir",
-        type=Path,
-        required=True,
-        help="Directory of the detect step's <section>.json files.",
-    )
-    cnt.add_argument(
-        "--annotations-dir",
-        type=Path,
-        required=True,
-        help=(
-            "Directory of the align step's Annotation_<section>.tif files. The .npy files of "
-            "an earlier version and the .pkl files of the desktop app are read as well."
-        ),
-    )
-    cnt.add_argument(
-        "--output-dir", type=Path, required=True, help="Output directory for count results."
-    )
-    cnt.add_argument(
-        "--include-layers", action="store_true", help="Count cortical layers separately."
-    )
-    _add_count_options(cnt)
-
-    col = subparsers.add_parser("collate", help="Collate counts into summary CSV.")
-    col.add_argument(
-        "--input-csv",
-        type=Path,
-        required=True,
-        nargs="+",
-        metavar="CSV",
-        help=(
-            "count_results.csv from the count step; several files are added up into one "
-            "table. A file in the layout of earlier versions is read as well, and its rows "
-            "are marked one_level in the rollup column."
-        ),
-    )
-    col.add_argument(
-        "--output-dir", type=Path, required=True, help="Output directory for summary CSV."
-    )
-    col.add_argument(
-        "--include-layers", action="store_true", help="Keep cortical layers as separate rows."
-    )
-
     run = subparsers.add_parser(
         "run", help="Run the full pipeline (estimate -> align -> detect -> count -> collate)."
     )
     run.add_argument(
         "--project",
         type=Path,
-        default=None,
+        required=True,
         help=(
             "Folder of a project: the steps read and write its files, and each does only the "
-            "sections it has yet to be run for. Takes the place of --input-dir and --output-dir."
+            "sections it has yet to be run for."
         ),
-    )
-    run.add_argument("--input-dir", type=Path, default=None, help=sections_help)
-    run.add_argument(
-        "--output-dir", type=Path, default=None, help="Output directory for all results."
     )
     run.add_argument(
         "--model-path", type=Path, default=None, help="Path to estimator model checkpoint."
@@ -700,12 +343,13 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."
     )
-    detection_source = run.add_mutually_exclusive_group()
-    detection_source.add_argument(
-        "--detection-model", type=Path, help="Path to the YOLO detection model."
-    )
-    detection_source.add_argument(
-        "--detections-dir", type=Path, help="Existing detection files; skips the detect step."
+    run.add_argument(
+        "--detection-model",
+        type=Path,
+        help=(
+            "Path to the YOLO detection model. Without it no cells are detected, and the "
+            "cells of an earlier run are counted."
+        ),
     )
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
@@ -791,15 +435,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.align.fetch_weights = False
 
     if args.command == "run":
-        return _run_full_pipeline(args, config)
+        return _run_project_steps(args, config)
 
     if args.command == "models":
         return _run_models(args, config)
 
-    if args.command == "atlas":
-        return _run_atlas(args, config)
-
-    return _run_step(args, config)
+    return _run_atlas(args, config)
 
 
 if __name__ == "__main__":

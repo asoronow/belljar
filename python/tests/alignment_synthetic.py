@@ -4,8 +4,8 @@ The atlas is a volume whose every plane holds the synthetic atlas slice in its
 left half and the mirror of it in its right, so the section of the synthetic
 slide lies in the left hemisphere of any plane. The models are the stand-ins
 of :mod:`tests.registration_synthetic`, put where the step loads the real
-ones from their weight files. :func:`run_step` takes the step over a
-directory of such slides once, for every test that reads what it wrote.
+ones from their weight files. `run_step` takes the step over a project of
+such slides once, for every test that reads what it wrote.
 """
 
 from __future__ import annotations
@@ -27,9 +27,12 @@ from belljar.config import (
 )
 from belljar.io import model_files
 from belljar.io.model_files import WeightFile
+from belljar.io.project import Project
 from belljar.pipeline import align as align_module
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
+from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.project_run import run_in_project
 from tests import registration_synthetic as synthetic
 from tests.atlas_source import ArrayAtlas
 from tests.progress_recording import RecordingProgress
@@ -46,10 +49,10 @@ PLANES = 8
 # The plane and the hemisphere the synthetic section lies in, in either tilt model.
 SLICE: dict[str, Any] = {"ap_position": 4.0, "x_angle": 0.0, "y_angle": 0.0, "hemisphere": "L"}
 
-# The sections of :func:`run_step` in the order of their alignments: a section without tissue
-# between two that have it, one whose image is missing, and a brightfield image last.
-ALIGNED = ["intact", "torn", "brightfield"]
-NAMES = ["intact", "blank", "torn", "absent", "brightfield"]
+# The sections of `run_step` in the order a project keeps them: a section without tissue
+# first, a brightfield image, and two that have bright tissue.
+ALIGNED = ["brightfield", "intact", "torn"]
+NAMES = ["blank", *ALIGNED]
 THREADS_BEFORE, THREADS_OF_THE_STEP = 3, 2
 
 SAM_FILE, SAM_BODY = "sam_stand_in.pth", b"stand-in for the segmentation weights\n" * 20
@@ -185,17 +188,47 @@ def write_slides(folder: Path, names: list[str]) -> Path:
     return folder
 
 
-def params(input_dir: Path, output_dir: Path, names: list[str], **more: Any) -> AlignParams:
-    """The parameters of a run of the step over the named sections."""
-    return AlignParams.model_validate(
-        {
-            "input_dir": input_dir,
-            "output_dir": output_dir,
-            "alignments": rows(names),
-            "positions_atlas": POSITIONS_ATLAS,
-            **more,
-        }
+def align(
+    root: Path,
+    names: list[str],
+    settings: BelljarConfig,
+    progress: Any = None,
+    step: AlignStep | None = None,
+    **asked: Any,
+) -> StepResult:
+    """Align the named slides in the project at ``root/brain``, made of them when not there.
+
+    The positions are those of `rows` unless ``asked`` gives others, stated
+    in the planes of `atlas`.
+    """
+    folder = root / "brain"
+    if not (folder / "project.json").exists():
+        slides = write_slides(root / "sections", names)
+        Project.create(folder, [slides / f"{name}.png" for name in names])
+    step = step or AlignStep(settings, atlas_provider=atlas())
+    return run_in_project(
+        "align",
+        settings,
+        AlignParams.model_validate(
+            {
+                "project": folder,
+                "alignments": rows(names),
+                "positions_atlas": POSITIONS_ATLAS,
+                **asked,
+            }
+        ),
+        progress or NoProgress(),
+        lambda config: step,
     )
+
+
+def summaries(root: Path) -> dict[str, dict[str, Any]]:
+    """What the project at ``root/brain`` keeps of each section the align step did."""
+    return {
+        section.stem: section.steps["align"].summary
+        for section in Project.open(root / "brain").state.sections
+        if "align" in section.steps and section.steps["align"].status == "done"
+    }
 
 
 @dataclass
@@ -204,8 +237,8 @@ class Run:
 
     Attributes:
         result: What the step returned.
+        root: The directory the project of the run is under, as ``brain``.
         home: The home directory of the run, with the stand-in weights.
-        sections_dir: The directory of the slides.
         output_dir: The directory the step wrote into.
         models: What the step loaded in place of the models.
         progress: What the step reported.
@@ -213,8 +246,8 @@ class Run:
     """
 
     result: StepResult
+    root: Path
     home: Path
-    sections_dir: Path
     output_dir: Path
     models: StandInModels
     progress: RecordingProgress
@@ -224,14 +257,13 @@ class Run:
 def run_step(root: Path) -> Run:
     """Run the step over the sections of ``NAMES`` with the stand-in models, under ``root``.
 
-    The slides of every name but ``absent`` are written, so the sections of
-    ``ALIGNED`` come out aligned. torch has ``THREADS_BEFORE`` threads when
-    the step starts and the settings give the step ``THREADS_OF_THE_STEP``;
-    the number the session had is restored afterwards.
+    The sections of ``ALIGNED`` come out aligned. torch has
+    ``THREADS_BEFORE`` threads when the step starts and the settings give
+    the step ``THREADS_OF_THE_STEP``; the number the session had is restored
+    afterwards.
     """
     home = root / "home"
     place_weights(home)
-    sections = write_slides(root / "sections", [name for name in NAMES if name != "absent"])
     progress = RecordingProgress()
     settings = config(
         home, align=AlignConfig(fetch_weights=False, torch_threads=THREADS_OF_THE_STEP)
@@ -242,14 +274,13 @@ def run_step(root: Path) -> Run:
         models = stand_in_loaders(patch)
         torch.set_num_threads(THREADS_BEFORE)
         try:
-            result = AlignStep(settings, atlas_provider=atlas()).run(
-                progress,
-                params(sections, root / "aligned", NAMES),
-            )
+            result = align(root, NAMES, settings, progress)
             threads_after = torch.get_num_threads()
         finally:
             torch.set_num_threads(threads_of_the_session)
-    return Run(result, home, sections, root / "aligned", models, progress, threads_after)
+    return Run(
+        result, root, home, root / "brain" / "annotations", models, progress, threads_after
+    )
 
 
 def _weight(body: bytes, file_name: str) -> WeightFile:

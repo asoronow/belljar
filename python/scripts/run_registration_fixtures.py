@@ -118,11 +118,11 @@ import belljar
 from belljar.atlas.factory import create_atlas_provider
 from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
+from belljar.io.formats import list_images
 from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import load_annotation
-from belljar.pipeline.params import AlignParams
-from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.progress import NoProgress, StepError
 from belljar.types import SliceAlignment
 from belljar_dev.align_run import evaluate_align, write_evaluation
 
@@ -1279,21 +1279,26 @@ def _align(
     if not pending:
         return {}
 
-    params = AlignParams(
-        input_dir=sections_dir,
-        output_dir=aligned,
-        alignments=[alignment_of(key, manifest["sections"][key]) for key in pending],
-        polarity=POLARITY,
-    )
-    result = AlignStep(config).run(_SaidProgress(), params)
-    if not result.success and not result.warnings:
-        raise RuntimeError("; ".join(result.errors))
+    image_of: dict[str, Path] = {}
+    for image in list_images(sections_dir):
+        image_of.setdefault(image.stem, image)
+    progress = _SaidProgress()
     failed: dict[str, str] = {}
-    for key in pending:
-        report, why = aligned_report(aligned, key)
-        if report is None:
-            warned = [w for w in result.warnings if f" {key}:" in w or w.endswith(f" {key}")]
-            failed[key] = warned[0] if warned else why
+    try:
+        with AlignStep(config).aligning(progress) as aligner:
+            for index, key in enumerate(pending):
+                progress.report(index, len(pending), f"Registering {key}", section=key)
+                try:
+                    aligner.align_file(
+                        image_of[key],
+                        alignment_of(key, manifest["sections"][key]),
+                        aligned,
+                        POLARITY,
+                    )
+                except Exception as error:
+                    failed[key] = f"Failed to register {key}: {error}"
+    except StepError as error:
+        raise RuntimeError(str(error)) from error
     return failed
 
 

@@ -17,14 +17,22 @@ B and 2 outside the tissue. Channel 1 has 1 cell in layer 1, 1 in area B and
 from __future__ import annotations
 
 import csv
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from belljar.config import BelljarConfig
 from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, encode_label_file
-from belljar.types import DetectionResult
+from belljar.io.project import Project
+from belljar.pipeline.count import CountStep
+from belljar.pipeline.params import CountParams
+from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.project_run import run_in_project
+from belljar.types import DetectionResult, StepResult
 from tests.atlas_source import ArrayAtlas
+from tests.project_images import write_png
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -120,6 +128,34 @@ def write_labels(
     path = directory / f"Annotation_{name}.tif"
     path.write_bytes(encode_label_file(image, described, sides))
     return path
+
+
+def count_in_project(
+    root: Path, of_atlas: ArrayAtlas | None = None, progress: Any = None, **asked: Any
+) -> StepResult:
+    """Count the sections written under ``root`` in a project made of them at ``root/project``.
+
+    The tables are in ``root/project/counts``.
+    """
+    folder = root / "project"
+    stems = sorted(path.stem for path in (root / "detections").glob("*.json"))
+    if not (folder / "project.json").exists():
+        raw = root / "raw"
+        raw.mkdir(exist_ok=True)
+        images = [write_png(raw / f"{stem}.png") for stem in stems]
+        Project.create(folder, images, detection_images=images)
+    for source, target in (("detections", "detections"), ("aligned", "annotations")):
+        shutil.copytree(root / source, folder / target, dirs_exist_ok=True)
+    of_atlas = of_atlas or atlas()
+    return run_in_project(
+        "count",
+        BelljarConfig(home_dir=root / "home"),
+        CountParams.model_validate(
+            {"project": folder, "pixel_size_um": PIXEL_SIZE_UM, **asked}
+        ),
+        progress or NoProgress(),
+        lambda config: CountStep(config, atlas_provider=of_atlas),
+    )
 
 
 def read_table(path: Path) -> list[dict[str, str]]:

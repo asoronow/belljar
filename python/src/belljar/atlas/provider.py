@@ -27,6 +27,7 @@ from belljar.atlas.source import (
     painted_reference_has_no_volume,
 )
 from belljar.config import ADULT, AGE_RANGE_ATLASES, DEMBA_ATLAS_PREFIX
+from belljar.io.verified_files import AtlasUnavailableError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -45,18 +46,6 @@ def known_atlas_name(name: str) -> AtlasName:
             f"such as {', '.join(KNOWN_ATLAS_NAMES[:3])}"
         )
     return cast("AtlasName", name)
-
-
-class AtlasUnavailableError(OSError):
-    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded.
-
-    Attributes:
-        atlas_name: The name of the atlas.
-    """
-
-    def __init__(self, message: str, atlas_name: str) -> None:
-        super().__init__(message)
-        self.atlas_name = atlas_name
 
 
 def fetch_command(atlas_name: str) -> str:

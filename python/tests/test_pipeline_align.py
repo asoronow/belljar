@@ -1,8 +1,9 @@
-"""The align step over a directory of synthetic slides, with stand-ins for the loaded models."""
+"""The align step over a project of synthetic slides, with stand-ins for the loaded models."""
 
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -12,9 +13,6 @@ import pytest
 from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, read_label_description, read_labels
 from belljar.pipeline.align import AlignStep
-from belljar.pipeline.count import CountStep
-from belljar.pipeline.params import AlignParams, CountParams
-from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.section_alignment import (
     MIN_OUTLINE_DICE,
     position_wants_checking,
@@ -24,6 +22,7 @@ from belljar.pipeline.shared_models import SharedModels
 from belljar.registration.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
 from belljar.types import DetectionResult
 from tests import alignment_synthetic as world
+from tests import count_synthetic
 from tests import registration_synthetic as synthetic
 from tests.alignment_synthetic import (
     ALIGNED,
@@ -51,19 +50,14 @@ def stand_ins(monkeypatch: pytest.MonkeyPatch) -> world.StandInModels:
     return world.stand_in_loaders(monkeypatch)
 
 
-@pytest.fixture
-def sections(tmp_path: Path) -> Path:
-    return world.write_slides(tmp_path / "sections", ["intact", "brightfield"])
-
-
 class TestRun:
     def test_every_section_with_an_image_and_a_section_on_it_is_aligned(self, run: Run) -> None:
         result = run.result
 
         assert result.success and result.errors == []
         assert result.output_path == str(run.output_dir)
-        assert result.metrics["sections_processed"] == len(ALIGNED)
-        assert result.metrics["sections_total"] == len(NAMES)
+        assert result.metrics["sections_done"] == len(ALIGNED)
+        assert result.metrics["sections_failed"] == len(NAMES) - len(ALIGNED)
 
     def test_each_aligned_section_has_its_labels_and_report_and_the_others_none(
         self, run: Run
@@ -80,29 +74,23 @@ class TestRun:
             assert set(np.unique(labels)) <= {0, *synthetic.STRUCTURES}
             assert (labels == synthetic.STRIATUM).sum() > 1000
 
-    def test_metrics_carry_a_row_per_aligned_section(self, run: Run) -> None:
-        rows = run.result.metrics["per_section"]
+    def test_project_keeps_the_summary_of_each_aligned_section(self, run: Run) -> None:
+        kept = world.summaries(run.root)
 
-        assert [row["section"] for row in rows] == ALIGNED
-        for row in rows:
-            assert list(row) == [
-                "section",
-                "method",
-                "candidate",
-                "check_folding",
-                "check_position",
-                "outline_dice",
-                "seconds",
-            ]
-            assert row == section_summary(_report(run.output_dir, row["section"]))
-            assert row["method"] == "dense"
-            assert row["check_folding"] is False and row["check_position"] is False
-            assert row["outline_dice"] > 0.95
-            assert 0 < row["seconds"] < 60
-        by_name = {row["section"]: row for row in rows}
-        assert by_name["intact"]["candidate"] == "first"
-        assert by_name["torn"]["candidate"] in ("cut", "cut_refit")
-        json.dumps(run.result.metrics, allow_nan=False)
+        assert list(kept) == ALIGNED
+        for name, summary in kept.items():
+            row = section_summary(_report(run.output_dir, name))
+            assert list(summary) == [*list(row)[1:], "digest"]
+            assert {**summary, "section": name, "seconds": row["seconds"]} == {
+                **row,
+                "digest": summary["digest"],
+            }
+            assert summary["method"] == "dense"
+            assert summary["check_folding"] is False and summary["check_position"] is False
+            assert summary["outline_dice"] > 0.95
+            assert 0 < summary["seconds"] < 60
+        assert kept["intact"]["candidate"] == "first"
+        assert kept["torn"]["candidate"] in ("cut", "cut_refit")
 
     def test_reports_are_strict_json_of_the_documented_layout(self, run: Run) -> None:
         def refuse(constant: str) -> None:
@@ -148,11 +136,11 @@ class TestRun:
     def test_section_that_cannot_be_aligned_is_reported_and_the_others_go_on(
         self, run: Run
     ) -> None:
-        failed, absent = run.result.warnings
+        (failed,) = run.result.warnings
 
-        assert failed.startswith("Failed to register blank: none of the 49 candidate masks")
-        assert absent == "No image file found for absent"
-        assert NAMES.index("blank") < NAMES.index("torn") < NAMES.index("brightfield")
+        assert failed.startswith("blank: none of the 49 candidate masks")
+        assert NAMES[0] == "blank"
+        assert sorted(world.summaries(run.root)) == ALIGNED
 
     def test_brightfield_image_is_aligned_as_the_same_section_with_bright_tissue(
         self, run: Run
@@ -173,8 +161,8 @@ class TestRun:
         striatum = read_labels(run.output_dir / "Annotation_intact.tif") == synthetic.STRIATUM
         depth = cv2.distanceTransform(striatum.astype(np.uint8), cv2.DIST_L2, 5)
         y, x = (float(index) for index in np.unravel_index(depth.argmax(), depth.shape))
-        detections = tmp_path / "detections"
-        detections.mkdir()
+        (tmp_path / "detections").mkdir()
+        (tmp_path / "aligned").mkdir()
         for name in ALIGNED:
             detection = DetectionResult(
                 boxes=[[x - 2, y - 2, x + 2, y + 2]],
@@ -182,46 +170,35 @@ class TestRun:
                 image_width=width,
                 image_height=height,
             )
-            (detections / f"Predictions_{name}.json").write_bytes(
+            (tmp_path / "detections" / f"{name}.json").write_bytes(
                 encode_detections([detection])
             )
+            labels = f"Annotation_{name}.tif"
+            shutil.copy(run.output_dir / labels, tmp_path / "aligned" / labels)
 
-        result = CountStep(world.config(run.home), atlas_provider=world.atlas()).run(
-            NoProgress(),
-            CountParams(
-                predictions_dir=detections,
-                annotations_dir=run.output_dir,
-                output_dir=tmp_path / "counts",
-                pixel_size_um=0.65,
-            ),
-        )
+        result = count_synthetic.count_in_project(tmp_path, world.atlas())
 
         assert result.success, result.errors
         assert result.warnings == []
-        assert result.metrics["sections_counted"] == len(ALIGNED)
-        assert result.metrics["total_detections_assigned"] == len(ALIGNED)
-        counts = (tmp_path / "counts" / "count_results.csv").read_text()
+        assert result.metrics["sections_done"] == len(ALIGNED)
+        counts = (tmp_path / "project" / "counts" / "count_results.csv").read_text()
         assert "STR,Striatum" in counts
 
 
 class TestSettings:
     def test_positions_of_another_atlas_are_converted_and_their_sections_named(
-        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+        self, stand_ins: world.StandInModels, tmp_path: Path
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
         stated = {"name": "another_atlas", "planes": 600, "first_plane": 100, "last_plane": 500}
-        params = AlignParams.model_validate(
-            {
-                "input_dir": sections,
-                "output_dir": tmp_path / "aligned",
-                "positions_atlas": stated,
-                "alignments": world.rows(["intact"], ap_position=200.0),
-            }
-        )
 
-        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            NoProgress(), params
+        result = world.align(
+            tmp_path,
+            ["intact"],
+            world.config(home),
+            positions_atlas=stated,
+            alignments=world.rows(["intact"], ap_position=200.0),
         )
 
         assert result.success, result.warnings
@@ -229,9 +206,8 @@ class TestSettings:
             "Check intact: its position, plane 2, was converted from plane 200 of the 600 of "
             "another_atlas"
         ]
-        (row,) = result.metrics["per_section"]
-        assert row["check_position"] is True
-        cut_by = _report(tmp_path / "aligned", "intact")["slice"]
+        assert world.summaries(tmp_path)["intact"]["check_position"] is True
+        cut_by = _report(tmp_path / "brain" / "annotations", "intact")["slice"]
         assert cut_by["ap_position"] == 1.75
         assert cut_by["converted_from"] == {
             "atlas": "another_atlas",
@@ -241,19 +217,18 @@ class TestSettings:
             "ap_position": 200.0,
         }
 
-    def test_label_file_states_the_pixel_size_of_the_params_and_the_atlas_of_the_run(
-        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+    def test_label_file_states_the_image_it_is_of_and_the_atlas_of_the_run(
+        self, stand_ins: world.StandInModels, tmp_path: Path
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
 
-        result = AlignStep(world.config(home), atlas_provider=world.atlas()).run(
-            NoProgress(),
-            world.params(sections, tmp_path / "aligned", ["intact"], pixel_size_um=0.65),
-        )
+        result = world.align(tmp_path, ["intact"], world.config(home))
 
         assert result.success
-        described = read_label_description(tmp_path / "aligned" / "Annotation_intact.tif")
+        described = read_label_description(
+            tmp_path / "brain" / "annotations" / "Annotation_intact.tif"
+        )
         height, width = synthetic.synthetic_slide(torn=False).tissue.shape
         assert described == LabelDescription(
             atlas_name="array_atlas",
@@ -261,39 +236,35 @@ class TestSettings:
             source_width=width,
             source_height=height,
             hemisphere=world.SLICE["hemisphere"],
-            pixel_size_um=0.65,
+            pixel_size_um=None,
             schema=2,
         )
 
-
-class TestInputs:
-    def test_directory_without_images_fails_before_anything_is_loaded(
+    def test_run_without_the_weights_fails_and_says_which_model_is_not_ready(
         self, stand_ins: world.StandInModels, tmp_path: Path
     ) -> None:
-        (tmp_path / "empty").mkdir()
-
-        result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-            NoProgress(), world.params(tmp_path / "empty", tmp_path / "aligned", ["intact"])
-        )
+        result = world.align(tmp_path, ["intact"], world.config(tmp_path / "home"))
 
         assert result.success is False
-        assert result.errors == ["No image files found in input directory"]
+        assert result.reason == "weights_missing"
+        assert result.errors == [
+            "The model Test weights sam_stand_in.pth is not ready on this machine."
+        ]
         assert stand_ins.sam_paths == []
 
 
 class TestSharedModels:
     def test_two_runs_with_one_holder_load_each_model_once(
-        self, stand_ins: world.StandInModels, sections: Path, tmp_path: Path
+        self, stand_ins: world.StandInModels, tmp_path: Path
     ) -> None:
         home = tmp_path / "home"
         world.place_weights(home)
         models = SharedModels()
 
         for _ in range(2):
-            step = AlignStep(world.config(home), atlas_provider=world.atlas(), models=models)
-            result = step.run(
-                NoProgress(), world.params(sections, tmp_path / "aligned", ["intact"])
-            )
+            settings = world.config(home)
+            step = AlignStep(settings, atlas_provider=world.atlas(), models=models)
+            result = world.align(tmp_path, ["intact"], settings, step=step, force=True)
             assert result.success, result.warnings
 
         assert (len(stand_ins.sam_paths), len(stand_ins.dinov2_paths)) == (1, 1)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -17,58 +15,22 @@ from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig
 from belljar.detection.screening import screen_predictions
 from belljar.imaging.polarity import Polarity, decide, from_pixels, to_bright_tissue
-from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
-from belljar.pipeline.params import (
-    AlignParams,
-    CollateParams,
-    CountParams,
-    DetectParams,
-    EstimateParams,
-    MaxProjectionParams,
-    SharpenParams,
-)
-from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.sharpen import SharpenStep
+from belljar.pipeline.max_projection import max_project_file
+from belljar.pipeline.params import AlignParams, CollateParams
 from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from numpy.typing import NDArray
-
-
-def test_inputs_that_are_not_there_are_named_one_message_each(tmp_path: Path) -> None:
-    absent = tmp_path / "absent"
-
-    assert AlignParams(input_dir=absent, output_dir=tmp_path, alignments=[]).input_errors() == [
-        f"Input directory does not exist: {absent}",
-        "alignments list is empty",
-    ]
-    assert EstimateParams(
-        input_dir=tmp_path, output_dir=tmp_path, model_path=absent
-    ).input_errors() == [f"Model file not found: {absent}"]
-    assert DetectParams(
-        input_dir=tmp_path, output_dir=tmp_path, model_path=absent
-    ).input_errors() == [f"Model file does not exist: {absent}"]
-    assert CountParams(
-        predictions_dir=absent, annotations_dir=absent, output_dir=tmp_path, pixel_size_um=0.65
-    ).input_errors() == [
-        f"Predictions directory does not exist: {absent}",
-        f"Annotations directory does not exist: {absent}",
-    ]
-    assert CollateParams(input_csv=absent, output_dir=tmp_path).input_errors() == [
-        f"Input CSV does not exist: {absent}"
-    ]
-    assert MaxProjectionParams(input_dir=absent, output_dir=tmp_path).input_errors() == [
-        f"Input directory does not exist: {absent}"
-    ]
-    assert SharpenParams(input_dir=tmp_path, output_dir=absent).input_errors() == []
 
 
 class TestParamsModels:
     @pytest.mark.parametrize(
         "cls,kwargs",
         [
-            (AlignParams, {"input_dir": "/i", "output_dir": "/o", "alignments": []}),
-            (CollateParams, {"input_csv": "/c", "output_dir": "/o"}),
+            (AlignParams, {"project": "/p", "alignments": []}),
+            (CollateParams, {"project": "/p"}),
         ],
     )
     def test_extra_fields_rejected(self, cls, kwargs) -> None:
@@ -78,8 +40,7 @@ class TestParamsModels:
 
     def test_align_alignments_become_slice_alignments(self) -> None:
         params = AlignParams(
-            input_dir="/i",
-            output_dir="/o",
+            project="/p",
             alignments=[
                 {
                     "section_name": "s0",
@@ -112,35 +73,6 @@ class TestPositionsAtlas:
         assert young.plane_in(adult, 322.0) == 660.0
 
 
-@pytest.fixture
-def config() -> BelljarConfig:
-    return BelljarConfig()
-
-
-@pytest.fixture
-def temp_dirs():
-    """Create temporary input and output directories."""
-    with tempfile.TemporaryDirectory() as input_dir, tempfile.TemporaryDirectory() as output_dir:
-        yield Path(input_dir), Path(output_dir)
-
-
-class TestMaxProjectionStep:
-    def test_processes_2d_image(
-        self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
-    ) -> None:
-        input_dir, output_dir = temp_dirs
-        # Create a simple 2D TIFF
-        img = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
-        cv2.imwrite(str(input_dir / "test.tif"), img)
-
-        step = MaxProjectionStep(config)
-        params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(NoProgress(), params)
-        assert result.success
-        assert result.metrics["files_processed"] == 1
-        assert (output_dir / "test.tif").exists()
-
-
 def _project(tmp_path: Path, name: str, array: np.ndarray, **kwargs) -> np.ndarray:
     src = tmp_path / name
     tiff.imwrite(src, array, **kwargs)
@@ -160,23 +92,6 @@ class TestMaxProjectFile:
         for z in range(12):
             assert projected[10 * z, 20 * z] == 1000 + z
         assert projected.sum() == sum(1000 + z for z in range(12))
-
-
-class TestSharpenStep:
-    def test_run_writes_stem_dot_tif_for_any_extension_spelling(
-        self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
-    ) -> None:
-        input_dir, output_dir = temp_dirs
-        tiff.imwrite(input_dir / "a.TIFF", np.zeros((32, 32), dtype=np.uint8))
-        tiff.imwrite(input_dir / "b..tif", np.zeros((32, 32), dtype=np.uint16))
-
-        step = SharpenStep(config)
-        params = SharpenParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(NoProgress(), params)
-
-        assert result.success
-        assert sorted(p.name for p in output_dir.iterdir()) == ["a.tif", "b.tif"]
-        assert tiff.imread(output_dir / "b.tif").dtype == np.uint16
 
 
 class MockBbox:

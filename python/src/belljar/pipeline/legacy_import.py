@@ -57,6 +57,7 @@ from belljar.io.count_tables import CountTableError, read_count_table, write_cou
 from belljar.io.detection_files import encode_detections, read_desktop_detection_pickle
 from belljar.io.formats import TIFF_EXTENSIONS, section_stem
 from belljar.io.label_files import LabelDescription, encode_label_file
+from belljar.io.positions import estimate_file, write_estimates
 from belljar.io.project import (
     FOLDERS,
     HISTORY_FILE,
@@ -69,7 +70,7 @@ from belljar.io.project import (
     migrate_pickle_alignment,
 )
 from belljar.pipeline.count import load_annotation, one_image, output_stem
-from belljar.pipeline.project_run import estimate_file, imported_summary
+from belljar.pipeline.project_run import imported_summary
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 
 if TYPE_CHECKING:
@@ -397,14 +398,12 @@ def _estimates_table(work: _Import, positions: _Positions | None) -> None:
     placed = work.done.get("estimate", [])
     if positions is None or not placed:
         return
-    table = work.project.output_path("estimate", placed[0])
-    write_json(
-        table,
-        {
-            "alignments": [asdict(positions.of[stem]) for stem in placed],
-            "positions_atlas": asdict(ADULT_POSITION_ATLAS),
-            "metadata": {"total_sections": len(placed), "imported": True},
-        },
+    table = write_estimates(
+        work.project,
+        [asdict(positions.of[stem]) for stem in placed],
+        asdict(ADULT_POSITION_ATLAS),
+        {"total_sections": len(placed), "imported": True},
+        only=(),
     )
     work.written.append(table)
 

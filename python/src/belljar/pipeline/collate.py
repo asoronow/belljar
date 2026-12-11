@@ -26,7 +26,8 @@ from belljar.io.count_tables import (
     write_collated_table,
 )
 from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import CollateParams, CollateProjectParams, expect
+from belljar.pipeline.params import CollateParams
+from belljar.pipeline.progress import StepError
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
@@ -35,7 +36,6 @@ if TYPE_CHECKING:
 
     from belljar.atlas.hierarchy import Region
     from belljar.io.count_tables import CountRow, Rollup
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import ProjectRun
 
@@ -158,42 +158,37 @@ def _collated(rollup: Rollup, channel: int, total: _Sum) -> CollatedRow:
 class CollateStep(PipelineStep[CollateParams]):
     """Collate counting results across sections into a summary."""
 
-    @property
-    def name(self) -> str:
-        return "Collate"
+    def run_sections(
+        self, progress: Progress, params: CollateParams, run: ProjectRun
+    ) -> StepResult:
+        """Collate the table of the counts of a project into its ``counts`` folder.
 
-    def run(self, progress: Progress, params: CollateParams) -> StepResult:
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-        structure_map = self.atlas_provider.structure_map
-
+        The table is small and is written anew by every run; the project
+        keeps no state of it.
+        """
+        counts = run.project.folder / "counts"
+        table = counts / "count_results.csv"
         progress.raise_if_cancelled()
         progress.report(0, 2, "Collating results")
-
         try:
-            rows = collate_counts(params.input_csvs, structure_map, params.include_layers)
-            if not rows:
-                names = ", ".join(path.name for path in params.input_csvs)
-                return StepResult(success=False, errors=[f"No region has a row in {names}"])
-            output_path = output_dir / COLLATED_RESULTS_NAME
-            with written_whole(output_path) as part:
-                write_collated_table(part, rows)
-        except Exception as e:
+            rows = collate_counts(
+                [table], self.atlas_provider.structure_map, params.include_layers
+            )
+        except (OSError, ValueError) as error:
             logger.exception("Collation failed")
-            return StepResult(success=False, errors=[str(e)])
-
+            raise StepError(str(error)) from error
+        if not rows:
+            raise StepError(f"No region has a row in {table.name}")
+        output_path = counts / COLLATED_RESULTS_NAME
+        with written_whole(output_path) as part:
+            write_collated_table(part, rows)
         progress.report(2, 2, "Done")
 
         in_regions = [row for row in rows if row.region_id != OUTSIDE_ID]
-        warnings: list[str] = []
-        if len({row.rollup for row in rows}) > 1:
-            warnings.append(
-                "The count files are of two layouts. The rows of the layout of earlier "
-                "versions have the rollup one_level and are not added to the others."
-            )
         return StepResult(
             success=True,
             output_path=str(output_path),
+            sections=[],
             metrics={
                 "total_count": sum(
                     row.count
@@ -204,26 +199,4 @@ class CollateStep(PipelineStep[CollateParams]):
                     {(row.rollup, row.acronym) for row in in_regions if row.count > 0}
                 ),
             },
-            warnings=warnings,
         )
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
-    ) -> StepResult:
-        """Collate the table of the counts of a project into its ``counts`` folder.
-
-        The table is small and is written anew by every run; the project
-        keeps no state of it.
-        """
-        asked = expect(params, CollateProjectParams)
-        counts = run.project.folder / "counts"
-        result = self.run(
-            progress,
-            CollateParams(
-                input_csv=counts / "count_results.csv",
-                output_dir=counts,
-                include_layers=asked.include_layers,
-            ),
-        )
-        result.sections = []
-        return result
