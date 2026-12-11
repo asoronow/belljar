@@ -32,7 +32,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 36px;
 }
 
 /* What the step offers, at the foot of its card: the one thing to do, then its settings. */
