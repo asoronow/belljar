@@ -110,7 +110,7 @@ export function ProjectsScreen(): ReactElement {
                 key={project.folder}
                 row={rowOf(project, standings[project.folder]?.standing ?? null)}
                 onRemove={() => {
-                  // The button that was pressed goes with its row.
+                  // The pressed button leaves with its row, and the focus with it.
                   void forget(project.folder).then(() => {
                     focusIfLost(heading);
                   });

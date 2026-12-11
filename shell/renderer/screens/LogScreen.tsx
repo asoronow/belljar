@@ -30,7 +30,7 @@ function LogBanner({ unread, copied }: Pick<LogState, "unread" | "copied">): Rea
 /** The props of {@link LogView}. */
 export interface LogViewProps {
   readonly store: LogStore;
-  /** The hash of the view the log was opened from. */
+  /** The hash of the view that leads to the log, where Back returns. */
   readonly back: string;
 }
 
@@ -114,7 +114,7 @@ export function LogView({ store, back }: LogViewProps): ReactElement {
 /** The props of {@link LogScreen}. */
 export interface LogScreenProps {
   readonly shell: Pick<ShellApi, "invoke" | "onLog" | "onServerState">;
-  /** The hash of the view the log was opened from. */
+  /** The hash of the view that leads to the log, where Back returns. */
   readonly back: string;
 }
 

@@ -206,8 +206,8 @@ export interface AlignmentReviewProps {
 /**
  * The review of an alignment, drawn from the stores of a
  * {@link ReviewProvider}: the chosen section in the viewer under the outlines
- * of the regions it was given, and under the viewer the sections in one row,
- * each with what was said of it.
+ * of its regions, and under the viewer the sections in one row, each with
+ * the verdict it has.
  */
 export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement {
   const summary = useReview((state) => reviewSummary(state.sections));
@@ -256,7 +256,7 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
   }, [viewing, say, step]);
 
   useEffect(() => {
-    // The button that started or stopped the run goes with the banner it stood in.
+    // The button that starts or stops the run leaves with its banner, and the focus with it.
     focusIfLost(heading);
   }, [aligning]);
 
@@ -303,7 +303,7 @@ export interface AlignmentScreenProps {
 /**
  * The Review alignment screen of one project.
  *
- * @remarks The stores of the review are made for the visit: what was read of
+ * @remarks The stores of the review are made for the visit: what they hold of
  * the project is let go when the screen is left.
  */
 export function AlignmentScreen({ folder, keeper }: AlignmentScreenProps): ReactElement {

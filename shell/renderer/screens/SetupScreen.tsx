@@ -78,7 +78,7 @@ export function SetupScreen(): ReactElement {
   const restartServer = useSetup((state) => state.restartServer);
   const atlasAction = useSetup((state) => state.atlasAction);
   const runId = useSetup((state) => state.runId);
-  // A run is stopped from wherever it is shown: the banner tells of it whichever button was pressed.
+  // A run can be stopped from any screen that shows it: the banner tells of it wherever the press is.
   const cancelling = useJobs((state) => runId !== null && state.jobs.some((job) => job.id === runId && job.cancelling));
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -90,7 +90,7 @@ export function SetupScreen(): ReactElement {
 
   const mounted = useRef(false);
   useEffect(() => {
-    // The button that was pressed is gone; the focus goes to the top of the screen, not nowhere.
+    // A pressed button leaves with its banner or row; the focus goes to the top of the screen, not nowhere.
     if (mounted.current) {
       focusIfLost(heading);
     }

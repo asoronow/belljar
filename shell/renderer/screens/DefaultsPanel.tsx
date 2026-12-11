@@ -17,16 +17,16 @@ interface SettingProps {
   readonly value: FieldValue;
   /** Whether the user set the field, which its reset undoes. */
   readonly changed: boolean;
-  /** Whether this field is the one that was saved last. */
+  /** Whether this field is the one the last save is of. */
   readonly saved: boolean;
   hold(key: string, value: FieldValue | "default"): Promise<Settled>;
-  /** Told the key of the field as a change of it is made, and again once it was saved. */
+  /** Told the key of the field as a change of it is made, and again once the change is saved. */
   onChange(key: string, saved: boolean): void;
 }
 
-/** One setting: its field, what was said of the last change to it, and the way back to its default. */
+/** One setting: its field, how the last change to it ended, and the way back to its default. */
 function Setting({ field, value, changed, saved, hold, onChange }: SettingProps): ReactElement {
-  /** What was entered and the server does not hold: an entry being typed, or one that was turned down. */
+  /** An entry the server does not hold: one being typed, or one it turned down. */
   const [entered, setEntered] = useState<string | boolean | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const typed = useRef(false);
@@ -35,7 +35,7 @@ function Setting({ field, value, changed, saved, hold, onChange }: SettingProps)
   const id = useId();
 
   useEffect(() => {
-    // The reset that was pressed is gone with the change it undid.
+    // The reset button leaves the page with the change it undoes, and the focus with it.
     if (!changed && resetPressed.current) {
       row.current?.querySelector<HTMLElement>("input.input, [role='checkbox']")?.focus();
     }

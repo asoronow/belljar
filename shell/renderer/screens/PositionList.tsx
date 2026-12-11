@@ -11,12 +11,13 @@ export interface PositionListProps {
   readonly saved: Positions;
   readonly now: Positions;
   /**
-   * The saved masks that were read. A section that has a mask is tagged, as
-   * its mask tells when it was read and as its position tells otherwise.
+   * The saved masks the store has read. A section that has a mask is tagged:
+   * by its mask when that is read, by its position otherwise.
    */
   readonly masks: Masks;
   /** The index of the section shown. */
   readonly selected: number;
+  /** Called with the index of the section that is chosen. */
   onSelect(index: number): void;
 }
 

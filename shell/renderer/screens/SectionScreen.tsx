@@ -134,7 +134,7 @@ export function SectionView({ folder, stem, store }: SectionViewProps): ReactEle
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    // The button that was pressed goes with the banner it stood in.
+    // A pressed button leaves with its banner, and the focus with it.
     focusIfLost(heading);
   }, [notice]);
 

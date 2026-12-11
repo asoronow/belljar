@@ -170,8 +170,8 @@ export interface AtlasPaneProps {
  * under the tool that paints that mask. The pane takes the size its place
  * gives it in a short move when the tool is turned on or off.
  *
- * @remarks A plane given while an earlier one is still being read takes its
- * place: the earlier one is never drawn.
+ * @remarks A plane given while another is still being read takes its place:
+ * the one it replaces is never drawn.
  */
 export function AtlasPane({ slice, section, children }: AtlasPaneProps): ReactElement {
   const tool = useMask((state) => state.tool);

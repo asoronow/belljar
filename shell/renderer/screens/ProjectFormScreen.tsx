@@ -69,7 +69,7 @@ interface Told {
   readonly banner: ReactNode;
 }
 
-/** The pairing that is of the folders the form names now; null while there is none. */
+/** The pairing, when it is of the folders the form names; null while there is none of them. */
 function shownPairing({ form, pairing }: Pick<ProjectFormState, "form" | "pairing">): ProjectFormState["pairing"] {
   return pairing !== null && pairing.images === form.images && pairing.detectionImages === form.detectionImages && pairing.multichannel === form.multichannel
     ? pairing
@@ -189,7 +189,7 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
 
   const mounted = useRef(false);
   useEffect(() => {
-    // The button that was pressed goes with the banner it stood in.
+    // A pressed button leaves with its banner, and the focus with it.
     if (mounted.current) {
       focusIfLost(heading);
     }

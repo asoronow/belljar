@@ -111,7 +111,7 @@ export function CreditsList({ credits }: CreditsListProps): ReactElement {
   );
 }
 
-/** The Credits screen: the credits the app was built with, read when the screen is shown. */
+/** The Credits screen: the credits the app is built with, read when the screen is shown. */
 export function CreditsScreen(): ReactElement {
   const [credits, setCredits] = useState<Credits | "failed" | null>(null);
 
