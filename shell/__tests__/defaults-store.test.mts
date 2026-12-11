@@ -120,6 +120,7 @@ function held(): { shell: ShellApi; asked: string[]; answer(with_?: InvokeOutcom
         throw new Error("the settings start no run");
       },
       onServerState: () => () => undefined,
+      onLog: () => () => undefined,
     },
     async answer(instead) {
       // The request is made a turn after what was asked before it was answered.

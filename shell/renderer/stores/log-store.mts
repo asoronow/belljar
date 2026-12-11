@@ -1,14 +1,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 
 import type { ShellApi, Unsubscribe } from "../../api.mjs";
-import { logText, parseLog, type LogFilter, type LogLine } from "../log-model.mjs";
-
-/**
- * How often the server is asked for the lines it logged since the last
- * answer, while the log is on screen. The server tells of its lines only
- * when asked.
- */
-export const REFRESH_MS = 2_000;
+import { logText, parseLog, type LogAnswer, type LogFilter, type LogLine } from "../log-model.mjs";
 
 /** How many of the latest lines the window keeps: as many as the server does. */
 const LINES_KEPT = 5_000;
@@ -24,7 +17,10 @@ export interface LogState {
   readonly copied: number | "refused" | null;
   /** Ask for the lines logged since the last answer. */
   refresh(): Promise<void>;
-  /** Ask now and again every {@link REFRESH_MS}, until what is returned is called. */
+  /**
+   * Take the lines logged so far and then each line as the server logs it,
+   * anew from every server that starts, until what is returned is called.
+   */
   follow(): Unsubscribe;
   show(filter: LogFilter): void;
   /** Put every line taken on the clipboard, whatever the filter. */
@@ -39,12 +35,21 @@ export type LogStore = StoreApi<LogState>;
  *
  * @param copyText - Puts a text on the clipboard, and tells whether it was taken.
  */
-export function createLogStore(shell: Pick<ShellApi, "invoke">, copyText: (text: string) => boolean): LogStore {
+export function createLogStore(shell: Pick<ShellApi, "invoke" | "onLog" | "onServerState">, copyText: (text: string) => boolean): LogStore {
   let cursor = 0;
   let taken = 0;
   let asking = false;
+  let following = false;
 
   return createStore<LogState>()((set, get) => {
+    function take(read: LogAnswer): void {
+      cursor = read.cursor;
+      if (read.lines.length > 0 || get().unread) {
+        const lines = read.lines.map((line) => ({ ...line, id: ++taken }));
+        set({ lines: [...get().lines, ...lines].slice(-LINES_KEPT), unread: false });
+      }
+    }
+
     async function refresh(): Promise<void> {
       if (asking) {
         return;
@@ -63,10 +68,17 @@ export function createLogStore(shell: Pick<ShellApi, "invoke">, copyText: (text:
         await refresh();
         return;
       }
-      cursor = read.cursor;
-      if (read.lines.length > 0 || get().unread) {
-        const lines = read.lines.map((line) => ({ ...line, id: ++taken }));
-        set({ lines: [...get().lines, ...lines].slice(-LINES_KEPT), unread: false });
+      take(read);
+    }
+
+    async function followServer(): Promise<void> {
+      await refresh();
+      if (!following || get().unread) {
+        return;
+      }
+      const outcome = await shell.invoke("log.follow", { after: cursor });
+      if (!outcome.ok) {
+        set({ unread: true });
       }
     }
 
@@ -77,10 +89,26 @@ export function createLogStore(shell: Pick<ShellApi, "invoke">, copyText: (text:
       copied: null,
       refresh,
       follow() {
-        void refresh();
-        const timer = setInterval(() => void refresh(), REFRESH_MS);
+        following = true;
+        const stopLines = shell.onLog((answer) => {
+          const read = parseLog(answer);
+          // The lines up to the cursor were taken when the log was read.
+          if (read !== null && read.cursor > cursor) {
+            take(read);
+          }
+        });
+        const stopStates = shell.onServerState((status) => {
+          if (status === "ready") {
+            void followServer();
+          } else {
+            set({ unread: true });
+          }
+        });
         return () => {
-          clearInterval(timer);
+          following = false;
+          stopStates();
+          stopLines();
+          void shell.invoke("log.unfollow");
         };
       },
       show(filter) {

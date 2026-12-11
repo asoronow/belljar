@@ -18,10 +18,10 @@ function snapshot(electron: FakeElectron): Deferred {
   return asked;
 }
 
-test("the preload exposes the three functions and nothing else", () => {
+test("the preload exposes the four functions and nothing else", () => {
   const { api } = loadPreload();
 
-  assert.deepEqual(Object.keys(api).sort(), ["invoke", "onServerState", "run"]);
+  assert.deepEqual(Object.keys(api).sort(), ["invoke", "onLog", "onServerState", "run"]);
 });
 
 test("the preload speaks on the channels the main process listens on", () => {
@@ -30,6 +30,7 @@ test("the preload speaks on the channels the main process listens on", () => {
   void api.invoke("ping");
   api.run("models.fetch").cancel();
   api.onServerState(() => undefined);
+  api.onLog(() => undefined);
 
   assert.deepEqual(electron.channels, Object.values(CHANNELS).sort());
 });

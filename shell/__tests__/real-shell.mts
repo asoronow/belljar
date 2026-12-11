@@ -76,6 +76,9 @@ export async function realShell(options: RealShellOptions = {}): Promise<RealShe
     stamped = { sequence: stamped.sequence + 1, status };
     electron.push(CHANNELS.serverState, stamped);
   });
+  client.on("serverLog", (answer) => {
+    electron.push(CHANNELS.log, answer);
+  });
   electron.main = (channel, [first, second, third]) => {
     switch (channel) {
       case CHANNELS.invoke:

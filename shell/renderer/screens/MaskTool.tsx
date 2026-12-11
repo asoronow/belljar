@@ -2,9 +2,11 @@ import { useEffect, useRef, type PointerEvent, type ReactElement } from "react";
 
 import { Button } from "../components/Button.js";
 import { Slider } from "../components/Slider.js";
+import { StatusMark } from "../components/StatusMark.js";
 import { BRUSH, brushText, pointerPoint, type MaskPoint, type Size, type Stroke } from "../mask-model.mjs";
+import { UNSAVED } from "../positions-model.mjs";
 import { useMask } from "../stores/context.js";
-import { isMaskFull, maskOf, unsavedMasks } from "../stores/mask-store.mjs";
+import { isMaskFull, isMaskUnsaved, maskOf, unsavedMasks } from "../stores/mask-store.mjs";
 import type { AtlasSlice } from "../stores/positions-store.mjs";
 import { ToggleButton } from "./ToggleButton.js";
 
@@ -37,8 +39,9 @@ export interface MaskBarProps {
 
 /**
  * The brush of the mask tool and what is done with the strokes painted:
- * the last taken back, all taken off, or the masks that changed saved. Shown
- * while the tool is on.
+ * the last taken back, all taken off, or the masks that changed saved, with
+ * a mark beside Save while the mask of the section is not saved. Shown while
+ * the tool is on.
  */
 export function MaskBar({ section }: MaskBarProps): ReactElement | null {
   const tool = useMask((state) => state.tool);
@@ -46,6 +49,7 @@ export function MaskBar({ section }: MaskBarProps): ReactElement | null {
   const empty = useMask((state) => maskOf(state.now, section).length === 0);
   const full = useMask((state) => isMaskFull(state, section));
   const unsaved = useMask((state) => unsavedMasks(state).length > 0);
+  const sectionUnsaved = useMask((state) => isMaskUnsaved(state, section));
   const saving = useMask((state) => state.saving);
   const setBrush = useMask((state) => state.setBrush);
   const undo = useMask((state) => state.undo);
@@ -86,6 +90,7 @@ export function MaskBar({ section }: MaskBarProps): ReactElement | null {
       <Button variant="quiet" size="small" disabled={!unsaved || saving} onPress={() => void save()}>
         Save
       </Button>
+      {sectionUnsaved ? <StatusMark mark={UNSAVED} variant="bare" /> : null}
       <span className="mask-bar__note" role="status">
         {full ? "Mask full. Undo or clear to paint." : ""}
       </span>

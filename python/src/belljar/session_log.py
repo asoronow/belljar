@@ -6,7 +6,10 @@ import logging
 import threading
 from collections import deque
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 __all__ = ["LINES_KEPT", "SessionLog"]
 
@@ -21,6 +24,11 @@ class SessionLog(logging.Handler):
     logged, and the cursor of a reader is the number of the last line it was
     given. At most ``capacity`` lines are held, the oldest making room for
     the newest.
+
+    Attributes:
+        on_line: Called after each line is kept, on the thread that logged
+            it, or None for no call. It must return at once and must not
+            log.
     """
 
     def __init__(self, capacity: int = LINES_KEPT) -> None:
@@ -34,6 +42,7 @@ class SessionLog(logging.Handler):
         self._lines: deque[dict[str, Any]] = deque(maxlen=capacity)
         self._logged = 0
         self._guard = threading.Lock()
+        self.on_line: Callable[[], None] | None = None
 
     def emit(self, record: logging.LogRecord) -> None:
         """Keep a record as a line: its level, its time and its message, with any traceback."""
@@ -45,6 +54,9 @@ class SessionLog(logging.Handler):
         with self._guard:
             self._lines.append(line)
             self._logged += 1
+        told = self.on_line
+        if told is not None:
+            told()
 
     def since(self, cursor: int = 0) -> tuple[list[dict[str, Any]], int]:
         """Return the lines logged after a cursor that are still kept, and the cursor after them.

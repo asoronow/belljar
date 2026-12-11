@@ -85,6 +85,8 @@ interface Pending {
 interface RpcClientEvents {
   status: [status: ServerStatus];
   log: [line: string];
+  /** The params of a `log` notification: the lines the server logged while it is followed. */
+  serverLog: [answer: unknown];
 }
 
 const MAX_LINE_LENGTH = 16 * 1024 * 1024;
@@ -383,6 +385,8 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     if (typeof frame["method"] === "string") {
       if (frame["method"] === "progress") {
         this.#takeProgress(frame["params"]);
+      } else if (frame["method"] === "log") {
+        this.emit("serverLog", frame["params"]);
       }
       return;
     }

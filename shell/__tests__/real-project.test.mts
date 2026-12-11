@@ -38,6 +38,7 @@ import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs"
 import { failedSections, lastRun, nextRow, queued, rowsOf, runAfter, runError, runFraction, runText, stepMethod, type RunStep, type Running } from "../renderer/run-model.mjs";
 import { isSuperseded } from "../renderer/section-model.mjs";
 import { STARTING_FORMS, changedSettings, parseStepSettings, settingsParams } from "../renderer/step-settings-model.mjs";
+import { createLogStore } from "../renderer/stores/log-store.mjs";
 import { realShell, resultOf, type RealShell } from "./real-shell.mjs";
 
 let shell: RealShell;
@@ -352,4 +353,49 @@ test("the log of the real server is read through the bridge, and a cursor gives 
   assert.equal(next.cursor, first.cursor + next.lines.length);
   assert.ok(next.lines.every((line) => /^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$/.test(line.level) && !Number.isNaN(Date.parse(line.time))));
   assert.deepEqual(rest, { lines: [], cursor: next.cursor });
+});
+
+test("a store that follows the log of the real server is sent the lines a step logs, having asked for the log once", async () => {
+  const asked: string[] = [];
+  let followed: () => void = () => undefined;
+  const following = new Promise<void>((resolve) => {
+    followed = resolve;
+  });
+  const store = createLogStore(
+    {
+      ...shell.api,
+      async invoke(method, params) {
+        asked.push(method);
+        const outcome = await shell.api.invoke(method, params);
+        if (method === "log.follow") {
+          followed();
+        }
+        return outcome;
+      },
+    },
+    () => true,
+  );
+
+  const unfollow = store.getState().follow();
+  await following;
+  const before = store.getState().lines.length;
+  resultOf(await shell.api.run(stepMethod("estimate"), { project: plain }).done, "pipeline.estimate");
+  const logged = parseLog(resultOf(await shell.api.invoke("log.get"), "log.get"));
+  assert.ok(logged !== null && logged.cursor > before);
+  await new Promise<void>((resolve) => {
+    const told = (): void => {
+      if (store.getState().lines.length === logged.cursor) {
+        resolve();
+      }
+    };
+    store.subscribe(told);
+    told();
+  });
+  unfollow();
+
+  assert.deepEqual(asked, ["log.get", "log.follow", "log.unfollow"]);
+  assert.deepEqual(
+    store.getState().lines.map(({ level, time, message }) => ({ level, time, message })),
+    logged.lines,
+  );
 });

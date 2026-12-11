@@ -1,0 +1,37 @@
+/* Beside the rail a project is as high as the window, and the page does not scroll: the
+   sections give way first and scroll in their own list, then the steps in theirs. */
+@media (min-width: 761px) {
+  .screen--project {
+    height: calc(100vh - 56px);
+  }
+
+  .screen--project > * {
+    flex: none;
+  }
+
+  .screen--project > .steps {
+    flex: 0 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+  }
+
+  .screen--project > .panel {
+    flex: 0 1000 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 160px;
+    overflow-y: auto;
+  }
+
+  .screen--project > .panel > * {
+    flex: none;
+  }
+
+  .screen--project > .panel > .image-list,
+  .screen--project > .panel > .failures {
+    flex: 0 1 auto;
+    min-height: 64px;
+    max-height: none;
+    overflow-y: auto;
+  }
+}

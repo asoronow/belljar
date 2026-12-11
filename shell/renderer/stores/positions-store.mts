@@ -106,7 +106,8 @@ const CLOSED = { folder: null, saved: null, now: null, selected: 0, saving: fals
  * @remarks An answer for a project or a plane asked for earlier, or after the
  * review ended, is never shown: only the newest request of each kind is kept.
  * The plane is asked for with the mask of its section as it stands on screen,
- * and again whenever that mask changes.
+ * and again whenever that mask changes. The mask of a section is read when
+ * the section is first shown.
  */
 export function createPositionsStore(shell: Pick<ShellApi, "invoke">, mask: MaskStore = createMaskStore(shell)): PositionsStore {
   let asked = 0;
@@ -161,6 +162,14 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">, mask: Mask
       sliceTimer = setTimeout(sliceNow, SLICE_DELAY_MS);
     }
 
+    function showMask(): void {
+      const { now, selected } = get();
+      const section = now?.sections[selected]?.section;
+      if (section !== undefined) {
+        void mask.getState().show(section);
+      }
+    }
+
     function select(index: number): void {
       const { now, selected } = get();
       if (now === null || index < 0 || index >= now.sections.length || index === selected) {
@@ -168,6 +177,7 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">, mask: Mask
       }
       set({ selected: index });
       sliceNow();
+      showMask();
     }
 
     function edit(change: (positions: Positions, selected: number) => Positions): void {
@@ -234,7 +244,8 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">, mask: Mask
         }
         set({ saved: answered, now: answered });
         sliceNow();
-        void mask.getState().open(folder, answered.sections.map((position) => position.section));
+        mask.getState().open(folder);
+        showMask();
         const project = await shell.invoke("project.open", { folder, sections: false });
         if (asking === asked && project.ok) {
           set({ spacing: parseSpacing(project.result) });

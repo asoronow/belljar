@@ -54,6 +54,8 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "view.regions",
       "review.detections.get",
       "log.get",
+      "log.follow",
+      "log.unfollow",
     ],
   );
 });

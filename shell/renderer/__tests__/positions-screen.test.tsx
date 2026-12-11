@@ -24,13 +24,18 @@ const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resol
 
 const NO_MASK = { strokes: [], strokes_limit: 1, points_limit: 2000 };
 
+const POSITIONS = contract["review.positions.get"];
+
 /** The screen over a server that has the positions of the contract and, of masks, one stroke on s2. */
-function screenOver(): { readonly store: PositionsStore; drawn(): string } {
+function screenOver(): { readonly store: PositionsStore; readonly masksRead: unknown[]; drawn(): string } {
+  const masksRead: unknown[] = [];
   const shell = answeringShell((method, params) => {
     if (method === "review.positions.get") {
-      return Promise.resolve({ ok: true, result: contract["review.positions.get"] });
+      const sections = POSITIONS.sections.map((row) => ({ ...row, masked: row.section === "s2" }));
+      return Promise.resolve({ ok: true, result: { ...POSITIONS, sections } });
     }
     if (method === "review.mask.get") {
+      masksRead.push(params?.["section"]);
       const strokes = params?.["section"] === "s2" ? [{ radius_um: 60, points: [[100, 100]] }] : [];
       return Promise.resolve({ ok: true, result: { ...NO_MASK, section: params?.["section"], strokes } });
     }
@@ -51,6 +56,7 @@ function screenOver(): { readonly store: PositionsStore; drawn(): string } {
   const keeper = { keep: () => Promise.resolve(), waiting: () => false, onSettled: () => () => undefined, onChange: () => () => undefined, shell };
   return {
     store,
+    masksRead,
     drawn: () =>
       renderToStaticMarkup(
         <StoresProvider stores={stores}>
@@ -84,23 +90,26 @@ test("the Positions screen shows the section under review, its dials and marks, 
   made.getState().close();
 });
 
-test("the mask tool takes the place of the dials, offers its brush and one way to save, tags a section that has a mask, and tells when a mask is full", async () => {
-  const { store, drawn } = screenOver();
+test("the mask tool takes the place of the dials, offers its brush and one way to save, tags a section that has a mask without reading it, and tells when a mask is full", async () => {
+  const { store, masksRead, drawn } = screenOver();
   await store.getState().open(FOLDER);
   await settled();
 
   store.mask.getState().setTool(true);
+  const unpainted = drawn();
   store.mask.getState().begin("s1", [250, 125]);
   const read = drawn();
 
   assert.match(read, /aria-pressed="true"[^>]*><span>Mask</);
   assert.match(read, /aria-label="Brush radius in micrometres"/);
   assert.match(read, />60 µm</);
-  assert.match(read, /Undo<.*Clear<.*Save</);
+  assert.match(read, /Undo<.*Clear<.*Save<\/span><\/button><span class="mark mark--bare" data-tone="warn">.*UNSAVED/);
+  assert.doesNotMatch(unpainted, /Save<\/span><\/button><span class="mark/);
   assert.match(read, /Mask full\. Undo or clear to paint\./);
   assert.doesNotMatch(read, /Unsaved changes|Save mask|Front to back/);
   assert.match(read, /s2<\/span><span class="region-tag">MASK/);
   assert.doesNotMatch(read, /s1<\/span><span class="region-tag">MASK/);
+  assert.deepEqual(masksRead, ["s1"]);
 
   store.mask.getState().setTool(false);
 

@@ -443,6 +443,10 @@ def test_a_painted_mask_is_kept_per_section_and_its_section_is_aligned_again(
     def due() -> dict[str, list[str]]:
         return _result(client, "project.status", {"folder": str(folder)})["due"]
 
+    def masked() -> list[str]:
+        positions = _result(client, "review.positions.get", {"folder": str(folder)})
+        return [row["section"] for row in positions["sections"] if row["masked"]]
+
     due_before = due()
 
     answered = _result(client, "review.mask.set", {**asked, "strokes": strokes})
@@ -451,8 +455,10 @@ def test_a_painted_mask_is_kept_per_section_and_its_section_is_aligned_again(
     assert answered == _result(client, "review.mask.get", asked)
     assert _result(client, "review.mask.get", {**asked, "section": "s2"})["strokes"] == []
     assert (due_before, due()) == ({}, {"align": ["s1"]})
+    assert masked() == ["s1"]
     assert _result(client, "review.mask.set", {**asked, "strokes": []})["strokes"] == []
     assert due() == {}
+    assert masked() == []
 
 
 def test_the_spacing_of_the_sections_keeps_predicted_positions_off_the_front(
@@ -607,6 +613,29 @@ def test_log_gives_the_lines_of_the_session_that_follow_a_cursor(
         assert datetime.fromisoformat(line["time"]).tzinfo is not None
     assert len(second["lines"]) == 1 and second["cursor"] == first["cursor"] + 1
     assert _result(client, "log.get", {"after": second["cursor"]})["lines"] == []
+
+
+def test_log_lines_are_sent_while_the_log_is_followed_and_not_after(
+    client: Client, aligned: Path
+) -> None:
+    (aligned.parent / "raw" / "s1.png").unlink()
+    section = {"project": str(aligned), "section": "s1"}
+    cursor = _result(client, "log.get", {})["cursor"]
+
+    _result(client, "log.follow", {"after": cursor})
+    _result(client, "review.labels.set", {**section, "edits": [ERASE_B]})
+    early = [sent for sent in client.notifications if sent["method"] == "log"]
+    told = early[0] if early else client.read()
+    _result(client, "log.unfollow", {})
+    _result(client, "review.labels.set", {**section, "edits": []})
+    client.end_input()
+    client.wait_until_stopped()
+
+    assert told["method"] == "log" and told["params"]["cursor"] == cursor + 1
+    [line] = told["params"]["lines"]
+    assert line["level"] == "WARNING"
+    assert "The pictures of the labels of s1 cannot be written" in line["message"]
+    client.assert_nothing_more_was_written()
 
 
 @pytest.mark.parametrize(

@@ -205,6 +205,9 @@ export function startShell(): void {
   client.on("log", (line) => {
     console.error(line);
   });
+  client.on("serverLog", (answer) => {
+    toWindow(CHANNELS.log, answer);
+  });
 
   const shipped = { resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch };
   const environment = environmentOf({

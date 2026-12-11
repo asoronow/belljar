@@ -113,7 +113,7 @@ export function LogView({ store, back }: LogViewProps): ReactElement {
 
 /** The props of {@link LogScreen}. */
 export interface LogScreenProps {
-  readonly shell: Pick<ShellApi, "invoke">;
+  readonly shell: Pick<ShellApi, "invoke" | "onLog" | "onServerState">;
   /** The hash of the view the log was opened from. */
   readonly back: string;
 }
@@ -121,7 +121,7 @@ export interface LogScreenProps {
 /**
  * The Log screen: what the server logged since it started.
  *
- * @remarks The store is made for the visit, and the server is asked for new
+ * @remarks The store is made for the visit, and the server sends its new
  * lines only while the screen is shown.
  */
 export function LogScreen({ shell, back }: LogScreenProps): ReactElement {
