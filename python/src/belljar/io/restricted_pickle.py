@@ -151,7 +151,9 @@ def _numpy_names() -> dict[tuple[str, str], Resolved]:
             if not isinstance(raw, bytes) or type(fortran) is not bool:
                 raise ForbiddenPickle("a pickle states an array without the bytes of its numbers")
             checked, dtype = _checked(shape, kind, len(raw))
-            # The stubs of numpy 2 ask for a numpy bool here, which ndarray refuses when run.
+            # numpy's stub (``numpy/__init__.pyi``, ``ndarray.__setstate__``) types the fourth
+            # item, F-continuity, as ``numpy.bool_``. At run time ndarray takes the Python
+            # bool that ``__reduce__`` writes and raises TypeError for a ``numpy.bool_``.
             state = (1, checked, dtype, fortran, raw)
             super().__setstate__(state)  # pyright: ignore[reportArgumentType]
 
