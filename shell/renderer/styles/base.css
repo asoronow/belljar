@@ -11,6 +11,7 @@ body {
 
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--ground);
   color: var(--cream);
   font-family: var(--font-text);
