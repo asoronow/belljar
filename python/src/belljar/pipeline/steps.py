@@ -268,6 +268,8 @@ _CLASSICAL_REGISTRATION = {
 
 
 def _atlas_settings(config: BelljarConfig) -> dict[str, Any]:
+    # "use_legacy" is no setting, and is part of the digest of every step that projects hold:
+    # without the key at this value every section would read as out of date.
     return {**config.atlas.model_dump(mode="json"), "use_legacy": False}
 
 

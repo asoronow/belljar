@@ -277,6 +277,20 @@ class TestUserSettings:
         assert (home / SETTINGS_FILE).read_bytes() == raw
         assert _names(home) == [SETTINGS_FILE]
 
+    def test_name_of_the_atlas_that_is_no_setting_is_read_as_absent(self, home: Path) -> None:
+        _write(
+            home,
+            {
+                "schema_version": SCHEMA_VERSION,
+                "values": {"atlas": {"use_legacy": True}, "align": {"torch_threads": 2}},
+            },
+        )
+
+        settings = _settings(home)
+
+        assert (settings.status, settings.problem) == ("ok", None)
+        assert settings.values == {"align": {"torch_threads": 2}}
+
 
 def test_file_is_in_place_once_the_block_has_ended(tmp_path: Path) -> None:
     path = tmp_path / "s1.json"
