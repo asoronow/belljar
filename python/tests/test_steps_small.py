@@ -10,9 +10,11 @@ import numpy as np
 import pytest
 import tifffile as tiff
 from pydantic import ValidationError
+from sahi.postprocess.backends import get_postprocess_backend
 
 from belljar.atlas.provider import AtlasProvider
-from belljar.config import BelljarConfig
+from belljar.config import BelljarConfig, DetectionConfig
+from belljar.detection import detector
 from belljar.detection.screening import screen_predictions
 from belljar.imaging.polarity import Polarity, decide, from_pixels, to_bright_tissue
 from belljar.pipeline.max_projection import max_project_file
@@ -127,6 +129,35 @@ class TestScreenPredictions:
         ]
         result = screen_predictions(preds, area_threshold=200)
         assert len(result) == 3
+
+
+def test_detection_merges_tiles_the_same_way_whatever_the_machine_or_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: dict[str, object] = {}
+
+    def sliced(_image: object, _model: object, **settings: object) -> MagicMock:
+        asked.update(settings)
+        return MagicMock(object_prediction_list=[])
+
+    monkeypatch.setattr(detector, "get_sliced_prediction", sliced)
+    image = np.zeros((64, 64), dtype=np.uint8)
+    image[16:48, 16:48] = 200
+
+    result = detector.detect_neurons(image, MagicMock(), DetectionConfig(confidence_threshold=0.05))
+
+    assert result.count == 0
+    assert get_postprocess_backend() == "numpy"
+    assert asked == {
+        "slice_height": 640,
+        "slice_width": 640,
+        "overlap_height_ratio": 0.1,
+        "overlap_width_ratio": 0.1,
+        "postprocess_type": "GREEDYNMM",
+        "postprocess_match_metric": "IOS",
+        "postprocess_match_threshold": 0.5,
+        "force_postprocess_type": True,
+    }
 
 
 SLIDE_SHAPE = (300, 400)
