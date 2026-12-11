@@ -132,6 +132,13 @@ from belljar.config import BelljarConfig
 from belljar.io import recent_projects
 from belljar.io.image_size import ImageSize, Role, check_image_size
 from belljar.io.label_edits import LabelEdit
+from belljar.io.painted_masks import (
+    POINTS_LIMIT,
+    STROKES_LIMIT,
+    Stroke,
+    read_painted_mask,
+    set_painted_mask,
+)
 from belljar.io.positions import (
     SectionPosition,
     accepted_positions,
@@ -508,6 +515,8 @@ class BelljarServer:
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
         self.register_control("review.positions.repredict", _positions_repredict)
+        self.register_control("review.mask.get", _review_mask_get)
+        self.register_control("review.mask.set", _review_mask_set)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
@@ -850,13 +859,15 @@ class BelljarServer:
 
         Params: ``{"ap": number, "angle_x": number, "angle_y": number,
         "hemisphere": "W" | "L" | "R", "region": "A" | "C" | "NC",
-        "tilt_model": "rotation" | "linear", "max_size": int}``, the last
-        four optional. ``ap`` is a plane and the angles are degrees. The
-        whole slice is cut unless ``hemisphere`` is ``"L"``, the half on its
-        left as it is shown, or ``"R"``, the half on its right; the caller
-        passes the hemisphere of the alignment it shows. With ``region``
-        ``"C"`` everything outside the cerebrum is erased from both images,
-        with ``"NC"`` the cerebrum is.
+        "tilt_model": "rotation" | "linear", "max_size": int, "mask":
+        [...]}``, the last five optional. ``ap`` is a plane and the angles
+        are degrees. The whole slice is cut unless ``hemisphere`` is
+        ``"L"``, the half on its left as it is shown, or ``"R"``, the half
+        on its right; the caller passes the hemisphere of the alignment it
+        shows. With ``region`` ``"C"`` everything outside the cerebrum is
+        erased from both images, with ``"NC"`` the cerebrum is. ``mask`` is
+        the strokes of a painted mask, as ``review.mask.get`` gives them,
+        saved or not.
 
         Answers ``{"width": int, "height": int, "reference_png": str,
         "outlines_png": str, "pixel_um": number}``. Both images are base64
@@ -866,7 +877,9 @@ class BelljarServer:
         is over ``max_size``, 1024 unless given, is shown smaller, and
         ``pixel_um`` is the size of a pixel as shown. The reference of an
         atlas that has no reference volume is painted from the labels of the
-        slice.
+        slice. With ``mask`` the answer also has ``"mask_png": str``, an
+        image like the outlines, set where the align step would erase the
+        slice for that mask.
 
         The atlas is that of the settings in force when the request is
         computed, the one the pipeline uses, and is in memory once. The
@@ -881,8 +894,8 @@ class BelljarServer:
         machine: nothing is downloaded for a slice, and ``atlas.fetch``
         makes it ready.
         """
-        request = _project_request(_AtlasSliceParams, "view.atlas_slice", params)
-        return lambda: self._on_slice(request, lambda view, plane: view.slice(plane))
+        request = _project_request(_AtlasSliceShownParams, "view.atlas_slice", params)
+        return lambda: self._on_slice(request, lambda view, plane: view.slice(plane, request.mask))
 
     def _view_region_at(self, params: Any) -> ViewRun:
         """Name the structure under a pixel of an atlas slice (``view.region_at``).
@@ -1929,6 +1942,10 @@ class _LabelEditsSetParams(_LabelParams):
     edits: list[LabelEdit]
 
 
+class _MaskSetParams(_LabelParams):
+    strokes: list[Stroke] = Field(max_length=STROKES_LIMIT)
+
+
 class _LabelOutlinesParams(_LabelParams):
     max_size: int = Field(default=1024, ge=16, le=8192)
 
@@ -1948,6 +1965,10 @@ class _AtlasSliceParams(BaseModel):
     region: Literal["A", "C", "NC"] = "A"
     tilt_model: TiltModel = "rotation"
     max_size: int = Field(default=1024, ge=16, le=8192)
+
+
+class _AtlasSliceShownParams(_AtlasSliceParams):
+    mask: list[Stroke] | None = Field(default=None, max_length=STROKES_LIMIT)
 
 
 class _RegionAtParams(_AtlasSliceParams):
@@ -2412,6 +2433,66 @@ def _positions_repredict(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectParams, "review.positions.repredict", params)
     with _project_errors(), project_lock(request.folder):
         return repredict_positions(Project.open(request.folder))
+
+
+def _review_mask_get(params: Any) -> dict[str, Any]:
+    """Report the mask a person painted on the atlas slice of a section (``review.mask.get``).
+
+    Params: ``{"project": str, "section": str}``.
+
+    Answers ``{"section": str, "strokes": [{"radius_um": number, "points":
+    [[x, y], ...]}], "strokes_limit": int, "points_limit": int}``. A stroke
+    is the path of a round brush of that radius, which covers the straight
+    line from each point to the next. The radius and the points are in
+    micrometres, the points counted from the top left corner of the slice
+    ``view.atlas_slice`` gives for the position of the section: the centre
+    of the pixel ``(x, y)`` of that image lies at ``((x + 0.5) * pixel_um,
+    (y + 0.5) * pixel_um)``, whatever size the image has. What the strokes
+    cover is erased from the atlas slice and from its regions before the
+    section is aligned, in place of the damage the align step looks for by
+    itself, so that no label of the section comes from there. Gaps and
+    holes up to 200 micrometres wide between painted places are erased
+    with them. A section that has no mask has no strokes; the limits are
+    the most strokes a mask may have, and the most points a stroke.
+
+    Errors: -32602 for a project that cannot be read or a section it has
+    not.
+    """
+    request = _project_request(_LabelParams, "review.mask.get", params)
+    with _project_errors():
+        return _painted_mask(Project.open(request.project), request.section)
+
+
+def _review_mask_set(params: Any) -> dict[str, Any]:
+    """Replace the mask painted on the atlas slice of a section (``review.mask.set``).
+
+    Params: ``{"project": str, "section": str, "strokes": [...]}``, the
+    whole list that takes the place of the one kept, each stroke as
+    ``review.mask.get`` gives it. An empty list takes the mask away. One
+    line is added to the history, and the section is aligned again by the
+    next run of the align step.
+
+    Answers as ``review.mask.get``.
+
+    Errors: those of ``review.mask.get``, and -32602 for too many strokes
+    or points, a radius that is not above zero, or a number that is not
+    finite.
+    """
+    request = _project_request(_MaskSetParams, "review.mask.set", params)
+    with _project_errors(), project_lock(request.project):
+        project = Project.open(request.project)
+        set_painted_mask(project, request.section, request.strokes)
+        return _painted_mask(project, request.section)
+
+
+def _painted_mask(project: Project, stem: str) -> dict[str, Any]:
+    project.sections_named([stem])
+    return {
+        "section": stem,
+        "strokes": [stroke.model_dump() for stroke in read_painted_mask(project, stem)],
+        "strokes_limit": STROKES_LIMIT,
+        "points_limit": POINTS_LIMIT,
+    }
 
 
 def _project_set_settings(params: Any) -> dict[str, Any]:

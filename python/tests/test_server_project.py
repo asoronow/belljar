@@ -433,6 +433,28 @@ def test_sections_not_accepted_are_predicted_again_from_the_accepted_ones(
     assert _result(client, "review.positions.repredict", asked)["repredicted"] == []
 
 
+def test_a_painted_mask_is_kept_per_section_and_its_section_is_aligned_again(
+    client: Client, tmp_path: Path, home: Path
+) -> None:
+    folder = Path(str(make(tmp_path / "series", "aligned", home)["project"]))
+    asked = {"project": str(folder), "section": "s1"}
+    strokes = [{"radius_um": 60.0, "points": [[400.0, 300.0], [650.5, 320.0]]}]
+
+    def due() -> dict[str, list[str]]:
+        return _result(client, "project.status", {"folder": str(folder)})["due"]
+
+    due_before = due()
+
+    answered = _result(client, "review.mask.set", {**asked, "strokes": strokes})
+
+    assert answered["strokes"] == strokes
+    assert answered == _result(client, "review.mask.get", asked)
+    assert _result(client, "review.mask.get", {**asked, "section": "s2"})["strokes"] == []
+    assert (due_before, due()) == ({}, {"align": ["s1"]})
+    assert _result(client, "review.mask.set", {**asked, "strokes": []})["strokes"] == []
+    assert due() == {}
+
+
 def test_the_spacing_of_the_sections_keeps_predicted_positions_off_the_front(
     client: Client, folder: Path
 ) -> None:

@@ -12,6 +12,7 @@ import pytest
 
 from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, read_label_description, read_labels
+from belljar.io.project import Project
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.section_alignment import (
     MIN_OUTLINE_DICE,
@@ -20,6 +21,7 @@ from belljar.pipeline.section_alignment import (
 )
 from belljar.pipeline.shared_models import SharedModels
 from belljar.registration.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
+from belljar.server import BelljarServer
 from belljar.types import DetectionResult
 from tests import alignment_synthetic as world
 from tests import count_synthetic
@@ -29,6 +31,7 @@ from tests.alignment_synthetic import (
     NAMES,
     Run,
 )
+from tests.server_client import Client
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -235,6 +238,33 @@ class TestSettings:
             "last_plane": 500,
             "ap_position": 200.0,
         }
+
+    def test_what_a_painted_mask_covers_is_erased_from_the_atlas_and_carries_no_label(
+        self, run: Run, stand_ins: world.StandInModels, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        world.place_weights(home)
+        settings = world.config(home)
+        slides = world.write_slides(tmp_path / "sections", ["intact"])
+        Project.create(tmp_path / "brain", [slides / "intact.png"])
+        over_the_thalamus = {
+            "project": str(tmp_path / "brain"),
+            "section": "intact",
+            "strokes": [{"radius_um": 300.0, "points": [[800.0, 960.0]]}],
+        }
+        with Client(BelljarServer(settings)) as client:
+            assert "result" in client.call("review.mask.set", over_the_thalamus)
+
+        result = world.align(tmp_path, ["intact"], settings)
+
+        assert result.success, result.warnings
+        output_dir = tmp_path / "brain" / "annotations"
+        assert _report(output_dir, "intact")["alignment"]["cut_origin"] == "supplied"
+        whole = read_labels(run.output_dir / "Annotation_intact.tif")
+        masked = read_labels(output_dir / "Annotation_intact.tif")
+        assert (whole == synthetic.THALAMUS).sum() > 500
+        assert not (masked == synthetic.THALAMUS).any()
+        assert (masked == synthetic.STRIATUM).sum() > 1000
 
     def test_label_file_states_the_image_it_is_of_and_the_atlas_of_the_run(
         self, stand_ins: world.StandInModels, tmp_path: Path

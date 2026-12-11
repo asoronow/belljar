@@ -11,13 +11,17 @@ import cv2
 import numpy as np
 
 from belljar.atlas.section_slice import slice_for_alignment
+from belljar.io.painted_masks import painted_pixels
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from numpy.typing import NDArray
 
     from belljar.atlas.section_slice import AtlasSlice
     from belljar.atlas.source import AtlasSource
+    from belljar.io.painted_masks import Stroke
     from belljar.types import TiltModel
 
 __all__ = ["AtlasView", "SliceRequest", "region_borders"]
@@ -86,8 +90,15 @@ class AtlasView:
         else:
             self.atlas.get_hemisphere()
 
-    def slice(self, request: SliceRequest) -> dict[str, Any]:
+    def slice(
+        self, request: SliceRequest, mask: Sequence[Stroke] | None = None
+    ) -> dict[str, Any]:
         """The reference and the region borders of a plane, as PNG images.
+
+        Args:
+            request: The plane and the size it is shown at.
+            mask: A painted mask to show on the slice, as the align step
+                erases it; none is shown when omitted.
 
         Returns:
             ``{"width": int, "height": int, "reference_png": str,
@@ -95,6 +106,8 @@ class AtlasView:
             base64 PNG of that width and height: the reference in 8-bit
             grey, the outlines in one bit, white on the borders.
             ``pixel_um`` is the size of a pixel of them in micrometres.
+            With ``mask``, also ``"mask_png": str``, an image like the
+            outlines, white where the mask paints the slice out.
 
         Raises:
             ValueError: If the plane holds none of the atlas, or the request
@@ -110,13 +123,17 @@ class AtlasView:
                 reference, (len(columns), len(rows)), interpolation=cv2.INTER_AREA
             )
         borders = region_borders(cut.labels[np.ix_(rows, columns)])
-        return {
+        shown = {
             "width": len(columns),
             "height": len(rows),
             "reference_png": _png(np.asarray(reference, dtype=np.uint8)),
             "outlines_png": _png(borders),
             "pixel_um": float(self.atlas.resolution[2]) * width / len(columns),
         }
+        if mask is not None:
+            painted = painted_pixels(mask, (height, width), cut.pixel_um)
+            shown["mask_png"] = _png(painted[np.ix_(rows, columns)])
+        return shown
 
     def region_at(self, request: SliceRequest, x: int, y: int) -> dict[str, Any]:
         """The structure under a pixel of the images :meth:`slice` gives for ``request``.

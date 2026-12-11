@@ -130,6 +130,7 @@ from belljar.atlas.section_slice import slice_for_alignment
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
 from belljar.io.atomic import part_path, write_whole
 from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
+from belljar.io.painted_masks import painted_pixels
 from belljar.io.strict_json import strict
 from belljar.pipeline.alignment_pictures import (
     PICTURE_KINDS,
@@ -158,6 +159,7 @@ if TYPE_CHECKING:
     from belljar.atlas.structure_groups import StructureGroups
     from belljar.config import BelljarConfig
     from belljar.imaging.polarity import Polarity, PolarityDecision
+    from belljar.io.painted_masks import Stroke
     from belljar.io.verified_files import RegisteredFile
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.measures import SectionMeasures
@@ -256,8 +258,17 @@ class DenseRegistrar:
         self._cut_settings = config.atlas_cut
         self._refine = label_refiner(extractor, groups, config.refinement)
 
-    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
+    def register(
+        self, tissue: GreyImage, atlas_slice: AtlasSlice, cut: BoolImage | None = None
+    ) -> Registered:
         """Align the section and lay the atlas slice on it through the final map.
+
+        Args:
+            tissue: The prepared section image.
+            atlas_slice: The atlas slice of the section.
+            cut: Pixels of the slice to erase before the section is
+                registered to it, as `belljar.registration.section.align_section`
+                takes them; the cut is searched for when omitted.
 
         Raises:
             SectionNotFoundError: If no section is found on the image.
@@ -273,6 +284,7 @@ class DenseRegistrar:
             ventricle_ids=self._ventricle_ids,
             settings=self._settings,
             cut_settings=self._cut_settings,
+            cut=cut,
             refine=self._refine,
         )
         if alignment.registration.atlas.shape != atlas_slice.sides.shape:
@@ -504,7 +516,12 @@ class SectionAligner:
         self._cerebrum_parent_ids = config.atlas.cerebrum_parent_ids
         self._age_range = config.atlas.age_range
 
-    def align(self, tissue: PreparedTissue, alignment: SliceAlignment) -> AlignedSection:
+    def align(
+        self,
+        tissue: PreparedTissue,
+        alignment: SliceAlignment,
+        mask: Sequence[Stroke] = (),
+    ) -> AlignedSection:
         """Cut the atlas slice of a section, register the section to it and measure the labels.
 
         The labels are measured inside the tissue thresholded from the image,
@@ -515,6 +532,10 @@ class SectionAligner:
             tissue: The prepared section image.
             alignment: Where the section lies, in planes of the atlas the
                 positions of the run are stated in.
+            mask: The painted mask of the section. What it paints out is
+                erased from the slice and its labels in place of the cut the
+                registration would search for; without strokes the cut is
+                searched for.
 
         Raises:
             SectionNotFoundError: If the dense registration finds no section
@@ -537,7 +558,11 @@ class SectionAligner:
                 ap_position=stated_in.plane_in(self._positions, alignment.ap_position),
             )
         atlas_slice = slice_for_alignment(self._atlas, alignment, self._cerebrum_parent_ids)
-        registered = self._registrar.register(tissue.image, atlas_slice)
+        cut = None
+        if mask:
+            height, width = atlas_slice.labels.shape
+            cut = painted_pixels(mask, (height, width), atlas_slice.pixel_um)
+        registered = self._registrar.register(tissue.image, atlas_slice, cut)
         measures = section_measures(
             tissue.image, registered.labels, tissue_reference_mask(tissue.image), self._groups
         )
@@ -640,6 +665,7 @@ class SectionAligner:
         output_dir: Path,
         polarity: Polarity | str | None = None,
         pixel_size_um: float | None = None,
+        mask: Sequence[Stroke] = (),
     ) -> dict[str, Any]:
         """Take one section from its image file to its files in the output directory.
 
@@ -658,6 +684,7 @@ class SectionAligner:
                 omitted.
             pixel_size_um: Size of a pixel of the image in micrometres,
                 when it is known; the label file states it.
+            mask: The painted mask of the section, as `align` takes it.
 
         Returns:
             The report of the section, as written.
@@ -674,7 +701,7 @@ class SectionAligner:
         files = SectionFiles(output_dir, alignment.section_name)
         started = time.perf_counter()
         try:
-            aligned = self.align(prepare_tissue(image_path, polarity), alignment)
+            aligned = self.align(prepare_tissue(image_path, polarity), alignment, mask)
             labels = self.label_file(aligned, pixel_size_um)
             pictures = self.pictures(aligned)
             report = self.report(aligned, time.perf_counter() - started)

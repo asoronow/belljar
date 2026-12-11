@@ -283,6 +283,19 @@ class TestAtlasThroughTheServer:
         assert (shown["width"], shown["height"], shown["pixel_um"]) == (50, 60, 10.0)
         assert np.array_equal(_pixels(shown["reference_png"]), aligned.reference)
 
+    def test_slice_shows_where_a_painted_mask_erases_it_at_the_size_asked_for(
+        self, client: Client, atlas: CountingAtlas
+    ) -> None:
+        plane = {"ap": 41, "angle_x": 0, "angle_y": 0, "max_size": 30}
+        mask = [{"radius_um": 50.0, "points": [[250.0, 300.0]]}]
+
+        shown = client.call("view.atlas_slice", {**plane, "mask": mask})["result"]
+
+        painted = _pixels(shown["mask_png"])
+        assert painted.shape == (shown["height"], shown["width"]) == (30, 25)
+        assert shown["pixel_um"] == 20.0
+        assert painted[15, 12] and not painted[15, 20] and painted.sum() < 40
+
     def test_region_of_an_atlas_that_does_not_name_the_cerebrum_is_refused(
         self, client: Client, atlas: CountingAtlas
     ) -> None:
