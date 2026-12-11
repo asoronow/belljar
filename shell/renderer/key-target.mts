@@ -4,27 +4,36 @@ export interface KeyTarget {
   /** The value of an attribute of the element, or null when it has none of that name. */
   getAttribute(name: string): string | null;
   readonly parentElement: KeyTarget | null;
+  /** Whether the element matches a CSS selector. */
+  matches(selector: string): boolean;
 }
 
 const TAGS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA", "SUMMARY"]);
 const ROLES = new Set(["button", "link", "checkbox", "switch", "radio", "slider", "spinbutton", "tab", "menuitem", "option", "combobox", "textbox"]);
 
 function isKeyTarget(value: unknown): value is KeyTarget {
-  return typeof value === "object" && value !== null && "tagName" in value && "getAttribute" in value && typeof value.getAttribute === "function";
+  return typeof value === "object" && value !== null && "tagName" in value && "getAttribute" in value && typeof value.getAttribute === "function" && "matches" in value && typeof value.matches === "function";
+}
+
+function isControl(element: KeyTarget): boolean {
+  const tag = element.tagName.toUpperCase();
+  const role = element.getAttribute("role");
+  return TAGS.has(tag) || (tag === "A" && element.getAttribute("href") !== null) || (role !== null && ROLES.has(role)) || element.getAttribute("contenteditable") === "true";
 }
 
 /**
- * Whether the target of a key event is an interactive control, or inside one:
- * a button, a link, a field, or an element with the role of one. Such a
- * control answers Space and Enter itself, so a shortcut of the screen on those
- * keys is not taken while it has the focus.
+ * Whether Space belongs to the control a key event came from, and not to a
+ * shortcut of the screen.
+ *
+ * @remarks A control reached with the keyboard shows its focus ring and is
+ * pressed by Space itself. One that only kept the focus after a click with the
+ * pointer shows no ring, and Space there is the screen's shortcut; a field that
+ * takes typing always shows it, so it always keeps Space.
  */
-export function isInteractive(target: unknown): boolean {
+export function keepsSpace(target: unknown): boolean {
   for (let element = isKeyTarget(target) ? target : null; element !== null; element = element.parentElement) {
-    const tag = element.tagName.toUpperCase();
-    const role = element.getAttribute("role");
-    if (TAGS.has(tag) || (tag === "A" && element.getAttribute("href") !== null) || (role !== null && ROLES.has(role)) || element.getAttribute("contenteditable") === "true") {
-      return true;
+    if (isControl(element)) {
+      return element.matches(":focus-visible");
     }
   }
   return false;
