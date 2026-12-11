@@ -8,7 +8,7 @@ import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, sh
 import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
-import { createBootstrap, uvPath } from "./environment/bootstrap.mjs";
+import { bundledDir, createBootstrap, uvPath } from "./environment/bootstrap.mjs";
 import { hasNvidia } from "./environment/gpu.mjs";
 import { currentPython } from "./environment/layout.mjs";
 import { ENVIRONMENT_URL, parseManifest } from "./environment/manifest.mjs";
@@ -71,6 +71,8 @@ interface EnvironmentWiring {
   readonly allowOverrides: boolean;
   /** The `uv` command the environment is built with. */
   readonly uv: string;
+  /** The folder the interpreter archive that came with the app is in. */
+  readonly bundledDir: string;
   report(progress: Progress): void;
   /** Start the server anew, from the environment that is current now. */
   restartServer(): Promise<void>;
@@ -105,6 +107,7 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     manifest,
     locksDir: manifestPath === MANIFEST ? LOCKS : join(dirname(manifestPath), "environment"),
     baseUrl,
+    bundledDir: wiring.bundledDir,
     env: process.env,
     uv: wiring.uv,
     hasNvidia: () => hasNvidia(process.platform, process.env),
@@ -201,11 +204,13 @@ export function startShell(): void {
     console.error(line);
   });
 
+  const shipped = { resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch };
   const environment = environmentOf({
     homeDir,
     appRoot,
     allowOverrides,
-    uv: uvPath({ resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch }),
+    uv: uvPath(shipped),
+    bundledDir: bundledDir(shipped),
     report: (progress) => {
       toWindow(CHANNELS.progress, progress);
     },

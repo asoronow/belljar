@@ -6,9 +6,10 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import type { EnvironmentStatus } from "../api.mjs";
-import { createBootstrap, uvPath, type Bootstrap, type BuildProgress } from "../main/environment/bootstrap.mjs";
+import { bundledDir, createBootstrap, interpreterSource, uvPath, type Bootstrap, type BuildProgress } from "../main/environment/bootstrap.mjs";
 import { hasNvidia } from "../main/environment/gpu.mjs";
 import { currentPython, layoutOf, readState } from "../main/environment/layout.mjs";
 import type { Manifest } from "../main/environment/manifest.mjs";
@@ -69,6 +70,7 @@ async function scene(): Promise<Scene> {
         manifest,
         locksDir: locks,
         baseUrl: BASE_URL,
+        bundledDir: join(folder, "bundled"),
         env,
         uv: join(folder, "uv"),
         hasNvidia: () => Promise.resolve(nvidia),
@@ -115,6 +117,18 @@ test("an environment is built stage by stage and becomes the one the server runs
 test("the uv that builds is the pinned one: the resource of a packaged app, the vendored one of a checkout", () => {
   assert.equal(uvPath({ resourcesPath: null, appRoot: "/repo", platform: "darwin", arch: "arm64" }), join("/repo", "vendor", "uv", "darwin-arm64", "uv"));
   assert.equal(uvPath({ resourcesPath: "/app/Resources", appRoot: "/app/Resources/app", platform: "win32", arch: "x64" }), join("/app/Resources", "uv.exe"));
+});
+
+test("the interpreter is the archive that came with the app, and with none there the one of the bucket", async () => {
+  assert.equal(bundledDir({ resourcesPath: null, appRoot: "/repo", platform: "darwin", arch: "arm64" }), join("/repo", "vendor", "python", "darwin-arm64"));
+  assert.equal(bundledDir({ resourcesPath: "/app/Resources", appRoot: "/app/Resources/app", platform: "win32", arch: "x64" }), "/app/Resources");
+
+  const folder = join(scratch, String(++count));
+  const from = { bundledDir: folder, baseUrl: BASE_URL };
+  assert.equal(interpreterSource(ARCHIVE_FILE, from), `${BASE_URL}/${encodeURIComponent(ARCHIVE_FILE)}`);
+  await mkdir(folder);
+  await writeFile(join(folder, ARCHIVE_FILE), "");
+  assert.equal(interpreterSource(ARCHIVE_FILE, from), pathToFileURL(join(folder, ARCHIVE_FILE)).href);
 });
 
 test("without a built environment the server is run from the one kept before, and overrides come first", () => {
@@ -217,6 +231,7 @@ test("nothing can be built from a manifest that is not published, or for another
     manifest: manifestOf(),
     locksDir: made.home,
     baseUrl: BASE_URL,
+    bundledDir: join(scratch, "bundled"),
     env: made.env,
     uv: join(made.home, "..", "uv"),
     hasNvidia: () => Promise.resolve(false),
