@@ -156,6 +156,7 @@ from belljar.pipeline.not_ready import not_ready as _not_ready
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.project_run import due, redo_after, run_in_project
 from belljar.pipeline.shared_models import SharedModels
+from belljar.pipeline.step_settings import step_settings
 from belljar.pipeline.steps import (
     STEP_NAMES,
     params_model,
@@ -499,6 +500,7 @@ class BelljarServer:
         self.register_control("project.set_settings", _project_set_settings)
         self.register_control("project.set_detection_images", _project_set_detection_images)
         self.register_control("project.check", _project_check)
+        self.register_control("review.detections.get", _review_detections_get)
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
         self.register_job("models.fetch", self._models_fetch)
@@ -961,9 +963,14 @@ class BelljarServer:
         whole list that takes the place of the one kept, each edit as
         ``review.labels.get`` gives it. ``view.label_outlines`` and
         ``view.label_at`` then answer of the labels with these edits
-        applied, as the count step reads them.
+        applied, as the count step reads them, and the ``Label`` and the
+        ``Composite`` picture of the section are written again to show
+        them.
 
-        Answers as ``review.labels.get``.
+        Answers as ``review.labels.get``, and with ``"warning": str |
+        null``: a sentence fit to show when the edits were kept and the two
+        pictures could not be written, so that they still show the labels
+        as they were; null when the pictures show the edits.
 
         Errors: those of ``review.labels.get``, and -32602 for too many
         edits or corners, a corner outside the label map, or a region the
@@ -1020,7 +1027,44 @@ class BelljarServer:
                 )
         except ValueError as error:
             raise InvalidParams(str(error)) from error
-        return self._label_edits(request)
+        warning = self._write_label_pictures(request)
+        return {**self._label_edits(request), "warning": warning}
+
+    def _write_label_pictures(self, request: _LabelParams) -> str | None:
+        """Write the pictures that show the labels of a section as they are counted.
+
+        The edits are kept whether or not the pictures can be written.
+
+        Returns:
+            None, or a sentence fit to show when the pictures stay as they
+            were: the image is not there or cannot be read, or the folder
+            cannot be written.
+        """
+        from belljar.imaging.polarity import load_image, to_grey_uint8
+        from belljar.io.atomic import write_whole
+        from belljar.pipeline.alignment_pictures import label_pictures, picture_path
+        from belljar.viewer.tile_status import best_image
+
+        project, labels = self._labels(request)
+        try:
+            section = project.sections_named([request.section])[0]
+            image = to_grey_uint8(load_image(best_image(project, section).path))
+            pictures = label_pictures(image, labels, self._structures(project))
+            for kind, picture in pictures.items():
+                path = picture_path(project.folder / "annotations", kind, request.section)
+                write_whole(path, picture)
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "The pictures of the labels of %s cannot be written (%s: %s)",
+                request.section,
+                type(error).__name__,
+                error,
+            )
+            return (
+                "The edits are saved, but the Label and Composite pictures of this section "
+                "could not be written and still show the labels as they were."
+            )
+        return None
 
     def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
         """Return the labels of a section as they are counted, read again only when a file changes.
@@ -1196,12 +1240,17 @@ class BelljarServer:
         the only file read: the name, the settings and the sections in
         order, each with what was read of its image and the state of the
         steps run for it. With ``sections`` false, the sections are left
-        out.
+        out. ``settings`` holds the settings of the project as they are
+        kept, those of its steps under ``sharpen``, ``detect`` and
+        ``count``, where a detection option that was never set is null.
+        ``step_settings`` holds the same three with the value each step
+        runs by in place of every null, as
+        `belljar.pipeline.step_settings.step_settings` gives them.
 
         Errors: -32602 for a folder that holds no project the server can
         read.
         """
-        opened = _project_open(params)
+        opened = _project_open(params, self.config)
         _remember(self.config.home_dir, opened)
         return opened
 
@@ -2043,11 +2092,12 @@ def _view_tiles_status(params: Any) -> dict[str, Any]:
     }
 
 
-def _project_open(params: Any) -> dict[str, Any]:
+def _project_open(params: Any, config: BelljarConfig) -> dict[str, Any]:
     """Return a project as ``project.open`` answers it; `BelljarServer._project_open` has more."""
     request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
-        opened = _project_to_dict(Project.open(request.folder))
+        project = Project.open(request.folder)
+        opened = {**_project_to_dict(project), "step_settings": step_settings(project, config)}
     if not request.sections:
         del opened["sections"]
     return opened
@@ -2170,6 +2220,63 @@ def _review_alignment_set(params: Any) -> dict[str, Any]:
         return _alignment_review(project, set_alignment_review(project, request.sections))
 
 
+def _review_detections_get(params: Any) -> dict[str, Any]:
+    """Report the cells detected in a section, to draw over its image (``review.detections.get``).
+
+    Params: ``{"project": str, "section": str}``.
+
+    Answers ``{"section": str, "count": int, "channels": [{"channel": int,
+    "width": int, "height": int, "count": int, "boxes": [[x1, y1, x2, y2],
+    ...], "scores": [float], "confidence": float, "model": str, "picture":
+    str | null}]}``, with one entry for every channel cells were detected
+    in, in order, also for a channel without a cell. A box is the left, top,
+    right and bottom edge of a cell in pixels of the image the cells were
+    detected in, which has the ``width`` and ``height`` given and the grid
+    of the detection image of the section; ``scores`` holds how sure the
+    model was of each cell, in the order of the boxes. ``confidence`` is the
+    confidence the run kept cells above, ``model`` the weight file of its
+    model, and ``picture`` the path of the picture the detect step wrote of
+    the channel with its boxes, null when it is not there. ``count`` is the
+    number of cells, of the channel and of the section. Every cell is
+    given, however many there are.
+
+    Errors: -32602 for a project that cannot be read, or a section that has
+    no detections.
+    """
+    from belljar.io.detection_files import detection_pictures, read_detections
+
+    request = _project_request(_LabelParams, "review.detections.get", params)
+    with _project_errors():
+        project = Project.open(request.project)
+        if not project.is_done("detect", request.section):
+            raise InvalidParams(f"the section {request.section} has no detections")
+    try:
+        results = read_detections(project.output_path("detect", request.section))
+    except (OSError, ValueError) as error:
+        raise InvalidParams(
+            f"the detections of the section {request.section} cannot be read: {error}"
+        ) from error
+    pictures = detection_pictures(project.folder / "detections", request.section, len(results))
+    return {
+        "section": request.section,
+        "count": sum(result.count for result in results),
+        "channels": [
+            {
+                "channel": result.channel_index,
+                "width": result.image_width,
+                "height": result.image_height,
+                "count": result.count,
+                "boxes": result.boxes,
+                "scores": result.scores,
+                "confidence": result.confidence_threshold,
+                "model": result.model_name,
+                "picture": str(picture) if picture.is_file() else None,
+            }
+            for result, picture in zip(results, pictures, strict=True)
+        ],
+    }
+
+
 def _project_set_order(params: Any) -> dict[str, Any]:
     """Put the sections of a project in another order (``project.set_order``).
 
@@ -2234,6 +2341,34 @@ def _project_set_settings(params: Any) -> dict[str, Any]:
 
     Params: ``{"folder": str, "settings": {...}}``; nested objects merge
     field by field, as ``config.set`` merges the settings of the server.
+    The settings are those of `belljar.io.project.ProjectSettings`. Those
+    of the steps are nested under the name of each:
+
+    ``sharpen``
+        ``{"equalize": bool, "radius": float, "amount": float}``, as
+        `belljar.pipeline.params.SharpenOptions` describes them: on, 3 and
+        2 unless set.
+    ``detect``
+        ``{"model": "cell_bodies" | "nuclei" | null, "model_path": str |
+        null, "confidence": float | null, "tile_size": int | null,
+        "min_area": float | null, "max_eccentricity": float | null}``, as
+        `belljar.pipeline.params.DetectSettings` describes them. Null
+        leaves an option to the application settings: the model for cell
+        bodies, 0.5, 640, 200 and 0.95 unless those were changed. A
+        ``model_path`` is used in place of ``model`` until it is set to
+        null.
+    ``count``
+        ``{"include_layers": bool, "colocalization_method":
+        "centroid_distance" | "centroid_in_box" | "iou",
+        "colocalization_threshold": float | null}``, as
+        `belljar.pipeline.params.CountOptions` describes them: layers on,
+        centres within 10 micrometres unless set. A threshold belongs to
+        its rule, so a change of the rule states the new threshold or null
+        with it.
+
+    A step whose setting changed has its sections to do again, and so have
+    the steps that read what it writes; ``project.preview_edit`` tells
+    which before anything is written.
 
     Answers the settings of the project.
 

@@ -45,6 +45,15 @@ boxes, so the distance is not derived from it.
 IOU_THRESHOLD_FLOOR = 0.05
 """The smallest ``iou`` threshold a request may give."""
 
+DetectorChoice = Literal["cell_bodies", "nuclei"]
+"""The detection models that come with the app, by what each finds."""
+
+DETECTOR_FILES: dict[DetectorChoice, str] = {
+    "cell_bodies": "chaosdruid.pt",
+    "nuclei": "ankou.pt",
+}
+"""The weight file of each detection model that comes with the app, in the models folder."""
+
 
 class StepParams(BaseModel):
     """What a step is asked for; an unknown field is an error.
@@ -81,18 +90,31 @@ class MaxProjectionParams(StepParams):
     """What the max projection step is asked for."""
 
 
-class SharpenParams(StepParams):
-    """What the sharpen step is asked for.
+class SharpenOptions(BaseModel):
+    """How a detection image is sharpened.
 
     Attributes:
-        equalize: Whether the contrast is equalised tile by tile first.
-        radius: Radius of the unsharp mask, in pixels.
-        amount: How strongly the unsharp mask is applied.
+        equalize: Whether the contrast is equalised tile by tile before the
+            image is sharpened. On unless turned off.
+        radius: Radius of the unsharp mask, in pixels. 3 unless given.
+        amount: How strongly the unsharp mask is applied: the sharpened
+            detail is added to the image this many times. 2 unless given.
     """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     equalize: bool = True
     radius: float = 3.0
     amount: float = 2.0
+
+
+# The options come first among the bases so that their fields follow those of the project.
+class SharpenParams(SharpenOptions, StepParams):
+    """What the sharpen step is asked for.
+
+    The options are those of `SharpenOptions`. One that a request leaves out
+    is what the project states.
+    """
 
 
 class EstimateParams(_WholeProjectParams):
@@ -132,12 +154,62 @@ class AlignParams(StepParams):
     polarity: PolaritySetting | None = None
 
 
-class DetectParams(StepParams):
-    """What the detect step is asked for.
+class DetectOptions(BaseModel):
+    """How cells are detected in an image and which detections are kept.
+
+    An option left at None is what the application settings state for it.
 
     Attributes:
-        model_path: The weights of the detection model; the file the
-            settings name in the models folder when None.
+        confidence: How sure the model has to be of a detection for it to be
+            kept, above 0 and below 1. 0.5 unless the application settings
+            say otherwise.
+        tile_size: Side in pixels of the square tiles the image is cut into
+            for the model, which should be the size the model was trained
+            at. 640 unless the application settings say otherwise.
+        min_area: Area in square pixels a box has to be larger than for its
+            detection to be kept. 200 unless the application settings say
+            otherwise.
+        max_eccentricity: How elongated a detected cell may be and still be
+            kept, above 0 (a circle) and below 1 (a line). 0.95 unless the
+            application settings say otherwise.
+    """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    confidence: float | None = Field(default=None, gt=0, lt=1)
+    tile_size: int | None = Field(default=None, gt=0)
+    min_area: float | None = Field(default=None, gt=0)
+    max_eccentricity: float | None = Field(default=None, gt=0, lt=1)
+
+
+class DetectSettings(DetectOptions):
+    """How the cells of a project are detected.
+
+    The options of the detection are those of `DetectOptions`.
+
+    Attributes:
+        model: Which of the models that come with the app is used:
+            ``"cell_bodies"`` or ``"nuclei"``. None is the model the
+            application settings name, the one for cell bodies unless they
+            say otherwise.
+        model_path: A weight file of the user's own, a YOLOv8 model, which
+            is used in place of ``model`` while it is set. None for none.
+    """
+
+    model: DetectorChoice | None = None
+    model_path: Path | None = None
+
+
+# The options come first among the bases so that their fields follow those of the project.
+class DetectParams(DetectOptions, StepParams):
+    """What the detect step is asked for.
+
+    The options are those of `DetectOptions`. One that a request leaves out
+    is what the project states.
+
+    Attributes:
+        model_path: The weights of the detection model; the model the
+            project states when None.
     """
 
     model_path: Path | None = None
@@ -147,19 +219,21 @@ class CountOptions(BaseModel):
     """How cells are counted, wherever the files of the sections are.
 
     Attributes:
-        include_layers: Whether layers are counted as regions of their own
-            or as part of the area above them.
+        include_layers: Whether the layers of the cortex are counted as
+            regions of their own or as part of the area above them. On
+            unless turned off.
         colocalization_method: The rule by which cells of two channels are
-            the same cell.
-        colocalization_threshold: The threshold of that rule: micrometres for
-            ``centroid_distance``, a share from ``IOU_THRESHOLD_FLOOR`` to
-            below 1 for ``iou``. None takes the one of
-            ``COLOCALIZATION_THRESHOLDS``; ``centroid_in_box`` has none.
+            the same cell: ``"centroid_distance"`` unless given.
+        colocalization_threshold: The threshold of that rule: micrometres
+            between the centres for ``centroid_distance``, a share from
+            ``IOU_THRESHOLD_FLOOR`` to below 1 for ``iou``. None takes the
+            one of ``COLOCALIZATION_THRESHOLDS``, 10 micrometres or a share
+            of 0.5; ``centroid_in_box`` has none.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    include_layers: bool = False
+    include_layers: bool = True
     colocalization_method: ColocalizationMethod = "centroid_distance"
     colocalization_threshold: float | None = Field(
         default=None,
@@ -199,7 +273,8 @@ class CountOptions(BaseModel):
 class CountParams(CountOptions, _WholeProjectParams):
     """What the count step is asked for.
 
-    The options of the count are those of `CountOptions`.
+    The options of the count are those of `CountOptions`. One that a request
+    leaves out is what the project states.
 
     Attributes:
         pixel_size_um: Size in micrometres of one pixel of the alignment

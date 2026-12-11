@@ -8,7 +8,9 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from belljar.atlas import factory
 from belljar.config import BelljarConfig
@@ -40,6 +42,20 @@ DEFAULT_SETTINGS = {
     "image_type": "auto",
     "hemispheres": "whole",
     "detection_multichannel": False,
+    "sharpen": {"equalize": True, "radius": 3.0, "amount": 2.0},
+    "detect": {
+        "confidence": None,
+        "tile_size": None,
+        "min_area": None,
+        "max_eccentricity": None,
+        "model": None,
+        "model_path": None,
+    },
+    "count": {
+        "include_layers": True,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": None,
+    },
 }
 ERASE_B = {"kind": "erase", "polygon": [[200, 0], [250, 0], [250, 100], [200, 100]]}
 LAYER_1_TO_B = {
@@ -198,7 +214,16 @@ class TestProject:
 
         opened = _result(client, "project.open", {"folder": str(folder)})
 
+        in_force = opened.pop("step_settings")
         assert opened == {"folder": str(folder), **json.loads((folder / PROJECT_FILE).read_text())}
+        assert in_force["detect"] == {
+            "model": "cell_bodies",
+            "model_path": None,
+            "confidence": 0.5,
+            "tile_size": 640,
+            "min_area": 200.0,
+            "max_eccentricity": 0.95,
+        }
         assert opened["sections"][1]["steps"] == {
             "align": {"status": "done", "summary": {"overlap": 0.5}}
         }
@@ -439,7 +464,9 @@ def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(
 
     assert (before["width"], before["height"], before["edits"]) == (300, 100, [])
     assert saved["edits"] == [ERASE_B, LAYER_1_TO_B]
-    assert _result(client, "review.labels.get", section) == saved
+    assert _result(client, "review.labels.get", section) == {
+        name: value for name, value in saved.items() if name != "warning"
+    }
     kept = json.loads(label_edits_path(Project.open(aligned), "s1").read_text(encoding="utf-8"))
     assert kept == {"version": 1, "edits": [ERASE_B, LAYER_1_TO_B]}
     assert _result(client, "view.label_at", {**section, "x": 225, "y": 10})["id"] == 0
@@ -450,6 +477,36 @@ def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(
     assert json.loads(history[-1])["of"] == "labels"
     regions = _result(client, "view.regions", {"project": str(aligned)})["regions"]
     assert {"id": synthetic.AREA_B, "acronym": "B", "name": "Area B"} in regions
+
+
+def test_saved_edits_are_shown_in_the_pictures_of_the_section(
+    client: Client, aligned: Path
+) -> None:
+    _result(client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": []})
+    before = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
+
+    saved = _result(
+        client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": [ERASE_B]}
+    )
+
+    after = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
+    assert saved["warning"] is None
+    composite = Image.open(aligned / "annotations" / "Composite_s1.png")
+    assert before.shape == after.shape == (6, 8, 3) and composite.size == (8, 6)
+    assert before[0, 5].tolist() == [128, 128, 128]
+    assert not after[:, 5:].any()
+    assert (after[:, :5] == before[:, :5]).all()
+
+
+def test_saved_edits_whose_pictures_cannot_be_written_say_so(client: Client, aligned: Path) -> None:
+    (aligned.parent / "raw" / "s1.png").unlink()
+
+    saved = _result(
+        client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": [ERASE_B]}
+    )
+
+    assert saved["edits"] == [ERASE_B]
+    assert "could not be written" in saved["warning"]
 
 
 @pytest.mark.parametrize(

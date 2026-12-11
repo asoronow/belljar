@@ -19,6 +19,7 @@ from belljar.io.formats import is_tiff
 from belljar.io.tiff_files import read_tiff, write_tiff
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import SharpenParams
+from belljar.pipeline.step_settings import sharpen_options
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -117,10 +118,12 @@ class SharpenStep(PipelineStep[SharpenParams]):
     def run_sections(
         self, progress: Progress, params: SharpenParams, run: ProjectRun
     ) -> StepResult:
+        options = sharpen_options(run.project, params)
+
         def sharpen(planned: Planned) -> dict[str, Any]:
             img = read_grey(planned.inputs["image"])
             result = sharpen_image(
-                img, equalize=params.equalize, radius=params.radius, amount=params.amount
+                img, equalize=options.equalize, radius=options.radius, amount=options.amount
             )
             with written_whole(planned.output) as part:
                 write_tiff(part, result)

@@ -7,13 +7,15 @@ anything is loaded.
 
 Usage:
     belljar max_projection --input-dir STACKS --output-dir OUT
-    belljar sharpen --input-dir SECTIONS --output-dir OUT [--equalize]
+    belljar sharpen --input-dir SECTIONS --output-dir OUT [--equalize] [--radius 3] [--amount 2]
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
         [--polarity brightfield] [--age-range p11_17] [--no-fetch]
-    belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
+    belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt \\
+        [--confidence 0.5] [--tile-size 640] [--min-area 200] [--max-eccentricity 0.95]
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
-        --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
+        --pixel-size-um UM [--no-include-layers] [--colocalization iou] \\
+        [--colocalization-threshold 0.5]
     belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
     belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
         --detection-model yolo.pt --pixel-size-um UM
@@ -55,8 +57,9 @@ from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
     IOU_THRESHOLD_FLOOR,
     ColocalizationMethod,
-    CountParams,
+    CountOptions,
     PolaritySetting,
+    SharpenOptions,
 )
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.steps import params_model, step_class
@@ -117,13 +120,19 @@ def _max_projection_params(args: argparse.Namespace) -> FolderParams:
     return MaxProjectionFolder(input_dir=args.input_dir, output_dir=args.output_dir)
 
 
+def _given(options: dict[str, Any]) -> dict[str, Any]:
+    """Leave out the options that were not given, so that a model takes its own value for each."""
+    return {name: value for name, value in options.items() if value is not None}
+
+
 def _sharpen_params(args: argparse.Namespace) -> FolderParams:
-    return SharpenFolder(
-        input_dir=args.input_dir,
-        output_dir=args.output_dir,
-        equalize=args.equalize,
-        radius=args.radius,
-        amount=args.amount,
+    return SharpenFolder.model_validate(
+        {
+            "input_dir": args.input_dir,
+            "output_dir": args.output_dir,
+            "equalize": args.equalize,
+            **_given({"radius": args.radius, "amount": args.amount}),
+        }
     )
 
 
@@ -157,12 +166,37 @@ def _align_params_from(
     )
 
 
+def _detect_options(args: argparse.Namespace) -> dict[str, Any]:
+    return _given(
+        {
+            "confidence": args.confidence,
+            "tile_size": args.tile_size,
+            "min_area": args.min_area,
+            "max_eccentricity": args.max_eccentricity,
+        }
+    )
+
+
+def _count_options(args: argparse.Namespace) -> dict[str, Any]:
+    return _given(
+        {
+            "pixel_size_um": args.pixel_size_um,
+            "include_layers": args.include_layers,
+            "colocalization_method": args.colocalization,
+            "colocalization_threshold": args.colocalization_threshold,
+        }
+    )
+
+
 def _detect_params(args: argparse.Namespace) -> FolderParams:
-    return DetectFolder(
-        input_dir=args.input_dir,
-        output_dir=args.output_dir,
-        model_path=args.model_path,
-        save_visualizations=not args.no_visualizations,
+    return DetectFolder.model_validate(
+        {
+            "input_dir": args.input_dir,
+            "output_dir": args.output_dir,
+            "model_path": args.model_path,
+            "save_visualizations": not args.no_visualizations,
+            **_detect_options(args),
+        }
     )
 
 
@@ -173,20 +207,12 @@ def _count_params(args: argparse.Namespace) -> FolderParams:
 def _count_params_from(
     predictions_dir: Path, annotations_dir: Path, output_dir: Path, args: argparse.Namespace
 ) -> CountFolder:
-    # An option that was not given is left out, so that the model reports a pixel size as
-    # missing and takes its own colocalization rule and threshold.
-    options = {
-        "pixel_size_um": args.pixel_size_um,
-        "colocalization_method": args.colocalization,
-        "colocalization_threshold": args.colocalization_threshold,
-    }
     return CountFolder.model_validate(
         {
             "predictions_dir": predictions_dir,
             "annotations_dir": annotations_dir,
             "output_dir": output_dir,
-            "include_layers": args.include_layers,
-            **{name: value for name, value in options.items() if value is not None},
+            **_count_options(args),
         }
     )
 
@@ -325,10 +351,13 @@ def _run_folder_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
 
     if args.detections_dir is None:
         logger.info("=== Step 3/5: Detect ===")
-        detect = DetectFolder(
-            input_dir=input_dir,
-            output_dir=detections_dir,
-            model_path=args.detection_model,
+        detect = DetectFolder.model_validate(
+            {
+                "input_dir": input_dir,
+                "output_dir": detections_dir,
+                "model_path": args.detection_model,
+                **_detect_options(args),
+            }
         )
         if not _execute(config, detect):
             return 1
@@ -343,7 +372,7 @@ def _run_folder_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     collate = CollateFolder(
         input_csv=counts_dir / "count_results.csv",
         output_dir=results_dir,
-        include_layers=args.include_layers,
+        include_layers=count.include_layers,
     )
     if not _execute(config, collate):
         return 1
@@ -363,11 +392,6 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     from belljar.io.project import ProjectError
     from belljar.pipeline.project_run import run_in_project
 
-    count = {
-        "pixel_size_um": args.pixel_size_um,
-        "colocalization_method": args.colocalization,
-        "colocalization_threshold": args.colocalization_threshold,
-    }
     steps: dict[str, dict[str, Any]] = {
         "estimate": {
             "model_path": args.model_path,
@@ -375,11 +399,8 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
         },
         # Left at auto, the images are taken as the project says they are.
         "align": {} if args.polarity == "auto" else {"polarity": args.polarity},
-        "detect": {"model_path": args.detection_model},
-        "count": {
-            "include_layers": args.include_layers,
-            **{name: value for name, value in count.items() if value is not None},
-        },
+        "detect": {"model_path": args.detection_model, **_detect_options(args)},
+        "count": _count_options(args),
     }
     if args.detection_model is None:
         del steps["detect"]
@@ -512,7 +533,59 @@ def _add_polarity_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_detect_options(parser: argparse.ArgumentParser) -> None:
+    unless = "unless the application settings say otherwise"
+    parser.add_argument(
+        "--confidence",
+        type=float,
+        default=None,
+        help=(
+            "How sure the model has to be of a cell, above 0 and below 1 "
+            f"(default: 0.5 {unless})."
+        ),
+    )
+    parser.add_argument(
+        "--tile-size",
+        type=int,
+        default=None,
+        metavar="PIXELS",
+        help=(
+            "Side of the square tiles the image is cut into for the model, which should be "
+            f"the size the model was trained at (default: 640 {unless})."
+        ),
+    )
+    parser.add_argument(
+        "--min-area",
+        type=float,
+        default=None,
+        metavar="PIXELS",
+        help=(
+            "Area in square pixels a box has to be larger than for its cell to be kept "
+            f"(default: 200 {unless})."
+        ),
+    )
+    parser.add_argument(
+        "--max-eccentricity",
+        type=float,
+        default=None,
+        help=(
+            "How elongated a cell may be and still be kept, above 0 (a circle) and below 1 "
+            f"(a line) (default: 0.95 {unless})."
+        ),
+    )
+
+
 def _add_count_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--include-layers",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Count the layers of the cortex as regions of their own, or with "
+            "--no-include-layers as part of the area above them (default: counted on their "
+            "own; in a project, what the project states)."
+        ),
+    )
     parser.add_argument(
         "--pixel-size-um",
         type=float,
@@ -532,7 +605,7 @@ def _add_count_options(parser: argparse.ArgumentParser) -> None:
             "Rule by which a cell of one channel and a cell of another are the same cell: "
             "their centres lie within the threshold, the centre of either lies in the box "
             "of the other, or their boxes overlap above the threshold (default: "
-            f"{CountParams.model_fields['colocalization_method'].default})."
+            f"{CountOptions.model_fields['colocalization_method'].default})."
         ),
     )
     parser.add_argument(
@@ -618,8 +691,19 @@ def _build_parser() -> argparse.ArgumentParser:
     shp = subparsers.add_parser("sharpen", help="Sharpen tissue images.")
     _add_io_dirs(shp, sections_help, "Output directory for sharpened images.")
     shp.add_argument("--equalize", action="store_true", help="Apply CLAHE before sharpening.")
-    shp.add_argument("--radius", type=float, default=3.0, help="Unsharp mask radius.")
-    shp.add_argument("--amount", type=float, default=2.0, help="Unsharp mask amount.")
+    sharpen = SharpenOptions.model_fields
+    shp.add_argument(
+        "--radius",
+        type=float,
+        default=None,
+        help=f"Unsharp mask radius in pixels (default: {sharpen['radius'].default:g}).",
+    )
+    shp.add_argument(
+        "--amount",
+        type=float,
+        default=None,
+        help=f"Unsharp mask amount (default: {sharpen['amount'].default:g}).",
+    )
 
     est = subparsers.add_parser("estimate", help="Estimate slice positions and angles.")
     _add_io_dirs(est, sections_help, "Output directory for estimates JSON.")
@@ -659,8 +743,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--model-path", type=Path, required=True, help="Path to the YOLO detection model."
     )
     det.add_argument(
-        "--no-visualizations", action="store_true", help="Skip writing detection overlay PNGs."
+        "--no-visualizations", action="store_true", help="Skip writing the BBoxes_ pictures."
     )
+    _add_detect_options(det)
 
     cnt = subparsers.add_parser("count", help="Count detected cells per brain region.")
     cnt.add_argument(
@@ -680,9 +765,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     cnt.add_argument(
         "--output-dir", type=Path, required=True, help="Output directory for count results."
-    )
-    cnt.add_argument(
-        "--include-layers", action="store_true", help="Count cortical layers separately."
     )
     _add_count_options(cnt)
 
@@ -750,9 +832,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "project counts its own detection files."
         ),
     )
-    run.add_argument(
-        "--include-layers", action="store_true", help="Count cortical layers separately."
-    )
+    _add_detect_options(run)
     _add_count_options(run)
     _add_align_options(run)
 

@@ -11,13 +11,14 @@
               registration made: where the registration missed a piece, its
               own mask misses it too, and the two would agree that nothing
               is wrong.
-    write     The two files below, each named by its section.
+    write     The files below, each named by its section.
 
-The files of a section are both there and of one run, or neither is there.
+The files of a section are all there and of one run, or none is there.
 Each is written under its name followed by ``.part`` and moved into place,
-the labels last, so that labels in the output directory mean the report is
-beside them. A section that fails leaves no file behind, and what an
-earlier version left of it under other names is removed with them.
+the labels last, so that labels in the output directory mean the report and
+the pictures are beside them. A section that fails leaves no file behind,
+and what an earlier version left of it under other names is removed with
+them.
 
 Files
 -----
@@ -29,6 +30,9 @@ Files
     `belljar.io.label_files` describes it.
 ``Report_<section>.json``
     What was done to the section and how it came out, as strict JSON.
+``Atlas_<section>.png``, ``Label_<section>.png``, ``Composite_<section>.png``
+    The pictures of the alignment, which
+    `belljar.pipeline.alignment_pictures` describes.
 
 Report
 ------
@@ -127,13 +131,19 @@ from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_gr
 from belljar.io.atomic import part_path, write_whole
 from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
 from belljar.io.strict_json import strict
+from belljar.pipeline.alignment_pictures import (
+    PICTURE_KINDS,
+    atlas_picture,
+    label_pictures,
+    picture_path,
+)
 from belljar.registration.labels import sample_labels
 from belljar.registration.measures import (
     LAYER4_SHIFTS_PERCENT,
     section_measures,
     tissue_reference_mask,
 )
-from belljar.registration.refine import label_refiner
+from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
 
 if TYPE_CHECKING:
@@ -181,7 +191,7 @@ MIN_OUTLINE_DICE = 0.9
 MEASURES_MASK = "tissue_reference_mask"
 
 # Files beside the labels that only earlier versions wrote; a section aligned again loses them.
-_EARLIER_KINDS = (("Atlas", "png"), ("Label", "png"), ("Composite", "png"), ("Masks", "npz"))
+_EARLIER_KINDS = (("Masks", "npz"),)
 
 
 @dataclass(frozen=True, eq=False)
@@ -191,10 +201,12 @@ class PreparedTissue:
     Attributes:
         image: 8-bit grayscale, bright where there is tissue.
         polarity: The polarity the image was read in, with what decided it.
+        grey: 8-bit grayscale as the image shows its tissue, dark or bright.
     """
 
     image: GreyImage
     polarity: PolarityDecision
+    grey: GreyImage
 
 
 @dataclass(frozen=True, eq=False)
@@ -346,7 +358,9 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
     stored = load_image(path)
     decision = decide(path, stored, user=polarity)
     grey = to_grey_uint8(stored)
-    return PreparedTissue(image=to_bright_tissue(grey, decision.polarity), polarity=decision)
+    return PreparedTissue(
+        image=to_bright_tissue(grey, decision.polarity), polarity=decision, grey=grey
+    )
 
 
 def checked_section_name(name: str) -> str:
@@ -394,11 +408,12 @@ def position_wants_checking(measures: SectionMeasures) -> bool:
 
 
 class SectionFiles:
-    """The label file and the report of one section in an output directory.
+    """The label file, the report and the pictures of one section in an output directory.
 
     Attributes:
         labels: Where the labels go. Their presence marks the section aligned.
         report: Where the report goes.
+        pictures: Where each picture goes, by its kind.
     """
 
     def __init__(self, output_dir: Path, section_name: str) -> None:
@@ -411,6 +426,7 @@ class SectionFiles:
         name = checked_section_name(section_name)
         self.labels = output_dir / f"Annotation_{name}.{LABEL_FILE_EXTENSION}"
         self.report = output_dir / f"Report_{name}.json"
+        self.pictures = {kind: picture_path(output_dir, kind, name) for kind in PICTURE_KINDS}
         self._earlier = [
             output_dir / f"{kind}_{name}.{extension}" for kind, extension in _EARLIER_KINDS
         ]
@@ -421,18 +437,25 @@ class SectionFiles:
         Raises:
             OSError: If a file is there and cannot be removed.
         """
-        for path in (self.labels, self.report, *self._earlier):
+        for path in (self.labels, self.report, *self.pictures.values(), *self._earlier):
             path.unlink(missing_ok=True)
             part_path(path).unlink(missing_ok=True)
 
-    def write(self, labels: bytes, report: bytes) -> None:
-        """Put both files in place, the labels last, or neither.
+    def write(self, labels: bytes, report: bytes, pictures: dict[str, bytes]) -> None:
+        """Put the files in place, the labels last, or none of them.
+
+        Args:
+            labels: The label file.
+            report: The report.
+            pictures: The PNG of each picture, by its kind.
 
         Raises:
             OSError: If a file cannot be written or moved.
         """
         try:
             write_whole(self.report, report)
+            for kind, picture in pictures.items():
+                write_whole(self.pictures[kind], picture)
             write_whole(self.labels, labels)
         except BaseException:
             self.remove()
@@ -600,6 +623,16 @@ class SectionAligner:
         registered = aligned.registered
         return encode_label_file(registered.labels, described, registered.sides)
 
+    def pictures(self, aligned: AlignedSection) -> dict[str, bytes]:
+        """Encode the pictures of an aligned section, by the kind of each."""
+        dense = aligned.registered.dense
+        return {
+            "Atlas": atlas_picture(sample_image(dense.registration.atlas, dense.positions)),
+            **label_pictures(
+                aligned.tissue.grey, aligned.registered.labels, self._atlas.structure_map
+            ),
+        }
+
     def align_file(
         self,
         image_path: Path,
@@ -643,13 +676,14 @@ class SectionAligner:
         try:
             aligned = self.align(prepare_tissue(image_path, polarity), alignment)
             labels = self.label_file(aligned, pixel_size_um)
+            pictures = self.pictures(aligned)
             report = self.report(aligned, time.perf_counter() - started)
             text = json.dumps(report, indent=2, allow_nan=False) + "\n"
         except Exception:
             files.remove()
             raise
         files.remove()
-        files.write(labels, text.encode("utf-8"))
+        files.write(labels, text.encode("utf-8"), pictures)
         return json.loads(text)
 
 
