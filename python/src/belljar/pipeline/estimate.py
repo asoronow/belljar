@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from belljar.estimation.model_manager import ensure_model
 from belljar.estimation.postprocess import (
     enforce_orthogonality,
     integrate_angles,
@@ -31,7 +30,9 @@ from belljar.estimation.predictor import (
 )
 from belljar.io.atomic import written_whole
 from belljar.io.formats import list_images, read_image, section_stem
+from belljar.io.model_files import PREDICTOR, model_file
 from belljar.io.project import SLICE_OF_SETTING
+from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
 from belljar.pipeline.progress import StepCancelled
@@ -221,12 +222,8 @@ class EstimateStep(PipelineStep[EstimateParams]):
         use_uncertainty = params.uncertainty
 
         try:
-            model_path = ensure_model(
-                model_path=params.model_path,
-                gcs_uri=params.gcs_model_uri,
-                models_dir=self.config.models_dir,
-            )
-        except FileNotFoundError as e:
+            model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
+        except (FileNotFoundError, RegisteredFileError) as e:
             return StepResult(success=False, errors=[str(e)])
 
         # Load model
@@ -309,12 +306,8 @@ class EstimateStep(PipelineStep[EstimateParams]):
         self, progress: Progress, params: EstimateProjectParams, run: ProjectRun
     ) -> StepResult:
         try:
-            model_path = ensure_model(
-                model_path=params.model_path,
-                gcs_uri=params.gcs_model_uri,
-                models_dir=self.config.models_dir,
-            )
-        except FileNotFoundError as e:
+            model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
+        except (FileNotFoundError, RegisteredFileError) as e:
             return run.cannot_run(e, str(e), "weights_missing")
         estimation_config = self.config.estimation
         model = self.models.estimator.model(

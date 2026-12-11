@@ -671,7 +671,9 @@ def _settings(
             "hemispheres": of_the_project.hemispheres,
             "uncertainty": params.uncertainty,
             "model": _file_identity(params.model_path),
-            "gcs_model_uri": params.gcs_model_uri,
+            # Part of the digest of estimates that projects hold: without the key they
+            # would all read as out of date.
+            "gcs_model_uri": None,
         }
     if isinstance(params, AlignProjectParams):
         from belljar.io.model_files import REGISTRATION_WEIGHTS

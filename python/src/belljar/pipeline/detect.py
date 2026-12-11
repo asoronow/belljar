@@ -19,10 +19,11 @@ from belljar.detection.detector import (
 from belljar.io.atomic import written_whole
 from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
+from belljar.io.model_files import model_file
+from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
 from belljar.pipeline.progress import StepCancelled, stage
-from belljar.pipeline.project_run import detection_model
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import DetectionResult, StepResult
 
@@ -166,11 +167,14 @@ class DetectStep(PipelineStep[DetectParams]):
         self, progress: Progress, asked: DetectProjectParams, run: ProjectRun
     ) -> StepResult:
         config = self.config.detection
-        model_path = detection_model(self.config, asked)
-        if not model_path.is_file():
+        try:
+            model_path = model_file(config.model_name, self.config.models_dir, asked.model_path)
+        except RegisteredFileError as error:
+            return run.cannot_run(error, str(error))
+        except FileNotFoundError as error:
             return run.cannot_run(
                 None,
-                f"Detection model not found: {model_path}",
+                str(error),
                 "weights_missing",
                 "The detection model is not ready on this machine.",
             )

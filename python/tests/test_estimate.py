@@ -8,12 +8,12 @@ import pytest
 import torch
 
 from belljar.config import BelljarConfig, EstimationConfig
-from belljar.estimation.model_manager import ensure_model
 from belljar.estimation.predictor import (
     LegacySliceEstimator,
     first_version_input,
     predict_slice_position,
 )
+from belljar.io.model_files import PREDICTOR, model_file
 from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.params import EstimateParams
 from belljar.pipeline.progress import NoProgress
@@ -101,15 +101,12 @@ def section_images(tmp_path):
     return img_dir
 
 
-def test_estimator_of_the_desktop_app_is_taken_when_there_is_no_other(tmp_path):
-    installed = tmp_path / "predictor.pt"
+def test_estimator_is_the_installed_one_whatever_else_is_in_the_folder(tmp_path):
+    installed = tmp_path / PREDICTOR.file_name
     installed.write_bytes(b"weights")
-
-    alone = ensure_model(models_dir=tmp_path)
     (tmp_path / "best_model.pt").write_bytes(b"weights")
 
-    assert alone == installed
-    assert ensure_model(models_dir=tmp_path) == tmp_path / "best_model.pt"
+    assert model_file(PREDICTOR.file_name, tmp_path) == installed
 
 
 class TestEstimateStep:

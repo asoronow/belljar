@@ -10,9 +10,12 @@ fetches them.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
-from belljar.io.verified_files import RegisteredFile
+from belljar.io.verified_files import RegisteredFile, ensure_file
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 __all__ = [
     "ANKOU",
@@ -24,6 +27,7 @@ __all__ = [
     "REGISTRATION_WEIGHTS",
     "SAM_VIT_B",
     "WeightFile",
+    "model_file",
     "model_files",
 ]
 
@@ -100,3 +104,24 @@ PIPELINE_WEIGHTS = (PREDICTOR, CHAOSDRUID, ANKOU)
 def model_files() -> tuple[WeightFile, ...]:
     """The files of the models directory: the registration's weights, then the pipeline's."""
     return (*REGISTRATION_WEIGHTS, *PIPELINE_WEIGHTS)
+
+
+def model_file(file_name: str, models_dir: Path, given: Path | None = None) -> Path:
+    """The model file a step loads: the one given, else the named one of the models directory.
+
+    A registered file is checked against its registration and never fetched
+    here. A given file, and one of a name that is not registered, are taken
+    as they are.
+
+    Raises:
+        FileNotFoundError: If the given file, or an unregistered one, is not there.
+        FileUnavailableError: If a registered file is not there.
+        FileMismatchError: If a registered file is not the registered one.
+    """
+    registered = {file.file_name: file for file in model_files()}.get(file_name)
+    if given is None and registered is not None:
+        return ensure_file(registered, models_dir, fetch=False)
+    path = models_dir / file_name if given is None else given
+    if not path.is_file():
+        raise FileNotFoundError(f"Model file not found: {path}")
+    return path

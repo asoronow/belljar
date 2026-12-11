@@ -203,7 +203,7 @@ class TestWholeProject:
             }
 
         target = "belljar.pipeline.estimate"
-        monkeypatch.setattr(f"{target}.ensure_model", lambda **given: tmp_path / "model.pt")
+        monkeypatch.setattr(f"{target}.model_file", lambda *given: tmp_path / "model.pt")
         monkeypatch.setattr(f"{target}.load_model", lambda path, config: object())
         monkeypatch.setattr(f"{target}.predict_slice_position", predict)
         return seen
