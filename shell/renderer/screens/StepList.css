@@ -26,8 +26,10 @@
   font-size: 13px;
 }
 
+/* As high as the Review it gets once the step is done, so that the card keeps its height. */
 .step__line {
   display: flex;
+  min-height: 36px;
   align-items: center;
   justify-content: space-between;
   gap: 4px;

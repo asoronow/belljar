@@ -164,11 +164,11 @@ function ReviewStage({ folder }: { readonly folder: string }): ReactElement {
         >
           Align again
         </Button>
-        {verdict === "flagged" ? (
+        <span className="review-bar__kept" hidden={verdict !== "flagged"}>
           <Button variant="quiet" href={positionsHash(folder)}>
             Review positions
           </Button>
-        ) : null}
+        </span>
         <span className="review-opacity__label">Outlines</span>
         <div className="review-opacity">
           <Slider label="Outlines" value={opacity} min={0} max={100} onChange={setOpacity} />
@@ -271,17 +271,15 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
           <p className="screen__meta">{summary}</p>
         </div>
         <KeyLegend hints={KEYS} />
-        {editing ? (
-          <Button
-            variant="primary"
-            disabled={saving || !dirty}
-            onPress={() => {
-              void saveEdits();
-            }}
-          >
-            Save
-          </Button>
-        ) : null}
+        <Button
+          variant="primary"
+          disabled={!editing || saving || !dirty}
+          onPress={() => {
+            void saveEdits();
+          }}
+        >
+          Save
+        </Button>
       </div>
       <BannerSlot>
         <ReviewBanner folder={folder} />

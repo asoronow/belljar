@@ -254,7 +254,7 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
       />
       {sections.length === 0 ? null : (
         <Panel heading="SECTIONS">
-          {preparing === "" ? null : <p className="panel__note">{preparing}</p>}
+          <p className="panel__note">{preparing}</p>
           <SectionMap folder={folder} sections={sections} />
           <ImageList folder={folder} sections={sections} />
         </Panel>
