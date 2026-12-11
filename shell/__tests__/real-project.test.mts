@@ -30,6 +30,7 @@ import {
   regionNamed,
   saveParams,
 } from "../renderer/label-edits-model.mjs";
+import { parseLog } from "../renderer/log-model.mjs";
 import { redoOf } from "../renderer/new-project-model.mjs";
 import { acceptParams, isDirty, parsePositions, withAp } from "../renderer/positions-model.mjs";
 import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
@@ -306,4 +307,18 @@ test("the layers of a section are given to their parents by an edit the real ser
   assert.deepEqual([parseLabelEdits(answer)?.edits, parseWarning(answer)], [[LAYERS_TO_PARENTS], null]);
   assert.equal(convertsLayers(again?.edits ?? []), true);
   assert.deepEqual(undone?.edits, []);
+});
+
+test("the log of the real server is read through the bridge, and a cursor gives only the lines logged after it", async () => {
+  const first = parseLog(resultOf(await shell.api.invoke("log.get"), "log.get"));
+  assert.ok(first !== null);
+  resultOf(await shell.api.run(stepMethod("estimate"), { project: plain }).done, "pipeline.estimate");
+
+  const next = parseLog(resultOf(await shell.api.invoke("log.get", { after: first.cursor }), "log.get"));
+  const rest = parseLog(resultOf(await shell.api.invoke("log.get", { after: next?.cursor ?? 0 }), "log.get"));
+
+  assert.ok(next !== null && next.lines.length > 0);
+  assert.equal(next.cursor, first.cursor + next.lines.length);
+  assert.ok(next.lines.every((line) => /^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$/.test(line.level) && !Number.isNaN(Date.parse(line.time))));
+  assert.deepEqual(rest, { lines: [], cursor: next.cursor });
 });

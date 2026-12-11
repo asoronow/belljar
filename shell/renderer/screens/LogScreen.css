@@ -1,0 +1,58 @@
+/* Log */
+
+.log-filter .choices {
+  grid-template-columns: repeat(3, auto);
+}
+
+/* The lines take what the screen has left and scroll inside it. */
+.log {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 8px 0;
+  overflow-y: auto;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--corner);
+  background: var(--well);
+  box-shadow: var(--recessed);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.log__lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log__line {
+  display: grid;
+  grid-template-columns: 96px 64px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 3px 12px;
+  line-height: 18px;
+}
+
+.log__line .mark {
+  min-height: 18px;
+}
+
+.log__line:hover {
+  background: var(--row-line);
+}
+
+.log__time {
+  color: var(--muted);
+}
+
+.log__message {
+  color: var(--cream);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.log__none {
+  padding: 4px 12px;
+  color: var(--muted);
+}

@@ -58,8 +58,35 @@
   font-size: 13px;
 }
 
+/* The state of the system is also the way to the log. */
 .nav__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   padding: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--corner);
+  text-decoration: none;
+}
+
+.nav__summary-way {
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+.nav__summary:hover .nav__summary-way {
+  color: var(--cream);
+}
+
+.nav__summary[aria-current="page"] {
+  border-color: var(--quiet-line);
+  background: var(--band);
+}
+
+.nav__summary[aria-current="page"] .nav__summary-way {
+  color: var(--cream);
 }
 
 @media (max-width: 760px) {

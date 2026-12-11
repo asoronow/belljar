@@ -78,7 +78,7 @@ export const CALL_TIME_LIMIT_MS = 120_000;
  * that one left unanswered means the server hangs. Every other call reads
  * images or an atlas and takes as long as they are large: none has a limit.
  */
-export const QUICK_METHODS: readonly ServerMethod[] = ["ping", "config.get", "settings.get", "settings.set", "settings.reset", "projects.recent", "projects.forget"];
+export const QUICK_METHODS: readonly ServerMethod[] = ["ping", "config.get", "settings.get", "settings.set", "settings.reset", "projects.recent", "projects.forget", "log.get"];
 
 /**
  * The params that name a folder, in every method of the server. A path under

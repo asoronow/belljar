@@ -5,6 +5,7 @@ import { AlignmentScreen } from "../screens/AlignmentScreen.js";
 import { CreditsScreen } from "../screens/CreditsScreen.js";
 import { DetectionsScreen } from "../screens/DetectionsScreen.js";
 import { GuideScreen } from "../screens/GuideScreen.js";
+import { LogScreen } from "../screens/LogScreen.js";
 import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
 import { PositionsScreen } from "../screens/PositionsScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
@@ -29,8 +30,10 @@ export interface AppProps {
   readonly keeper: TileKeeper;
 }
 
-function ViewOf({ view, keeper }: AppProps & { readonly view: View }): ReactElement {
+function ViewOf({ view, keeper, before }: AppProps & { readonly view: View; readonly before: string }): ReactElement {
   switch (view.route) {
+    case "log":
+      return <LogScreen shell={keeper.shell} back={before} />;
     case "new-project":
       return <ProjectFormScreen />;
     case "edit-project":
@@ -71,6 +74,10 @@ export function App({ keeper }: AppProps): ReactElement {
   if (first.current !== key) {
     navigated.current = true;
   }
+  const before = useRef("#projects");
+  if (view.route !== "log" && hash !== "") {
+    before.current = hash;
+  }
   const setupNeeded = useApp((state) => state.setupNeeded);
   const setupKnown = useRef(false);
 
@@ -95,7 +102,7 @@ export function App({ keeper }: AppProps): ReactElement {
         <ErrorBoundary key={key}>
           <NavigatedContext.Provider value={navigated.current}>
             <motion.div className="view" key={key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={ENTER}>
-              <ViewOf view={view} keeper={keeper} />
+              <ViewOf view={view} keeper={keeper} before={before.current} />
             </motion.div>
           </NavigatedContext.Provider>
         </ErrorBoundary>
