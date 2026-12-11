@@ -1,0 +1,15 @@
+{
+  // One program over the main process, the preload script and the window, for TypeDoc alone:
+  // it reads a single project, and the app compiles these as two.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": ["node"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "noEmit": true
+  },
+  "include": ["api.mts", "main/**/*", "preload/**/*", "shared/**/*", "renderer/**/*"],
+  "exclude": ["**/__tests__", "renderer/generated", "renderer/vendor"]
+}

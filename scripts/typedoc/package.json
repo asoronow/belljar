@@ -1,0 +1,11 @@
+{
+  "name": "belljar-typedoc",
+  "description": "TypeDoc and the compiler it reads the app with, apart from the app so that the app keeps its own TypeScript.",
+  "private": true,
+  "license": "MIT",
+  "devDependencies": {
+    "typedoc": "0.28.20",
+    "typedoc-plugin-markdown": "4.14.1",
+    "typescript": "6.0.3"
+  }
+}

@@ -55,6 +55,18 @@ datagen = [
 train = [
     "wandb",
 ]
+# What builds the documentation site (`npm run docs`): mkdocs with the Material theme, the
+# Python reference from the docstrings, and the pages python/scripts/docs_pages.py generates.
+docs = [
+    # Material and the plugins are written for MkDocs 1.x.
+    "mkdocs>=1.6.1,<2",
+    "mkdocs-material>=9.8.2",
+    "mkdocstrings>=1.0.8",
+    "mkdocstrings-python>=2.0.11",
+    "griffelib>=2.4.1",
+    "mkdocs-gen-files>=0.6.1",
+    "mkdocs-literate-nav>=0.6.3",
+]
 # What the v1 scripts in the repository's py/ directory import and the package does not.
 legacy = [
     "matplotlib",
