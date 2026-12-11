@@ -68,7 +68,6 @@ for (const dropped of [
   "/tsconfig.json",
   "/forge.config.js",
   "/package-lock.json",
-  "/yarn.lock",
   "/.env",
   "/.env.test",
   "/README.md",
