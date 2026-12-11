@@ -2,20 +2,62 @@
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 
 from belljar.config import PAINTED_REFERENCE
 from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     import numpy as np
     from numpy.typing import NDArray
 
     from belljar.io.verified_files import RegisteredFile
 
 LOST_IN_WARP_ID = 0
+
+LOADING = threading.RLock()
+"""Held while any atlas reads its files: the viewer thread and the worker share one atlas."""
+
+_Loaded = TypeVar("_Loaded")
+
+
+class loaded_once(Generic[_Loaded]):  # noqa: N801
+    """A property computed once per object, under `LOADING`.
+
+    ``functools.cached_property`` takes no lock from Python 3.12 on, so two
+    threads that ask at once would both load.
+    """
+
+    def __init__(self, load: Callable[[Any], _Loaded]) -> None:
+        self._load = load
+        self._name = load.__name__
+        self.__doc__ = load.__doc__
+
+    @overload
+    def __get__(self, instance: None, owner: type) -> loaded_once[_Loaded]: ...
+
+    @overload
+    def __get__(self, instance: object, owner: type) -> _Loaded: ...
+
+    def __get__(self, instance: object | None, owner: type) -> loaded_once[_Loaded] | _Loaded:
+        if instance is None:
+            return self
+        held = vars(instance)
+        if self._name not in held:
+            with LOADING:
+                if self._name not in held:
+                    held[self._name] = self._load(instance)
+        return held[self._name]
+
+
+def id_path(entry: Mapping[str, Any]) -> tuple[int, ...]:
+    """Return the ids from the root of the hierarchy down to the structure of an entry."""
+    return tuple(int(part) for part in str(entry["id_path"]).split("/") if part)
 
 
 def lost_in_warp_entry() -> dict[str, Any]:

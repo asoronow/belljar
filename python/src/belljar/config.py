@@ -508,7 +508,6 @@ class AtlasConfig(StrictModel):
         default=["567", "971", "940", "443", "1099", "579", "484682520", "484682512"],
         description="Structure IDs whose descendants define the cerebrum.",
     )
-    use_legacy: bool = False
 
     @property
     def selected_atlas_name(self) -> str:

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from belljar.atlas.source import LOST_IN_WARP_ID
+from belljar.atlas.source import LOST_IN_WARP_ID, id_path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -75,7 +75,7 @@ class RegionHierarchy:
             if int(structure_id) != LOST_IN_WARP_ID
         }
         id_paths = {
-            structure_id: tuple(int(part) for part in str(entry["id_path"]).split("/") if part)
+            structure_id: id_path(entry)
             for structure_id, entry in entries.items()
         }
         ancestors = {

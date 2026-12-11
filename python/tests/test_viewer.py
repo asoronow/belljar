@@ -17,6 +17,7 @@ from PIL import Image
 
 from belljar.atlas import factory
 from belljar.atlas.section_slice import slice_for_alignment
+from belljar.atlas.source import loaded_once
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
 from belljar.pipeline.align import AlignStep
@@ -56,16 +57,13 @@ class CountingAtlas(ArrayAtlas):
         self.loads = 0
         self.loading = threading.Event()
         self.made: list[BelljarConfig] = []
-        self._loaded: NDArray[Any] | None = None
 
-    @property
+    @loaded_once
     def annotation(self) -> NDArray[Any]:
-        if self._loaded is None:
-            self.loads += 1
-            self.loading.set()
-            time.sleep(0.2)
-            self._loaded = self._annotation
-        return self._loaded
+        self.loads += 1
+        self.loading.set()
+        time.sleep(0.2)
+        return self._annotation
 
 
 @pytest.fixture

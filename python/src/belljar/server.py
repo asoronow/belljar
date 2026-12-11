@@ -1019,19 +1019,17 @@ class BelljarServer:
             config = self.config
 
             def run(progress: Progress) -> dict[str, Any]:
-                # A viewer request may be loading the atlas the step is about to read.
-                with self._atlas.cancellable(progress.raise_if_cancelled):
-                    if isinstance(model, ProjectStepParams):
-                        with _project_errors():
-                            result = run_in_project(
-                                step_name,
-                                config,
-                                model,
-                                progress,
-                                lambda settings: self._step(step_name, settings),
-                            )
-                    else:
-                        result = self._step(step_name, config).run(progress, model)
+                if isinstance(model, ProjectStepParams):
+                    with _project_errors():
+                        result = run_in_project(
+                            step_name,
+                            config,
+                            model,
+                            progress,
+                            lambda settings: self._step(step_name, settings),
+                        )
+                else:
+                    result = self._step(step_name, config).run(progress, model)
                 return _step_result_to_dict(result)
 
             return run

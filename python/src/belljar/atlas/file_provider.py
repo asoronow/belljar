@@ -25,8 +25,10 @@ from belljar.atlas.nrrd_cache import (
     read_volume_header,
 )
 from belljar.atlas.source import (
+    LOADING,
     LOST_IN_WARP_ID,
     AtlasSource,
+    loaded_once,
     lost_in_warp_entry,
     painted_reference_has_no_volume,
 )
@@ -132,7 +134,7 @@ class FileAtlasProvider(AtlasSource):
             return (self._annotation_file,)
         return (self._annotation_file, self._reference_file)
 
-    @cached_property
+    @loaded_once
     def structure_map(self) -> dict[int, dict[str, Any]]:
         """Structure id -> {name, acronym, color, id_path}; needs none of the atlas files."""
         return load_structure_map()
@@ -170,10 +172,11 @@ class FileAtlasProvider(AtlasSource):
         progress: DecodeProgress | None,
     ) -> NDArray[Any]:
         """Return a volume of the atlas, mapping it the first time it is asked for."""
-        volume = self._volumes.get(name)
-        if volume is None:
-            volume = self._volumes[name] = self._map(file, dtype, progress)
-        return volume
+        with LOADING:
+            volume = self._volumes.get(name)
+            if volume is None:
+                volume = self._volumes[name] = self._map(file, dtype, progress)
+            return volume
 
     def _map(
         self, file: atlas_files.AtlasFile, dtype: np.dtype[Any], progress: DecodeProgress | None

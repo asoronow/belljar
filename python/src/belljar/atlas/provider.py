@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import shutil
 import tarfile
-from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from brainglobe_atlasapi.atlas_name import AtlasName
@@ -20,8 +19,10 @@ from belljar.atlas.brainglobe_files import local_atlas
 from belljar.atlas.file_provider import load_structure_map
 from belljar.atlas.intensity import rescale_reference
 from belljar.atlas.source import (
+    LOADING,
     LOST_IN_WARP_ID,
     AtlasSource,
+    loaded_once,
     lost_in_warp_entry,
     painted_reference_has_no_volume,
 )
@@ -86,7 +87,7 @@ class AtlasProvider(AtlasSource):
 
     def __init__(
         self,
-        atlas_name: str = "allen_mouse_10um",
+        atlas_name: str,
         reference_name: str = "default",
     ) -> None:
         self.atlas_name = atlas_name
@@ -100,9 +101,10 @@ class AtlasProvider(AtlasSource):
         Raises:
             AtlasUnavailableError: If the atlas is not ready on this machine.
         """
-        if self._atlas is None:
-            self.prepare(fetch=False)
-        return self._atlas
+        with LOADING:
+            if self._atlas is None:
+                self.prepare(fetch=False)
+            return self._atlas
 
     def prepare(self, *, fetch: bool = True) -> None:
         """Load the atlas, downloading it through BrainGlobe when it is not ready on this machine.
@@ -123,8 +125,11 @@ class AtlasProvider(AtlasSource):
                 it. The message names the atlas and what to do.
             ValueError: If BrainGlobe knows no atlas of this name.
         """
-        if self._atlas is not None:
-            return
+        with LOADING:
+            if self._atlas is None:
+                self._atlas = self._load(fetch)
+
+    def _load(self, fetch: bool) -> Any:
         from brainglobe_atlasapi import BrainGlobeAtlas
 
         name = known_atlas_name(self.atlas_name)
@@ -175,9 +180,9 @@ class AtlasProvider(AtlasSource):
         logger.info(
             "Atlas loaded: %s (shape=%s, resolution=%sum)", name, atlas.shape, atlas.resolution
         )
-        self._atlas = atlas
+        return atlas
 
-    @cached_property
+    @loaded_once
     def reference(self) -> NDArray[np.uint8]:
         """3D reference volume (grayscale atlas image) rescaled to uint8.
 
@@ -215,7 +220,7 @@ class AtlasProvider(AtlasSource):
         version = self.atlas.metadata.get("version")
         return None if version is None else str(version)
 
-    @cached_property
+    @loaded_once
     def annotation(self) -> NDArray:
         """3D annotation volume (uint32 region IDs)."""
         return self.atlas.annotation
@@ -234,7 +239,7 @@ class AtlasProvider(AtlasSource):
         """Voxel resolution in micrometers."""
         return self.atlas.resolution
 
-    @cached_property
+    @loaded_once
     def structure_map(self) -> dict[int, dict[str, Any]]:
         """Build a belljar-compatible structure map from BrainGlobe structures.
 

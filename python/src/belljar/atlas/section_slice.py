@@ -84,7 +84,7 @@ class AtlasSlice:
 def slice_for_alignment(
     atlas: AtlasSource,
     alignment: SliceAlignment,
-    cerebrum_parent_ids: Sequence[str] | None = None,
+    cerebrum_parent_ids: Sequence[str] = (),
 ) -> AtlasSlice:
     """Cut the atlas slice an alignment states.
 
@@ -98,9 +98,7 @@ def slice_for_alignment(
         alignment: The position, the angles, the tilt model they are stated
             in, the hemisphere and the region.
         cerebrum_parent_ids: Structure ids whose descendants make up the
-            cerebrum, read when the alignment names a region; the defaults of
-            :func:`belljar.atlas.structures.mask_slice_by_region` when
-            omitted.
+            cerebrum, read when the alignment names a region.
 
     Returns:
         The reference slice and its labels.
@@ -175,7 +173,7 @@ def slice_for_alignment(
             labels,
             atlas.structure_map,
             alignment.region,
-            None if cerebrum_parent_ids is None else list(cerebrum_parent_ids),
+            cerebrum_parent_ids,
         )
         if not labels.any():
             raise ValueError(
