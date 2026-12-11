@@ -90,7 +90,7 @@ Summary
     sections scored in one run alone; ``skipped_in_b``, the sections of
     ``b`` that could not be scored, with the reason; and ``measures``, per
     measure the outcome of
-    :func:`belljar.evaluation.metrics.compare_paired` over the sections in
+    :func:`belljar_dev.metrics.compare_paired` over the sections in
     both: ``n``, ``mean_a``, ``mean_b``, ``a_wins``, the sections on which
     the directory scored is the better of the two, ``p_value``, and
     ``difference_low`` and ``difference_high``, the bootstrap interval of
@@ -113,18 +113,6 @@ import tifffile
 
 import belljar
 from belljar.evaluation.measures import SectionMeasures, section_measures, tissue_reference_mask
-from belljar.evaluation.metrics import (
-    BRAIN_OUTLINE,
-    compare_paired,
-    dice_per_structure,
-    hausdorff95_per_structure,
-    jaggedness,
-    layer_accuracy,
-    layer_boundary_distances,
-    mean_dice,
-    mean_layer_dice,
-    waviness,
-)
 from belljar.evaluation.structures import DICE_GROUP_ROOTS, LAYER_NAMES
 from belljar.io.formats import is_tiff, list_images
 from belljar.io.strict_json import strict
@@ -138,6 +126,18 @@ from belljar.pipeline.section_alignment import (
     section_summary,
 )
 from belljar.registration.preprocessing import resize_nearest_neighbor
+from belljar_dev.metrics import (
+    BRAIN_OUTLINE,
+    compare_paired,
+    dice_per_structure,
+    hausdorff95_per_structure,
+    jaggedness,
+    layer_accuracy,
+    layer_boundary_distances,
+    mean_dice,
+    mean_layer_dice,
+    waviness,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
