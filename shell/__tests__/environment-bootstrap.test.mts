@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import type { EnvironmentStatus } from "../api.mjs";
-import { createBootstrap, type Bootstrap, type BuildProgress } from "../main/environment/bootstrap.mjs";
+import { createBootstrap, uvPath, type Bootstrap, type BuildProgress } from "../main/environment/bootstrap.mjs";
 import { hasNvidia } from "../main/environment/gpu.mjs";
 import { currentPython, layoutOf, readState } from "../main/environment/layout.mjs";
 import type { Manifest } from "../main/environment/manifest.mjs";
@@ -110,6 +110,11 @@ test("an environment is built stage by stage and becomes the one the server runs
   assert.equal(command.command, python);
   assert.deepEqual(await bootstrap.build(), READY);
   assert.equal((await made.calls()).length, 2, "what is ready is not built again");
+});
+
+test("the uv that builds is the pinned one: the resource of a packaged app, the vendored one of a checkout", () => {
+  assert.equal(uvPath({ resourcesPath: null, appRoot: "/repo", platform: "darwin", arch: "arm64" }), join("/repo", "vendor", "uv", "darwin-arm64", "uv"));
+  assert.equal(uvPath({ resourcesPath: "/app/Resources", appRoot: "/app/Resources/app", platform: "win32", arch: "x64" }), join("/app/Resources", "uv.exe"));
 });
 
 test("without a built environment the server is run from the one kept before, and overrides come first", () => {

@@ -8,7 +8,7 @@ import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, sh
 import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
-import { createBootstrap } from "./environment/bootstrap.mjs";
+import { createBootstrap, uvPath } from "./environment/bootstrap.mjs";
 import { hasNvidia } from "./environment/gpu.mjs";
 import { currentPython } from "./environment/layout.mjs";
 import { ENVIRONMENT_URL, parseManifest } from "./environment/manifest.mjs";
@@ -205,8 +205,7 @@ export function startShell(): void {
     homeDir,
     appRoot,
     allowOverrides,
-    // A packaged app carries its own; a checkout runs the one on the path.
-    uv: app.isPackaged ? join(process.resourcesPath, process.platform === "win32" ? "uv.exe" : "uv") : "uv",
+    uv: uvPath({ resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch }),
     report: (progress) => {
       toWindow(CHANNELS.progress, progress);
     },

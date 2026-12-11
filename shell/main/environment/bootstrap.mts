@@ -31,6 +31,15 @@ export interface BootstrapOptions {
   readonly verifyTimeoutMs?: number;
 }
 
+/**
+ * The pinned `uv` the environment is built with: the resource a packaged app
+ * carries, or in a checkout the one `scripts/vendor-uv.mjs` fetched.
+ */
+export function uvPath(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
+  const binary = where.platform === "win32" ? "uv.exe" : "uv";
+  return where.resourcesPath === null ? join(where.appRoot, "vendor", "uv", `${where.platform}-${where.arch}`, binary) : join(where.resourcesPath, binary);
+}
+
 /** How far a build is: the stage it is at, and the share of the whole build done. */
 export interface BuildProgress {
   readonly stage: BuildStage;

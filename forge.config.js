@@ -1,7 +1,7 @@
 const { execFileSync, execSync } = require("child_process");
 const { join } = require("path");
 
-// The uv of the platform the app is made on, which the packaged app builds its Python environment with.
+// The pinned uv of the platform the app is made on, which the app builds its Python environment with.
 const UV = join("vendor", "uv", `${process.platform}-${process.arch}`, process.platform === "win32" ? "uv.exe" : "uv");
 
 module.exports = {
