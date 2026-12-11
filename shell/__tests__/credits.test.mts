@@ -99,7 +99,6 @@ test("the credits name the library bundled into the window, at the version that 
   const library = credits.libraries.find((listed) => listed.name === "OpenSeadragon");
   assert.ok(library !== undefined);
 
-  assert.equal(credits.libraries.length, 1);
   assert.ok(typeof pinned === "object" && pinned !== null && "openseadragon" in pinned);
   assert.equal(pinned.openseadragon, library.version, "the package that is bundled is pinned to the same version");
   const licence = await readFile(join(vendor, library.licenceFile), "utf8");
@@ -109,6 +108,18 @@ test("the credits name the library bundled into the window, at the version that 
   }
   assert.match(licence, /Neither the name of CodePlex Foundation nor the names of its contributors\s+may be used to endorse/);
   assert.equal(library.licence, "BSD 3-Clause License");
+});
+
+test("the credits name the uv that builds the environment, at the version that is fetched, with its licence", async () => {
+  const credits = await buildCredits(ROOT);
+  const uv = credits.libraries.find((listed) => listed.name === "uv");
+  assert.ok(uv !== undefined);
+
+  const fetched = /const VERSION = "([^"]+)";/.exec(await readFile(join(ROOT, "scripts", "vendor-uv.mjs"), "utf8"));
+  assert.equal(uv.version, fetched?.[1]);
+  const licence = await readFile(join(ROOT, "shell", "renderer", "vendor", uv.licenceFile), "utf8");
+  assert.ok(licence.includes(uv.copyright), uv.copyright);
+  assert.equal(uv.licence, "MIT License or Apache License 2.0");
 });
 
 test("credits that name a library licence the window does not carry are not built", async () => {
