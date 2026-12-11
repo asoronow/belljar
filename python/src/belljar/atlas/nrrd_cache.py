@@ -25,8 +25,6 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
-import re
-import secrets
 import time
 import zlib
 from collections.abc import Callable
@@ -61,15 +59,12 @@ _LAYOUT = "c-order"
 
 _BLOCK_BYTES = 256 << 20
 _READ_BYTES = 1 << 17
-_STALE_PART_SECONDS = 600.0
 
 _DTYPES = {
     **dict.fromkeys(("uchar", "unsigned char", "uint8", "uint8_t"), np.dtype("u1")),
     **dict.fromkeys(("uint", "unsigned int", "uint32", "uint32_t"), np.dtype("<u4")),
 }
 _GZIP_ENCODINGS = ("gzip", "gz")
-_DETACHED_DATA_FIELDS = ("data file", "datafile")
-_SKIP_FIELDS = ("line skip", "lineskip", "byte skip", "byteskip")
 
 
 class UnsupportedNrrdError(ValueError):
@@ -106,9 +101,7 @@ def read_volume_header(path: Path) -> VolumeHeader:
 
     Raises:
         UnsupportedNrrdError: If the file is not an NRRD file, or if its
-            type, dimension, sizes, encoding or byte order is not one this
-            reader decodes, or if its data is kept in another file or behind
-            skipped lines or bytes.
+            type, dimension, sizes or encoding is not one this reader decodes.
         OSError: If the file cannot be read.
     """
     # pynrrd is imported here, where a header is read: telling whether a cache is there reads
@@ -139,14 +132,6 @@ def read_volume_header(path: Path) -> VolumeHeader:
         raise refuse(f"its sizes are {sizes}")
     if header.get("encoding") not in _GZIP_ENCODINGS:
         raise refuse(f"its encoding is {header.get('encoding')!r}")
-    if dtype.itemsize > 1 and header.get("endian") != "little":
-        raise refuse(f"its byte order is {header.get('endian')!r}")
-    for field in _DETACHED_DATA_FIELDS:
-        if field in header:
-            raise refuse(f"its data is kept in another file, {header[field]!r}")
-    for field in _SKIP_FIELDS:
-        if header.get(field, 0) != 0:
-            raise refuse(f"its header sets {field!r} to {header[field]!r}")
     return VolumeHeader(dtype, (sizes[0], sizes[1], sizes[2]), data_offset)
 
 
@@ -251,10 +236,10 @@ def _build(
 ) -> None:
     """Decode the source into ``path``, which exists afterwards only if the decode completed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    _remove_stale_parts(path)
-    part_path = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
+    # The part file has one name, so that what a killed decode left is written over by the next.
+    part_path = path.with_name(f"{path.name}.part")
     try:
-        with open(part_path, "xb") as part:
+        with open(part_path, "wb") as part:
             np.lib.format.write_array_header_1_0(
                 part,
                 {
@@ -268,14 +253,7 @@ def _build(
             # leave the name on a file that is not whole.
             part.flush()
             os.fsync(part.fileno())
-        try:
-            os.replace(part_path, path)
-        except OSError:
-            # Another process may have decoded the same source meanwhile, and where a mapped
-            # file cannot be replaced its cache stands in the way. That cache serves as well.
-            if _map(path, header) is None:
-                raise
-            logger.info("The cache %s was put in place by another process and is used", path)
+        os.replace(part_path, path)
     finally:
         with contextlib.suppress(OSError):
             part_path.unlink()
@@ -379,35 +357,10 @@ def _fill(stream: _GzipData, slab: NDArray[Any], source: Path, header: VolumeHea
         )
 
 
-def _family(path: Path) -> re.Pattern[str]:
-    """Matches the caches and part files of the source of ``path``, of any content or layout."""
-    stem = path.name.rsplit(".", 3)[0]
-    return re.compile(
-        rf"{re.escape(stem)}\.[0-9a-f]{{64}}(\.[a-z0-9-]+)?\.npy(\.[0-9a-f]{{8}}\.part)?"
-    )
-
-
-def _remove_stale_parts(path: Path) -> None:
-    """Remove the part files an interrupted decode of this source left behind.
-
-    A part file written to within the last ten minutes is left alone: another
-    process may be decoding the same source, and it writes at the end of
-    every pass.
-    """
-    family = _family(path)
-    for other in path.parent.iterdir():
-        if not other.name.endswith(".part") or not family.fullmatch(other.name):
-            continue
-        with contextlib.suppress(OSError):
-            if time.time() - other.stat().st_mtime > _STALE_PART_SECONDS:
-                other.unlink()
-
-
 def _remove_other_caches(path: Path, source: Path) -> None:
     """Remove the caches of other contents and layouts of the source, which nothing asks for."""
-    family = _family(path)
-    for other in path.parent.iterdir():
-        if other == path or other.suffix != ".npy" or not family.fullmatch(other.name):
+    for other in path.parent.glob(f"{source.stem}.*.npy"):
+        if other == path:
             continue
         logger.info("Removing %s, the cache of another content of %s", other, source.name)
         with contextlib.suppress(OSError):
