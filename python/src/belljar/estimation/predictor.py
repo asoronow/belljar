@@ -86,11 +86,15 @@ class SliceEstimator(nn.Module):
         num_outputs: int = 9,
         dropout_rate: float = 0.2,
         orthogonalize: bool = True,
+        pretrained: bool = True,
     ) -> None:
         super().__init__()
         self.orthogonalize = orthogonalize
-        # Load pretrained ResNet50 (or use default weights=None for training from scratch)
-        backbone = models.resnet50(weights=models.ResNet50_Weights.IMAGENET1K_V2)
+        # A network about to receive a whole state dict has no use for the ImageNet weights,
+        # which are fetched from the network when they are not on the machine.
+        backbone = models.resnet50(
+            weights=models.ResNet50_Weights.IMAGENET1K_V2 if pretrained else None
+        )
 
         # Replace first conv to accept 1-channel grayscale input
         self.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
@@ -572,15 +576,17 @@ def load_model(
     model_path: Path,
     config: EstimationConfig,
     device: torch.device | None = None,
-    legacy: bool = False,
 ) -> nn.Module:
-    """Load a slice estimator model from disk.
+    """Load a slice estimator from disk, as the network its weights are of.
+
+    The file is read before any network is built, so that a network is never
+    built, or pretrained weights fetched, for a file that holds another one.
 
     Args:
-        model_path: Path to the .pt weights file.
+        model_path: Path to the .pt weights file: a state dict, or a
+            checkpoint of the training loop that holds one.
         config: Estimation configuration.
         device: Device to load model onto.
-        legacy: If True, load the v1 TissuePredictor architecture.
 
     Returns:
         Loaded model in eval mode.
@@ -588,34 +594,17 @@ def load_model(
     if device is None:
         device = _get_device()
 
-    if legacy:
+    checkpoint = torch.load(str(model_path), map_location=device, weights_only=True)
+    state_dict = checkpoint.get("model_state_dict", checkpoint)
+    model: nn.Module
+    if "conv1.0.weight" in state_dict and "fc.weight" in state_dict:
         model = LegacySliceEstimator()
     else:
-        model = SliceEstimator(
-            num_outputs=9,
-            orthogonalize=config.orthogonalize_directions,
-        )
-
-    checkpoint = torch.load(str(model_path), map_location=device, weights_only=False)
-    stated = checkpoint.get("model_state_dict", checkpoint) if isinstance(checkpoint, dict) else {}
-    if not legacy and "conv1.0.weight" in stated and "fc.weight" in stated:
-        legacy = True
-        model = LegacySliceEstimator()
-
-    # Support enriched checkpoint format from train.py
-    if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
-        state_dict = checkpoint["model_state_dict"]
-        logger.info(
-            "Loaded enriched checkpoint (epoch=%d, val_loss=%.6f)",
-            checkpoint.get("epoch", -1),
-            checkpoint.get("val_loss", float("nan")),
-        )
-    else:
-        state_dict = checkpoint
+        model = SliceEstimator(orthogonalize=config.orthogonalize_directions, pretrained=False)
 
     model.load_state_dict(state_dict)
     model = model.to(device)
     model.eval()
 
-    logger.info("Loaded estimator model from %s (legacy=%s)", model_path, legacy)
+    logger.info("Loaded estimator model from %s (%s)", model_path, type(model).__name__)
     return model

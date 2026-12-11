@@ -25,7 +25,7 @@ STEMS = ["sec_a", "sec_b"]
 def constant_model(tmp_path: Path) -> Path:
     from belljar.estimation.predictor import SliceEstimator
 
-    model = SliceEstimator(num_outputs=9, dropout_rate=0.2, orthogonalize=True)
+    model = SliceEstimator(num_outputs=9, dropout_rate=0.2, orthogonalize=True, pretrained=False)
     with torch.no_grad():
         model.fc.weight.zero_()
         model.fc.bias.copy_(torch.tensor(CONSTANT_OUTPUT))
