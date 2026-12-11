@@ -68,9 +68,9 @@ def test_review_tells_of_every_section_whether_it_is_aligned_and_keeps_the_verdi
 
     assert before == {
         "sections": [
-            {"section": "s1", "aligned": True, "review": None},
-            {"section": "s2", "aligned": True, "review": None},
-            {"section": "s3", "aligned": False, "review": None},
+            {"section": "s1", "aligned": True, "review": None, "region": "A"},
+            {"section": "s2", "aligned": True, "review": None, "region": "A"},
+            {"section": "s3", "aligned": False, "review": None, "region": "A"},
         ]
     }
     assert [told["review"] for told in after["sections"]] == ["accepted", "flagged", None]

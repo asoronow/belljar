@@ -1775,6 +1775,36 @@ a.cell-map__cell:focus-visible {
   background: var(--band);
 }
 
+/* The tag of a section that shows only part of its atlas slice */
+
+.region-tag {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--amber);
+  border-radius: var(--corner);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.position-row .region-tag {
+  margin-left: 0;
+}
+
+.positions__region {
+  display: flex;
+  margin-left: 16px;
+}
+
+.positions__region .choice {
+  min-height: 32px;
+  white-space: nowrap;
+}
+
 .position-row__name {
   font-family: var(--font-mono);
   font-size: 13px;

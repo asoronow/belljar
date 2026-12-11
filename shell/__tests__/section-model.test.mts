@@ -47,7 +47,7 @@ test("the sections of a project are listed with the size of their images", () =>
     ],
   };
 
-  const none = { detection: null, state: "empty", failure: null };
+  const none = { detection: null, state: "empty", failure: null, region: "A" };
   assert.deepEqual(parseSections(opened), [
     { stem: "s1", alignment: { name: "", size: "3000 × 2200", notes: "3 channels", large: null }, ...none },
     { stem: "s2", alignment: { name: "", size: "3000 × 2200", notes: "", large: null }, ...none },
@@ -101,6 +101,7 @@ const FAILED = { status: "failed", summary: {} };
 test("a section stands by its steps, by what the reviews said of it, and by whether a step is at it", () => {
   const marks = (accepted: boolean, verdict: "accepted" | "flagged" | null): ReviewMarks => ({
     accepted: new Set(accepted ? ["s1"] : []),
+    regions: new Map(),
     verdicts: new Map(verdict === null ? [] : [["s1", verdict]]),
   });
   const ALL = { estimate: DONE, align: DONE, detect: DONE, count: DONE };
@@ -182,15 +183,15 @@ test("the cells of a map are drawn smaller the more it has", () => {
 
 test("a cell tells the name of its section, how it stands and its image", () => {
   const image = { name: "s12.tif", size: "3000 × 2200", notes: "", large: null };
-  assert.equal(cellText({ stem: "s12", alignment: image, detection: null, state: "partial", failure: null }), "s12 · STEPS LEFT");
+  assert.equal(cellText({ stem: "s12", alignment: image, detection: null, state: "partial", failure: null, region: "A" }), "s12 · STEPS LEFT");
   assert.equal(
-    cellText({ stem: "s12", alignment: image, detection: null, state: "failed", failure: "Align: The image could not be read." }),
+    cellText({ stem: "s12", alignment: image, detection: null, state: "failed", failure: "Align: The image could not be read.", region: "A" }),
     "s12 · FAILED · Align: The image could not be read.",
   );
 });
 
 test("a map is named by the count of its sections of each state", () => {
-  const entry = (stem: string, state: SectionEntry["state"]): SectionEntry => ({ stem, alignment: { name: "", size: "", notes: "", large: null }, detection: null, state, failure: null });
+  const entry = (stem: string, state: SectionEntry["state"]): SectionEntry => ({ stem, alignment: { name: "", size: "", notes: "", large: null }, detection: null, state, failure: null, region: "A" });
   const sections = [entry("a", "done"), entry("b", "done"), entry("c", "failed"), entry("d", "empty")];
 
   assert.equal(mapSummary(sections), "Sections: 2 done, 1 failed, 1 pending");

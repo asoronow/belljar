@@ -84,8 +84,8 @@ test("aligning one section again sends that section with force and clears its re
 
 test("a section whose alignment is to be made again is marked out of date in the review", () => {
   const sections = [
-    { stem: "s1", aligned: true, review: "accepted" as const },
-    { stem: "s2", aligned: true, review: "flagged" as const },
+    { stem: "s1", aligned: true, review: "accepted" as const, region: "A" as const },
+    { stem: "s2", aligned: true, review: "flagged" as const, region: "A" as const },
   ];
 
   const marked = withStale(sections, { due: { align: ["s2"] } });

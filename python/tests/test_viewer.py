@@ -285,6 +285,16 @@ class TestAtlasThroughTheServer:
         assert (shown["width"], shown["height"], shown["pixel_um"]) == (50, 60, 10.0)
         assert np.array_equal(_pixels(shown["reference_png"]), aligned.reference)
 
+    def test_region_of_an_atlas_that_does_not_name_the_cerebrum_is_refused(
+        self, client: Client, atlas: CountingAtlas
+    ) -> None:
+        plane = {"ap": 40, "angle_x": 0, "angle_y": 0}
+
+        answer = client.call("view.atlas_slice", {**plane, "region": "C"})
+
+        assert answer["error"]["code"] == INVALID_PARAMS
+        assert "does not name the cerebrum" in answer["error"]["message"]
+
     def test_names_the_structure_under_a_pixel(self, client: Client, atlas: CountingAtlas) -> None:
         plane = {"ap": 40, "angle_x": 0, "angle_y": 0}
 

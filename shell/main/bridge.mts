@@ -116,6 +116,7 @@ const HEMISPHERES = ["whole", "left", "right"];
 const NAME_LIMIT = 200;
 const SLICE_HEMISPHERES = ["W", "L", "R"];
 const TILT_MODELS = ["rotation", "linear"];
+const REGIONS = ["A", "C", "NC"];
 const SLICE_SIZES = [16, 8192] as const;
 const SECTIONS_LIMIT = 10_000;
 
@@ -463,7 +464,7 @@ const labelsSet: ParamsCheck = (params) => {
 
 /** The cut of the atlas a query names, as it is passed on, or what is wrong with it. */
 function sliceParams(params: Params, more: readonly string[]): Checked {
-  const extra = unknownField(params, ["ap", "angle_x", "angle_y", "hemisphere", "tilt_model", "max_size", ...more]);
+  const extra = unknownField(params, ["ap", "angle_x", "angle_y", "hemisphere", "region", "tilt_model", "max_size", ...more]);
   if (extra !== null) {
     return refuse(`${extra} is not a param of this method`);
   }
@@ -476,6 +477,7 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
   }
   const choices: readonly [string, readonly string[]][] = [
     ["hemisphere", SLICE_HEMISPHERES],
+    ["region", REGIONS],
     ["tilt_model", TILT_MODELS],
   ];
   for (const [name, allowed] of choices) {
@@ -501,7 +503,7 @@ function sliceParams(params: Params, more: readonly string[]): Checked {
 const atlasSlice: ParamsCheck = (params) => sliceParams(params, []);
 const regionAt: ParamsCheck = (params) => sliceParams(params, ["x", "y"]);
 
-const POSITION_FIELDS = ["section", "ap", "angle_x", "angle_y", "angles_linked"];
+const POSITION_FIELDS = ["section", "ap", "angle_x", "angle_y", "angles_linked", "region"];
 
 const positionsSet: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "sections"]);
@@ -515,13 +517,16 @@ const positionsSet: ParamsCheck = (params) => {
   const passed: Record<string, unknown>[] = [];
   for (const position of sections) {
     if (!isRecord(position) || unknownField(position, POSITION_FIELDS) !== null || !isStem(position["section"])) {
-      return refuse("each position names a section, its ap, its two angles and whether they are linked");
+      return refuse("each position names a section, its ap, its two angles, whether they are linked and its region");
     }
-    const { section, ap, angle_x, angle_y, angles_linked } = position;
+    const { section, ap, angle_x, angle_y, angles_linked, region } = position;
     if (!isFiniteNumber(ap) || !isFiniteNumber(angle_x) || !isFiniteNumber(angle_y) || typeof angles_linked !== "boolean") {
       return refuse("ap and the angles must be numbers, and angles_linked true or false");
     }
-    passed.push({ section, ap, angle_x, angle_y, angles_linked });
+    if (typeof region !== "string" || !REGIONS.includes(region)) {
+      return refuse(`region must be one of ${REGIONS.join(", ")}`);
+    }
+    passed.push({ section, ap, angle_x, angle_y, angles_linked, region });
   }
   return { ok: true, params: { folder: params["folder"], sections: passed } };
 };

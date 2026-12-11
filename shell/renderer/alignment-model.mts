@@ -1,6 +1,7 @@
 import type { Params } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 import type { Size } from "./pyramid.mjs";
+import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 import type { Point } from "./viewer-model.mjs";
 
@@ -14,6 +15,8 @@ export interface ReviewSection {
   readonly review: Verdict | null;
   /** Whether what it was aligned by has changed since, its position among it: the alignment shown is of before. */
   readonly stale?: boolean;
+  /** What of its atlas slice the section shows. */
+  readonly region: Region;
 }
 
 export type ReviewState = Verdict | "aligned" | "waiting" | "stale";
@@ -40,7 +43,7 @@ export function reviewState(section: ReviewSection): ReviewState {
 export function withStale(sections: readonly ReviewSection[], status: unknown): readonly ReviewSection[] {
   const due = isRecord(status) && isRecord(status["due"]) ? status["due"]["align"] : null;
   const stems: readonly unknown[] = Array.isArray(due) ? due : [];
-  return sections.map(({ stem, aligned, review }) => ({ stem, aligned, review, stale: stems.includes(stem) }));
+  return sections.map((section) => ({ ...section, stale: stems.includes(section.stem) }));
 }
 
 /**
@@ -75,6 +78,7 @@ export function parseReview(result: unknown): readonly ReviewSection[] | null {
       stem: told["section"],
       aligned: told["aligned"],
       review: review === "accepted" || review === "flagged" ? review : null,
+      region: isRegion(told["region"]) ? told["region"] : "A",
     });
   }
   return read;

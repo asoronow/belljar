@@ -96,6 +96,7 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
                     "angle_x": 2.0,
                     "angle_y": -1.5,
                     "angles_linked": False,
+                    "region": "C",
                 }
             ],
         },

@@ -1,5 +1,6 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
+import type { Region } from "./positions-model.mjs";
 import { NO_MARKS, NOTHING_DUE, stepLabelOf, type Due, type ReviewMarks } from "./projects-model.mjs";
 import { parsePyramid, type Pyramid } from "./pyramid.mjs";
 
@@ -37,6 +38,8 @@ export interface SectionEntry {
   readonly state: SectionState;
   /** The step that failed for it and why, in plain words; null when none did. */
   readonly failure: string | null;
+  /** What of its atlas slice it shows. */
+  readonly region: Region;
 }
 
 /** The fixed marks of the two images of a section. */
@@ -272,6 +275,7 @@ export function parseSections(
         alignment: imageTold(section),
         detection: isRecord(section["detection"]) ? imageTold(section["detection"]) : null,
         ...sectionStanding(section, marks, section["stem"] === running, again),
+        region: marks.regions.get(section["stem"]) ?? "A",
       });
     }
   }

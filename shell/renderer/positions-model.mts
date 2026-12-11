@@ -2,6 +2,24 @@ import { isRecord } from "./json.mjs";
 import type { ProjectStatus } from "./projects-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
+/** What of its atlas slice a section shows: all of it, the cerebrum alone, or all but the cerebrum. */
+export type Region = "A" | "C" | "NC";
+
+export const REGION_CHOICES: readonly { readonly value: Region; readonly label: string }[] = [
+  { value: "A", label: "Whole section" },
+  { value: "C", label: "Cortex only" },
+  { value: "NC", label: "No cortex" },
+];
+
+export function isRegion(value: unknown): value is Region {
+  return value === "A" || value === "C" || value === "NC";
+}
+
+/** The fixed tag of a section that shows less than its whole slice; null for one that shows all of it. */
+export function regionTag(region: unknown): string | null {
+  return region === "C" ? "CORTEX" : region === "NC" ? "NO CORTEX" : null;
+}
+
 export interface Position {
   readonly section: string;
   /** The coronal plane of the atlas the section lies at, front to back. */
@@ -12,6 +30,7 @@ export interface Position {
   readonly angleY: number;
   /** Whether the angles of the section are those of every section that shares them. */
   readonly linked: boolean;
+  readonly region: Region;
   readonly hemisphere: string;
   readonly tiltModel: string;
   readonly edited: boolean;
@@ -74,7 +93,7 @@ export function parsePositions(result: unknown): Positions | null {
     if (!isRecord(row)) {
       return null;
     }
-    const { section, ap, angle_x: angleX, angle_y: angleY, angles_linked: linked, hemisphere, tilt_model: tiltModel } = row;
+    const { section, ap, angle_x: angleX, angle_y: angleY, angles_linked: linked, region, hemisphere, tilt_model: tiltModel } = row;
     if (
       typeof section !== "string" ||
       section === "" ||
@@ -82,12 +101,13 @@ export function parsePositions(result: unknown): Positions | null {
       !finite(angleX) ||
       !finite(angleY) ||
       typeof linked !== "boolean" ||
+      !isRegion(region) ||
       typeof hemisphere !== "string" ||
       typeof tiltModel !== "string"
     ) {
       return null;
     }
-    sections.push({ section, ap, angleX, angleY, linked, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true });
+    sections.push({ section, ap, angleX, angleY, linked, region, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true });
   }
   return { sections, apRange, angleRange };
 }
@@ -132,8 +152,19 @@ export function withLinked(positions: Positions, index: number, linked: boolean)
   });
 }
 
+/** State what of its atlas slice one section shows. */
+export function withRegion(positions: Positions, index: number, region: Region): Positions {
+  return replaced(positions, (position, at) => (at === index ? { ...position, region } : position));
+}
+
 function same(one: Position, other: Position): boolean {
-  return one.ap === other.ap && one.angleX === other.angleX && one.angleY === other.angleY && one.linked === other.linked;
+  return (
+    one.ap === other.ap &&
+    one.angleX === other.angleX &&
+    one.angleY === other.angleY &&
+    one.linked === other.linked &&
+    one.region === other.region
+  );
 }
 
 /** Whether a section stands otherwise than it was last saved. */
@@ -186,6 +217,7 @@ export function acceptParams(folder: string, saved: Positions, now: Positions, i
         angle_x: position.angleX,
         angle_y: position.angleY,
         angles_linked: position.linked,
+        region: position.region,
       })),
   };
 }
@@ -220,6 +252,7 @@ export function sliceParams(position: Position): Record<string, unknown> {
     angle_x: position.angleX,
     angle_y: position.angleY,
     max_size: SLICE_SIZE,
+    region: position.region,
     ...(position.hemisphere === "W" || position.hemisphere === "L" || position.hemisphere === "R" ? { hemisphere: position.hemisphere } : {}),
     ...(position.tiltModel === "rotation" || position.tiltModel === "linear" ? { tilt_model: position.tiltModel } : {}),
   };

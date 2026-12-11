@@ -33,6 +33,9 @@ def mask_slice_by_region(
 
     Returns:
         Tuple of (masked_atlas, masked_annotation).
+
+    Raises:
+        ValueError: If no structure of the map lies under a cerebrum parent.
     """
     if cerebrum_parent_ids is None:
         cerebrum_parent_ids = [
@@ -48,6 +51,12 @@ def mask_slice_by_region(
             cerebrum_ids.add(region_id)
         else:
             non_cerebrum_ids.add(region_id)
+
+    if not cerebrum_ids:
+        raise ValueError(
+            "This atlas does not name the cerebrum, so a section cannot be marked "
+            "Cortex only or No cortex with it."
+        )
 
     # Select which IDs to keep
     keep_ids = cerebrum_ids if region == "C" else non_cerebrum_ids

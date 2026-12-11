@@ -2,6 +2,7 @@ import type { InvokeOutcome } from "../api.mjs";
 import { isAgeRange, type AgeRange } from "./ages.mjs";
 import { REFUSED_BY_SERVER } from "./failure.mjs";
 import { isRecord } from "./json.mjs";
+import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
 export interface RecentProject {
@@ -27,13 +28,17 @@ export interface ReviewCount {
   readonly total: number;
 }
 
-/** What the two reviews said of the sections: whose position was accepted, and the verdict on each alignment. */
+/**
+ * What the two reviews said of the sections: whose position was accepted,
+ * which show only part of their atlas slice, and the verdict on each alignment.
+ */
 export interface ReviewMarks {
   readonly accepted: ReadonlySet<string>;
+  readonly regions: ReadonlyMap<string, Region>;
   readonly verdicts: ReadonlyMap<string, "accepted" | "flagged">;
 }
 
-export const NO_MARKS: ReviewMarks = { accepted: new Set(), verdicts: new Map() };
+export const NO_MARKS: ReviewMarks = { accepted: new Set(), regions: new Map(), verdicts: new Map() };
 
 /** The sections each step was done for and has to do again, by step: what it read has changed since. */
 export type Due = ReadonlyMap<string, ReadonlySet<string>>;
@@ -189,6 +194,12 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   const positions = isRecord(reviews["positions"]) ? reviews["positions"] : {};
   const alignment = isRecord(reviews["alignment"]) ? reviews["alignment"] : {};
   const accepted = new Set((Array.isArray(positions["accepted"]) ? positions["accepted"] : []).filter((stem) => typeof stem === "string"));
+  const regions = new Map<string, Region>();
+  for (const [stem, region] of Object.entries(isRecord(positions["regions"]) ? positions["regions"] : {})) {
+    if (isRegion(region)) {
+      regions.set(stem, region);
+    }
+  }
   const verdicts = new Map<string, "accepted" | "flagged">();
   for (const [stem, verdict] of Object.entries(isRecord(alignment["sections"]) ? alignment["sections"] : {})) {
     if (verdict === "accepted" || verdict === "flagged") {
@@ -204,7 +215,7 @@ export function parseStatus(result: unknown): ProjectStatus | null {
       positions: { accepted: accepted.size, flagged: 0, total: count(positions["total"]) ?? 0 },
       alignment: { accepted: said("accepted"), flagged: said("flagged"), total: count(alignment["total"]) ?? 0 },
     },
-    marks: { accepted, verdicts },
+    marks: { accepted, regions, verdicts },
     due,
   };
 }

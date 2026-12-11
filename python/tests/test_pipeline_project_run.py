@@ -235,16 +235,21 @@ class TestWholeProject:
             placed = json.loads((stacks / "estimates" / f"{stem}.json").read_text())
             return float(placed["alignment"]["ap_position"])
 
+        def region(stem: str) -> str:
+            placed = json.loads((stacks / "estimates" / f"{stem}.json").read_text())
+            return str(placed["alignment"]["region"])
+
         moved = SectionPosition(
-            section="s2", ap=555.0, angle_x=1.0, angle_y=0.0, angles_linked=False
+            section="s2", ap=555.0, angle_x=1.0, angle_y=0.0, angles_linked=False, region="A"
         )
         as_estimated = SectionPosition(
-            section="s1", ap=plane("s1"), angle_x=0.0, angle_y=0.0, angles_linked=True
+            section="s1", ap=plane("s1"), angle_x=0.0, angle_y=0.0, angles_linked=True, region="C"
         )
         set_positions(Project.open(stacks), [moved, as_estimated])
 
         kept = _run("estimate", stacks, force=True)
         held = plane()
+        assert region("s1") == "C"
         discarded = _run("estimate", stacks, force=True, discard_edits=True)
 
         assert held == 555.0 and kept.metrics["positions_kept"] == 2
@@ -252,6 +257,40 @@ class TestWholeProject:
         assert plane() != 555.0 and discarded.metrics["positions_kept"] == 0
         review = json.loads((stacks / "estimates" / "review.json").read_text())
         assert review["edited"] == [] and review["accepted"] == []
+
+    def test_changed_region_makes_align_due_for_that_section_alone(
+        self, stacks: Path, estimator: list[str]
+    ) -> None:
+        _run("estimate", stacks)
+
+        params = project_params_model("align")(project=stacks)
+
+        def due() -> list[str]:
+            return plan("align", Project.open(stacks), BelljarConfig(), params).remaining
+
+        project = Project.open(stacks)
+        for planned in plan("align", project, BelljarConfig(), params).planned:
+            planned.output.parent.mkdir(parents=True, exist_ok=True)
+            planned.output.write_bytes(b"labels")
+            project.mark("align", planned.stem, "done", {"digest": planned.digest})
+        assert due() == []
+        placed = json.loads((stacks / "estimates" / "s2.json").read_text())["alignment"]
+
+        set_positions(
+            Project.open(stacks),
+            [
+                SectionPosition(
+                    section="s2",
+                    ap=placed["ap_position"],
+                    angle_x=placed["x_angle"],
+                    angle_y=placed["y_angle"],
+                    angles_linked=placed["linked"],
+                    region="NC",
+                )
+            ],
+        )
+
+        assert due() == ["s2"]
 
     def test_first_version_estimator_keeps_each_plane_and_shares_the_mean_angles(self) -> None:
         said = [

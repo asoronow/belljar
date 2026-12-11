@@ -17,7 +17,7 @@ import json
 import math
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
@@ -46,6 +46,7 @@ class SectionPosition(BaseModel):
     angle_x: float = Field(allow_inf_nan=False)
     angle_y: float = Field(allow_inf_nan=False)
     angles_linked: bool
+    region: Literal["A", "C", "NC"]
 
 
 def _table_file(project: Project) -> Path:
@@ -133,6 +134,7 @@ def _answer(
                 "angle_x": alignment.x_angle,
                 "angle_y": alignment.y_angle,
                 "angles_linked": alignment.linked,
+                "region": alignment.region,
                 "hemisphere": alignment.hemisphere,
                 "tilt_model": alignment.tilt_model,
                 "source": "edited" if alignment.section_name in edited else "estimated",
@@ -159,12 +161,27 @@ def accepted_positions(project: Project) -> list[str]:
     ]
 
 
+def partial_regions(project: Project) -> dict[str, str]:
+    """The region of each estimated section that shows less than its whole slice."""
+    regions: dict[str, str] = {}
+    for section in project.state.sections:
+        try:
+            region = _json(estimate_file(project, section.stem))["alignment"]["region"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if region in ("C", "NC"):
+            regions[section.stem] = region
+    return regions
+
+
 def get_positions(project: Project) -> dict[str, Any]:
     """The position of every section that has one, in the order of the project.
 
     Returns:
         ``sections``, each with its plane ``ap``, its angles in degrees,
-        whether its angles are those of all sections, the hemisphere and
+        whether its angles are those of all sections, the ``region`` of the
+        slice it shows (``"A"`` all of it, ``"C"`` the cerebrum, ``"NC"`` all
+        but the cerebrum), the hemisphere and
         tilt model its position is stated in, and whether it was
         ``"estimated"`` or ``"edited"`` and whether a review ``accepted``
         it; ``ap_range``, the first and last
@@ -185,7 +202,8 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
     Sections not named keep their position. Every section named is marked
     as accepted, moved or not. A section whose position or
     angles change is marked as edited and loses what the estimator said of
-    its own prediction, which no longer describes it. Only the files of the
+    its own prediction, which no longer describes it. A section whose region
+    alone changes keeps both. Only the files of the
     sections that change are written, each replaced whole, then the table
     of all positions; one line is added to the history of the project.
 
@@ -227,8 +245,9 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
             alignment.anchoring_vectors = None
             alignment.uncertainty = None
             edited.add(position.section)
-        if moved or alignment.linked != position.angles_linked:
-            alignment.linked = position.angles_linked
+        stated_apart = (position.angles_linked, position.region)
+        if moved or (alignment.linked, alignment.region) != stated_apart:
+            alignment.linked, alignment.region = stated_apart
             changed.append(alignment)
     for alignment in changed:
         stem = alignment.section_name

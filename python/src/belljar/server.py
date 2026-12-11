@@ -123,9 +123,11 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
     step, the sections it is pending, done and failed for. A max projection
     is pending only for a section that has a stack. ``reviews`` tells what
-    the two reviews said: ``{"positions": {"accepted": [str], "total": int},
-    "alignment": {"sections": {<stem>: "accepted" | "flagged"}, "total":
-    int}}``, the sections whose position was accepted and what was said of
+    the two reviews said: ``{"positions": {"accepted": [str], "total": int,
+    "regions": {<stem>: "C" | "NC"}}, "alignment": {"sections": {<stem>:
+    "accepted" | "flagged"}, "total": int}}``, the sections whose position
+    was accepted, the sections whose position is of the cerebrum alone or
+    of all but the cerebrum, and what was said of
     each aligned section, the totals being the sections that have a
     position and those that are aligned. With ``sections``
     true, ``sections`` gives the status and summary of every step section by
@@ -160,15 +162,19 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str}``; where the sections of the project lie, from
     the estimates the align step reads: ``{"sections": [{"section": str,
     "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
-    bool, "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
+    bool, "region": "A" | "C" | "NC", "hemisphere": "W" | "L" | "R",
+    "tilt_model": "rotation" | "linear",
     "source": "estimated" | "edited", "accepted": bool}], "ap_range": [number, number],
     "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
     and the angles are degrees, as ``view.atlas_slice`` takes them;
+    ``region`` is what of the slice the section shows: all of it, the
+    cerebrum alone, or all but the cerebrum;
     ``ap_range`` is the first and last plane that hold the brain. A project
     without estimates is answered with -32602.
 ``review.positions.set``
     Params ``{"folder": str, "sections": [{"section": str, "ap": number,
-    "angle_x": number, "angle_y": number, "angles_linked": bool}]}``; writes
+    "angle_x": number, "angle_y": number, "angles_linked": bool, "region":
+    "A" | "C" | "NC"}]}``; writes
     the positions named into the estimates, whole or not at all, marks them
     accepted, adds one line to the history and answers as
     ``review.positions.get``. A section without an estimate or named twice,
@@ -303,8 +309,8 @@ within a moment.
 
 ``view.atlas_slice``
     Params ``{"ap": number, "angle_x": number, "angle_y": number,
-    "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
-    "max_size": int}``, the last three optional. Cuts the plane through the
+    "hemisphere": "W" | "L" | "R", "region": "A" | "C" | "NC", "tilt_model":
+    "rotation" | "linear", "max_size": int}``, the last four optional. Cuts the plane through the
     atlas of the settings in force when the request is computed, as the
     align step cuts it for an alignment with
     that position, in planes, and those angles, in degrees: ``{"width": int,
@@ -316,7 +322,10 @@ within a moment.
     shown smaller, and ``pixel_um`` is the size of a pixel as shown. The
     whole slice is cut unless ``hemisphere`` is ``"L"``, the half on its left
     as it is shown, or ``"R"``, the half on its right; the
-    caller passes the hemisphere of the alignment it shows. The atlas is the
+    caller passes the hemisphere of the alignment it shows. With ``region``
+    ``"C"`` everything outside the cerebrum is erased from both images, with
+    ``"NC"`` the cerebrum is; an atlas that does not name the cerebrum is
+    answered with -32602 for either. The atlas is the
     one the pipeline uses and is in memory once. The first request that
     needs it loads it, and decodes its files when that was never done, and
     is answered when that is over: seconds to minutes, with no notification
@@ -436,6 +445,7 @@ from belljar.io.positions import (
     SectionPosition,
     accepted_positions,
     get_positions,
+    partial_regions,
     set_positions,
 )
 from belljar.io.project import (
@@ -1183,6 +1193,7 @@ class BelljarServer:
             angle_x=request.angle_x,
             angle_y=request.angle_y,
             hemisphere=request.hemisphere,
+            region=request.region,
             tilt_model=request.tilt_model,
             max_size=request.max_size,
         )
@@ -1806,6 +1817,7 @@ class _AtlasSliceParams(BaseModel):
     angle_x: float
     angle_y: float
     hemisphere: Literal["W", "L", "R"] = "W"
+    region: Literal["A", "C", "NC"] = "A"
     tilt_model: TiltModel = "rotation"
     max_size: int = Field(default=1024, ge=16, le=8192)
 
@@ -1949,6 +1961,7 @@ def _project_status(params: Any, config: BelljarConfig) -> dict[str, Any]:
         "positions": {
             "accepted": accepted_positions(project),
             "total": counts["estimate"]["done"],
+            "regions": partial_regions(project),
         },
         "alignment": {"sections": said, "total": counts["align"]["done"]},
     }
@@ -1970,12 +1983,14 @@ def _project_status(params: Any, config: BelljarConfig) -> dict[str, Any]:
 
 
 def _alignment_review(project: Project, verdicts: dict[str, Verdict]) -> dict[str, Any]:
+    regions = partial_regions(project)
     return {
         "sections": [
             {
                 "section": section.stem,
                 "aligned": project.is_done("align", section.stem),
                 "review": verdicts.get(section.stem),
+                "region": regions.get(section.stem, "A"),
             }
             for section in project.state.sections
         ]
@@ -1986,8 +2001,9 @@ def _review_alignment_get(params: Any) -> dict[str, Any]:
     """Tell of every section whether it is aligned and what the review said of it.
 
     Params ``{"project": <folder>}``. Result ``{"sections": [{"section": str,
-    "aligned": bool, "review": "accepted" | "flagged" | null}]}``, in the
-    order of the project.
+    "aligned": bool, "review": "accepted" | "flagged" | null, "region": "A" |
+    "C" | "NC"}]}``, in the order of the project; ``region`` is that of the
+    position of the section.
     """
     request = _project_request(_ReviewParams, "review.alignment.get", params)
     with _project_errors():

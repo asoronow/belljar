@@ -1,3 +1,4 @@
+import { regionTagOf } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { IMAGE_MARKS, SECTION_STATE_WORDS, type ImageTold, type SectionEntry } from "./section-model.mjs";
 
@@ -38,7 +39,7 @@ export function createImageList(): ImageList {
   return {
     element,
     show(sections, options) {
-      const key = JSON.stringify([sections.map((section) => section.stem), options.detection, options.href !== undefined]);
+      const key = JSON.stringify([sections.map((section) => [section.stem, section.region]), options.detection, options.href !== undefined]);
       if (key !== stems) {
         stems = key;
         rows = sections.map(() => ({
@@ -50,7 +51,7 @@ export function createImageList(): ImageList {
             const row = rows[index];
             const parts = [
               options.href === undefined ? null : (row?.state ?? null),
-              el("span", { class: "image-list__stem" }, section.stem),
+              el("span", { class: "image-list__stem" }, section.stem, regionTagOf(section.region)),
               image(IMAGE_MARKS.alignment, section.alignment),
               options.detection ? image(IMAGE_MARKS.detection, section.detection) : null,
               options.href === undefined ? null : (row?.failure ?? null),
