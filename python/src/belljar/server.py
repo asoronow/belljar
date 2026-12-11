@@ -162,6 +162,7 @@ from belljar.pipeline.steps import (
     params_model,
     step_class,
 )
+from belljar.session_log import SessionLog
 from belljar.types import TiltModel
 from belljar.viewer.shared_atlas import SharedAtlas
 
@@ -471,6 +472,7 @@ class BelljarServer:
         self._views: dict[str, ViewHandler] = {}
         self._atlas = SharedAtlas()
         self._models = SharedModels()
+        self._log = SessionLog()
         # Only the worker thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
@@ -488,6 +490,7 @@ class BelljarServer:
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
+        self.register_control("log.get", self._log_get)
         self.register_control("project.open", self._project_open)
         self.register_control("projects.recent", self._projects_recent)
         self.register_control("projects.forget", self._projects_forget)
@@ -587,9 +590,14 @@ class BelljarServer:
                 block.
             frames: Where the responses and notifications are written.
         """
-        logger.info("Belljar server started")
-        _Session(self._controls, self._jobs, self._views, frames).serve(requests)
-        logger.info("Belljar server shut down")
+        root = logging.getLogger()
+        root.addHandler(self._log)
+        try:
+            logger.info("Belljar server started")
+            _Session(self._controls, self._jobs, self._views, frames).serve(requests)
+            logger.info("Belljar server shut down")
+        finally:
+            root.removeHandler(self._log)
 
     def _check_free(self, method: str) -> None:
         taken = (self._controls, self._jobs, self._views, _RESERVED_METHODS)
@@ -1244,6 +1252,30 @@ class BelljarServer:
         """
         return {"gpu": _gpu(), "disk": _free_disk(self.config.home_dir)}
 
+    def _log_get(self, params: Any = None) -> dict[str, Any]:
+        """Report what the server has logged since it started (``log.get``).
+
+        Params: ``{"after": int}``, the ``cursor`` of the answer before, so
+        that only the lines logged since then are given; 0 or left out for
+        every line still kept.
+
+        Answers ``{"lines": [{"level": str, "time": str, "message": str}],
+        "cursor": int}``, the lines oldest first. ``level`` is ``"DEBUG"``,
+        ``"INFO"``, ``"WARNING"``, ``"ERROR"`` or ``"CRITICAL"``, ``time`` is
+        in ISO 8601 with its offset, and ``message`` is the text of the
+        line, followed by the traceback when it reports an exception. The
+        server keeps the latest 5000 lines of the session; older ones are
+        not given.
+
+        Errors: -32602 for a cursor that is not a whole number of 0 or more.
+        """
+        try:
+            request = _LogGetParams.model_validate(params or {})
+        except ValidationError as e:
+            raise _invalid_params("log.get", e) from e
+        lines, cursor = self._log.since(request.after)
+        return {"lines": lines, "cursor": cursor}
+
     def _project_open(self, params: Any) -> dict[str, Any]:
         """Open a project and put it at the head of the recent projects (``project.open``).
 
@@ -1861,6 +1893,12 @@ class _SettingsResetParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     keys: list[str] | None = None
+
+
+class _LogGetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    after: int = Field(default=0, ge=0)
 
 
 class _BuildTilesParams(_ProjectParams):

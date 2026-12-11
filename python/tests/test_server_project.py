@@ -526,6 +526,26 @@ def test_saved_edits_whose_pictures_cannot_be_written_say_so(client: Client, ali
     assert "could not be written" in saved["warning"]
 
 
+def test_log_gives_the_lines_of_the_session_that_follow_a_cursor(
+    client: Client, aligned: Path
+) -> None:
+    (aligned.parent / "raw" / "s1.png").unlink()
+    section = {"project": str(aligned), "section": "s1"}
+
+    _result(client, "review.labels.set", {**section, "edits": [ERASE_B]})
+    first = _result(client, "log.get", {})
+    _result(client, "review.labels.set", {**section, "edits": []})
+    second = _result(client, "log.get", {"after": first["cursor"]})
+
+    for answer in (first, second):
+        line = answer["lines"][-1]
+        assert line["level"] == "WARNING"
+        assert "The pictures of the labels of s1 cannot be written" in line["message"]
+        assert datetime.fromisoformat(line["time"]).tzinfo is not None
+    assert len(second["lines"]) == 1 and second["cursor"] == first["cursor"] + 1
+    assert _result(client, "log.get", {"after": second["cursor"]})["lines"] == []
+
+
 @pytest.mark.parametrize(
     "edit",
     [
