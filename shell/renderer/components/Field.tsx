@@ -11,13 +11,15 @@ export interface FieldProps {
   readonly kind?: "text" | "number";
   /** The unit the value is in, told after the field. */
   readonly unit?: string;
+  /** What is read out after the unit and not shown: the values the field takes. */
+  readonly unitHint?: string;
   readonly placeholder?: string;
   /** True while the value is one the screen cannot take. */
   readonly invalid?: boolean;
 }
 
 /** One typed value under its label. */
-export function Field({ label, value, onChange, kind = "text", unit, placeholder, invalid = false }: FieldProps): ReactElement {
+export function Field({ label, value, onChange, kind = "text", unit, unitHint, placeholder, invalid = false }: FieldProps): ReactElement {
   const id = useId();
   return (
     <div className="field">
@@ -42,6 +44,7 @@ export function Field({ label, value, onChange, kind = "text", unit, placeholder
         {unit === undefined ? null : (
           <span className="field__unit" id={`${id}-unit`}>
             {unit}
+            {unitHint === undefined ? null : <span className="visually-hidden">{unitHint}</span>}
           </span>
         )}
       </div>

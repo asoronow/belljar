@@ -1,12 +1,6 @@
-import { createCreditsScreen } from "../credits-screen.mjs";
-import { createGuideScreen } from "../guide-screen.mjs";
-import { createNewProjectScreen } from "../new-project-screen.mjs";
-import { createPositionsScreen } from "../positions-screen.mjs";
-import { projectHash } from "../projects-model.mjs";
-import { createSetupScreen, type Screen } from "../setup-screen.mjs";
-import type { Stores } from "../stores/context.js";
+import type { Screen } from "../setup-screen.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
-import { viewOf, type View } from "./routes.mjs";
+import type { View } from "./routes.mjs";
 // The hand-written screens draw with the classes of these components without importing them.
 import "../components/BackLink.css";
 import "../components/Banner.css";
@@ -37,65 +31,7 @@ export interface LegacyScreens {
   of(view: View): Hosted | null;
 }
 
-/**
- * Make the hand-written screens over the shell of the keeper, whose runs the
- * store of the runs keeps track of. Setup tells the store of the app what it
- * finds.
- */
-export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyScreens {
-  const jobs = keeper.shell;
-  const positions = createPositionsScreen(jobs, keeper);
-  const newProject = createNewProjectScreen(jobs, (folder) => {
-    void keeper.keep(folder);
-    // A creation the user walked away from does not pull them back: the list of
-    // projects tells of it instead.
-    if (viewOf(window.location.hash).route === "new-project") {
-      window.location.hash = projectHash(folder);
-    } else {
-      stores.projects.getState().setCreated(folder);
-      void stores.projects.getState().load();
-    }
-  });
-  const editProject = createNewProjectScreen(
-    jobs,
-    (folder) => {
-      window.location.hash = projectHash(folder);
-    },
-    true,
-  );
-  const setup = createSetupScreen(jobs, stores.settings, (mark, needed) => {
-    stores.app.getState().setSetup(mark, needed);
-  });
-  const guide = createGuideScreen();
-  const credits = createCreditsScreen();
-  const nothing = (): void => undefined;
-
-  stores.app.subscribe((state) => {
-    newProject.setupNeeded(state.setupNeeded === true);
-    editProject.setupNeeded(state.setupNeeded === true);
-  });
-
-  return {
-    of(view) {
-      switch (view.route) {
-        case "projects":
-        case "project":
-        case "section":
-        case "alignment":
-          return null;
-        case "new-project":
-          return { screen: newProject, open: nothing };
-        case "edit-project":
-          return { screen: editProject, open: () => editProject.open(view.folder) };
-        case "positions":
-          return { screen: positions, open: () => positions.open(view.folder) };
-        case "setup":
-          return { screen: setup, open: nothing };
-        case "guide":
-          return { screen: guide, open: nothing };
-        case "credits":
-          return { screen: credits, open: nothing };
-      }
-    },
-  };
+/** No view is drawn by a hand-written screen. */
+export function createLegacyScreens(_keeper: TileKeeper): LegacyScreens {
+  return { of: () => null };
 }

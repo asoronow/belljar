@@ -15,9 +15,12 @@ import { SectionView } from "../screens/SectionScreen.js";
 import { createAppStore } from "../stores/app-store.mjs";
 import { StoresProvider, type Stores } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
+import { createPositionsStore } from "../stores/positions-store.mjs";
+import { createProjectFormStore } from "../stores/project-form-store.mjs";
 import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSectionViewStore } from "../stores/section-view-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
+import { createSetupStore } from "../stores/setup-store.mjs";
 
 const FOLDER = "/fixture/brain";
 /** The tiles of a section of two channels, as the main process tells them. */
@@ -32,11 +35,16 @@ function current<State>(store: StoreApi<State>): StoreApi<State> {
 function windowOver(answers: Readonly<Record<string, (params: Params | undefined) => unknown>>) {
   const shell = answeringShell((method, params): Promise<InvokeOutcome> => Promise.resolve({ ok: true, result: answers[method]?.(params) ?? null }));
   const jobs = createJobsStore(shell, () => 0);
+  const settings = createSettingsStore(shell);
   const stores: Stores = {
     app: current(createAppStore(shell)),
     projects: current(createProjectsStore(shell)),
-    settings: current(createSettingsStore(shell)),
+    settings: current(settings),
     jobs: current(jobs),
+    setup: current(createSetupStore(shell, { loadSettings: () => settings.getState().load(), now: () => 0 })),
+    newProject: current(createProjectFormStore(shell, () => undefined)),
+    editProject: current(createProjectFormStore(shell, () => undefined, true)),
+    positions: current(createPositionsStore(shell)),
   };
   const keeper = {
     shell: { invoke: shell.invoke, run: jobs.getState().start },

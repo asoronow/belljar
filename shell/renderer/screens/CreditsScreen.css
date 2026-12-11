@@ -1,0 +1,127 @@
+/* Credits */
+
+/* The screen is as high as the window, and the credits scroll inside what the heading leaves. */
+.screen--credits {
+  height: calc(100vh - 56px);
+}
+
+.screen--credits > * {
+  flex: none;
+}
+
+.credits-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 20px;
+  min-height: 0;
+  max-width: 872px;
+  padding: 0 12px 4px 0;
+  overflow-y: auto;
+}
+
+.credits-body > * {
+  flex: none;
+}
+
+.credit {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--row-line);
+}
+
+.credit:last-child {
+  border-bottom: 0;
+}
+
+.credit__kind,
+.credit__label,
+.packages__caption {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+
+.credit__name {
+  font-weight: 600;
+}
+
+.credit__kind + .credit__name {
+  grid-column: 2;
+}
+
+.credit > .credit__name:first-child {
+  grid-column: 1 / -1;
+}
+
+.credit__note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+}
+
+.credit__facts {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.credit__fact {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.credit__value {
+  color: var(--band-text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.credit__value--none {
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.packages {
+  width: 100%;
+  border-top: 1px solid var(--panel-line);
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.packages__caption {
+  padding: 12px 16px 8px;
+  text-align: left;
+}
+
+.packages th,
+.packages td {
+  padding: 7px 16px;
+  border-top: 1px solid var(--row-line);
+  font-weight: 400;
+  text-align: left;
+}
+
+.packages thead th {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.packages__name {
+  font-weight: 500;
+}
+
+.packages__version {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

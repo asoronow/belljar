@@ -3,8 +3,11 @@ import { useStore } from "zustand";
 
 import type { AppState, AppStore } from "./app-store.mjs";
 import type { JobsState, JobsStore } from "./jobs-store.mjs";
+import type { ProjectFormState, ProjectFormStore } from "./project-form-store.mjs";
+import type { PositionsState, PositionsStore } from "./positions-store.mjs";
 import type { ProjectsState, ProjectsStore } from "./projects-store.mjs";
 import type { SettingsState, SettingsStore } from "./settings-store.mjs";
+import type { SetupStore, SetupStoreState } from "./setup-store.mjs";
 
 /** The stores of the window, one for each concern. */
 export interface Stores {
@@ -12,6 +15,12 @@ export interface Stores {
   readonly projects: ProjectsStore;
   readonly settings: SettingsStore;
   readonly jobs: JobsStore;
+  readonly setup: SetupStore;
+  /** The form a project is made or imported with. */
+  readonly newProject: ProjectFormStore;
+  /** The form a project that is there is changed with. */
+  readonly editProject: ProjectFormStore;
+  readonly positions: PositionsStore;
 }
 
 const StoresContext = createContext<Stores | null>(null);
@@ -54,4 +63,23 @@ export function useSettings<Picked>(selector: (state: SettingsState) => Picked):
 /** Read from the runs; the component is drawn again when what the selector picks changes. */
 export function useJobs<Picked>(selector: (state: JobsState) => Picked): Picked {
   return useStore(useStores().jobs, selector);
+}
+
+/** Read from the setup of the app; the component is drawn again when what the selector picks changes. */
+export function useSetup<Picked>(selector: (state: SetupStoreState) => Picked): Picked {
+  return useStore(useStores().setup, selector);
+}
+
+/**
+ * Read from a project form, the one that edits a project or the one that
+ * makes one; the component is drawn again when what the selector picks changes.
+ */
+export function useProjectForm<Picked>(editing: boolean, selector: (state: ProjectFormState) => Picked): Picked {
+  const stores = useStores();
+  return useStore(editing ? stores.editProject : stores.newProject, selector);
+}
+
+/** Read from the review of positions; the component is drawn again when what the selector picks changes. */
+export function usePositions<Picked>(selector: (state: PositionsState) => Picked): Picked {
+  return useStore(useStores().positions, selector);
 }

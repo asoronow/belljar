@@ -783,6 +783,7 @@ export function createViewer(options: ViewerOptions): Viewer {
       stopRatioWatch?.();
       drawn?.destroy();
       drawn = null;
+      element.remove();
     },
   };
 
