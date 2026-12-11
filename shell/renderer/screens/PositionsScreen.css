@@ -195,19 +195,3 @@
 .dial--check .field__label {
   font-weight: 400;
 }
-
-/* The bar between the panes and the row of sections under them */
-
-.position-divider {
-  flex: none;
-  height: 10px;
-  margin: -4px 0;
-  border-radius: var(--corner);
-  cursor: row-resize;
-  touch-action: none;
-  background: linear-gradient(var(--panel-line), var(--panel-line)) center / 48px 2px no-repeat;
-}
-
-.position-divider:hover {
-  background-color: var(--quiet);
-}

@@ -49,7 +49,6 @@ export function ViewerPane({ label, source, channels, onView, onPointer, onTiles
     return () => {
       gone = true;
       made?.destroy();
-      made?.element.remove();
       setViewer(null);
     };
   }, []);
