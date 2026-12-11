@@ -53,8 +53,8 @@ const api: WindowApi = {
   onServerState(listener) {
     let subscribed = true;
     let latest = -1;
-    // The state asked for on subscribing can come back after a newer one was pushed;
-    // only a state entered later than the last one passed on is passed on.
+    // The state asked for on subscribing can come back after a newer one is pushed;
+    // only a state entered after the last one passed on is passed on.
     const take = (stamped: StampedStatus): void => {
       if (subscribed && stamped.sequence > latest) {
         latest = stamped.sequence;
