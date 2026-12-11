@@ -218,6 +218,10 @@ class ProjectSettings(_Model):
             does not tell. ``"both"`` and ``"one"``, as a project made
             before the halves were told apart states them, are read as
             ``"whole"`` and ``"left"``.
+        detection_multichannel: Whether the detection images have several
+            channels, each counted on its own. A max projection then keeps
+            the channels of a stack apart; without it a detection TIFF of
+            several channels is refused.
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
@@ -225,6 +229,7 @@ class ProjectSettings(_Model):
     age: AgeRange = "adult"
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["whole", "left", "right"] = "whole"
+    detection_multichannel: bool = False
 
     @field_validator("hemispheres", mode="before")
     @classmethod
@@ -523,14 +528,16 @@ class Project:
         if progress is None:
             progress = NoProgress()
         _refuse_project(folder)
+        if settings is None:
+            settings = ProjectSettings()
         sections = cls.preview(images, detection_images, progress)
-        _refuse_formats(sections, alignment=True)
+        _refuse_formats(sections, alignment=True, multichannel=settings.detection_multichannel)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
                 name=name if name is not None else folder.absolute().name,
                 created=_now(),
-                settings=settings if settings is not None else ProjectSettings(),
+                settings=settings,
                 sections=sections,
             )
         except ValidationError as error:
@@ -838,7 +845,11 @@ class Project:
             self._refresh()
             kept, lines = self.state.sections, dict(self._lines)
             sections = self.with_detection_images(detection_images)
-            _refuse_formats(sections, alignment=False)
+            _refuse_formats(
+                sections,
+                alignment=False,
+                multichannel=self.state.settings.detection_multichannel,
+            )
             self.state.sections = sections
             self._by_stem = {section.stem: section for section in sections}
             self._lines.clear()
@@ -1205,19 +1216,24 @@ class ImageFormat(TypedDict):
 
 
 def image_format(
-    image: Section | DetectionImage, role: Literal["alignment", "detection"]
+    image: Section | DetectionImage,
+    role: Literal["alignment", "detection"],
+    multichannel: bool = False,
 ) -> ImageFormat:
     """Judge the format of an image for the steps that read it.
 
     An alignment image is one channel or an RGB picture, and a detection
-    image one channel or a TIFF of several, each counted on its own. Either
-    may be a stack of one channel, which is max projected. The size of an
-    image is not judged here.
+    image one channel or, in a project of multichannel detection images, a
+    TIFF of several, each counted on its own. Either may be a stack, which
+    is max projected: an alignment image of one channel, a detection image
+    channel by channel. The size of an image is not judged here.
 
     Args:
         image: The image as its header was read; its file is read again for
             what a TIFF tells of its axes and samples.
         role: Whether sections are aligned by it or cells detected in it.
+        multichannel: Whether the project says its detection images have
+            several channels.
     """
     from belljar.io.formats import is_tiff, tiff_layout
 
@@ -1237,16 +1253,18 @@ def image_format(
         reason = "Its pages are not one image or one stack"
     elif not whole_numbers:
         reason = "Images need 8 or 16-bit whole numbers"
-    elif image.channels > 1 and image.planes > 1:
+    elif tiff and role == "detection" and colour:
+        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
+    elif tiff and role == "detection" and image.channels > 1 and not multichannel:
+        reason = "Tick Multichannel for images with several channels"
+    elif role == "alignment" and image.channels > 1 and image.planes > 1:
         reason = "Stacks with several channels are not supported"
     elif tiff and role == "alignment" and image.channels > 1 and not colour:
         reason = "Alignment images need one channel"
-    elif tiff and role == "detection" and colour:
-        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
     return {"ok": reason is None, "reason": reason}
 
 
-def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
+def _refuse_formats(sections: Sequence[Section], *, alignment: bool, multichannel: bool) -> None:
     """Refuse the first image whose format the steps do not read.
 
     Raises:
@@ -1257,7 +1275,8 @@ def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
         if alignment:
             judged.append((section, image_format(section, "alignment")))
         if section.detection is not None:
-            judged.append((section.detection, image_format(section.detection, "detection")))
+            verdict = image_format(section.detection, "detection", multichannel)
+            judged.append((section.detection, verdict))
         for image, verdict in judged:
             if not verdict["ok"]:
                 raise ProjectError(f"{Path(image.source).name}: {verdict['reason']}.")

@@ -238,6 +238,7 @@ def test_sets_of_different_number_are_refused_and_a_project_of_version_1_is_read
     file = tmp_path / "old" / PROJECT_FILE
     written = file.read_text().replace(',"detection":null', "")
     written = written.replace('"detection_pixel_size_um":null,', "")
+    written = written.replace(',"detection_multichannel":false', "")
     file.write_text(written.replace('"schema_version":2', '"schema_version":1'))
     old = Project.open(tmp_path / "old")
 
