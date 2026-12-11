@@ -66,11 +66,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from belljar.atlas.hierarchy import RegionHierarchy
+from belljar.atlas.hierarchy import RegionHierarchy, layer_parents
 from belljar.atlas.source import LOST_IN_WARP_ID
 from belljar.detection.colocalization import as_boxes, colocalized
 from belljar.io.atomic import written_whole
@@ -590,6 +591,7 @@ class CountStep(PipelineStep[CountParams]):
             )
         options = count_options(run.project, params)
         hierarchy = RegionHierarchy(self.atlas_provider.structure_map, options.include_layers)
+        parents_of_layers = partial(layer_parents, self.atlas_provider.structure_map)
         warnings: list[str] = []
         failures: dict[str, str] = {}
         counted: dict[str, SectionCounts] = {}
@@ -600,7 +602,9 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
             try:
                 predictions = read_detections(planned.inputs["detections"])
-                annotation, sides = effective_label_pages(run.project, planned.stem)
+                annotation, sides = effective_label_pages(
+                    run.project, planned.stem, layer_parents=parents_of_layers
+                )
                 check_one_image(
                     planned.inputs["detections"],
                     predictions,

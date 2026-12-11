@@ -479,6 +479,23 @@ def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(
     assert {"id": synthetic.AREA_B, "acronym": "B", "name": "Area B"} in regions
 
 
+def test_layers_are_turned_into_their_parents_until_the_edit_is_taken_back(
+    client: Client, aligned: Path
+) -> None:
+    section = {"project": str(aligned), "section": "s1"}
+    in_layer_1 = {**section, "x": 50, "y": 10}
+    convert = {"kind": "layers_to_parents"}
+
+    saved = _result(client, "review.labels.set", {**section, "edits": [convert]})
+    converted = _result(client, "view.label_at", in_layer_1)
+    other = _result(client, "view.label_at", {**in_layer_1, "section": "s2"})
+    _result(client, "review.labels.set", {**section, "edits": []})
+
+    assert saved["edits"] == [convert]
+    assert (converted["id"], other["id"]) == (synthetic.AREA_A, synthetic.LAYER_1)
+    assert _result(client, "view.label_at", in_layer_1)["id"] == synthetic.LAYER_1
+
+
 def test_saved_edits_are_shown_in_the_pictures_of_the_section(
     client: Client, aligned: Path
 ) -> None:

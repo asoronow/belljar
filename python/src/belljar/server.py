@@ -945,10 +945,14 @@ class BelljarServer:
         the edits. Params: ``{"project": str, "section": str}``.
 
         Answers ``{"section": str, "width": int, "height": int, "edits":
-        [{"kind": "erase" | "repaint", "polygon": [[x, y], ...], "region":
-        int}], "edits_limit": int, "vertices_limit": int}``, the size being
-        that of the label map the polygons are given in, and the region
-        there for a repainted area only.
+        [{"kind": "erase" | "repaint" | "layers_to_parents", "polygon":
+        [[x, y], ...], "region": int}], "edits_limit": int,
+        "vertices_limit": int}``, the size being that of the label map the
+        polygons are given in. An erased area is outside the brain and a
+        repainted one belongs to ``region``, which is there for it only.
+        ``{"kind": "layers_to_parents"}`` has no polygon: it turns every
+        cortical layer of the whole section into the region directly above
+        it in the atlas.
 
         Errors: -32602 for a project that cannot be read or a section that
         is not aligned.
@@ -961,7 +965,10 @@ class BelljarServer:
 
         Params: ``{"project": str, "section": str, "edits": [...]}``, the
         whole list that takes the place of the one kept, each edit as
-        ``review.labels.get`` gives it. ``view.label_outlines`` and
+        ``review.labels.get`` gives it and applied in the order listed.
+        Layers are converted to their parents by adding ``{"kind":
+        "layers_to_parents"}`` to the list, and the conversion is undone by
+        saving the list without it. ``view.label_outlines`` and
         ``view.label_at`` then answer of the labels with these edits
         applied, as the count step reads them, and the ``Label`` and the
         ``Composite`` picture of the section are written again to show
@@ -1073,6 +1080,7 @@ class BelljarServer:
             InvalidParams: If the project cannot be read or the section is
                 not aligned.
         """
+        from belljar.atlas.hierarchy import layer_parents
         from belljar.io.label_edits import effective_labels, label_edits_path
 
         with _project_errors():
@@ -1085,7 +1093,13 @@ class BelljarServer:
         key = (str(path), path.stat().st_mtime_ns, edited)
         if self._labels_read is None or self._labels_read[0] != key:
             with _project_errors():
-                self._labels_read = (key, effective_labels(project, request.section))
+                # The atlas is loaded only when an edit has to look a layer up in it.
+                labels = effective_labels(
+                    project,
+                    request.section,
+                    layer_parents=lambda: layer_parents(self._structures(project)),
+                )
+                self._labels_read = (key, labels)
         return project, self._labels_read[1]
 
     def _label_outlines(self, request: _LabelOutlinesParams) -> dict[str, Any]:

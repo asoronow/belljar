@@ -16,12 +16,31 @@ from belljar.atlas.source import LOST_IN_WARP_ID, id_path
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-__all__ = ["Region", "RegionHierarchy", "is_layer"]
+__all__ = ["Region", "RegionHierarchy", "is_layer", "layer_parents"]
 
 
 def is_layer(name: str) -> bool:
     """Whether a region is a layer of the area above it, going by its name."""
     return "layer" in name.lower()
+
+
+def layer_parents(structure_map: Mapping[int, Mapping[str, Any]]) -> dict[int, int]:
+    """Return, for each layer of an atlas, the id of the region directly above it.
+
+    Args:
+        structure_map: Structure id -> entry with ``name`` and ``id_path``,
+            as `belljar.atlas.source.AtlasSource.structure_map` gives it.
+
+    Returns:
+        Layer id -> the id before its own in its ``id_path``, for every
+        region that `is_layer` and has a region above it.
+    """
+    parents: dict[int, int] = {}
+    for structure_id, entry in structure_map.items():
+        path = id_path(entry)
+        if is_layer(str(entry["name"])) and len(path) > 1:
+            parents[int(structure_id)] = path[-2]
+    return parents
 
 
 @dataclass(frozen=True)
