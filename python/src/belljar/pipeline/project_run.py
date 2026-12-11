@@ -8,19 +8,18 @@ found by its path or it is not there.
 The steps depend on one another through the files they read::
 
     max_projection  the image as it was read, where it has more planes than one
-    sharpen         the max projection of the detection image, else that image
-                    as it was read
-    estimate        the max projection of the alignment image, else that image
-                    as it was read
+    sharpen         the detection image: its max projection when it is a stack
+    estimate        the alignment image: its max projection when it is a stack
     align           the same image, and the estimate of the section
     detect          the sharpened detection image, else the image sharpen reads
     count           the detections and the annotation of every section that the
                 review of the alignment has not flagged
     collate         the table of the counts
 
-No step waits on ``max_projection`` or ``sharpen``: the steps after them read
-what those two left when it is there, and the image as it was read when not.
-Sharpening, detection and counting are for the sections that have a detection
+A stack is read by no step but ``max_projection``: a step that reads an image
+is refused for a section whose image is a stack with no max projection, and
+``estimate`` for the project while it has such a section. No step waits on
+``sharpen``. Sharpening, detection and counting are for the sections that have a detection
 image, and are refused in a project that has none.
 
 A section is passed over when the project says the step is done for it, the
@@ -117,6 +116,7 @@ INPUT_MISSING = "input_missing"
 FLAGGED = "flagged"
 NOT_A_STACK = "not_a_stack"
 NO_DETECTION_IMAGE = "no_detection_image"
+NOT_PROJECTED = "not_projected"
 FAILED = "failed"
 
 _DIGEST_LENGTH = 16
@@ -369,6 +369,10 @@ def run_in_project(
     if step_name == "collate":
         return make_step(config).run_in_project(progress, params, ProjectRun(project, step_name))
     run = plan(step_name, project, config, params)
+    if step_name == "estimate":
+        stacks = [told[2] for told in run.outcomes.values() if told[1] == NOT_PROJECTED]
+        if stacks and stacks[0] is not None:
+            return run.cannot_run(None, stacks[0], NOT_PROJECTED)
     if not run.planned:
         return run.result()
     try:
@@ -593,10 +597,15 @@ def _inputs(
             inputs["detection"] = Path(section.detection.source)
         return inputs
     if detection is not None and step_name in ("sharpen", "detect"):
+        flat = project.detection_max(section.stem)
+        if section.detection is not None and section.detection.planes > 1 and flat is None:
+            raise _NoInput(f"Run max projection first: {detection.name} is a stack", NOT_PROJECTED)
         if step_name == "detect" and project.is_done("sharpen", section.stem):
             return {"image": project.output_path("sharpen", section.stem)}
-        return {"image": project.detection_max(section.stem) or detection}
+        return {"image": flat or detection}
     if step_name in ("estimate", "align"):
+        if section.planes > 1 and not project.is_done("max_projection", section.stem):
+            raise _NoInput(f"Run max projection first: {source.name} is a stack", NOT_PROJECTED)
         try:
             inputs = {"image": best_image(project, section).path}
         except FileNotFoundError:
