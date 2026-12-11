@@ -27,7 +27,6 @@ test("any other error is told in the words the screen has for it", () => {
     { kind: "failed", code: -32800, message: "Cancelled" },
     { kind: "failed", code: null, message: "Traceback (most recent call last)" },
     { kind: "refused", code: -32602, message: "params must be an object of named values" },
-    { kind: "unknown-folder", code: -32602, message: "The window was not shown this folder" },
     { kind: "failed", code: -32602, message: " " },
   ] as const) {
     assert.equal(failureSentence(error, FALLBACK), FALLBACK, error.message);

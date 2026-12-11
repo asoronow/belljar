@@ -1,0 +1,95 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 1120px;
+}
+
+.screen__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.screen__heading {
+  align-self: flex-start;
+  font-size: 28px;
+  font-weight: 600;
+  border-radius: var(--corner);
+}
+
+/* A heading is focused by the app, to move a reader to the screen it opened; it is not a
+   control, and draws no ring. */
+.screen__heading:focus,
+.screen__heading:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.screen__top .screen__heading {
+  align-self: auto;
+  margin-right: auto;
+}
+
+
+/* Project */
+
+.screen__title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.screen__meta {
+  min-height: 17px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.screen__top .choices {
+  grid-template-columns: repeat(2, auto);
+  flex: none;
+}
+
+/* A form that fills what the window leaves it and scrolls inside itself. */
+.screen--form {
+  height: calc(100vh - 56px);
+}
+
+.screen--form > * {
+  flex: none;
+}
+
+.screen--form > .form {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0 12px 4px 0;
+  overflow-y: auto;
+}
+
+.screen--form .field-panel {
+  flex: none;
+}
+
+.screen--form .field-panel[hidden] {
+  display: none;
+}
+
+/* Section and its viewer */
+
+/* A screen with a viewer is as high as the window and never scrolls: what is above the
+   viewer keeps its height, and the viewer takes what is left. */
+.screen--stage {
+  max-width: none;
+  height: calc(100vh - 56px);
+}
+
+.screen--stage > * {
+  flex: none;
+}

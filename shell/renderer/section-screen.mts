@@ -1,4 +1,4 @@
-import type { InvokeOutcome, ShellApi } from "../api.mjs";
+import type { InvokeOutcome, JobHandle, ShellApi } from "../api.mjs";
 import { actionBanner, choiceGroup, noteBanner, progressBanner, wayBack, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
@@ -60,10 +60,10 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   let controls: ChannelControl[] = [];
   let building: ProgressBanner | null = null;
   /** The builds that are not answered yet, by section: leaving the screen does not stop one. */
-  const builds = new Map<string, Promise<InvokeOutcome>>();
+  const builds = new Map<string, JobHandle>();
   /**
-   * The sections whose build the user stopped here. Stopping stops every
-   * build under way, and only the section it was pressed on says so.
+   * The sections whose build the user stopped here: a build that ended
+   * otherwise without tiles is not told as stopped.
    */
   const stopped = new Set<string>();
 
@@ -114,11 +114,6 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
         }),
       );
     }
-  });
-
-  viewer.onUnavailable(() => {
-    stage.hidden = true;
-    banner(noteBanner("fail", "The image cannot be shown"));
   });
 
   function banner(content: HTMLElement | null): void {
@@ -197,24 +192,6 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     banner(el("p", { class: "banner-slot__note" }, "Preparing the image"));
   }
 
-  function showUnknown(): void {
-    stage.hidden = true;
-    viewer.setSource(null);
-    banner(
-      actionBanner({
-        tone: "warn",
-        text: "Open this project from Projects",
-        action: {
-          label: "Projects",
-          variant: "primary",
-          onPress: () => {
-            window.location.hash = "#projects";
-          },
-        },
-      }),
-    );
-  }
-
   function showFailure(text: string, label = "Try again"): void {
     stage.hidden = true;
     viewer.setSource(null);
@@ -254,12 +231,8 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
       return;
     }
     if (!outcome.ok) {
-      if (outcome.error.kind === "unknown-folder") {
-        showUnknown();
-      } else {
-        stage.hidden = true;
-        banner(noteBanner("fail", failureSentence(outcome.error, "The tiles cannot be read")));
-      }
+      stage.hidden = true;
+      banner(noteBanner("fail", failureSentence(outcome.error, "The tiles cannot be read")));
       return;
     }
     const answer = tilesAnswer(outcome.result);
@@ -288,7 +261,7 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     position.textContent = positionText(null);
   }
 
-  async function follow(folder: string, stem: string, asking: number, running: Promise<InvokeOutcome>): Promise<void> {
+  async function follow(folder: string, stem: string, asking: number, running: JobHandle): Promise<void> {
     stage.hidden = true;
     viewer.setSource(null);
     building = progressBanner({
@@ -296,12 +269,17 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
       variant: "quiet",
       onPress: () => {
         stopped.add(keyOf(folder, stem));
-        void shell.invoke("shell.cancel", { method: BUILD });
+        running.cancel();
       },
     });
     building.update("Building tiles", null);
     banner(building.element);
-    const outcome = await running;
+    const told = building;
+    const unsubscribe = running.onProgress((progress) => {
+      told.update("Building tiles", buildFraction(progress.current, progress.total));
+    });
+    const outcome = await running.done;
+    unsubscribe();
     if (asking !== asked) {
       return;
     }
@@ -312,7 +290,7 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
       } else if (stopped.has(keyOf(folder, stem))) {
         showMissing("Building stopped");
       } else {
-        // Stopped from another section: what is on the disk says how this one stands.
+        // Not stopped from here: what is on the disk says how the section stands.
         await load(folder, stem, asking);
       }
       return;
@@ -333,10 +311,10 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     const key = keyOf(folder, stem);
     let running = builds.get(key);
     if (running === undefined) {
-      const started = shell.invoke(BUILD, { folder, sections: [stem] });
+      const started = shell.run(BUILD, { folder, sections: [stem] });
       running = started;
       builds.set(key, started);
-      void started.finally(() => {
+      void started.done.finally(() => {
         if (builds.get(key) === started) {
           builds.delete(key);
         }
@@ -382,12 +360,6 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   keeper.onSettled((folder, stem) => {
     if (building === null && current !== null && current.folder === folder && current.stem === stem) {
       void load(folder, stem, asked, true);
-    }
-  });
-
-  shell.onProgress((progress) => {
-    if (building !== null && current !== null && progress.method === BUILD && (progress.section === null || progress.section === current.stem)) {
-      building.update("Building tiles", buildFraction(progress.current, progress.total));
     }
   });
 

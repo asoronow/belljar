@@ -1,0 +1,112 @@
+.image-list__refused,
+.image-list__large {
+  flex: 1 1 100%;
+  font-size: 12px;
+}
+
+.image-list__refused {
+  color: var(--coral);
+}
+
+.image-list__large {
+  color: var(--amber);
+}
+
+/* The tag of a section that shows only part of its atlas slice */
+
+.region-tag {
+  flex: none;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--amber);
+  border-radius: var(--corner);
+  color: var(--amber);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+/* The images of the sections of a project */
+
+.image-list {
+  max-height: 320px;
+  margin: 0;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.image-list .cell-map__cell {
+  flex: none;
+  --cell: 12px;
+}
+
+.image-list__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--panel-line);
+  color: var(--cream);
+  text-decoration: none;
+}
+
+.image-list__stem {
+  flex: 0 0 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.image-list__image {
+  flex: 1 1 260px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+
+.image-list__mark {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.image-list__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.image-list__size {
+  flex: none;
+  color: var(--muted);
+}
+
+.image-list__image[data-empty] {
+  color: var(--dim);
+}
+
+.image-list__image[data-empty] .image-list__mark {
+  border-style: dashed;
+  color: var(--dim);
+}
+
+.image-list__failure {
+  flex: 1 1 100%;
+  color: var(--coral);
+}
+
+.image-list__failure:empty {
+  display: none;
+}

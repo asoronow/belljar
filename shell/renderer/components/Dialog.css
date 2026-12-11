@@ -1,0 +1,41 @@
+.dialog__shade {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 11, 0.7);
+}
+
+.dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 20px;
+  overflow-y: auto;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--panel);
+  box-shadow: var(--raised);
+  transform: translate(-50%, -50%);
+}
+
+.dialog__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.dialog__text {
+  margin: 0;
+  color: var(--muted);
+}
+
+.dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}

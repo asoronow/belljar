@@ -1,8 +1,9 @@
 import { join } from "node:path";
 
-import type { InvokeOutcome, Method, Params, ShellApi } from "../api.mjs";
-import { createBridge } from "../main/bridge.mjs";
+import type { CallMethod, InvokeOutcome, Params, RunMethod, ShellApi } from "../api.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
+import { flowBridge } from "./flow-bridge.mjs";
+import { answeringShell } from "./scripted-shell.mjs";
 
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 
@@ -24,7 +25,7 @@ export function harness(env: Record<string, string> = {}): Harness {
     env: { ...process.env, ...env },
     restartDelayMs: 10,
   });
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -36,31 +37,40 @@ export function harness(env: Record<string, string> = {}): Harness {
   const fetches: string[] = [];
   let atOnce = 0;
   let most = 0;
-  const shell: ShellApi = {
-    async invoke(method: Method, params?: Params): Promise<InvokeOutcome> {
-      if (!method.endsWith(".fetch")) {
-        return bridge(method, params);
-      }
-      const range = params?.["age_range"];
-      fetches.push(typeof range === "string" ? `${method}:${range}` : method);
-      atOnce += 1;
-      most = Math.max(most, atOnce);
-      try {
-        return await bridge(method, params);
-      } finally {
-        atOnce -= 1;
-      }
+  async function answer(method: CallMethod | RunMethod, params?: Params): Promise<InvokeOutcome> {
+    if (!method.endsWith(".fetch")) {
+      return bridge(method, params);
+    }
+    const range = params?.["age_range"];
+    fetches.push(typeof range === "string" ? `${method}:${range}` : method);
+    atOnce += 1;
+    most = Math.max(most, atOnce);
+    try {
+      return await bridge(method, params);
+    } finally {
+      atOnce -= 1;
+    }
+  }
+  const shell: ShellApi = answeringShell(answer, {
+    // One fetch runs at a time, so the reports of a method are those of its one run.
+    onProgress(method, listener) {
+      const told = (progress: { readonly method: string }): void => {
+        if (progress.method === method) {
+          listener({ current: 0, total: 0, message: "", section: null, started: false, ...progress });
+        }
+      };
+      bridge.events.on("progress", told);
+      return () => bridge.events.off("progress", told);
     },
-    onProgress(listener) {
-      client.on("progress", listener);
-      return () => client.off("progress", listener);
+    onCancel(method) {
+      void bridge.cancelRuns(method);
     },
     onServerState(listener) {
       listener(client.status);
       client.on("status", listener);
       return () => client.off("status", listener);
     },
-  };
+  });
   return {
     shell,
     client,

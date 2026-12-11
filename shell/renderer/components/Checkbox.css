@@ -1,0 +1,38 @@
+.check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--well);
+  box-shadow: var(--recessed);
+  color: var(--on-amber);
+  cursor: pointer;
+}
+
+.check:hover {
+  border-color: var(--muted);
+}
+
+.check[data-state="checked"] {
+  border-color: var(--amber);
+  background: var(--amber);
+  box-shadow: none;
+}
+
+.check:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.check__mark {
+  display: inline-flex;
+}
+
+.check__mark .icon {
+  stroke-width: 2.4;
+}

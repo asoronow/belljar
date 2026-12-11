@@ -1,0 +1,56 @@
+import { createContext, useContext, type ReactElement, type ReactNode } from "react";
+import { useStore } from "zustand";
+
+import type { AppState, AppStore } from "./app-store.mjs";
+import type { JobsState, JobsStore } from "./jobs-store.mjs";
+import type { ProjectsState, ProjectsStore } from "./projects-store.mjs";
+import type { SettingsState, SettingsStore } from "./settings-store.mjs";
+
+/** The stores of the window, one for each concern. */
+export interface Stores {
+  readonly app: AppStore;
+  readonly projects: ProjectsStore;
+  readonly settings: SettingsStore;
+  readonly jobs: JobsStore;
+}
+
+const StoresContext = createContext<Stores | null>(null);
+
+/** The props of {@link StoresProvider}. */
+export interface StoresProviderProps {
+  readonly stores: Stores;
+  readonly children: ReactNode;
+}
+
+/** Hand the stores to every component under it. */
+export function StoresProvider({ stores, children }: StoresProviderProps): ReactElement {
+  return <StoresContext.Provider value={stores}>{children}</StoresContext.Provider>;
+}
+
+function useStores(): Stores {
+  const stores = useContext(StoresContext);
+  if (stores === null) {
+    throw new Error("The stores are read under a StoresProvider");
+  }
+  return stores;
+}
+
+/** Read from the state of the app; the component is drawn again when what the selector picks changes. */
+export function useApp<Picked>(selector: (state: AppState) => Picked): Picked {
+  return useStore(useStores().app, selector);
+}
+
+/** Read from the projects; the component is drawn again when what the selector picks changes. */
+export function useProjects<Picked>(selector: (state: ProjectsState) => Picked): Picked {
+  return useStore(useStores().projects, selector);
+}
+
+/** Read from the settings; the component is drawn again when what the selector picks changes. */
+export function useSettings<Picked>(selector: (state: SettingsState) => Picked): Picked {
+  return useStore(useStores().settings, selector);
+}
+
+/** Read from the runs; the component is drawn again when what the selector picks changes. */
+export function useJobs<Picked>(selector: (state: JobsState) => Picked): Picked {
+  return useStore(useStores().jobs, selector);
+}

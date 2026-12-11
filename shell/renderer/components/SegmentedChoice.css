@@ -1,0 +1,36 @@
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr));
+  gap: 4px;
+}
+
+.choice {
+  min-height: var(--control);
+  padding: 0 10px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--quiet);
+  color: var(--cream);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.choices--mono .choice {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.choice:hover {
+  border-color: var(--muted);
+}
+
+/* The pressed choice is inset and underlined as well as coloured. */
+.choice[aria-pressed="true"],
+.choice[data-state="on"] {
+  border-color: var(--amber);
+  background: var(--amber);
+  box-shadow: inset 0 -3px 0 var(--on-amber);
+  color: var(--on-amber);
+  font-weight: 600;
+}

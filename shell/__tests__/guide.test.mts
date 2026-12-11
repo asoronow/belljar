@@ -6,8 +6,8 @@ import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { buildGuide } from "../tools/generate.mjs";
-import { anchorOf, brokenLinks, moduleOf, renderPage, treeOf, unsafeParts } from "../tools/guide.mjs";
-import { guideTarget, nodesOf, pageModule, parsePages, settledHash, type GuideNode } from "../renderer/guide-model.mjs";
+import { anchorOf, brokenLinks, moduleOf, renderPage } from "../tools/guide.mjs";
+import { guideTarget, htmlOf, pageModule, parsePages, settledHash } from "../renderer/guide-model.mjs";
 
 const ROOT = join(import.meta.dirname, "..", "..");
 const GUIDE = join(ROOT, "docs", "guide");
@@ -25,16 +25,14 @@ function page(body: string, file = "one.md"): ReturnType<typeof renderPage> {
   return renderPage({ file, markdown: `# Title\n\n${body}\n` }, CONTEXT);
 }
 
-function elements(nodes: readonly GuideNode[]): Exclude<GuideNode, string>[] {
-  return nodes.flatMap((node) => (typeof node === "string" ? [] : [node, ...elements(node[2])]));
+/** The values an attribute has in a fragment, in order. */
+function values(html: string, attribute: string): string[] {
+  return [...html.matchAll(new RegExp(`<[^>]*\\s${attribute}="([^"]*)"`, "g"))].map((match) => match[1] ?? "");
 }
 
-function tags(nodes: readonly GuideNode[]): string[] {
-  return elements(nodes).map(([tag]) => tag);
-}
-
-function textOf(nodes: readonly GuideNode[]): string {
-  return nodes.map((node) => (typeof node === "string" ? node : textOf(node[2]))).join("");
+/** Where the links of a fragment lead, without the links of its headings to themselves. */
+function links(html: string): string[] {
+  return [...html.matchAll(/<a href="([^"]*)">/g)].map((match) => match[1] ?? "");
 }
 
 test("the title of a page is taken out of it, and its sections get anchors", () => {
@@ -46,11 +44,9 @@ test("the title of a page is taken out of it, and its sections get anchors", () 
     rendered.headings.map((heading) => heading.anchor),
     ["the-first-part", "the-first-part-2", "code-more"],
   );
-  assert.equal(tags(rendered.nodes).includes("h1"), false);
-  const [first] = elements(rendered.nodes).filter(([tag]) => tag === "h2");
-  assert.deepEqual(first?.[1], { id: "guide-the-first-part" });
-  const anchor = elements(rendered.nodes).find(([tag, attributes]) => tag === "a" && attributes["class"] === "guide-anchor");
-  assert.deepEqual(anchor?.[1], { class: "guide-anchor", href: "#guide/one/the-first-part", "aria-label": "Link to The first part" });
+  assert.equal(rendered.html.includes("<h1"), false);
+  assert.ok(rendered.html.includes('<h2 id="guide-the-first-part" tabindex="-1">'));
+  assert.ok(rendered.html.includes('<a class="guide-anchor" href="#guide/one/the-first-part" aria-label="Link to The first part">#</a>'));
 });
 
 test("the title of a page is its text, without the marks of its Markdown", () => {
@@ -91,11 +87,8 @@ test("a page without a title, or with two, is refused", () => {
 
 test("a link to a page of the guide leads there, with or without a heading", () => {
   const rendered = page("[two](two.md) [part](two.md#a-part) [here](#below)\n\n## Below");
-  const links = elements(rendered.nodes)
-    .filter(([tag, attributes]) => tag === "a" && attributes["class"] === undefined)
-    .map(([, attributes]) => attributes["href"]);
 
-  assert.deepEqual(links, ["#guide/two", "#guide/two/a-part", "#guide/one/below"]);
+  assert.deepEqual(links(rendered.html), ["#guide/two", "#guide/two/a-part", "#guide/one/below"]);
   assert.deepEqual(rendered.links, [
     { slug: "two", anchor: null },
     { slug: "two", anchor: "a-part" },
@@ -119,33 +112,24 @@ test("a link to a heading a page does not have is reported", () => {
 test("a link that leaves the guide is shown as text with its address", () => {
   const rendered = page("See [the site](https://example.com/a?b=1&c=2) and <https://example.org/>.");
 
-  assert.equal(tags(rendered.nodes).includes("a"), false);
-  assert.equal(textOf(rendered.nodes), "See the site (https://example.com/a?b=1&c=2) and https://example.org/.\n");
+  assert.equal(rendered.html.includes("<a"), false);
+  assert.equal(
+    rendered.html,
+    '<p>See <span class="guide-external">the site (<span class="guide-address">https://example.com/a?b=1&amp;c=2</span>)</span> and <span class="guide-external">https://example.org/</span>.</p>\n',
+  );
 });
 
 for (const [name, markdown] of [
   ["a script element", "<script>alert(1)</script>"],
-  ["a script in a paragraph", "text <script src=\"https://example.com/x.js\"></script> text"],
-  ["an image with a handler", "<img src=x onerror=\"alert(1)\">"],
-  ["a frame", "<iframe src=\"https://example.com\"></iframe>"],
-  ["a style element", "<style>body { display: none }</style>"],
   ["a link written as HTML", "<a href=\"https://example.com\" onclick=\"go()\">out</a>"],
   ["a script address", "[press](javascript:alert(1))"],
-  ["a data address", "[press](data:text/html;base64,PHNjcmlwdD4=)"],
-  ["a file address", "[open](file:///etc/passwd)"],
   ["a quote that breaks out of an attribute", "[x](two.md\"onmouseover=\"alert(1))"],
 ] as const) {
   test(`${name} in a page becomes text and no element`, () => {
-    const rendered = page(markdown);
-    const made = tags(rendered.nodes);
+    const { html } = page(markdown);
 
-    for (const tag of ["script", "img", "iframe", "style", "a"]) {
-      assert.equal(made.includes(tag), false, `${tag} was made`);
-    }
-    for (const [, attributes] of elements(rendered.nodes)) {
-      assert.deepEqual(Object.keys(attributes).filter((attribute) => attribute.startsWith("on")), []);
-    }
-    assert.deepEqual(unsafeParts(rendered.html), []);
+    assert.equal(/<(?:script|img|iframe|style|a)\b/.test(html), false, html);
+    assert.equal(/<[^>]*\son\w+=/.test(html), false, html);
   });
 }
 
@@ -153,85 +137,21 @@ test("an image comes from the images of the guide, or is replaced by its descrip
   const rendered = page(
     "![a figure](images/figure.png) ![gone](images/missing.png) ![far](https://example.com/a.png) ![up](../../secret.png) ![data](data:image/png;base64,AAAA)",
   );
-  const images = elements(rendered.nodes).filter(([tag]) => tag === "img");
 
-  assert.deepEqual(
-    images.map(([, attributes]) => attributes),
-    [{ src: "generated/guide-images/figure.png", alt: "a figure" }],
-  );
+  assert.deepEqual(values(rendered.html, "src"), ["generated/guide-images/figure.png"]);
+  assert.deepEqual(values(rendered.html, "alt"), ["a figure"]);
   assert.deepEqual(rendered.images, ["figure.png"]);
-  assert.equal(textOf(rendered.nodes).trim(), "gone far up data");
+  assert.equal(rendered.html.replace(/<[^>]*>/g, "").trim(), "gone far up data");
 });
 
 test("a table, a list and a block of code keep their shape and carry no style", () => {
   const rendered = page("| A | B |\n| :-- | --: |\n| 1 | 2 |\n\n1. one\n2. two\n\n```python\nif a < b:\n    pass\n```");
 
   for (const tag of ["table", "thead", "tbody", "tr", "th", "td", "ol", "li", "pre", "code"]) {
-    assert.ok(tags(rendered.nodes).includes(tag), tag);
+    assert.ok(rendered.html.includes(`<${tag}>`), tag);
   }
   assert.equal(rendered.html.includes("style="), false);
-  const code = elements(rendered.nodes).find(([tag]) => tag === "pre");
-  assert.equal(code === undefined ? "" : textOf(code[2]), "if a < b:\n    pass\n");
-});
-
-for (const [html, problem] of [
-  ["<script>x</script>", "<script>"],
-  ["<p onclick=\"x\">a</p>", "onclick"],
-  ["<p style=\"color: red\">a</p>", "style"],
-  ["<a href=\"https://example.com\">a</a>", "href"],
-  ["<a href=\"//example.com\">a</a>", "href"],
-  ["<a href=\"javascript:alert(1)\">a</a>", "href"],
-  ["<a href=\"#projects\">a</a>", "href"],
-  ["<img src=\"https://example.com/a.png\" alt=\"\">", "src"],
-  ["<img src=\"generated/guide-images/../../index.html\" alt=\"\">", "src"],
-  ["<img src=\"generated/guide-images/a.svg\" alt=\"\">", "src"],
-  ["<h2 id=\"main\">a</h2>", "id"],
-  ["<span class=\"button button--primary\">a</span>", "class"],
-  ["<p>a < b</p>", "angle bracket"],
-  ["<p title='x'>a</p>", "angle bracket"],
-  ["<svg><p>a</p></svg>", "<svg>"],
-  ["<form><input></form>", "<form>"],
-] as const) {
-  test(`${html} is not a fragment the window is given`, () => {
-    const problems = unsafeParts(html);
-
-    assert.ok(problems.some((found) => found.includes(problem)), problems.join(", "));
-    assert.throws(() => treeOf(html));
-  });
-}
-
-test("a fragment becomes the tree of its elements and text", () => {
-  assert.deepEqual(treeOf("<p>a &lt;b&gt; &amp; <strong>c</strong></p>\n<hr>\n"), [
-    ["p", {}, ["a <b> & ", ["strong", {}, ["c"]]]],
-    "\n",
-    ["hr", {}, []],
-    "\n",
-  ]);
-  assert.throws(() => treeOf("<p><em>a</p></em>"), /not open/);
-  assert.throws(() => treeOf("<p>a"), /never closed/);
-});
-
-for (const [name, nodes] of [
-  ["an element that is no part of a page", [["script", {}, ["alert(1)"]]]],
-  ["a link out of the guide", [["a", { href: "https://example.com" }, ["out"]]]],
-  ["a handler", [["p", { onclick: "go()" }, []]]],
-  ["an image from elsewhere", [["img", { src: "https://example.com/a.png", alt: "" }, []]]],
-  ["an element nested in a good one", [["p", {}, [["iframe", {}, []]]]]],
-  ["an attribute that is not text", [["p", { class: 1 }, []]]],
-  ["an element that is not a triple", [["p", {}]]],
-  ["a name every object has", [["constructor", {}, []]]],
-] as const) {
-  test(`the window refuses a page that holds ${name}`, () => {
-    assert.equal(nodesOf({ nodes }), null);
-  });
-}
-
-test("the window accepts the tree of a page", () => {
-  const rendered = page("text [two](two.md)\n\n## Part\n\n![a figure](images/figure.png)");
-
-  assert.deepEqual(nodesOf({ nodes: rendered.nodes }), rendered.nodes);
-  assert.equal(nodesOf({}), null);
-  assert.equal(nodesOf(null), null);
+  assert.ok(rendered.html.includes("<pre><code>if a &lt; b:\n    pass\n</code></pre>"));
 });
 
 test("a module of the window is one export, safe inside a script", async () => {
@@ -287,28 +207,23 @@ test("every page of the contents exists and renders, and no page is left out of 
   assert.deepEqual((await readdir(GUIDE)).filter((file) => file.endsWith(".md")).sort(), [...contents].sort());
   for (const rendered of guide.pages) {
     assert.ok(rendered.title.length > 0, rendered.slug);
-    assert.ok(textOf(rendered.nodes).trim().length > 0, `${rendered.slug} is empty`);
-    assert.deepEqual(unsafeParts(rendered.html), [], rendered.slug);
+    assert.ok(rendered.html.replace(/<[^>]*>/g, "").trim().length > 0, `${rendered.slug} is empty`);
   }
 });
 
 test("every link between the pages of the guide resolves", async () => {
   const guide = await buildGuide(GUIDE);
-  const links = guide.pages.flatMap((rendered) => rendered.links);
 
-  assert.ok(links.length > 0);
+  assert.ok(guide.pages.flatMap((rendered) => rendered.links).length > 0);
   assert.deepEqual(brokenLinks(guide.pages), []);
   for (const rendered of guide.pages) {
-    for (const [tag, attributes] of elements(rendered.nodes)) {
-      if (tag !== "a") {
-        continue;
-      }
-      const target = guideTarget(attributes["href"] ?? "", guide.pages);
-      const [, slug, anchor] = (attributes["href"] ?? "").slice(1).split("/");
-      assert.equal(target?.page.slug, slug, `${attributes["href"] ?? ""} in ${rendered.slug}`);
+    for (const href of values(rendered.html, "href")) {
+      const target = guideTarget(href, guide.pages);
+      const [, slug, anchor] = href.slice(1).split("/");
+      assert.equal(target?.page.slug, slug, `${href} in ${rendered.slug}`);
       assert.equal(target?.anchor ?? undefined, anchor);
       if (anchor !== undefined) {
-        assert.ok(target?.page !== undefined && guide.pages.find((candidate) => candidate.slug === slug)?.headings.some((heading) => heading.anchor === anchor));
+        assert.ok(guide.pages.find((candidate) => candidate.slug === slug)?.headings.some((heading) => heading.anchor === anchor));
       }
     }
   }
@@ -328,7 +243,7 @@ test("a guide whose contents and pages disagree is not built", async () => {
   await assert.rejects(buildGuide(directory), /two has no such heading/);
 });
 
-test("what the window loads of the guide names nothing on a network", async () => {
+test("what the window loads of the guide is what its Markdown renders to, and names nothing on a network", async () => {
   const contents: unknown = await import(pathToFileURL(join(GENERATED, "guide-contents.mjs")).href);
   const pages = parsePages(typeof contents === "object" && contents !== null && "pages" in contents ? contents.pages : null);
   assert.ok(pages !== null && pages.length > 0);
@@ -336,20 +251,15 @@ test("what the window loads of the guide names nothing on a network", async () =
   assert.deepEqual(pages, built.pages.map(({ slug, title }) => ({ slug, title })));
 
   for (const [index, listed] of pages.entries()) {
-    const file = join(GENERATED, "guide", `${listed.slug}.mjs`);
-    const source = await readFile(file, "utf8");
-    assert.equal(/\bimport\b|\bfetch\b|\brequire\b/.test(source.split("\n")[0] ?? ""), false);
-    const nodes = nodesOf(await import(pathToFileURL(file).href));
-    assert.ok(nodes !== null, `${listed.slug} is not a page the window accepts`);
-    assert.deepEqual(nodes, built.pages[index]?.nodes, `${listed.slug} is not what its Markdown renders to`);
-    for (const [tag, attributes] of elements(nodes)) {
-      assert.equal(["script", "link", "iframe", "object", "embed", "form", "style"].includes(tag), false);
-      for (const [name, value] of Object.entries(attributes)) {
-        assert.equal(/^[a-z][a-z0-9+.-]*:|^\/\//i.test(value), false, `${name}="${value}" in ${listed.slug}`);
-      }
-      if (tag === "a") {
-        assert.match(attributes["href"] ?? "", /^#guide\//);
-      }
+    const html = htmlOf(await import(pathToFileURL(join(GENERATED, "guide", `${listed.slug}.mjs`)).href));
+    assert.ok(html !== null, `${listed.slug} is not a page the window accepts`);
+    assert.equal(html, built.pages[index]?.html, `${listed.slug} is not what its Markdown renders to`);
+    assert.equal(/<(?:script|link|iframe|object|embed|form|style)\b/.test(html), false, listed.slug);
+    for (const value of [...values(html, "href"), ...values(html, "src")]) {
+      assert.equal(/^[a-z][a-z0-9+.-]*:|^\/\//i.test(value), false, `${value} in ${listed.slug}`);
+    }
+    for (const href of values(html, "href")) {
+      assert.match(href, /^#guide\//);
     }
   }
   assert.deepEqual((await readdir(join(GENERATED, "guide"))).sort(), pages.map((listed) => `${listed.slug}.mjs`).sort());

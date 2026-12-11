@@ -4,16 +4,29 @@ export const APP_SCHEME = "belljar";
 export const APP_HOST = "app";
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "font-src 'self'",
-  "img-src 'self'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join("; ");
+/**
+ * The policy a file of the window is served with. A page is served with a
+ * nonce of its own, by which the style elements its libraries add are let
+ * in; scripts come from the files of the window and nowhere else.
+ */
+export function contentSecurityPolicy(styleNonce?: string): string {
+  return [
+    "default-src 'none'",
+    "script-src 'self'",
+    styleNonce === undefined ? "style-src 'self'" : `style-src 'self' 'nonce-${styleNonce}'`,
+    "font-src 'self'",
+    "img-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+/** The policy of everything that is not a page. */
+export const CONTENT_SECURITY_POLICY = contentSecurityPolicy();
+
+/** Where a page keeps the nonce it was served with, for its script to read. */
+export const STYLE_NONCE_META = '<meta name="style-nonce" content="" />';
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",

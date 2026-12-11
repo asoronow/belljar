@@ -9,25 +9,31 @@ export interface StampedStatus {
   readonly status: ServerStatus;
 }
 
-/** The channels between the window and the main process; the preload spells them out again. */
+/** The channels between the window and the main process. */
 export const CHANNELS = {
   invoke: "belljar:invoke",
+  run: "belljar:run",
+  cancel: "belljar:cancel",
   progress: "belljar:progress",
   serverState: "belljar:server-state",
 } as const;
 
-export type RequestId = string | number;
-
-export interface Progress {
-  readonly id: RequestId;
-  readonly method: string;
+/**
+ * One report of a run: how far it is, what it is at, and the section it works on.
+ */
+export interface JobProgress {
   readonly current: number;
   readonly total: number;
+  /** The stage of the work, as the run words it. */
   readonly message: string;
   readonly section: string | null;
-  readonly etaSeconds: number | null;
   /** True of the one report a job sends when the server takes it up; until then it waits its turn. */
   readonly started: boolean;
+}
+
+/** A report as it crosses to the window: stamped with the token of the run it belongs to. */
+export interface ProgressFrame extends JobProgress {
+  readonly token: string;
 }
 
 /** The steps of the pipeline, each run in the project of a folder. */
@@ -38,7 +44,6 @@ export const STEP_METHODS = [
   "pipeline.align",
   "pipeline.detect",
   "pipeline.count",
-  "pipeline.collate",
 ] as const;
 
 export const SERVER_METHODS = [
@@ -93,28 +98,28 @@ export const LEGACY_SOURCES = ["max", "sharpened", "alignment", "detections", "c
 export type LegacySource = (typeof LEGACY_SOURCES)[number];
 
 /**
- * What the main process does itself. `shell.chooseFolder` takes `{purpose}` and
- * answers with the absolute path of the folder the user chose, or null;
- * `shell.cancel` takes `{method}` and stops the jobs of that method this
- * window started, answering with how many it asked to stop; `shell.tileMeta`
- * takes `{folder, stem}` and answers `{tiles: "ready", meta}` with the meta of the
- * tiles of that section, holding only what a viewer reads of one, `{tiles: "none"}`
- * while there is none, or `{tiles: "unreadable"}` when the one there cannot be drawn from.
- * `shell.update` answers with an `UpdateStatus`, after looking for a newer version
- * when `{check: true}` is given; `shell.applyUpdate` restarts into an update that is
- * ready, or opens where a newer version is downloaded, and is refused while a job runs.
+ * What the main process answers itself. `shell.chooseFolder` takes `{purpose}`
+ * and answers with the absolute path of the folder the user chose, or null;
+ * `shell.tileMeta` takes `{folder, stem, detection}` and answers with how the
+ * tiles of that section stand; `shell.update` looks for a newer version first
+ * when `{check: true}` is given; `shell.applyUpdate` restarts into an update
+ * that is ready, or opens where a newer version is downloaded, and is refused
+ * while a job runs.
  */
 export const SHELL_METHODS = [
   "shell.restartServer",
   "shell.chooseFolder",
-  "shell.cancel",
   "shell.tileMeta",
   "shell.environment",
-  "shell.buildEnvironment",
-  "shell.stopEnvironment",
   "shell.update",
   "shell.applyUpdate",
 ] as const;
+
+/** The build of the environment the server runs from: a run of the main process itself. */
+export const BUILD_ENVIRONMENT = "shell.buildEnvironment";
+
+/** Everything the window starts as a run with progress and cancel. */
+export const RUN_METHODS = [...JOB_METHODS, BUILD_ENVIRONMENT] as const;
 
 /**
  * How the environment the app builds for its server stands: ready to run
@@ -125,9 +130,8 @@ export const ENVIRONMENT_STATES = ["ready", "needed", "building", "failed", "una
 export type EnvironmentState = (typeof ENVIRONMENT_STATES)[number];
 
 /**
- * What `shell.environment` answers, and `shell.buildEnvironment` once the
- * build has ended; `shell.stopEnvironment` stops a build. A build reports its
- * progress under the method `shell.buildEnvironment`.
+ * What `shell.environment` answers, and a run of `shell.buildEnvironment`
+ * once the build has ended.
  */
 export interface EnvironmentStatus {
   readonly state: EnvironmentState;
@@ -139,11 +143,9 @@ export interface EnvironmentStatus {
 
 /**
  * The stages of a build of the environment, in their order. A build names
- * the stage it is at in the message of each report of its progress, followed
- * where the stage counts something by how much of it is done and how much
- * there is: `download 1048576 21924000` in bytes, `install 37 92` in packages.
+ * the stage it is at in the message of each report of its progress.
  */
-export const BUILD_STAGES = ["download", "unpack", "create", "install", "verify", "switch"] as const;
+export const BUILD_STAGES = ["create", "install", "verify"] as const;
 export type BuildStage = (typeof BUILD_STAGES)[number];
 
 /**
@@ -155,25 +157,24 @@ export interface UpdateStatus {
   readonly state: (typeof UPDATE_STATES)[number];
 }
 
-export const BUILD_ENVIRONMENT = "shell.buildEnvironment";
-
 export const FOLDER_PURPOSES = ["images", "project", "legacy"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];
+/** A method of the server that reports progress and can be cancelled. */
 export type JobMethod = (typeof JOB_METHODS)[number];
 export type StepMethod = (typeof STEP_METHODS)[number];
+/** A method the main process answers by itself. */
 export type ShellMethod = (typeof SHELL_METHODS)[number];
-export type Method = ServerMethod | ShellMethod;
+/** A method that is started as a run and followed through its handle. */
+export type RunMethod = (typeof RUN_METHODS)[number];
+/** What the window asks and is answered at once. */
+export type CallMethod = Exclude<ServerMethod, JobMethod> | ShellMethod;
 
 export type Params = Readonly<Record<string, unknown>>;
 
-/**
- * Why a request came to nothing. "unknown-folder" is a refusal of its own:
- * the folder named is not one the window was shown or chose, which a window
- * opened straight at a project can tell the user in its own words.
- */
-export type FailureKind = "refused" | "unknown-folder" | "unavailable" | "failed";
+/** Why a request came to nothing. */
+export type FailureKind = "refused" | "unavailable" | "failed";
 
 export interface Failure {
   readonly kind: FailureKind;
@@ -185,11 +186,29 @@ export type InvokeOutcome =
   | { readonly ok: true; readonly result: unknown }
   | { readonly ok: false; readonly error: Failure };
 
+/** Stops what a subscription passes on. */
 export type Unsubscribe = () => void;
 
+/**
+ * One run the window started: its progress, its end, and the way to stop it.
+ *
+ * @remarks Only the reports of this run reach its listeners.
+ */
+export interface JobHandle {
+  /** The token that tells this run from every other. */
+  readonly id: string;
+  /** Settled once, when the run ended; a run that was cancelled ends as the server answers it. */
+  readonly done: Promise<InvokeOutcome>;
+  onProgress(listener: (progress: JobProgress) => void): Unsubscribe;
+  /** Ask for the run to be stopped. Its end is still told by `done`. */
+  cancel(): void;
+}
+
+/** What the window is given of the main process. */
 export interface ShellApi {
-  invoke(method: Method, params?: Params): Promise<InvokeOutcome>;
-  onProgress(listener: (progress: Progress) => void): Unsubscribe;
+  invoke(method: CallMethod, params?: Params): Promise<InvokeOutcome>;
+  /** Start a run and answer with its handle at once. */
+  run(method: RunMethod, params?: Params): JobHandle;
   /** The listener is first called with the state at the time of subscribing. */
   onServerState(listener: (status: ServerStatus) => void): Unsubscribe;
 }

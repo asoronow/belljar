@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import type { Progress } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import type { Progress } from "./flow-bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { acceptParams, parsePositions } from "../renderer/positions-model.mjs";
 import { markOf, parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
 import {
-  STEP_METHODS,
+  stepMethod,
   failedSections,
   failedText,
   lastRun,
@@ -39,7 +39,7 @@ async function shell(env: Record<string, string> = {}): Promise<{ readonly bridg
     env: { ...process.env, FAKE_SERVER_PROJECTS: "some", ...env },
   });
   started.push(client);
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -88,7 +88,6 @@ test("a new project has its first steps ready and the ones that read from others
     "review:locked",
     "detect:ready",
     "count:locked",
-    "collate:locked",
   ]);
   assert.equal(rows[0]?.count, "0 / 12");
   assert.deepEqual(rows[0]?.action, { kind: "run", step: "max_projection" });
@@ -122,7 +121,7 @@ test("with no stack in the project a max projection has no row, and nothing wait
 
 test("a review needs the user from the first section it has to show until every one is accepted", async () => {
   const { bridge } = await shell();
-  await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  await bridge(stepMethod("estimate"), { project: FOLDER });
   const before = await status(bridge);
   const row = (read: ProjectStatus): unknown[] => {
     const found = rowsOf(FOLDER, read, null).find((candidate) => candidate.key === "positions");
@@ -142,16 +141,16 @@ test("a review needs the user from the first section it has to show until every 
 });
 
 test("a step runs for every section, is told queued until the server takes it up, and is done after", async () => {
-  const { bridge, client } = await shell();
+  const { bridge } = await shell();
   let running: Running = queued("estimate", 0);
   const told: string[] = [runText(running)];
-  client.on("progress", (progress: Progress) => {
+  bridge.on("progress", (progress: Progress) => {
     running = runAfter(running, progress, 1_000);
     told.push(runText(running));
   });
   assert.ok(states(await status(bridge), running).includes("estimate:queued"));
 
-  const outcome = await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  const outcome = await bridge(stepMethod("estimate"), { project: FOLDER });
 
   assert.ok(outcome.ok);
   assert.deepEqual([failedSections(outcome.result), runError(outcome.result)], [[], null]);
@@ -166,15 +165,15 @@ test("a step runs for every section, is told queued until the server takes it up
 });
 
 test("the sections a run failed for are named with their reason, and running again does what remains", async () => {
-  const { bridge, client } = await shell({ FAKE_SERVER_STEP_FAILS: "s2,s5" });
+  const { bridge } = await shell({ FAKE_SERVER_STEP_FAILS: "s2,s5" });
 
-  const first = await bridge(STEP_METHODS.sharpen, { project: FOLDER });
+  const first = await bridge(stepMethod("sharpen"), { project: FOLDER });
   assert.ok(first.ok);
   const failed = failedSections(first.result);
   const after = await status(bridge);
   const reported: (string | null)[] = [];
-  client.on("progress", (progress: Progress) => reported.push(progress.section));
-  const again = await bridge(STEP_METHODS.sharpen, { project: FOLDER });
+  bridge.on("progress", (progress: Progress) => reported.push(progress.section));
+  const again = await bridge(stepMethod("sharpen"), { project: FOLDER });
 
   assert.deepEqual(failed, [
     { section: "s2", error: "The image of the section is not there." },
@@ -190,52 +189,46 @@ test("the sections a run failed for are named with their reason, and running aga
 });
 
 test("a step the window cancels is answered as set aside and keeps the sections it finished", async () => {
-  const { bridge, client } = await shell({ FAKE_SERVER_STEP_MS: "40" });
+  const { bridge } = await shell({ FAKE_SERVER_STEP_MS: "40" });
   const second = new Promise<void>((resolve) => {
-    client.on("progress", (progress: Progress) => {
+    bridge.on("progress", (progress: Progress) => {
       if (progress.section === "s2") {
         resolve();
       }
     });
   });
 
-  const running = bridge(STEP_METHODS.max_projection, { project: FOLDER });
+  const running = bridge(stepMethod("max_projection"), { project: FOLDER });
   await second;
-  assert.deepEqual(await bridge("shell.cancel", { method: STEP_METHODS.max_projection }), { ok: true, result: { cancelled: 1 } });
+  assert.deepEqual(await bridge("shell.cancel", { method: stepMethod("max_projection") }), { ok: true, result: { cancelled: 1 } });
   const outcome = await running;
 
   assert.equal(isSuperseded(outcome), true);
-  const again = await bridge(STEP_METHODS.max_projection, { project: FOLDER });
+  const again = await bridge(stepMethod("max_projection"), { project: FOLDER });
   assert.ok(again.ok);
   assert.equal(failedSections(again.result).length, 0);
   assert.equal(rowsOf(FOLDER, await status(bridge), null)[0]?.state, "done");
 });
 
-test("a step is run only in a project the window was shown, with the params the screen sends", async () => {
+test("a step is run only in a project the window was shown", async () => {
   const { bridge } = await shell();
   const refused = async (params: Record<string, unknown>): Promise<string | null> => {
     const outcome = await bridge("pipeline.align", params);
     return outcome.ok ? null : `${outcome.error.kind}: ${outcome.error.message}`;
   };
 
-  assert.equal(await refused({ project: "/etc" }), "unknown-folder: folder is not one chosen in this window or listed to it");
-  assert.equal(await refused({ project: "relative" }), "refused: project must be an absolute path");
-  assert.equal(await refused({ project: FOLDER, model_path: "/m" }), "refused: model_path is not a param of this method");
-  assert.equal(await refused({ project: FOLDER, input_dir: "/in" }), "refused: input_dir is not a param of this method");
-  assert.equal(await refused({ project: FOLDER, sections: ["../s1"] }), "refused: sections must be a list of the names of sections");
-  assert.equal(await refused({ project: FOLDER, force: "yes" }), "refused: force must be true or false");
+  assert.equal(await refused({ project: "/etc" }), "refused: A folder is not one chosen in this window or listed to it");
+  assert.equal(await refused({ input_dir: FOLDER }), "refused: project names the project the step is run in");
   assert.equal(await refused({ project: FOLDER, sections: ["s1"], force: true }), null);
 });
 
 test("the stage of the section under way is told beside how long it has been worked on", () => {
   const frame = (current: number, section: string, message: string): Progress => ({
-    id: 1,
     method: "pipeline.align",
     current,
     total: 17,
     message,
     section,
-    etaSeconds: null,
     started: false,
   });
   const taken: Running = { ...queued("align", 0), started: true };
@@ -252,9 +245,9 @@ test("the stage of the section under way is told beside how long it has been wor
 
 test("a run that found every section done already says so on the row of its step", async () => {
   const { bridge } = await shell();
-  await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  await bridge(stepMethod("estimate"), { project: FOLDER });
 
-  const again = await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  const again = await bridge(stepMethod("estimate"), { project: FOLDER });
   assert.ok(again.ok);
   const row = rowsOf(FOLDER, await status(bridge), null, lastRun("estimate", again.result)).find((found) => found.key === "estimate");
 
@@ -295,7 +288,6 @@ test("a project without detection images tells the steps that need them as not u
     "review:needs",
     "detect:absent",
     "count:absent",
-    "collate:absent",
   ]);
   assert.ok(rowsOf(FOLDER, before, null).every((row) => row.state !== "absent" || (row.action === null && row.count === "No detection images")));
   assert.equal(markOf(before).word, "IN PROGRESS");

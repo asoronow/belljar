@@ -1,5 +1,4 @@
-import type { BuildStage, EnvironmentStatus, InvokeOutcome, ServerStatus } from "../api.mjs";
-import { isRecord } from "./json.mjs";
+import { type BuildStage, type EnvironmentStatus, type InvokeOutcome, isRecord, type ServerStatus } from "../api.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
 export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half";
@@ -36,8 +35,6 @@ export type Part = (typeof PARTS)[number];
 /** How far a build of the environment is, as its last report told. */
 export interface BuildProgress {
   readonly stage: BuildStage;
-  /** What the stage counts, done and in all: bytes of its download, packages of its install. */
-  readonly counted: { readonly done: number; readonly of: number } | null;
   /** The share of the whole build done, from 0 to 1. */
   readonly fraction: number | null;
 }
@@ -260,29 +257,18 @@ export function parseEnvironment(result: unknown): EnvironmentStatus | null {
 
 /** What a report of a build tells; null when it names no stage. */
 export function parseBuild(report: { readonly current: number; readonly total: number; readonly message: string }): BuildProgress | null {
-  const [stage, done, of] = report.message.split(" ");
-  if (!isStage(stage)) {
-    return null;
-  }
-  const counted = done === undefined || of === undefined ? null : { done: Number(done), of: Number(of) };
-  return {
-    stage,
-    counted: counted !== null && Number.isFinite(counted.done) && counted.of > 0 ? counted : null,
-    fraction: fractionOf(report.current, report.total),
-  };
+  const stage = report.message;
+  return isStage(stage) ? { stage, fraction: fractionOf(report.current, report.total) } : null;
 }
 
 const STAGE_LABELS: Readonly<Record<BuildStage, string>> = {
-  download: "Downloading",
-  unpack: "Unpacking",
   create: "Preparing",
   install: "Installing packages",
   verify: "Checking",
-  switch: "Checking",
 };
 
-function isStage(name: string | undefined): name is BuildStage {
-  return name !== undefined && Object.hasOwn(STAGE_LABELS, name);
+function isStage(name: string): name is BuildStage {
+  return Object.hasOwn(STAGE_LABELS, name);
 }
 
 /** A length of time as minutes and seconds, "0:07" or "12:40". */
@@ -386,15 +372,8 @@ function running(state: SetupState): { readonly text: string; readonly detail: s
     if (build === null) {
       return { text: "Starting", detail: elapsed, fraction: null };
     }
-    if (build.counted === null) {
-      return { text: STAGE_LABELS[build.stage], detail: elapsed, fraction: null };
-    }
-    const { done, of } = build.counted;
-    return {
-      text: STAGE_LABELS[build.stage],
-      detail: build.stage === "download" ? `${formatBytes(done)} of ${formatBytes(of)}` : `${String(done)} of ${String(of)}`,
-      fraction: overall(state, "environment", build.fraction),
-    };
+    // A stage tells nothing of how far it is, so the time it has run is shown.
+    return { text: STAGE_LABELS[build.stage], detail: elapsed, fraction: null };
   }
   if (state.activity !== null) {
     const { group, fraction } = state.activity;

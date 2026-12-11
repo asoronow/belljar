@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import type { Progress } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import type { Progress } from "./flow-bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { failureSentence } from "../renderer/failure.mjs";
 import { notImportedOf } from "../renderer/new-project-model.mjs";
@@ -23,7 +23,7 @@ async function shell(
   const answers = [...chosen];
   const client = new RpcClient({ command: process.execPath, args: [FAKE_SERVER], env: { ...process.env, ...env } });
   started.push(client);
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -54,9 +54,9 @@ async function listed(bridge: Bridge): Promise<string[]> {
 }
 
 test("no project is listed until one is created, which reports each image and heads the list", async () => {
-  const { bridge, client } = await shell();
+  const { bridge } = await shell();
   const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
+  bridge.on("progress", (told) => progress.push(told));
 
   assert.deepEqual(await listed(bridge), []);
   const created = await bridge("project.create", {
@@ -80,9 +80,9 @@ test("no project is listed until one is created, which reports each image and he
 });
 
 test("an import makes the project, heads the list with it and says what was not brought in", async () => {
-  const { bridge, client } = await shell({}, ["/data/brain-7", "/data/raw", "/data/old/strays"]);
+  const { bridge } = await shell({}, ["/data/brain-7", "/data/raw", "/data/old/strays"]);
   const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
+  bridge.on("progress", (told) => progress.push(told));
 
   const imported = await bridge("project.import_legacy", {
     folder: "/data/brain-7",
@@ -99,10 +99,10 @@ test("an import makes the project, heads the list with it and says what was not 
 });
 
 test("a creation that is cancelled answers with -32800 and lists no project", async () => {
-  const { bridge, client } = await shell({ FAKE_SERVER_CREATE_STEP_MS: "50", FAKE_SERVER_CREATE_IMAGES: "200" });
+  const { bridge } = await shell({ FAKE_SERVER_CREATE_STEP_MS: "50", FAKE_SERVER_CREATE_IMAGES: "200" });
 
   const creating = bridge("project.create", { folder: "/data/brain-7", images: "/data/raw" });
-  await once(client, "progress");
+  await once(bridge.events, "progress");
   const cancelled = await bridge("shell.cancel", { method: "project.create" });
   const outcome = await creating;
 

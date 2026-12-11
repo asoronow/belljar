@@ -1,7 +1,6 @@
-import type { InvokeOutcome } from "../api.mjs";
-import { isAgeRange, type AgeRange } from "./ages.mjs";
+import { type InvokeOutcome, isRecord } from "../api.mjs";
+import { isAgeRange, type AgeRange } from "../shared/ages.mjs";
 import { REFUSED_BY_SERVER } from "./failure.mjs";
-import { isRecord } from "./json.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -172,6 +171,10 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   }
   const steps: StepCount[] = [];
   for (const [step, counts] of Object.entries(result["steps"])) {
+    // Collating is run from the command line alone: the window has no part in it.
+    if (step === "collate") {
+      continue;
+    }
     const done = isRecord(counts) ? count(counts["done"]) : null;
     const failed = isRecord(counts) ? count(counts["failed"]) : null;
     const pending = isRecord(counts) ? count(counts["pending"]) : null;

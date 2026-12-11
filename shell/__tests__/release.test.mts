@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { newerIn, RELEASES_URL } from "../main/updates.mjs";
+import { newerIn } from "../main/updates.mjs";
 import { feedFiles, uploadCommands } from "../tools/release.mjs";
 
 test("a macOS release is its disk image under a versioned name and the latest.json the app follows to it", () => {
@@ -14,11 +14,7 @@ test("a macOS release is its disk image under a versioned name and the latest.js
       [null, "latest.json", true],
     ],
   );
-  const folder = `${RELEASES_URL}/darwin-arm64`;
-  assert.deepEqual(newerIn(JSON.parse(files[1]?.content ?? ""), "12.0.0", folder), {
-    version: "12.1.0",
-    url: `${folder}/Belljar-12.1.0-arm64.dmg`,
-  });
+  assert.equal(newerIn(JSON.parse(files[1]?.content ?? ""), "12.0.0"), "12.1.0");
   assert.throws(() => feedFiles("darwin", "arm64", "12.1.0", []), /Expected one \.dmg/);
 });
 

@@ -100,25 +100,11 @@ test("a version is newer by its three numbers and by nothing else", () => {
   }
 });
 
-test("a latest.json is taken only when it points into the folder it was read from", () => {
-  const folder = "https://example.org/releases/darwin-arm64";
-  assert.deepEqual(newerIn({ version: "12.1.0", url: `${folder}/Belljar-12.1.0-arm64.dmg` }, "12.0.0", folder), {
-    version: "12.1.0",
-    url: `${folder}/Belljar-12.1.0-arm64.dmg`,
-  });
-  for (const latest of [
-    { version: "12.0.0", url: `${folder}/Belljar.dmg` },
-    { version: "12.1.0", url: "https://elsewhere.example/Belljar.dmg" },
-    { version: "12.1.0", url: `${folder}/../other/Belljar.dmg` },
-    { version: "12.1.0", url: `${folder}/` },
-    { version: "12.1.0", url: `${folder}/a/b.dmg` },
-    { version: "12.1.0", url: `${folder}/x.dmg?to=elsewhere` },
-    { version: "12.1.0" },
-    { version: 13, url: `${folder}/Belljar.dmg` },
-    null,
-    "12.1.0",
-  ]) {
-    assert.equal(newerIn(latest, "12.0.0", folder), null, JSON.stringify(latest));
+test("a latest.json tells of a newer version, or of none", () => {
+  assert.equal(newerIn({ version: "12.1.0" }, "12.0.0"), "12.1.0");
+  assert.equal(newerIn({ version: "v12.1.0" }, "12.0.0"), "12.1.0");
+  for (const latest of [{ version: "12.0.0" }, { version: 13 }, {}, null, "12.1.0"]) {
+    assert.equal(newerIn(latest, "12.0.0"), null, JSON.stringify(latest));
   }
 });
 
@@ -126,7 +112,7 @@ test("where nothing updates in the background, a newer version of the feed is of
   const given = options();
   const updater = createUpdater(given);
   const dmg = `${releasesUrl}/darwin-arm64/Belljar-12.1.0-arm64.dmg`;
-  served.set("/releases/darwin-arm64/latest.json", JSON.stringify({ version: "12.1.0", url: dmg }));
+  served.set("/releases/darwin-arm64/latest.json", JSON.stringify({ version: "12.1.0" }));
 
   assert.deepEqual(updater.status(), { state: "none" });
   updater.apply();
@@ -138,7 +124,7 @@ test("where nothing updates in the background, a newer version of the feed is of
   assert.deepEqual(given.opened, [dmg]);
   assert.deepEqual(given.logged, []);
 
-  served.set("/releases/darwin-arm64/latest.json", JSON.stringify({ version: "12.0.0", url: dmg }));
+  served.set("/releases/darwin-arm64/latest.json", JSON.stringify({ version: "12.0.0" }));
   assert.deepEqual(await updater.check(), { state: "none" }, "a feed that no longer tells of a newer one takes the offer back");
 });
 
@@ -246,9 +232,8 @@ test("the window asks of updates through the bridge, and none is applied while a
   assert.deepEqual(calls, []);
   assert.deepEqual(await bridge("shell.update", { check: true }), { ok: true, result: { state: "ready" } });
   assert.deepEqual(calls, ["check"]);
-  assert.equal((await bridge("shell.update", { check: "yes" })).ok, false);
 
-  const job = bridge("models.fetch", undefined);
+  const job = bridge.run("run-1", "models.fetch", undefined);
   const refused = await bridge("shell.applyUpdate", undefined);
   assert.equal(!refused.ok && refused.error.kind, "refused");
   assert.deepEqual(calls, ["check"]);

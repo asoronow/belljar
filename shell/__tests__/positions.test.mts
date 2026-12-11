@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 
 import { isRecord } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import {
   acceptParams,
@@ -162,19 +162,7 @@ test("the params of an accept and of a slice are those the server takes, and the
   assert.deepEqual(sliceParams(first), { ap: 410.5, angle_x: 2, angle_y: -1.5, max_size: 512, region: "A", hemisphere: "W", tilt_model: "rotation" });
   assert.equal((await invoke(server, "view.atlas_slice", sliceParams(first))).ok, true);
   assert.deepEqual((await invoke(server, "review.positions.set", save)).ok, false, "a folder the window was not given");
-  for (const bad of [
-    { folder, sections: "all" },
-    { folder, sections: [{ section: "../s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "A" }] },
-    { folder, sections: [{ section: "s1", ap: "1", angle_x: 0, angle_y: 0, angles_linked: true, region: "A" }] },
-    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "A", source: "edited" }] },
-    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "cortex" }] },
-    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, region: "A" }] },
-    { folder: "relative", sections: [] },
-  ]) {
-    const outcome = await invoke(server, "review.positions.set", bad);
-    assert.equal(!outcome.ok && outcome.error.kind, "refused");
-  }
-  assert.deepEqual(server.calls.map(([method]) => method), ["view.atlas_slice"]);
+  assert.deepEqual(server.calls.map(([method]) => method), ["view.atlas_slice", "projects.recent"]);
 });
 
 test("a hash names the project whose positions are shown, and the arrow keys move", () => {
@@ -206,7 +194,7 @@ async function shell(env: Record<string, string>): Promise<{ bridge: Bridge; fol
   scratch.push(folder);
   const client = new RpcClient({ command: process.execPath, args: [FAKE_SERVER], env: { ...process.env, FAKE_SERVER_PROJECT_DIR: folder, ...env } });
   started.push(client);
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => undefined,

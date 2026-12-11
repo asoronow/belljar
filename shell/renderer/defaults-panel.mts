@@ -1,7 +1,7 @@
-import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
-import { entryText, isChanged, readEntry, shownFields, type DefaultsField, type FieldValue } from "./defaults-model.mjs";
-import { createDefaultsStore } from "./defaults-store.mjs";
+import type { DefaultsField, FieldValue } from "../shared/defaults-fields.mjs";
+import { entryText, isChanged, readEntry, shownFields } from "./defaults-model.mjs";
+import type { SettingsStore } from "./stores/settings-store.mjs";
 import { el, icon } from "./dom.mjs";
 
 export interface DefaultsPanel {
@@ -24,8 +24,7 @@ const SAVED = { tone: "good", icon: "check", word: "SAVED" } as const;
  * The settings a user changes from the Setup screen. A change is saved when
  * it is made; what the server refuses is told beside the field it refused.
  */
-export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
-  const store = createDefaultsStore(shell);
+export function createDefaultsPanel(store: SettingsStore): DefaultsPanel {
   let controls: Control[] = [];
 
   const body = el("div", { class: "defaults__body" });
@@ -63,7 +62,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
 
   /** Put the values of the server in the fields. An entry that was turned down stays as it was typed, but for the one just saved. */
   function sync(saved: Control | null): void {
-    const defaults = store.defaults();
+    const { defaults } = store.getState();
     if (defaults === null) {
       return;
     }
@@ -80,7 +79,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
   }
 
   function hold(control: Control, value: FieldValue | "default"): void {
-    void store.hold(control.field.key, value).then((settled) => {
+    void store.getState().hold(control.field.key, value).then((settled) => {
       if (settled.kind === "failed") {
         tell(control, settled.problem);
         return;
@@ -155,7 +154,7 @@ export function createDefaultsPanel(shell: ShellApi): DefaultsPanel {
   return {
     element,
     async load() {
-      const defaults = (await store.load()) ? store.defaults() : null;
+      const defaults = (await store.getState().load()) ? store.getState().defaults : null;
       if (defaults === null) {
         // A server that keeps no settings of its own has nothing to show here.
         element.hidden = true;

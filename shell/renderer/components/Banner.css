@@ -1,0 +1,92 @@
+/* Banner */
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  min-height: 66px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--tone-line);
+  border-left-width: 4px;
+  border-radius: var(--corner);
+  background: linear-gradient(90deg, var(--tone-tint) 0%, var(--tone-surface) 100%), var(--ground);
+}
+
+.banner > .icon {
+  color: var(--tone);
+  stroke-width: 1.6;
+}
+
+.banner__text {
+  flex: 1 1 240px;
+  font-weight: 500;
+}
+
+.banner__detail {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
+
+.banner__percent {
+  min-width: 4ch;
+  color: var(--tone);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: right;
+}
+
+.banner__bar {
+  flex: 1 1 100%;
+  appearance: none;
+  height: 8px;
+  border: 1px solid var(--quiet-line);
+  border-radius: 1px;
+  background: var(--well);
+}
+
+.banner__bar::-webkit-progress-bar {
+  background: var(--well);
+}
+
+.banner__bar::-webkit-progress-value {
+  background: var(--tone);
+}
+
+/* Work whose share cannot be told: a band that crosses the bar, still when motion is not wanted. */
+.banner__bar:indeterminate {
+  background: linear-gradient(90deg, var(--well) 0%, var(--tone) 50%, var(--well) 100%) no-repeat var(--well);
+  background-size: 30% 100%;
+  background-position: 50% 0;
+}
+
+/* The inner bar would paint over the band. */
+.banner__bar:indeterminate::-webkit-progress-bar {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .banner__bar:indeterminate {
+    animation: banner-bar-crossing 1.6s linear infinite;
+  }
+}
+
+.banner-slot__note {
+  min-height: 17px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+@keyframes banner-bar-crossing {
+  from {
+    background-position: -45% 0;
+  }
+
+  to {
+    background-position: 145% 0;
+  }
+}

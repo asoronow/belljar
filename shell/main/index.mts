@@ -5,10 +5,10 @@ import { spawn } from "node:child_process";
 
 import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, shell, type OpenDialogOptions } from "electron";
 
-import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
+import { CHANNELS, type FolderPurpose, type InvokeOutcome, type JobProgress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
-import { createBootstrap } from "./environment/bootstrap.mjs";
+import { bundledDir, createBootstrap, uvPath } from "./environment/bootstrap.mjs";
 import { hasNvidia } from "./environment/gpu.mjs";
 import { currentPython } from "./environment/layout.mjs";
 import { ENVIRONMENT_URL, parseManifest } from "./environment/manifest.mjs";
@@ -31,6 +31,11 @@ const CANCEL_TIME_LIMIT_MS = 30_000;
 // Squirrel still holds the files of the app for a moment after it has installed it.
 const FIRST_UPDATE_CHECK_MS = 15_000;
 const UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+
+const NOT_THE_WINDOW: InvokeOutcome = {
+  ok: false,
+  error: { kind: "refused", code: null, message: "Requests are taken from the window only" },
+};
 
 const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
   images: { title: "Images folder", buttonLabel: "Choose", properties: ["openDirectory"] },
@@ -69,7 +74,10 @@ interface EnvironmentWiring {
   readonly homeDir: string;
   readonly appRoot: string;
   readonly allowOverrides: boolean;
-  report(progress: Progress): void;
+  /** The `uv` command the environment is built with. */
+  readonly uv: string;
+  /** The folder the interpreter archive that came with the app is in. */
+  readonly bundledDir: string;
   /** Start the server anew, from the environment that is current now. */
   restartServer(): Promise<void>;
 }
@@ -103,29 +111,31 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     manifest,
     locksDir: manifestPath === MANIFEST ? LOCKS : join(dirname(manifestPath), "environment"),
     baseUrl,
+    bundledDir: wiring.bundledDir,
     env: process.env,
+    uv: wiring.uv,
     hasNvidia: () => hasNvidia(process.platform, process.env),
   });
+  // A build asked for while one runs is that one, and is told of it from then on.
+  const following = new Set<(progress: JobProgress) => void>();
   return {
     status: () => bootstrap.status(),
-    async build() {
-      const before = await bootstrap.status();
-      const after = await bootstrap.build(({ stage, counted, fraction }) => {
-        wiring.report({
-          id: 0,
-          method: BUILD_ENVIRONMENT,
-          current: Math.round(fraction * BUILD_PARTS),
-          total: BUILD_PARTS,
-          message: counted === null ? stage : `${stage} ${String(counted.done)} ${String(counted.of)}`,
-          section: null,
-          etaSeconds: null,
-        started: false,
+    async build(onProgress) {
+      following.add(onProgress);
+      try {
+        const before = await bootstrap.status();
+        const after = await bootstrap.build(({ stage, fraction }) => {
+          for (const told of following) {
+            told({ current: Math.round(fraction * BUILD_PARTS), total: BUILD_PARTS, message: stage, section: null, started: false });
+          }
         });
-      });
-      if (before.state !== "ready" && after.state === "ready") {
-        await wiring.restartServer();
+        if (before.state !== "ready" && after.state === "ready") {
+          await wiring.restartServer();
+        }
+        return after;
+      } finally {
+        following.delete(onProgress);
       }
-      return after;
     },
     stop: () => {
       bootstrap.stop();
@@ -187,9 +197,6 @@ export function startShell(): void {
     }
   };
   let stamped: StampedStatus = { sequence: 0, status: client.status };
-  client.on("progress", (progress) => {
-    toWindow(CHANNELS.progress, progress);
-  });
   client.on("status", (status) => {
     stamped = { sequence: stamped.sequence + 1, status };
     toWindow(CHANNELS.serverState, stamped);
@@ -198,13 +205,13 @@ export function startShell(): void {
     console.error(line);
   });
 
+  const shipped = { resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch };
   const environment = environmentOf({
     homeDir,
     appRoot,
     allowOverrides,
-    report: (progress) => {
-      toWindow(CHANNELS.progress, progress);
-    },
+    uv: uvPath(shipped),
+    bundledDir: bundledDir(shipped),
     restartServer: async () => {
       await client.stop();
       client.start();
@@ -237,6 +244,9 @@ export function startShell(): void {
     ...(updates === null ? {} : { updates }),
     request: (allowed, named, options) => client.request(allowed, named, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: CANCEL_TIME_LIMIT_MS }),
+    report: (frame) => {
+      toWindow(CHANNELS.progress, frame);
+    },
     restartServer: () => {
       client.start();
     },
@@ -250,13 +260,13 @@ export function startShell(): void {
     readTileMeta: (folder, stem, image) => readTileMeta(folder, stem, (asked) => bridge.knowsFolder(asked), image),
   });
   ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {
-    if (!isAppUrl(event.senderFrame?.url)) {
-      return Promise.resolve({
-        ok: false,
-        error: { kind: "refused", code: null, message: "Requests are taken from the window only" },
-      });
-    }
-    return bridge(method, params);
+    return isAppUrl(event.senderFrame?.url) ? bridge(method, params) : Promise.resolve(NOT_THE_WINDOW);
+  });
+  ipcMain.handle(CHANNELS.run, (event, token: unknown, method: unknown, params: unknown): Promise<InvokeOutcome> => {
+    return isAppUrl(event.senderFrame?.url) ? bridge.run(token, method, params) : Promise.resolve(NOT_THE_WINDOW);
+  });
+  ipcMain.handle(CHANNELS.cancel, (event, token: unknown): Promise<void> => {
+    return isAppUrl(event.senderFrame?.url) ? bridge.cancel(token) : Promise.resolve();
   });
   ipcMain.handle(CHANNELS.serverState, (): StampedStatus => stamped);
 

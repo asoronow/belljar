@@ -1,30 +1,15 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
-import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 import type { BuildStage, EnvironmentStatus } from "../../api.mjs";
 import { RpcClient } from "../rpc-client.mjs";
-import { BuildError, download, sha256Of } from "./download.mjs";
-import {
-  NO_STATE,
-  STEPS,
-  builtPython,
-  layoutOf,
-  readCurrent,
-  readState,
-  unpackedPython,
-  versionDir,
-  writeCurrent,
-  writeState,
-  type BuildState,
-  type Layout,
-  type Step,
-} from "./layout.mjs";
-import { archiveUrl, planOf, type Lock, type Manifest, type Plan } from "./manifest.mjs";
+import { serverEnv } from "../server-command.mjs";
+import { builtPython, layoutOf, readCurrent, readState, versionDir, writeCurrent, writeState, type Layout } from "./layout.mjs";
+import { archiveUrl, interpreterListing, planOf, type Lock, type Manifest, type Plan } from "./manifest.mjs";
 import { run } from "./run.mjs";
-import { unpack, type UnpackLimits } from "./untar.mjs";
 
 export interface BootstrapOptions {
   readonly homeDir: string;
@@ -37,113 +22,107 @@ export interface BootstrapOptions {
   readonly locksDir: string;
   /** The address the interpreter archives are under. */
   readonly baseUrl: string;
+  /** The folder the interpreter archive that came with the app is in. */
+  readonly bundledDir: string;
   readonly env: NodeJS.ProcessEnv;
+  /** The `uv` command that fetches the interpreter and installs the packages. */
+  readonly uv: string;
   /** Whether the machine has an NVIDIA GPU to install the wheels of. */
   hasNvidia(): Promise<boolean>;
-  readonly unpackLimits?: UnpackLimits;
   /** How long the server of a new environment has to answer its first ping. */
   readonly verifyTimeoutMs?: number;
-  readonly installTimeoutMs?: number;
 }
 
-/** How far a build is: the stage it is at, what the stage has counted so far, and the share of the whole build done. */
+/**
+ * The pinned `uv` the environment is built with: the resource a packaged app
+ * carries, or in a checkout the one `scripts/vendor-uv.mjs` fetched.
+ */
+export function uvPath(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
+  const binary = where.platform === "win32" ? "uv.exe" : "uv";
+  return where.resourcesPath === null ? join(where.appRoot, "vendor", "uv", `${where.platform}-${where.arch}`, binary) : join(where.resourcesPath, binary);
+}
+
+/**
+ * The folder the interpreter archive ships in: the resources of a packaged
+ * app, or in a checkout where `scripts/vendor-python.mjs` put it.
+ */
+export function bundledDir(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
+  return where.resourcesPath ?? join(where.appRoot, "vendor", "python", `${where.platform}-${where.arch}`);
+}
+
+/**
+ * Where `uv` is told the interpreter is: the archive that came with the app,
+ * or with none there its address under `baseUrl`. `uv` checks either against
+ * the hash of the manifest.
+ */
+export function interpreterSource(file: string, from: { readonly bundledDir: string; readonly baseUrl: string }): string {
+  const bundled = join(from.bundledDir, file);
+  return existsSync(bundled) ? pathToFileURL(bundled).href : archiveUrl(from.baseUrl, file);
+}
+
+/** How far a build is: the stage it is at, and the share of the whole build done. */
 export interface BuildProgress {
   readonly stage: BuildStage;
-  /** How much of what the stage counts is done and how much there is: bytes of the download, packages of the install. */
-  readonly counted: { readonly done: number; readonly of: number } | null;
   readonly fraction: number;
-}
-
-/** A line pip writes as it takes up one more package of those it was given. */
-const PACKAGE_TAKEN_UP = /^\s*(Collecting|Processing|Requirement already satisfied:) /;
-/** A line pip writes of a package of the list that is not for this machine. */
-const PACKAGE_LEFT_OUT = /^\s*Ignoring .* markers /;
-
-/** The packages taken up and those there are to take up, after one more line of what pip writes. */
-export function packagesAfter(counted: { readonly done: number; readonly of: number }, line: string): { readonly done: number; readonly of: number } {
-  if (PACKAGE_LEFT_OUT.test(line)) {
-    return { done: counted.done, of: Math.max(counted.done, counted.of - 1) };
-  }
-  return PACKAGE_TAKEN_UP.test(line) && counted.done < counted.of ? { done: counted.done + 1, of: counted.of } : counted;
-}
-const DOWNLOAD_TOLD_MS = 100;
-/** The least time between two reports that tell nothing new but that the build is alive. */
-const BEAT_MS = 500;
-/** The share of the install stage that is over once every package is fetched and only the writing of them is left. */
-const FETCHED_SHARE = 0.8;
-
-/** The packages a lock file pins, one line each. */
-export function packagesIn(lock: string): number {
-  return lock.split("\n").filter((line) => /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?==/.test(line)).length;
-}
-
-const INSTALL_FAILED = "The packages could not be installed";
-
-/** What is said of a build that failed, from the step it failed in and what was recorded of it. */
-export function failureReason(step: Step, reason: string, detail: string): string {
-  if (reason === "mismatch") {
-    return "The download is not the file that was expected";
-  }
-  if (reason === "archive") {
-    return "The download could not be unpacked";
-  }
-  switch (step) {
-    case "download":
-      return "The download did not complete";
-    case "unpack":
-      return "The download could not be unpacked";
-    case "create":
-      return "Python could not be set up";
-    case "install": {
-      const said = detail.split("\n").findLast((line) => line.startsWith("ERROR: "));
-      return said === undefined ? INSTALL_FAILED : `${INSTALL_FAILED}: ${said.slice("ERROR: ".length, 200).trim()}`;
-    }
-    case "verify":
-      return "The new environment did not start";
-    case "switch":
-      return "The new environment could not be put to use";
-  }
 }
 
 export interface Bootstrap {
   status(): Promise<EnvironmentStatus>;
   /**
-   * Build the environment of the manifest, taking up a build that was
-   * interrupted where it stopped, and answer with how it stands afterwards.
-   * `onProgress` is told the stage as each begins, and again whenever what
-   * the stage counts has moved. A build asked for while one runs is that one.
+   * Build the environment of the manifest and answer with how it stands
+   * afterwards. `onProgress` is told the stage as each begins, and again
+   * while the stage is alive. A build asked for while one runs is that one.
    */
   build(onProgress?: (progress: BuildProgress) => void): Promise<EnvironmentStatus>;
-  /** Stop the build that runs. What it finished is kept for the next one. */
+  /** Stop the build that runs. What it fetched is kept for the next one. */
   stop(): void;
-  /** Remove the folders of the versions built here, and the record of them. */
-  reset(): Promise<void>;
 }
 
-/** Where each step starts in the share of the work a build reports. */
-const STARTS: Readonly<Record<Step, number>> = { download: 0, unpack: 0.25, create: 0.35, install: 0.4, verify: 0.9, switch: 0.99 };
+/** The time between two reports of a stage that tells nothing itself: `uv` writes no progress to a pipe. */
+const BEAT_MS = 500;
+/** Where each stage starts in the share of the work a build reports. */
+const STARTS: Readonly<Record<BuildStage, number>> = { create: 0, install: 0.2, verify: 0.9 };
+const INSTALL_FAILED = "The packages could not be installed";
 
-/** The variables of the user's shell that would lead an interpreter or pip elsewhere are left out. */
+class StageError extends Error {
+  readonly stage: BuildStage;
+
+  constructor(stage: BuildStage, detail: string) {
+    super(detail);
+    this.stage = stage;
+  }
+}
+
+/** What is said of a build that failed, from the stage it failed in and what `uv` wrote. */
+export function failureReason(stage: BuildStage, detail: string): string {
+  switch (stage) {
+    case "create":
+      return "Python could not be set up";
+    case "install": {
+      const said = detail.split("\n").find((line) => line.startsWith("error: "));
+      return said === undefined ? INSTALL_FAILED : `${INSTALL_FAILED}: ${said.slice("error: ".length, 200).trim()}`;
+    }
+    case "verify":
+      return "The new environment did not start";
+  }
+}
+
+/** The variables of the user's shell that would lead an interpreter or `uv` elsewhere are left out. */
 function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(PYTHON|PIP_|VIRTUAL_ENV$|CONDA_)/i.test(name)));
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(PYTHON|PIP_|UV_|VIRTUAL_ENV$|CONDA_)/i.test(name)));
 }
 
-function installArgs(lockPath: string, lock: Lock, wheels: string | null): string[] {
+function syncArgs(python: string, lockPath: string, lock: Lock): string[] {
   return [
-    "-m",
     "pip",
-    "--isolated",
-    "install",
-    "--no-input",
-    "--disable-pip-version-check",
-    // One line for each part of a download, where the bar of a terminal would write none to a pipe.
-    "--progress-bar",
-    "raw",
+    "sync",
+    "--python",
+    python,
     "--require-hashes",
     "--only-binary",
     ":all:",
-    ...(wheels === null ? (lock.index === null ? [] : ["--extra-index-url", lock.index]) : ["--no-index", "--find-links", wheels]),
-    "-r",
+    // The lock of a second index was resolved across both; `uv` would otherwise take a package from the first index that has it.
+    ...(lock.index === null ? [] : ["--extra-index-url", lock.index, "--index-strategy", "unsafe-best-match"]),
     lockPath,
   ];
 }
@@ -174,49 +153,24 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     }
     const state = await readState(layout);
     if (state.version === manifest.version && state.lastError !== null) {
-      const { step, reason, detail } = state.lastError;
-      return { state: "failed", problem: step === "download" ? "download" : "build", reason: failureReason(step, reason, detail) };
+      const { stage, detail } = state.lastError;
+      // The first stage fetches the interpreter and does little else.
+      return { state: "failed", problem: stage === "create" ? "download" : "build", reason: failureReason(stage, detail) };
     }
     return { state: "needed", problem: null };
   }
 
-  async function command(step: Step, python: string, args: readonly string[], signal: AbortSignal, onLine?: (line: string) => void): Promise<void> {
-    const ran = await run(python, args, {
-      // Unbuffered, so that each line is heard when it is written and not when a block of them is full.
-      env: { ...cleanEnv(options.env), PYTHONUNBUFFERED: "1" },
-      signal,
-      ...(onLine === undefined ? {} : { onLine }),
-      ...(options.installTimeoutMs === undefined ? {} : { timeoutMs: options.installTimeoutMs }),
-    });
-    signal.throwIfAborted();
-    if (ran.status !== 0) {
-      throw new BuildError("command", `${step}: exit status ${String(ran.status)}\n${ran.tail}`);
-    }
-  }
-
-  /** Whether everything the lock names can be installed from the folder of wheels, as pip itself tells. */
-  async function wheelsComplete(python: string, lockPath: string, lock: Lock, signal: AbortSignal): Promise<boolean> {
-    if (!existsSync(layout.wheels)) {
-      return false;
-    }
-    const tried = await run(python, [...installArgs(lockPath, lock, layout.wheels), "--dry-run"], { env: cleanEnv(options.env), signal });
-    signal.throwIfAborted();
-    return tried.status === 0;
-  }
-
-  async function verify(python: string, signal: AbortSignal, onLine: () => void): Promise<void> {
-    const inherited = cleanEnv(options.env);
+  async function verify(python: string, signal: AbortSignal): Promise<void> {
     const client = new RpcClient({
       command: python,
       args: ["-m", "belljar.server"],
-      env: { ...inherited, PYTHONPATH: join(options.appRoot, "python", "src"), PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" },
+      env: serverEnv(cleanEnv(options.env), options.appRoot),
       maxRestarts: 0,
       startTimeoutMs: options.verifyTimeoutMs ?? 120_000,
     });
     const log: string[] = [];
     client.on("log", (line) => {
       log.push(line);
-      onLine();
     });
     const stop = (): void => {
       client.killNow();
@@ -235,7 +189,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
       });
       signal.throwIfAborted();
       if (!answered) {
-        throw new BuildError("verify", log.slice(-20).join("\n"));
+        throw new Error(log.slice(-20).join("\n"));
       }
     } finally {
       signal.removeEventListener("abort", stop);
@@ -244,121 +198,60 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
   }
 
   async function carryOut(build: Extract<Plan, { kind: "build" }>, signal: AbortSignal, onProgress: (progress: BuildProgress) => void): Promise<void> {
-    /** Tell how far a stage is: `share` of it done, from 0 to 1. */
-    let last: { readonly progress: BuildProgress; readonly at: number } | null = null;
-    const tell = (stage: Step, share: number, counted: BuildProgress["counted"] = null): void => {
-      // A download tells of every piece it receives, thousands in a second: a few of them are enough to see it move.
-      if (stage === "download" && last !== null && last.progress.counted !== null && counted !== null && counted.done < counted.of && Date.now() - last.at < DOWNLOAD_TOLD_MS) {
-        return;
-      }
-      const next = STEPS[STEPS.indexOf(stage) + 1];
-      const end = next === undefined ? 1 : STARTS[next];
-      last = { progress: { stage, counted, fraction: STARTS[stage] + (end - STARTS[stage]) * Math.min(1, Math.max(0, share)) }, at: Date.now() };
-      onProgress(last.progress);
-    };
-    /** Tell again what was told last: a stage that writes while it counts nothing new is alive all the same. */
-    const beat = (): void => {
-      if (last !== null && Date.now() - last.at >= BEAT_MS) {
-        last = { progress: last.progress, at: Date.now() };
-        onProgress(last.progress);
-      }
-    };
     const folder = versionDir(layout, build.version);
-    const before = await readState(layout);
-    let state: BuildState = {
-      version: build.version,
-      steps: before.version === build.version ? before.steps : [],
-      lastError: null,
-      // Recorded before the folder is made, so that a reset knows of it whatever happens next.
-      created: before.created.includes(build.version) ? before.created : [...before.created, build.version],
-    };
-    await writeState(layout, state);
-    await mkdir(folder, { recursive: true });
-
-    const doneBefore: readonly Step[] = state.steps;
-    let redo = false;
-    const step = async (name: Step, kept: boolean, work: () => Promise<void>): Promise<void> => {
-      signal.throwIfAborted();
-      tell(name, 0);
-      if (redo || !doneBefore.includes(name) || !kept) {
-        redo = true;
-        state = { ...state, steps: STEPS.slice(0, STEPS.indexOf(name)) };
-        await writeState(layout, state);
-        try {
-          await work();
-        } catch (error) {
-          if (!signal.aborted) {
-            const reason = error instanceof BuildError ? error.reason : "command";
-            const detail = error instanceof Error ? error.message : String(error);
-            await writeState(layout, { ...state, lastError: { step: name, reason, detail: detail.slice(-4000) } });
-          }
-          throw error;
-        }
-      }
-      state = { ...state, steps: STEPS.slice(0, STEPS.indexOf(name) + 1) };
-      await writeState(layout, state);
-    };
-
-    const archive = join(layout.downloads, build.interpreter.file);
-    const base = unpackedPython(folder, platform);
     const python = builtPython(folder, platform);
     const lockPath = join(options.locksDir, build.lock.file);
+    const listing = join(folder, "python-downloads.json");
+    const interpreter = interpreterListing(build.interpreter, interpreterSource(build.interpreter.file, options));
+    const env: NodeJS.ProcessEnv = {
+      ...cleanEnv(options.env),
+      // On the volume of the environment, so that packages are linked into it and not copied.
+      UV_CACHE_DIR: layout.cache,
+      UV_PYTHON_INSTALL_DIR: join(folder, "python"),
+      UV_PYTHON_DOWNLOADS_JSON_URL: pathToFileURL(listing).href,
+      UV_MANAGED_PYTHON: "1",
+      UV_NO_CONFIG: "1",
+      UV_NO_PROGRESS: "1",
+    };
 
-    const whole = existsSync(archive) && (await sha256Of(archive, signal)) === build.interpreter.sha256;
-    await step("download", whole, () =>
-      download({
-        url: archiveUrl(options.baseUrl, build.interpreter.file),
-        dest: archive,
-        size: build.interpreter.size,
-        sha256: build.interpreter.sha256,
-        signal,
-        onProgress: (received, total) => {
-          tell("download", received / total, { done: received, of: total });
-        },
-      }),
-    );
-    await step("unpack", existsSync(base), async () => {
-      const unpacking = join(folder, "unpacking");
-      await rm(unpacking, { recursive: true, force: true });
-      await rm(join(folder, "python"), { recursive: true, force: true });
-      await unpack(archive, unpacking, options.unpackLimits, signal);
-      if (!existsSync(unpackedPython(unpacking, platform))) {
-        await rm(unpacking, { recursive: true, force: true });
-        throw new BuildError("archive", "The archive holds no interpreter");
+    const stage = async (name: BuildStage, work: () => Promise<void>): Promise<void> => {
+      signal.throwIfAborted();
+      const progress = { stage: name, fraction: STARTS[name] };
+      onProgress(progress);
+      const beating = setInterval(() => {
+        onProgress(progress);
+      }, BEAT_MS);
+      try {
+        await work();
+      } catch (error) {
+        throw signal.aborted ? error : new StageError(name, error instanceof Error ? error.message : String(error));
+      } finally {
+        clearInterval(beating);
       }
-      await rename(join(unpacking, "python"), join(folder, "python"));
-      await rm(unpacking, { recursive: true, force: true });
-    });
-    await step("create", existsSync(python), async () => {
-      await rm(join(folder, "env"), { recursive: true, force: true });
-      await command("create", base, ["-I", "-m", "venv", join(folder, "env")], signal);
-    });
-    await step("install", true, async () => {
-      if ((await sha256Of(lockPath, signal)) !== build.lock.sha256) {
-        throw new BuildError("mismatch", "The list of packages is not the one of the manifest");
+    };
+    const uv = async (args: readonly string[]): Promise<void> => {
+      const ran = await run(options.uv, args, { env, signal });
+      signal.throwIfAborted();
+      if (ran.status !== 0) {
+        throw new Error(`exit status ${String(ran.status)}\n${ran.tail}`);
       }
-      let counted = { done: 0, of: packagesIn(await readFile(lockPath, "utf8")) };
-      const count = (): void => {
-        tell("install", counted.of === 0 ? 0 : (FETCHED_SHARE * counted.done) / counted.of, counted);
-      };
-      count();
-      const offline = await wheelsComplete(python, lockPath, build.lock, signal);
-      await command("install", python, installArgs(lockPath, build.lock, offline ? layout.wheels : null), signal, (line) => {
-        const after = packagesAfter(counted, line);
-        if (after !== counted) {
-          counted = after;
-          count();
-        } else if (line.startsWith("Installing collected packages")) {
-          // The writing of the packages tells nothing of how far it is.
-          tell("install", FETCHED_SHARE);
-        } else {
-          beat();
-        }
-      });
+    };
+
+    await writeState(layout, { version: build.version, lastError: null });
+    await mkdir(folder, { recursive: true });
+    await stage("create", async () => {
+      await writeFile(listing, JSON.stringify(interpreter.listing));
+      await uv(["venv", join(folder, "env"), "--python", interpreter.version, "--no-project", "--clear"]);
     });
-    await step("verify", false, () => verify(python, signal, beat));
-    await step("switch", false, () => writeCurrent(layout, build.version));
-    tell("switch", 1);
+    await stage("install", async () => {
+      if (createHash("sha256").update(await readFile(lockPath)).digest("hex") !== build.lock.sha256) {
+        throw new Error("error: the list of packages is not the one of the manifest");
+      }
+      await uv(syncArgs(python, lockPath, build.lock));
+    });
+    await stage("verify", () => verify(python, signal));
+    await writeCurrent(layout, build.version);
+    onProgress({ stage: "verify", fraction: 1 });
   }
 
   async function buildOnce(abort: AbortController, onProgress: (progress: BuildProgress) => void): Promise<void> {
@@ -369,12 +262,10 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     try {
       await carryOut(planned, abort.signal, onProgress);
     } catch (error) {
-      if (!abort.signal.aborted && !(error instanceof BuildError)) {
-        // Recorded by the step it happened in, or before any step: either way the status tells.
-        const state = await readState(layout);
-        if (state.lastError === null) {
-          await writeState(layout, { ...state, version: planned.version, lastError: { step: "download", reason: "command", detail: String(error) } });
-        }
+      if (!abort.signal.aborted) {
+        const stage = error instanceof StageError ? error.stage : "create";
+        const detail = error instanceof Error ? error.message : String(error);
+        await writeState(layout, { version: planned.version, lastError: { stage, detail: detail.slice(-4000) } });
       }
     }
   }
@@ -396,16 +287,6 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     },
     stop() {
       running?.abort.abort();
-    },
-    async reset() {
-      running?.abort.abort();
-      await running?.done;
-      const state = await readState(layout);
-      for (const version of state.created) {
-        await rm(versionDir(layout, version), { recursive: true, force: true });
-      }
-      await rm(layout.current, { force: true });
-      await writeState(layout, NO_STATE);
     },
   };
 }

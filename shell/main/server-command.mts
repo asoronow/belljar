@@ -41,6 +41,18 @@ function commandOverride(value: string | undefined): readonly [string, ...string
   return command === undefined ? null : [command, ...args];
 }
 
+/** The environment variables a server is run with: the package of this checkout on its path, and its output unbuffered UTF-8. */
+export function serverEnv(env: NodeJS.ProcessEnv, appRoot: string): NodeJS.ProcessEnv {
+  const inherited = env["PYTHONPATH"];
+  const packageDir = join(appRoot, "python", "src");
+  return {
+    ...env,
+    PYTHONPATH: inherited === undefined || inherited === "" ? packageDir : `${packageDir}${delimiter}${inherited}`,
+    PYTHONUTF8: "1",
+    PYTHONUNBUFFERED: "1",
+  };
+}
+
 /**
  * How the server is run: `python -m belljar.server` with the interpreter of
  * the app's environment and the package of this checkout on its path. The
@@ -53,14 +65,7 @@ function commandOverride(value: string | undefined): readonly [string, ...string
  */
 export function serverCommand(input: ServerCommandInput): ServerCommand {
   const { platform, homeDir, appRoot, env, allowOverrides, builtPython } = input;
-  const inherited = env["PYTHONPATH"];
-  const packageDir = join(appRoot, "python", "src");
-  const childEnv: NodeJS.ProcessEnv = {
-    ...env,
-    PYTHONPATH: inherited === undefined || inherited === "" ? packageDir : `${packageDir}${delimiter}${inherited}`,
-    PYTHONUTF8: "1",
-    PYTHONUNBUFFERED: "1",
-  };
+  const childEnv = serverEnv(env, appRoot);
   const whole = allowOverrides ? commandOverride(env["BELLJAR_SERVER_COMMAND"]) : null;
   if (whole !== null) {
     const [command, ...args] = whole;

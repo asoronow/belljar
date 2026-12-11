@@ -1,3 +1,5 @@
+import OpenSeadragon from "openseadragon";
+
 import { el } from "./dom.mjs";
 import {
   MAX_SCALE,
@@ -29,18 +31,10 @@ import {
 } from "./viewer-model.mjs";
 import { createLayerLoads, loadTile, type LayerLoads, type Loading } from "./viewer-tiles.mjs";
 
-type Library = typeof import("openseadragon");
-type LibraryViewer = import("openseadragon").Viewer;
-type TiledImage = import("openseadragon").TiledImage;
-type TileSource = import("openseadragon").TileSource;
-type ImageJob = import("openseadragon").ImageJob;
-
-declare global {
-  interface Window {
-    /** OpenSeadragon, loaded by the page as a script of its own before the modules of the window. */
-    OpenSeadragon?: Library;
-  }
-}
+type LibraryViewer = OpenSeadragon.Viewer;
+type TiledImage = OpenSeadragon.TiledImage;
+type TileSource = OpenSeadragon.TileSource;
+type ImageJob = OpenSeadragon.ImageJob;
 
 /** The tiles of one section: their pyramid, where they are served, and which building of them this is. */
 export interface ViewerSource {
@@ -106,8 +100,6 @@ export interface Viewer {
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
-  /** Told when a section was to be shown and the viewer cannot draw at all. */
-  onUnavailable(listener: () => void): Unsubscribe;
 }
 
 let made = 0;
@@ -215,7 +207,6 @@ export function createViewer(options: ViewerOptions): Viewer {
   const scratchContext = scratch.getContext("2d", PICTURE_CONTEXT);
 
   let label = options.label;
-  let library: Library | null = null;
   let drawn: LibraryViewer | null = null;
   let source: ViewerSource | null = null;
   let channels: readonly ChannelSetting[] = [];
@@ -240,7 +231,6 @@ export function createViewer(options: ViewerOptions): Viewer {
   const viewListeners = listeners<View>();
   const pointerListeners = listeners<PointerReport>();
   const tilesListeners = listeners<TilesReport>();
-  const unavailableListeners = listeners<undefined>();
   let told: TilesReport = { loading: 0, missing: 0 };
   let telling = false;
 
@@ -302,9 +292,9 @@ export function createViewer(options: ViewerOptions): Viewer {
     return context;
   }
 
-  function tileSource(lib: Library, shown: ViewerSource, layers: readonly Layer[], loads: LayerLoads): TileSource {
+  function tileSource(shown: ViewerSource, layers: readonly Layer[], loads: LayerLoads): TileSource {
     const { pyramid, base, revision } = shown;
-    const made = new lib.TileSource(sourceShape(pyramid));
+    const made = new OpenSeadragon.TileSource(sourceShape(pyramid));
     // The address is the name the library keeps the picture by; the images it is made of are loaded below.
     made.getTileUrl = (level, x, y) => {
       const tile = tileOfLibrary(pyramid, level, x, y);
@@ -432,12 +422,12 @@ export function createViewer(options: ViewerOptions): Viewer {
 
   function go(next: View, immediately: boolean): void {
     const size = viewerSize();
-    if (drawn === null || library === null || source === null || size === null) {
+    if (drawn === null || source === null || size === null) {
       return;
     }
     const held = libraryView(next, source.pyramid, size);
     drawn.viewport.zoomTo(held.zoom, undefined, immediately);
-    drawn.viewport.panTo(new library.Point(held.x, held.y), immediately);
+    drawn.viewport.panTo(new OpenSeadragon.Point(held.x, held.y), immediately);
     drawn.viewport.applyConstraints(immediately);
     follow();
   }
@@ -535,11 +525,6 @@ export function createViewer(options: ViewerOptions): Viewer {
     if (drawn !== null) {
       return drawn;
     }
-    library = window.OpenSeadragon ?? null;
-    if (library === null) {
-      unavailableListeners.tell(undefined);
-      return null;
-    }
     // The library adds a style element of its own unless it finds one it marked, and the policy
     // of the window refuses a style written into the page. Its rule takes the focus outline away
     // on touch screens, which this window keeps. The marker is no HTML element, so it styles
@@ -550,7 +535,7 @@ export function createViewer(options: ViewerOptions): Viewer {
       document.head.append(marker);
     }
     const gestures = { clickToZoom: false, dblClickToZoom: false, flickEnabled: false };
-    drawn = library({
+    drawn = OpenSeadragon({
       element: stage,
       drawer: ["webgl", "canvas"],
       showNavigationControl: false,
@@ -607,8 +592,8 @@ export function createViewer(options: ViewerOptions): Viewer {
 
   /** Stop what a layer loads, and take the loads the library has not started for it out of its queue. */
   function stopLoads(loads: LayerLoads, of: TileSource): void {
-    if (drawn !== null && library !== null) {
-      const Job = library.ImageJob;
+    if (drawn !== null) {
+      const Job = OpenSeadragon.ImageJob;
       const loader = drawn.imageLoader;
       const queued = loader.jobQueue.filter((job) => job instanceof Job && job.source === of);
       loader.jobQueue = loader.jobQueue.filter((job) => !queued.includes(job));
@@ -660,23 +645,22 @@ export function createViewer(options: ViewerOptions): Viewer {
       return;
     }
     const viewer = start(source.pyramid.tileSize);
-    if (viewer === null || library === null) {
+    if (viewer === null) {
       return;
     }
-    const lib = library;
     if (!keepView) {
       drop(images);
       view = null;
     }
     const loads = createLayerLoads(tellTiles);
-    const tiles = tileSource(lib, source, layersOf(channels, source.pyramid), loads);
+    const tiles = tileSource(source, layersOf(channels, source.pyramid), loads);
     newest = loads;
     tellTiles();
     viewer.addTiledImage({
       tileSource: tiles,
       success: (event) => {
         const image: unknown = "item" in event ? event.item : null;
-        if (!(image instanceof lib.TiledImage)) {
+        if (!(image instanceof OpenSeadragon.TiledImage)) {
           stopLoads(loads, tiles);
           return;
         }
@@ -775,9 +759,9 @@ export function createViewer(options: ViewerOptions): Viewer {
       }
     },
     panBy(dx, dy) {
-      if (drawn !== null && library !== null && view !== null) {
+      if (drawn !== null && view !== null) {
         fitted = false;
-        drawn.viewport.panBy(drawn.viewport.deltaPointsFromPixels(new library.Point(-dx, -dy)));
+        drawn.viewport.panBy(drawn.viewport.deltaPointsFromPixels(new OpenSeadragon.Point(-dx, -dy)));
         drawn.viewport.applyConstraints();
       }
     },
@@ -785,7 +769,6 @@ export function createViewer(options: ViewerOptions): Viewer {
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
-    onUnavailable: (listener) => unavailableListeners.add(listener),
   };
 
   element.append(

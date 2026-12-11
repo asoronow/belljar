@@ -1,40 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { InvokeOutcome, Method, Params, Progress, ShellApi } from "../api.mjs";
+import type { InvokeOutcome } from "../api.mjs";
 import { createTileKeeper, preparingText, wantingSections } from "../renderer/tile-keeper.mjs";
+import { scriptedShell, type Asked } from "./scripted-shell.mjs";
 
 const FOLDER = "/data/brain";
 
-interface Asked {
-  readonly method: Method;
-  readonly params: Params | undefined;
-  answer(outcome: InvokeOutcome): void;
-}
-
-/** A shell whose requests wait to be answered by the test. */
-function scripted(): { readonly shell: ShellApi; readonly asked: Asked[]; tell(section: string): void } {
-  const asked: Asked[] = [];
-  const listeners = new Set<(progress: Progress) => void>();
+/** A shell whose requests wait to be answered by the test; `tell` names the section the build under way is at. */
+function scripted(): { readonly shell: ReturnType<typeof scriptedShell>["shell"]; readonly asked: Asked[]; tell(section: string): void } {
+  const { shell, asked } = scriptedShell();
   return {
+    shell,
     asked,
-    shell: {
-      invoke: (method, params) =>
-        new Promise<InvokeOutcome>((resolve) => {
-          asked.push({ method, params, answer: resolve });
-        }),
-      onProgress(listener) {
-        listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
-      },
-      onServerState: () => () => undefined,
-    },
     tell(section) {
-      for (const listener of listeners) {
-        listener({ id: 1, method: "view.build_tiles", current: 0, total: 0, message: "", section, etaSeconds: null, started: false });
-      }
+      asked.findLast((request) => request.method === "view.build_tiles")?.tell({ section });
     },
   };
 }
@@ -119,7 +99,7 @@ test("tiles wait for a step of the pipeline, and are asked of again when it has 
   const { shell, asked } = scripted();
   const keeper = createTileKeeper(shell);
 
-  const running = keeper.shell.invoke("pipeline.sharpen", { project: FOLDER });
+  const running = keeper.shell.run("pipeline.sharpen", { project: FOLDER }).done;
   const kept = keeper.keep(FOLDER);
   asked[1]?.answer(status({ s1: "none" }));
   await kept;
@@ -156,7 +136,7 @@ test("a section whose tiles could not be built is not tried again until its imag
   assert.equal(asked.length, 3);
   assert.equal(keeper.waiting(FOLDER, "s2"), false);
 
-  const step = keeper.shell.invoke("pipeline.max_projection", { project: FOLDER });
+  const step = keeper.shell.run("pipeline.max_projection", { project: FOLDER }).done;
   asked[3]?.answer({ ok: true, result: {} });
   await step;
   await settled();
