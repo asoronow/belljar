@@ -192,7 +192,7 @@ def apply_domain_randomization(
         result = np.clip(result + noise, 0, 255)
 
     # Gaussian blur (random kernel size)
-    kernel_size = rng.choice([0, 3, 5, 7])
+    kernel_size = int(rng.choice([0, 3, 5, 7]))
     if kernel_size > 0:
         result = cv2.GaussianBlur(result.astype(np.uint8), (kernel_size, kernel_size), 0).astype(
             np.float32
@@ -362,7 +362,7 @@ def generate_single_sample(
         ap_range = (0.0, float(z_dim))
 
     # Sample random position and angles
-    z_pos = rng.integers(config.z_range[0], config.z_range[1])
+    z_pos = int(rng.integers(config.z_range[0], config.z_range[1]))
     x_angle = rng.uniform(*config.x_angle_range)
     y_angle = rng.uniform(*config.y_angle_range)
     z_angle = rng.uniform(*config.z_angle_range)

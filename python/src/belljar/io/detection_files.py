@@ -86,7 +86,7 @@ def _plain(value: object) -> object:
 _Number = Annotated[float, BeforeValidator(_plain), Field(strict=True, allow_inf_nan=False)]
 _Whole = Annotated[int, BeforeValidator(_plain), Field(strict=True)]
 _Side = Annotated[int, BeforeValidator(_plain), Field(strict=True, ge=1, le=_MAX_SIDE)]
-_SIDE: TypeAdapter[int] = TypeAdapter(_Side)
+_SIDES: TypeAdapter[list[int]] = TypeAdapter(list[_Side])
 
 
 class _Channel(BaseModel):
@@ -198,7 +198,7 @@ def read_desktop_detection_pickle(path: Path, image_size: tuple[int, int]) -> li
         sides = stated.get("image_dimensions")
         if not isinstance(sides, (list, tuple)) or len(sides) != 2:
             raise ValueError(f"{path.name} does not state the size of its image")
-        if sorted(_SIDE.validate_python(side) for side in sides) != sorted(image_size):
+        if sorted(_SIDES.validate_python(list(sides))) != sorted(image_size):
             raise ValueError(
                 f"{path.name} holds the cells of an image of {_shown(sides[0])} by "
                 f"{_shown(sides[1])}, and the image of the section is {width} by {height}"

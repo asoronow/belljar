@@ -240,7 +240,7 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
         )
     x_along_y, x_along_x = np.gradient(positions[..., 0].astype(np.float64))
     y_along_y, y_along_x = np.gradient(positions[..., 1].astype(np.float64))
-    determinant = x_along_x * y_along_y - x_along_y * y_along_x
+    determinant = np.asarray(x_along_x * y_along_y - x_along_y * y_along_x, dtype=np.float64)
     return _folded_share(determinant, mask)
 
 

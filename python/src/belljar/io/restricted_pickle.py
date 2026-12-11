@@ -151,7 +151,9 @@ def _numpy_names() -> dict[tuple[str, str], Resolved]:
             if not isinstance(raw, bytes) or type(fortran) is not bool:
                 raise ForbiddenPickle("a pickle states an array without the bytes of its numbers")
             checked, dtype = _checked(shape, kind, len(raw))
-            super().__setstate__((1, checked, dtype, fortran, raw))
+            # The stubs of numpy 2 ask for a numpy bool here, which ndarray refuses when run.
+            state = (1, checked, dtype, fortran, raw)
+            super().__setstate__(state)  # pyright: ignore[reportArgumentType]
 
     def rebuild_array(cls: object, shape: object, code: object) -> ReadArray:
         if cls is not ArrayClass or shape != (0,) or code != b"b":
