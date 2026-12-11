@@ -48,10 +48,11 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 
 import numpy as np
+from pydantic import ConfigDict, Field
+from pydantic.dataclasses import dataclass
 
 from belljar.io.tiff_files import read_tiff_page, tiff_header, write_tiled_tiff
 
@@ -90,11 +91,10 @@ _UM_PER_CM = 10_000.0
 _MAX_PIXELS = 1 << 28
 _MAX_SIDE = 1_000_000
 _MAX_PIXEL_UM = 1_000_000
-_HEMISPHERES = ("W", "L", "R")
 _SCHEMAS = (LABEL_SCHEMA, LABEL_SCHEMA_WITH_SIDES)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, config=ConfigDict(strict=True))
 class LabelDescription:
     """What a label file says of itself.
 
@@ -118,45 +118,14 @@ class LabelDescription:
             neither of the two.
     """
 
-    atlas_name: str
+    atlas_name: Annotated[str, Field(min_length=1)]
     atlas_version: str | None
-    source_width: int
-    source_height: int
-    hemisphere: str
-    pixel_size_um: float | None = None
-    schema: int = LABEL_SCHEMA
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.atlas_name, str) or not self.atlas_name:
-            raise ValueError(f"atlas_name is {self.atlas_name!r}, where a name is expected")
-        if self.hemisphere not in _HEMISPHERES:
-            raise ValueError(
-                f"hemisphere is {_shown(self.hemisphere)}, where one of "
-                f"{', '.join(_HEMISPHERES)} is expected"
-            )
-        if self.atlas_version is not None and not isinstance(self.atlas_version, str):
-            raise ValueError(
-                f"atlas_version is {_shown(self.atlas_version)}, where text is expected"
-            )
-        for name in ("source_width", "source_height"):
-            value = getattr(self, name)
-            if type(value) is not int or not 1 <= value <= _MAX_SIDE:
-                raise ValueError(
-                    f"{name} is {_shown(value)}, where a whole number from 1 to {_MAX_SIDE} is "
-                    "expected"
-                )
-        if type(self.schema) is not int or self.schema not in _SCHEMAS:
-            raise ValueError(
-                f"schema is {_shown(self.schema)}, where one of "
-                f"{', '.join(map(str, _SCHEMAS))} is expected"
-            )
-        size = self.pixel_size_um
-        # Compared and never converted: a whole number can be too large for a float.
-        if size is not None and (type(size) not in (int, float) or not 0 < size <= _MAX_PIXEL_UM):
-            raise ValueError(
-                f"pixel_size_um is {_shown(size)}, where a length above zero and at most "
-                f"{_MAX_PIXEL_UM} is expected"
-            )
+    source_width: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
+    source_height: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
+    hemisphere: Literal["W", "L", "R"]
+    # A whole number stays one, so that the file states the size as it was given.
+    pixel_size_um: Annotated[int | float, Field(gt=0, le=_MAX_PIXEL_UM)] | None = None
+    schema: int = Field(default=LABEL_SCHEMA, ge=LABEL_SCHEMA, le=LABEL_SCHEMA_WITH_SIDES)
 
     def to_json(self) -> str:
         return json.dumps(

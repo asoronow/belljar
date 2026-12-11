@@ -43,10 +43,17 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import numpy as np
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from belljar.io.restricted_pickle import load_restricted
 from belljar.types import DetectionResult
@@ -73,6 +80,44 @@ _MAX_CHANNELS = 64
 _MAX_CELLS = 5_000_000
 _MAX_SIDE = 1_000_000
 _MAX_NAME = 200
+
+
+def _plain(value: object) -> object:
+    """A numpy number as the Python number it holds; anything else as it is."""
+    return value.item() if isinstance(value, (np.integer, np.floating)) else value
+
+
+# Strict: text and truth values are no numbers, and a whole number has no fraction.
+_Number = Annotated[float, BeforeValidator(_plain), Field(strict=True, allow_inf_nan=False)]
+_Whole = Annotated[int, BeforeValidator(_plain), Field(strict=True)]
+_Side = Annotated[int, BeforeValidator(_plain), Field(strict=True, ge=1, le=_MAX_SIDE)]
+_SIDE: TypeAdapter[int] = TypeAdapter(_Side)
+
+
+class _Channel(BaseModel):
+    """What a detections file may hold of one channel."""
+
+    boxes: list[Annotated[list[_Number], Field(min_length=4, max_length=4)]] = Field(
+        max_length=_MAX_CELLS
+    )
+    scores: list[_Number]
+    image_width: _Side
+    image_height: _Side
+    channel_index: _Whole
+    model_name: str = Field(strict=True, max_length=_MAX_NAME)
+    confidence_threshold: _Number
+    eccentricity_filter_version: _Whole
+
+    @model_validator(mode="after")
+    def _every_box_is_scored_and_the_right_way_round(self) -> _Channel:
+        if len(self.boxes) != len(self.scores):
+            raise ValueError(f"{len(self.boxes)} boxes and {len(self.scores)} scores")
+        for left, top, right, bottom in self.boxes:
+            if right < left or bottom < top:
+                raise ValueError(
+                    f"the box [{left}, {top}, {right}, {bottom}] has its edges the wrong way round"
+                )
+        return self
 
 
 def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
@@ -158,7 +203,7 @@ def read_desktop_detection_pickle(path: Path, image_size: tuple[int, int]) -> li
         sides = stated.get("image_dimensions")
         if not isinstance(sides, (list, tuple)) or len(sides) != 2:
             raise ValueError(f"{path.name} does not state the size of its image")
-        if sorted(_side(side) for side in sides) != sorted(image_size):
+        if sorted(_SIDE.validate_python(side) for side in sides) != sorted(image_size):
             raise ValueError(
                 f"{path.name} holds the cells of an image of {_shown(sides[0])} by "
                 f"{_shown(sides[1])}, and the image of the section is {width} by {height}"
@@ -208,78 +253,22 @@ def _all_checked(channels: Sequence[Mapping[str, object]], name: str) -> list[De
 def _checked(stated: Mapping[str, object], name: str) -> DetectionResult:
     """The channel a record states, with every value of the plain type its field states.
 
-    The shape of what the record holds is checked before any number in it
-    is converted, so a record that is no channel costs nothing to refuse.
-
-    Args:
-        stated: The values of a channel by the names of its fields, as a
-            file holds them.
-        name: What to call the file in an error.
-
     Raises:
         ValueError: If a value is missing or does not fit its field.
     """
     try:
-        held_boxes, held_scores = stated["boxes"], stated["scores"]
-        if not isinstance(held_boxes, list) or not isinstance(held_scores, list):
-            raise TypeError("the boxes or the scores are no list")
-        if len(held_boxes) > _MAX_CELLS:
-            raise ValueError(f"{len(held_boxes)} boxes, where at most {_MAX_CELLS} are read")
-        if len(held_boxes) != len(held_scores):
-            raise ValueError(f"{len(held_boxes)} boxes and {len(held_scores)} scores")
-        if not all(isinstance(box, (list, tuple)) and len(box) == 4 for box in held_boxes):
-            raise ValueError("a box does not have four edges")
-        width = _side(stated["image_width"])
-        height = _side(stated["image_height"])
-        model_name = stated["model_name"]
-        if not isinstance(model_name, str) or len(model_name) > _MAX_NAME:
-            raise TypeError(f"the name of the model is no text of at most {_MAX_NAME} characters")
-        boxes = [[_number(edge) for edge in box] for box in held_boxes]
-        scores = [_number(score) for score in held_scores]
-        for left, top, right, bottom in boxes:
-            if right < left or bottom < top:
-                raise ValueError(
-                    f"the box [{left}, {top}, {right}, {bottom}] has its edges the wrong way round"
-                )
-        return DetectionResult(
-            boxes=boxes,
-            scores=scores,
-            image_width=width,
-            image_height=height,
-            channel_index=_whole(stated["channel_index"]),
-            model_name=model_name,
-            confidence_threshold=_number(stated["confidence_threshold"]),
-            eccentricity_filter_version=_whole(stated["eccentricity_filter_version"]),
+        channel = _Channel.model_validate(stated)
+    except ValidationError as error:
+        problems = "; ".join(
+            ".".join(map(str, problem["loc"])) + ": " + problem["msg"]
+            if problem["loc"]
+            else problem["msg"]
+            for problem in error.errors()
         )
-    except KeyError as error:
-        raise ValueError(f"{name} holds a channel without {error}") from error
-    except (TypeError, ValueError, OverflowError, RecursionError) as error:
         raise ValueError(
-            f"{name} holds a channel that is not the detections of an image: "
-            f"{type(error).__name__}: {error}"
+            f"{name} holds a channel that is not the detections of an image: {problems}"
         ) from error
-
-
-def _side(value: object) -> int:
-    side = _whole(value)
-    if not 1 <= side <= _MAX_SIDE:
-        raise ValueError(f"an image {side} pixels wide or high, where 1 to {_MAX_SIDE} is read")
-    return side
-
-
-def _number(value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
-        raise TypeError(f"{_shown(value)} is no number")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"{number!r} is not a finite number")
-    return number
-
-
-def _whole(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
-        raise TypeError(f"{_shown(value)} is no whole number")
-    return int(value)
+    return DetectionResult(**channel.model_dump())
 
 
 def _shown(value: object) -> str:
