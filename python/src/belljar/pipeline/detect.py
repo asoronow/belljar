@@ -19,7 +19,11 @@ from belljar.detection.detector import (
     export_bboxes,
 )
 from belljar.io.atomic import write_whole
-from belljar.io.detection_files import detection_pictures, encode_detections
+from belljar.io.detection_files import (
+    detection_pictures,
+    detection_pictures_of_the_other_layout,
+    encode_detections,
+)
 from belljar.io.model_files import model_file
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
@@ -52,7 +56,10 @@ def write_detection_pictures(
 
     A picture has the size of the image, its contrast equalised as it is
     for the model, and a red box two pixels wide around every cell that was
-    kept. A channel without a cell has a picture too.
+    kept. A channel without a cell has a picture too. The pictures an
+    earlier run left of the section under the names of another number of
+    channels are removed, so that every picture in the folder is of this
+    run.
 
     Args:
         stem: The name of the section.
@@ -64,6 +71,8 @@ def write_detection_pictures(
     pictures = detection_pictures(folder, stem, len(channels))
     for channel, result, picture in zip(channels, results, pictures, strict=True):
         export_bboxes(_prepare_for_detection(channel), result.boxes, picture)
+    for left in detection_pictures_of_the_other_layout(folder, stem, len(channels)):
+        left.unlink(missing_ok=True)
 
 
 class DetectStep(PipelineStep[DetectParams]):

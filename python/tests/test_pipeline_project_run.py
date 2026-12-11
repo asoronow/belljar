@@ -449,6 +449,9 @@ class TestServer:
         weights = stacks.parent / "cells.pt"
         weights.write_bytes(b"weights")
         _run("max_projection", stacks)
+        of_another_layout = stacks / "detections" / "BBoxes_s1_0.png"
+        of_another_layout.parent.mkdir(exist_ok=True)
+        of_another_layout.write_bytes(b"earlier")
 
         result = _run("detect", stacks, model_path=weights)
         told = client.call("review.detections.get", {"project": str(stacks), "section": "s1"})
@@ -457,6 +460,7 @@ class TestServer:
         picture = stacks / "detections" / "BBoxes_s1.png"
         drawn = cv2.imread(str(picture))
         assert drawn.shape == (6, 8, 3)
+        assert not of_another_layout.exists()
         assert drawn[1, 1].tolist() == [0, 0, 255]
         assert told["result"] == {
             "section": "s1",

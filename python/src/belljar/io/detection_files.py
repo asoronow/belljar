@@ -62,6 +62,7 @@ __all__ = [
     "DETECTIONS_FORMAT",
     "DETECTIONS_SCHEMA",
     "detection_pictures",
+    "detection_pictures_of_the_other_layout",
     "encode_detections",
     "read_desktop_detection_pickle",
     "read_detections",
@@ -88,6 +89,22 @@ def detection_pictures(folder: Path, stem: str, channels: int) -> list[Path]:
     if channels == 1:
         return [folder / f"BBoxes_{stem}.png"]
     return [folder / f"BBoxes_{stem}_{channel}.png" for channel in range(channels)]
+
+
+def detection_pictures_of_the_other_layout(folder: Path, stem: str, channels: int) -> list[Path]:
+    """Return the pictures an earlier run left of a section that `detection_pictures` does not name.
+
+    For an image of one channel these are the pictures of its channels,
+    counted up from 0 for as long as there is one. For an image of several
+    they are the one picture of the whole image and the pictures of the
+    channels beyond its last.
+    """
+    left = [folder / f"BBoxes_{stem}.png"] if channels > 1 else []
+    channel = 0 if channels == 1 else channels
+    while (picture := folder / f"BBoxes_{stem}_{channel}.png").is_file():
+        left.append(picture)
+        channel += 1
+    return left
 
 
 def _plain(value: object) -> object:
