@@ -34,16 +34,14 @@ from belljar.io.project import SLICE_OF_SETTING
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
-from belljar.pipeline.progress import StepCancelled
 from belljar.pipeline.project_run import (
     edited_alignments,
     estimate_file,
 )
-from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
+from belljar.pipeline.shared_models import released_on_failure, weights_key
 from belljar.types import ADULT_POSITION_ATLAS, StepResult
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from belljar.pipeline.params import ProjectStepParams
@@ -193,25 +191,17 @@ class EstimateStep(PipelineStep[EstimateParams]):
         fails, by an error or by estimating no section, lets it go, and a
         run that was cancelled keeps it.
         """
-        return self._keeping_model(lambda: self._estimate(progress, params))
+        return released_on_failure(
+            lambda: self._estimate(progress, params), self.models.estimator
+        )
 
     def run_in_project(
         self, progress: Progress, params: ProjectStepParams, run: ProjectRun
     ) -> StepResult:
         asked = expect(params, EstimateProjectParams)
-        return self._keeping_model(lambda: self._estimate_in_project(progress, asked, run))
-
-    def _keeping_model(self, work: Callable[[], StepResult]) -> StepResult:
-        try:
-            result = work()
-        except StepCancelled:
-            raise
-        except BaseException:
-            self.models.estimator.release()
-            raise
-        if not result.success:
-            self.models.estimator.release()
-        return result
+        return released_on_failure(
+            lambda: self._estimate_in_project(progress, asked, run), self.models.estimator
+        )
 
     def _estimate(self, progress: Progress, params: EstimateParams) -> StepResult:
         input_dir = params.input_dir
@@ -230,8 +220,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         # makes the direction vectors orthogonal.
         model = self.models.estimator.model(
             (
-                weights_identity(model_path),
-                AUTOMATIC_DEVICE,
+                weights_key(model_path),
                 estimation_config.orthogonalize_directions,
             ),
             lambda: load_model(model_path, estimation_config),
@@ -307,8 +296,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
         estimation_config = self.config.estimation
         model = self.models.estimator.model(
             (
-                weights_identity(model_path),
-                AUTOMATIC_DEVICE,
+                weights_key(model_path),
                 estimation_config.orthogonalize_directions,
             ),
             lambda: load_model(model_path, estimation_config),

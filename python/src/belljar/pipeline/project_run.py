@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from belljar.io.label_edits import label_edits_path
 from belljar.io.project import STEPS, Project, ProjectError, applies
 from belljar.io.review import read_alignment_review
+from belljar.io.verified_files import file_identity
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import (
     AlignProjectParams,
@@ -432,7 +433,7 @@ def plan(
             identities: list[Any] = [_identity(what, path) for what, path in inputs.items()]
             if step_name == "count":
                 # The labels are counted as a person edited them.
-                identities.append(_file_identity(label_edits_path(project, stem)))
+                identities.append(file_identity(label_edits_path(project, stem)))
             read[stem] = (inputs, identities)
         except _NoInput as missing:
             outcome: Outcome = "failed" if missing.failure else "skipped"
@@ -549,7 +550,7 @@ def _imported_digest(step_name: str, project: Project, section: Section) -> str:
     if step_name == "count":
         files["detections"] = project.output_path("detect", section.stem)
         files["annotation"] = project.output_path("align", section.stem)
-    identities = [[what, _file_identity(path)] for what, path in files.items()]
+    identities = [[what, file_identity(path)] for what, path in files.items()]
     return _digest(f"imported {step_name}", identities)
 
 
@@ -640,17 +641,6 @@ def _identity(what: str, path: Path) -> list[Any]:
     return [what, str(path), stat.st_size, stat.st_mtime_ns]
 
 
-def _file_identity(path: Path | None) -> list[Any] | None:
-    """A file that may be absent, as a digest takes it."""
-    if path is None:
-        return None
-    try:
-        stat = path.stat()
-    except OSError:
-        return [str(path), None, None]
-    return [str(path), stat.st_size, stat.st_mtime_ns]
-
-
 def _digest(settings: str, identities: Sequence[Any]) -> str:
     content = settings + json.dumps(identities, sort_keys=True)
     return hashlib.sha256(content.encode()).hexdigest()[:_DIGEST_LENGTH]
@@ -668,7 +658,7 @@ def _settings(
             "estimation": config.estimation.model_dump(mode="json"),
             "hemispheres": of_the_project.hemispheres,
             "uncertainty": params.uncertainty,
-            "model": _file_identity(params.model_path),
+            "model": file_identity(params.model_path),
             # Part of the digest of estimates that projects hold: without the key they
             # would all read as out of date.
             "gcs_model_uri": None,
@@ -686,14 +676,14 @@ def _settings(
             "positions_atlas": params.positions_atlas,
             "alignments": {alignment.section_name: alignment for alignment in given},
             "weights": [
-                _file_identity(config.models_dir / weight.file_name)
+                file_identity(config.models_dir / weight.file_name)
                 for weight in REGISTRATION_WEIGHTS
             ],
         }
     if isinstance(params, DetectProjectParams):
         return {
             "detection": config.detection.model_dump(mode="json"),
-            "model": _file_identity(detection_model(config, params)),
+            "model": file_identity(detection_model(config, params)),
         }
     if isinstance(params, CountProjectParams):
         return {

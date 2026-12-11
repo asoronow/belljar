@@ -23,12 +23,11 @@ from belljar.io.model_files import model_file
 from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
-from belljar.pipeline.progress import StepCancelled, stage
-from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
+from belljar.pipeline.progress import stage
+from belljar.pipeline.shared_models import released_on_failure, weights_key
 from belljar.types import DetectionResult, StepResult
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -65,26 +64,16 @@ class DetectStep(PipelineStep[DetectParams]):
         fails, by an error or by detecting in no image, lets it go, and a
         run that was cancelled keeps it.
         """
-        return self._keeping_model(lambda: self._detect(progress, params))
-
-    def _keeping_model(self, work: Callable[[], StepResult]) -> StepResult:
-        try:
-            result = work()
-        except StepCancelled:
-            raise
-        except BaseException:
-            self.models.detector.release()
-            raise
-        if not result.success:
-            self.models.detector.release()
-        return result
+        return released_on_failure(
+            lambda: self._detect(progress, params), self.models.detector
+        )
 
     def _model(self, model_path: Path) -> DetectionModel:
         """The detection model of a weight file, from the holder of the step."""
         config = self.config.detection
         # The confidence threshold is set in the model when it is made.
         return self.models.detector.model(
-            (weights_identity(model_path), AUTOMATIC_DEVICE, config.confidence_threshold),
+            (weights_key(model_path), config.confidence_threshold),
             lambda: create_detection_model(model_path, config),
         )
 
@@ -158,7 +147,9 @@ class DetectStep(PipelineStep[DetectParams]):
     ) -> StepResult:
         """Detect the cells of the planned sections, with the model as :meth:`run` keeps it."""
         asked = expect(params, DetectProjectParams)
-        return self._keeping_model(lambda: self._detect_in_project(progress, asked, run))
+        return released_on_failure(
+            lambda: self._detect_in_project(progress, asked, run), self.models.detector
+        )
 
     def _detect_in_project(
         self, progress: Progress, asked: DetectProjectParams, run: ProjectRun

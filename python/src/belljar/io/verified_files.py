@@ -46,6 +46,7 @@ __all__ = [
     "RegisteredFileError",
     "ensure_file",
     "ensure_files",
+    "file_identity",
     "file_status",
 ]
 
@@ -55,6 +56,20 @@ MANIFEST_NAME = "manifest.json"
 
 _CHUNK_BYTES = 1 << 20
 _TIMEOUT_SECONDS = 60.0
+
+
+def file_identity(path: Path | None) -> list[Any] | None:
+    """Return the path, size and time of last writing of a file, as a step digest takes them.
+
+    A file that is not there has None for its size and time, and no path gives None.
+    """
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return [str(path), None, None]
+    return [str(path), stat.st_size, stat.st_mtime_ns]
 
 
 class RegisteredFileError(Exception):

@@ -50,7 +50,7 @@ from belljar.io.verified_files import (
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import AlignParams, AlignProjectParams, expect
-from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
+from belljar.pipeline.progress import decode_progress, download_progress
 from belljar.pipeline.section_alignment import (
     DenseRegistrar,
     SectionAligner,
@@ -58,7 +58,7 @@ from belljar.pipeline.section_alignment import (
     check_warning,
     section_summary,
 )
-from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
+from belljar.pipeline.shared_models import released_on_failure, weights_key
 from belljar.registration.features import load_dinov2_extractor
 from belljar.registration.sam import load_sam_predictor
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
@@ -126,25 +126,10 @@ class AlignStep(PipelineStep[AlignParams]):
         # and the fits carry those into where label boundaries fall.
         threads_before = torch.get_num_threads()
         torch.set_num_threads(self.config.align.torch_threads)
-        self._took_models = False
         try:
-            result = work()
-        except StepCancelled:
-            raise
-        except BaseException:
-            self._release_models()
-            raise
+            return released_on_failure(work, self.models.segmentation, self.models.features)
         finally:
             torch.set_num_threads(threads_before)
-        if not result.success:
-            self._release_models()
-        return result
-
-    def _release_models(self) -> None:
-        """Let go of the models when the run took them: it may have left them in any state."""
-        if self._took_models:
-            self.models.segmentation.release()
-            self.models.features.release()
 
     def _align(self, progress: Progress, params: AlignParams, images: list[Path]) -> StepResult:
         try:
@@ -333,13 +318,12 @@ class AlignStep(PipelineStep[AlignParams]):
             raise _CannotRun(str(error)) from error
         settings = self.config.dense_registration
         models = self.models
-        self._took_models = True
         return DenseRegistrar(
             _loaded(
                 "segmentation model",
                 sam,
                 lambda: models.segmentation.model(
-                    (weights_identity(sam), AUTOMATIC_DEVICE),
+                    weights_key(sam),
                     lambda: load_sam_predictor(sam),
                 ),
             ),
@@ -348,11 +332,7 @@ class AlignStep(PipelineStep[AlignParams]):
                 dinov2,
                 # The extractor carries the long side it scales an image to.
                 lambda: models.features.model(
-                    (
-                        weights_identity(dinov2),
-                        AUTOMATIC_DEVICE,
-                        settings.feature_long_side,
-                    ),
+                    (weights_key(dinov2), settings.feature_long_side),
                     lambda: load_dinov2_extractor(
                         dinov2, long_side=settings.feature_long_side
                     ),
