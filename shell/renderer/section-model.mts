@@ -18,7 +18,7 @@ export interface SectionEntry {
   readonly stem: string;
   /** The image it is aligned by. */
   readonly alignment: ImageTold;
-  /** The image its cells are detected in; null when it has none of its own. */
+  /** The image its cells are detected in; null when it has none. */
   readonly detection: ImageTold | null;
   /** How it stands, as `sectionStanding` tells it. */
   readonly state: SectionState;
@@ -131,6 +131,21 @@ function imageTold(image: Record<string, unknown>): ImageTold {
 
 /** The steps the state of a section is told by, in their order. Sharpening is run when asked and tells nothing of it. */
 const SECTION_STEPS = ["max_projection", "estimate", "align", "detect", "count"] as const;
+const OF_DETECTION: readonly string[] = ["detect", "count"];
+
+/** The images of the sections of a project that are stacks, from the answer to opening it. */
+export function stackedImages(opened: unknown): readonly SectionImage[] {
+  const sections: unknown[] = isRecord(opened) && Array.isArray(opened["sections"]) ? opened["sections"] : [];
+  const stacked = (image: unknown): boolean => isRecord(image) && typeof image["planes"] === "number" && image["planes"] > 1;
+  const found: SectionImage[] = [];
+  if (sections.some(stacked)) {
+    found.push("alignment");
+  }
+  if (sections.some((section) => isRecord(section) && stacked(section["detection"]))) {
+    found.push("detection");
+  }
+  return found;
+}
 
 const NO_REASON = "The step failed for this section";
 
@@ -152,7 +167,8 @@ export function failureReason(summary: unknown): string {
  * alignment was flagged; a review has yet to look at it, its alignment once
  * made and its position until then; every step is done; some are; none
  * is. Of the steps, a max projection applies only where an image of the
- * section is a stack.
+ * section is a stack, and detection and counting only where it has a
+ * detection image.
  */
 export function sectionStanding(
   section: Record<string, unknown>,
@@ -160,6 +176,7 @@ export function sectionStanding(
   running = false,
 ): Pick<SectionEntry, "state" | "failure"> {
   const steps = isRecord(section["steps"]) ? section["steps"] : {};
+  const paired = isRecord(section["detection"]);
   const detection = isRecord(section["detection"]) ? section["detection"] : {};
   const stem = typeof section["stem"] === "string" ? section["stem"] : "";
   const stacked = [section["planes"], detection["planes"]].some((planes) => typeof planes === "number" && planes > 1);
@@ -167,7 +184,7 @@ export function sectionStanding(
   let due = 0;
   let failure: string | null = null;
   for (const step of SECTION_STEPS) {
-    if (step === "max_projection" && !stacked) {
+    if ((step === "max_projection" && !stacked) || (OF_DETECTION.includes(step) && !paired)) {
       continue;
     }
     const told = steps[step];

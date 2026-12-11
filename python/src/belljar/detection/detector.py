@@ -7,7 +7,7 @@ and proper type hints.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
@@ -19,6 +19,7 @@ from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
 from belljar.io.atomic import written_whole
+from belljar.pipeline.progress import may_stop
 from belljar.types import DetectionResult
 
 if TYPE_CHECKING:
@@ -133,7 +134,8 @@ def create_detection_model(
         config: Detection configuration.
 
     Returns:
-        Configured detection model ready for inference.
+        Configured detection model ready for inference. A run that was
+        cancelled stops before the next tile is given to it.
     """
     if torch.cuda.is_available():
         device = "cuda:0"
@@ -144,12 +146,22 @@ def create_detection_model(
 
     logger.info("Using device: %s, model: %s", device, model_path)
 
-    return AutoDetectionModel.from_pretrained(
+    model = AutoDetectionModel.from_pretrained(
         model_type="yolov8",
         model_path=str(model_path),
         confidence_threshold=config.confidence_threshold,
         device=device,
     )
+    infer = model.perform_inference
+
+    def infer_tile(*args: Any, **kwargs: Any) -> None:
+        may_stop()
+        infer(*args, **kwargs)
+
+    # SAHI slices the image and calls the model once for each tile; it offers no other
+    # point between two tiles.
+    setattr(model, "perform_inference", infer_tile)  # noqa: B010
+    return model
 
 
 def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -> None:

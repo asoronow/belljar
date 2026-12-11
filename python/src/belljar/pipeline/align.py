@@ -258,7 +258,6 @@ class AlignStep(PipelineStep[AlignParams]):
             if alignment is None:
                 placed = json.loads(planned.inputs["estimate"].read_text(encoding="utf-8"))
                 alignment = SliceAlignment(**placed["alignment"])
-            SectionFiles(output_dir, planned.stem).remove()
             report = aligner.align_file(planned.inputs["image"], alignment, output_dir, polarity)
             check = check_warning(report)
             if check is not None:

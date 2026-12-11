@@ -4,7 +4,7 @@ import { isRecord } from "./json.mjs";
 const BUILD = "view.build_tiles";
 const STATUS = "view.tiles_status";
 /** The steps that leave a section a better image than the one its tiles were made of. */
-const BETTER_IMAGE: readonly string[] = ["pipeline.max_projection", "pipeline.sharpen"];
+const BETTER_IMAGE: readonly string[] = ["pipeline.max_projection"];
 /** A build names its sections up to this many; a longer one is asked for the whole project. */
 const NAMED_LIMIT = 10_000;
 

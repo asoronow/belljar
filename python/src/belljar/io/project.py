@@ -5,7 +5,7 @@ What the steps produce goes into fixed folders of the project::
 
     project.json     the state: name, settings, sections in order, status of each step
     history.jsonl    one JSON line per change, appended and never rewritten
-    max/  sharpened/  detections/  estimates/  annotations/  review/  counts/  logs/
+    max/  sharpened_detection/  detections/  estimates/  annotations/  review/  counts/  logs/
     tiles/           what the window shows of each section, in a folder named by its stem
 
 ``project.json`` is replaced whole on every change: the new content is
@@ -73,6 +73,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FOLDERS",
+    "applies",
     "HISTORY_FILE",
     "PROJECT_FILE",
     "SCHEMA_VERSION",
@@ -99,7 +100,7 @@ PROJECT_FILE = "project.json"
 HISTORY_FILE = "history.jsonl"
 FOLDERS = (
     "max",
-    "sharpened",
+    "sharpened_detection",
     "detections",
     "estimates",
     "annotations",
@@ -141,7 +142,7 @@ class _Output:
 
 _OUTPUTS: dict[str, _Output] = {
     "max_projection": _Output("max", "{stem}.tif"),
-    "sharpen": _Output("sharpened", "{stem}.tif"),
+    "sharpen": _Output("sharpened_detection", "{stem}.tif"),
     "estimate": _Output("estimates", "estimates.json", per_section=False),
     "align": _Output("annotations", "Annotation_{stem}.tif", earlier=("Annotation_{stem}.npy",)),
     "detect": _Output("detections", "{stem}.json", earlier=("{stem}.pkl",)),
@@ -157,6 +158,19 @@ STEPS: tuple[StepName, ...] = (
     "count",
 )
 """The steps a project keeps a status of, in the order they run."""
+
+
+def applies(step: str, section: Section) -> bool:
+    """Whether a step is run for a section: the one rule the runs and the counts go by.
+
+    A max projection is for a section that has a stack; sharpening,
+    detection and counting are for one that has a detection image.
+    """
+    if step == "max_projection":
+        return section.has_stack
+    if step in ("sharpen", "detect", "count"):
+        return section.detection is not None
+    return True
 
 
 class ProjectError(ValueError):
@@ -256,8 +270,8 @@ class Section(_Model):
         stem: The name of the alignment image up to its first dot, which
             every output of the section is named by.
         source: The absolute path of the alignment image.
-        detection: The detection image; None for a section whose cells are
-            detected in the alignment image.
+        detection: The detection image; None for a section no cells are
+            detected in.
         width: Width of the image in pixels.
         height: Height of the image in pixels.
         channels: Channels of the image, as the display tiles show them
@@ -795,18 +809,16 @@ class Project:
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone.
 
-        A max projection is pending only for a section that has a stack.
+        Only the sections a step applies to are counted, as :func:`applies` tells.
         """
         counts: dict[StepName, dict[StepStatus, int]] = {
             step: {"pending": 0, "done": 0, "failed": 0} for step in STEPS
         }
         for section in self.state.sections:
             for step in STEPS:
-                state = section.steps.get(step)
-                if state is not None:
-                    counts[step][state.status] += 1
-                elif step != "max_projection" or section.has_stack:
-                    counts[step]["pending"] += 1
+                if applies(step, section):
+                    state = section.steps.get(step)
+                    counts[step]["pending" if state is None else state.status] += 1
         return counts
 
     def check(self) -> list[Mismatch]:

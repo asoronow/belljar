@@ -31,7 +31,8 @@ def aligned(tmp_path: Path) -> Path:
     """A project of three sections, the first two aligned and with detections."""
     raw = tmp_path / "raw"
     raw.mkdir()
-    project = Project.create(tmp_path / "brain", [write_png(raw / f"{stem}.png") for stem in STEMS])
+    images = [write_png(raw / f"{stem}.png") for stem in STEMS]
+    project = Project.create(tmp_path / "brain", images, detection_images=images)
     for folder in ("detections", "annotations"):
         (project.folder / folder).mkdir(exist_ok=True)
     for stem in STEMS[:2]:

@@ -8,16 +8,20 @@ found by its path or it is not there.
 The steps depend on one another through the files they read::
 
     max_projection  the image as it was read, where it has more planes than one
-    sharpen         the max projection, else the image as it was read
-    estimate        the best image: sharpened, else projected, else as read
-    align           the best image, and the estimate of the section
-    detect          the max projection, else the image as it was read
+    sharpen         the max projection of the detection image, else that image
+                    as it was read
+    estimate        the max projection of the alignment image, else that image
+                    as it was read
+    align           the same image, and the estimate of the section
+    detect          the sharpened detection image, else the image sharpen reads
     count           the detections and the annotation of every section that the
                 review of the alignment has not flagged
     collate         the table of the counts
 
 No step waits on ``max_projection`` or ``sharpen``: the steps after them read
 what those two left when it is there, and the image as it was read when not.
+Sharpening, detection and counting are for the sections that have a detection
+image, and are refused in a project that has none.
 
 A section is passed over when the project says the step is done for it, the
 output is in its place, and the digest kept with that state is the one the
@@ -49,7 +53,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from belljar.io.atomic import written_whole
 from belljar.io.label_edits import label_edits_path
-from belljar.io.project import Project, ProjectError
+from belljar.io.project import Project, ProjectError, applies
 from belljar.io.review import read_alignment_review
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import (
@@ -90,9 +94,9 @@ STEP_ORDER = ("max_projection", "sharpen", "estimate", "align", "detect", "count
 DEPENDS_ON: dict[str, tuple[str, ...]] = {
     "max_projection": (),
     "sharpen": ("max_projection",),
-    "estimate": ("max_projection", "sharpen"),
-    "align": ("max_projection", "sharpen", "estimate"),
-    "detect": ("max_projection",),
+    "estimate": ("max_projection",),
+    "align": ("max_projection", "estimate"),
+    "detect": ("max_projection", "sharpen"),
     "count": ("align", "detect"),
     "collate": ("count",),
 }
@@ -109,6 +113,7 @@ Outcome = Literal["done", "skipped", "failed", "cancelled"]
 INPUT_MISSING = "input_missing"
 FLAGGED = "flagged"
 NOT_A_STACK = "not_a_stack"
+NO_DETECTION_IMAGE = "no_detection_image"
 FAILED = "failed"
 
 _DIGEST_LENGTH = 16
@@ -171,9 +176,9 @@ class ProjectRun:
         """Do the planned sections one at a time, marking each in the project as it ends.
 
         A section whose work raises is marked failed and the next one is
-        done. Before each section the run is asked whether it was cancelled.
-        A stage the work tells of is reported for its section, with the
-        count of the sections done unchanged.
+        done. Before each section, and at each stage its work tells of, the
+        run is asked whether it was cancelled. A stage is reported for its
+        section, with the count of the sections done unchanged.
 
         Args:
             progress: Told the section about to be done.
@@ -182,7 +187,8 @@ class ProjectRun:
 
         Raises:
             StepCancelled: If the run was cancelled; the sections done keep
-                their state and the one that was next is untouched.
+                their state, and the one under way or next keeps the state
+                and the output it had.
         """
         total = len(self.planned)
         for index, planned in enumerate(self.planned):
@@ -191,8 +197,10 @@ class ProjectRun:
             started = time.monotonic()
             planned.output.parent.mkdir(parents=True, exist_ok=True)
 
-            def at_stage(name: str, index: int = index, stem: str = planned.stem) -> None:
-                progress.report(index, total, name, section=stem)
+            def at_stage(name: str | None, index: int = index, stem: str = planned.stem) -> None:
+                progress.raise_if_cancelled()
+                if name is not None:
+                    progress.report(index, total, name, section=stem)
 
             try:
                 with stages_told_to(at_stage):
@@ -339,12 +347,18 @@ def run_in_project(
 
     Raises:
         ProjectError: If the folder holds no project that can be read, the
-            project has no section of a stem given, or its age range does not
-            go with the settings.
+            project has no section of a stem given, its age range does not
+            go with the settings, or the step needs detection images and
+            the project has none.
         StepCancelled: If the run was cancelled. Its ``sections`` tell what
             became of every section asked for.
     """
     project = Project.open(params.project)
+    needed = "count" if step_name == "collate" else step_name
+    if needed != "max_projection" and not any(
+        applies(needed, section) for section in project.state.sections
+    ):
+        raise ProjectError("the project has no detection images, so this step does not apply")
     try:
         config = config.with_age_range(project.state.settings.age)
     except ValueError as error:
@@ -460,7 +474,7 @@ def imported_summary(step_name: str, project: Project, section: Section) -> dict
 
 def _imported_digest(step_name: str, project: Project, section: Section) -> str:
     files = {"image": Path(section.source)}
-    if step_name == "detect" and section.detection is not None:
+    if step_name in ("sharpen", "detect") and section.detection is not None:
         files["image"] = Path(section.detection.source)
     if step_name == "align":
         files["estimate"] = estimate_file(project, section.stem)
@@ -499,22 +513,24 @@ def _inputs(
         _NoInput: If one of them is not there.
     """
     source = Path(section.source)
-    projected = project.output_path("max_projection", section.stem)
     detection = None if section.detection is None else Path(section.detection.source)
+    if not applies(step_name, section):
+        if step_name == "max_projection":
+            raise _NoInput("The section has no planes to project.", NOT_A_STACK, failure=False)
+        raise _NoInput("The section has no detection image.", NO_DETECTION_IMAGE, failure=False)
     if step_name == "max_projection":
         inputs = {}
         if section.planes > 1:
             inputs["image"] = source
         if section.detection is not None and section.detection.planes > 1:
             inputs["detection"] = Path(section.detection.source)
-        if not inputs:
-            raise _NoInput("The section has no planes to project.", NOT_A_STACK, failure=False)
         return inputs
-    if step_name == "detect" and detection is not None:
+    if detection is not None and step_name in ("sharpen", "detect"):
+        sharpened = project.output_path("sharpen", section.stem)
+        if step_name == "detect" and sharpened.is_file():
+            return {"image": sharpened}
         flat = project.detection_max_path(section.stem)
         return {"image": flat if flat.is_file() else detection}
-    if step_name in ("sharpen", "detect"):
-        return {"image": projected if projected.is_file() else source}
     if step_name in ("estimate", "align"):
         try:
             inputs = {"image": best_image(project, section).path}

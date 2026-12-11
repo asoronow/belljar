@@ -18,7 +18,12 @@ export const STEP_METHODS: Readonly<Record<RunStep, StepMethod>> = {
   collate: "pipeline.collate",
 };
 
-export type RowState = "done" | "ready" | "optional" | "needs" | "queued" | "running" | "failed" | "locked";
+export type RowState = "done" | "ready" | "optional" | "needs" | "queued" | "running" | "failed" | "locked" | "absent";
+
+/** The images of a section a step works on. */
+export type StepImage = "alignment" | "detection";
+
+const NO_DETECTION_IMAGES = "No detection images";
 
 export type RowAction =
   | { readonly kind: "run"; readonly step: RunStep }
@@ -28,6 +33,8 @@ export type RowAction =
 export interface StepRow {
   readonly key: string;
   readonly label: string;
+  /** The images the step works on; none for a step that reads the outputs of others only. */
+  readonly images: readonly StepImage[];
   readonly state: RowState;
   readonly mark: Mark;
   /** How far the step is, in a few characters; empty where nothing is counted. */
@@ -82,27 +89,33 @@ const MARKS: Readonly<Record<RowState, Mark>> = {
   running: { tone: "run", icon: "busy", word: "RUNNING" },
   failed: { tone: "fail", icon: "cross", word: "FAILED" },
   locked: { tone: "plain", icon: "lock", word: "LOCKED" },
+  absent: { tone: "plain", icon: "lock", word: "NOT USED" },
 };
 
 interface RowSpec {
   readonly key: string;
   readonly label: string;
   readonly kind: "step" | "positions" | "review";
+  /** The images it works on; a max projection works on those that are stacks. */
+  readonly images: readonly StepImage[] | "stacks";
   /** The steps of which one section at least must be done before this row opens. */
   readonly needs: readonly RunStep[];
 }
 
 const ROWS: readonly RowSpec[] = [
-  { key: "max_projection", label: "Max projection", kind: "step", needs: [] },
-  { key: "sharpen", label: "Sharpen", kind: "step", needs: [] },
-  { key: "estimate", label: "Estimate", kind: "step", needs: [] },
-  { key: "positions", label: "Review positions", kind: "positions", needs: ["estimate"] },
-  { key: "align", label: "Align", kind: "step", needs: ["estimate"] },
-  { key: "review", label: "Review alignment", kind: "review", needs: ["align"] },
-  { key: "detect", label: "Detect", kind: "step", needs: [] },
-  { key: "count", label: "Count", kind: "step", needs: ["align", "detect"] },
-  { key: "collate", label: "Collate", kind: "step", needs: ["count"] },
+  { key: "max_projection", label: "Max projection", kind: "step", images: "stacks", needs: [] },
+  { key: "sharpen", label: "Sharpen", kind: "step", images: ["detection"], needs: [] },
+  { key: "estimate", label: "Estimate", kind: "step", images: ["alignment"], needs: [] },
+  { key: "positions", label: "Review positions", kind: "positions", images: ["alignment"], needs: ["estimate"] },
+  { key: "align", label: "Align", kind: "step", images: ["alignment"], needs: ["estimate"] },
+  { key: "review", label: "Review alignment", kind: "review", images: ["alignment"], needs: ["align"] },
+  { key: "detect", label: "Detect", kind: "step", images: ["detection"], needs: [] },
+  { key: "count", label: "Count", kind: "step", images: [], needs: ["align", "detect"] },
+  { key: "collate", label: "Collate", kind: "step", images: [], needs: ["count"] },
 ];
+
+/** The steps that need the detection images: in a project that has none they are not run. */
+const OF_DETECTION: readonly string[] = ["sharpen", "detect", "count", "collate"];
 
 function isRunStep(key: string): key is RunStep {
   return RUN_STEPS.some((step) => step === key);
@@ -124,23 +137,35 @@ function reviewText(review: ReviewCount): string {
 /**
  * The rows of the steps of a project. A row is locked while a step it reads
  * from is done for no section. While a step runs no other can be started, so
- * no row offers to. A step that applies to no section has no row. A review
+ * no row offers to. A max projection that applies to no section has no row;
+ * a step that needs detection images tells that the project has none. A review
  * needs the user from the moment it has a section to show until every one of
  * them was accepted or flagged; that of the positions no longer once every
  * section it shows is aligned.
  */
-export function rowsOf(folder: string, status: ProjectStatus, running: Running | null, last: LastRun | null = null): readonly StepRow[] {
+export function rowsOf(
+  folder: string,
+  status: ProjectStatus,
+  running: Running | null,
+  last: LastRun | null = null,
+  stacks: readonly StepImage[] = [],
+): readonly StepRow[] {
   const counts = new Map(status.steps.map((step) => [step.step, step]));
   const open = (spec: RowSpec): boolean => status.sectionCount > 0 && spec.needs.every((step) => (counts.get(step)?.done ?? 0) > 0);
-  return ROWS.filter((spec) => counts.get(spec.key)?.total !== 0).map((spec): StepRow => {
+  const detection = counts.get("detect")?.total !== 0;
+  return ROWS.filter((spec) => spec.key !== "max_projection" || counts.get(spec.key)?.total !== 0).map((spec): StepRow => {
     const row = (state: RowState, count: string, action: RowAction | null): StepRow => ({
       key: spec.key,
       label: spec.label,
+      images: spec.images === "stacks" ? stacks : spec.images,
       state,
       mark: MARKS[state],
       count,
       action: running === null ? action : null,
     });
+    if (!detection && OF_DETECTION.includes(spec.key)) {
+      return row("absent", NO_DETECTION_IMAGES, null);
+    }
     if (spec.kind === "review" || spec.kind === "positions") {
       const href = spec.kind === "review" ? alignmentHash(folder) : positionsHash(folder);
       const review = spec.kind === "review" ? status.reviews.alignment : status.reviews.positions;
@@ -217,7 +242,10 @@ const DOING: Readonly<Record<RunStep, string>> = {
 };
 
 /** What the banner tells of a step under way: what is done, which section of how many, and its name. */
-export function runText(running: Running): string {
+export function runText(running: Running, cancelling = false): string {
+  if (cancelling) {
+    return `${stepLabel(running.step)} · Cancelling`;
+  }
   if (!running.started) {
     return `${stepLabel(running.step)} · Queued`;
   }

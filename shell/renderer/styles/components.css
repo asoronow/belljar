@@ -642,45 +642,82 @@
   margin-top: auto;
 }
 
-.step[data-state="locked"] {
+.step__images {
+  display: flex;
+  gap: 4px;
+  min-height: 18px;
+}
+
+.step[data-state="locked"],
+.step[data-state="absent"] {
   border-style: dashed;
   background: transparent;
   box-shadow: none;
   color: var(--dim);
 }
 
-.step[data-state="locked"] .mark {
+.step[data-state="locked"] .mark,
+.step[data-state="absent"] .mark {
   color: var(--dim);
 }
 
-/* The sections of a review, in a strip */
+/* The sections of a review, in one row under the viewer */
 
-/* The strip wraps, and shows two rows of sections before it scrolls: one in a window too
-   short for the viewer under two. */
+/* The row never wraps: it scrolls sideways, and its pictures are as high as it leaves them. */
 .review-strip {
+  container-type: size;
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
-  max-height: 348px;
+  height: 176px;
+  min-height: 112px;
+  max-height: 50%;
   margin: 0;
   padding: 0 0 6px;
-  overflow-y: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
   list-style: none;
 }
 
 @media (max-height: 960px) {
   .review-strip {
-    max-height: 176px;
+    height: 140px;
   }
 }
 
+.review-strip > li {
+  flex: none;
+  height: 100%;
+}
+
+/* What a section has under its picture, with the padding of its cell, is 72px high. */
 .review-strip__thumb {
   display: block;
-  width: 120px;
-  height: 80px;
+  flex: none;
+  height: calc(100cqh - 72px);
+  width: calc((100cqh - 72px) * 1.5);
   border-radius: var(--corner);
   background: var(--chrome-bottom);
+}
+
+/* The bar between a viewer and the row of sections under it */
+
+.row-divider {
+  flex: none;
+  height: 10px;
+  margin: -4px 0;
+  border-radius: var(--corner);
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(var(--panel-line), var(--panel-line)) center / 48px 2px no-repeat;
+}
+
+.row-divider:hover {
+  background-color: var(--quiet);
+}
+
+.stage[hidden] + .row-divider {
+  margin-top: auto;
 }
 
 .review-strip__section {
@@ -688,8 +725,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  width: 146px;
-  min-height: var(--control);
+  height: 100%;
+  min-width: 112px;
   padding: 10px 12px;
   border: 1px solid var(--tone-line);
   border-radius: var(--corner);
@@ -1648,9 +1685,8 @@ a.cell-map__cell:focus-visible {
 
 .positions {
   flex: 1 1 0;
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   min-height: 0;
 }
@@ -1660,11 +1696,17 @@ a.cell-map__cell:focus-visible {
 }
 
 .position-list {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  height: 62px;
+  min-height: 62px;
+  max-height: 30%;
   margin: 0;
   padding: 4px;
   list-style: none;
-  overflow-y: auto;
-  min-height: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   border: 1px solid var(--panel-line);
   border-radius: var(--corner);
   background: var(--panel);
@@ -1673,11 +1715,10 @@ a.cell-map__cell:focus-visible {
 .position-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  width: 100%;
   min-height: 40px;
   padding: 0 10px;
+  white-space: nowrap;
   border: 1px solid transparent;
   border-radius: var(--corner);
   background: none;
@@ -1702,11 +1743,16 @@ a.cell-map__cell:focus-visible {
 }
 
 .positions__main {
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
   min-height: 0;
+}
+
+.position-list > li {
+  flex: none;
 }
 
 .positions__panes {

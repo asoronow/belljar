@@ -22,7 +22,7 @@ for nothing in the range and are shown as 0.
 ``meta.json`` says what the tiles were made of::
 
     {"version": 1,
-     "source": {"kind": "sharpened" | "max" | "source", "path": str,
+     "source": {"kind": "max" | "source", "path": str,
                 "size_bytes": int, "mtime_ns": int},
      "width": int, "height": int, "channels": int, "dtype": str,
      "tile_size": 512,

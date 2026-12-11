@@ -274,7 +274,7 @@ class MaxProjectionProjectParams(ProjectStepParams):
 
 
 class SharpenProjectParams(ProjectStepParams):
-    equalize: bool = False
+    equalize: bool = True
     radius: float = 3.0
     amount: float = 2.0
 

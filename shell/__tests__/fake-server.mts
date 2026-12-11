@@ -274,12 +274,12 @@ function fakeProject(name: string, sections: number, done: readonly number[], ex
   };
 }
 
-/** The recent projects, newest first, by folder. FAKE_SERVER_PROJECTS=some starts with one of each state. */
+/** The recent projects, newest first, by folder. FAKE_SERVER_PROJECTS=some starts with one of each state, all with detection images. */
 const projects = new Map<string, FakeProject>(
   env["FAKE_SERVER_PROJECTS"] === "some"
     ? [
-        ["/data/cohort-b/brain-6", fakeProject("Brain 6", 41, [41, 41, 41, 28])],
-        ["/data/cohort-b/brain-5", fakeProject("Brain 5", 38, [38, 38, 38, 38, 38, 38])],
+        ["/data/cohort-b/brain-6", fakeProject("Brain 6", 41, [41, 41, 41, 28], { detection: true })],
+        ["/data/cohort-b/brain-5", fakeProject("Brain 5", 38, [38, 38, 38, 38, 38, 38], { detection: true })],
         [
           "/data/cohort-b/brain-4",
           fakeProject("Brain 4", 40, [], {
@@ -292,9 +292,10 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
             ],
             settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
+            detection: true,
           }),
         ],
-        ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [])],
+        ["/data/cohort-a/pilot", fakeProject("Pilot", 12, [], { detection: true })],
         ["/Volumes/Scope/brain-2", fakeProject("Brain 2", 0, [], { missing: true })],
       ]
     : [],
@@ -602,13 +603,21 @@ const stepFails = new Set((env["FAKE_SERVER_STEP_FAILS"] ?? "").split(",").filte
 const stepMs = Number(env["FAKE_SERVER_STEP_MS"] ?? "0");
 const STEP_OUTPUTS: Record<string, string> = {
   max_projection: "max",
-  sharpen: "sharpened",
+  sharpen: "sharpened_detection",
   estimate: "estimates/estimates.json",
   align: "annotations",
   detect: "detections",
   count: "counts/count_results.csv",
   collate: "counts/collated_results.csv",
 };
+
+/** Whether a step is for the sections of a project, as the real server tells: by their stacks, or by their detection images. */
+function appliesTo(step: string, project: FakeProject): boolean {
+  if (step === "max_projection") {
+    return hasStacks;
+  }
+  return !["sharpen", "detect", "count", "collate"].includes(step) || project.detection === true;
+}
 
 /** Run a step in a project as the real server does: only the sections it has yet to be run for. */
 async function runStep(id: unknown, step: string, params: Record<string, unknown>): Promise<void> {
@@ -617,6 +626,10 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
     return;
   }
   const [folder, project] = found;
+  if (step !== "max_projection" && !appliesTo(step, project)) {
+    refuse(id, "the project has no detection images, so this step does not apply");
+    return;
+  }
   const all = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
   const wanted = Array.isArray(params["sections"]) ? params["sections"].map(String) : all;
   const unknown = wanted.find((stem) => !all.includes(stem));
@@ -905,9 +918,8 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
           section_count: project.sections,
           steps: Object.fromEntries(
             STEPS.map((step, index) => {
-              const [done, failed] = project.steps[index] ?? [0, 0];
-              const applies = step !== "max_projection" || hasStacks;
-              return [step, { pending: applies ? project.sections - done - failed : 0, done, failed }];
+              const [done, failed] = appliesTo(step, project) ? (project.steps[index] ?? [0, 0]) : [0, 0];
+              return [step, { pending: appliesTo(step, project) ? project.sections - done - failed : 0, done, failed }];
             }),
           ),
           reviews: {

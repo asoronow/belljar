@@ -6,7 +6,7 @@ import { NO_MARKS, parseSettings, parseStatus, projectMeta, type ReviewMarks } f
 import { createRunControls } from "./run-controls.mjs";
 import { createSectionMap } from "./section-map.mjs";
 import { createImageList } from "./image-list.mjs";
-import { parseSections, sectionHash } from "./section-model.mjs";
+import { parseSections, sectionHash, stackedImages } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import { preparingText, type TileKeeper } from "./tile-keeper.mjs";
 
@@ -144,7 +144,7 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
     heading.textContent = status.name;
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
-    controls.show(folder, status);
+    controls.show(folder, status, stackedImages(opened.ok ? opened.result : null));
     read = { folder, opened: opened.ok ? opened.result : null, marks: status.marks };
     list();
     void keeper.keep(folder);

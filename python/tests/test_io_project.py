@@ -176,7 +176,7 @@ class TestDone:
 
         assert [project.output_path(step, "s2") for step in STEPS] == [
             folder / "max" / "s2.tif",
-            folder / "sharpened" / "s2.tif",
+            folder / "sharpened_detection" / "s2.tif",
             folder / "estimates" / "estimates.json",
             folder / "annotations" / "Annotation_s2.tif",
             folder / "detections" / "s2.json",
@@ -236,7 +236,9 @@ class TestCheck:
         project.mark("sharpen", "s2", "done")
 
         assert project.check() == [
-            Mismatch("output_missing", "s2", "sharpen", project.folder / "sharpened" / "s2.tif")
+            Mismatch(
+                "output_missing", "s2", "sharpen", project.output_path("sharpen", "s2")
+            )
         ]
 
     def test_raw_image_that_is_gone_is_reported(self, project: Project, images: Path) -> None:

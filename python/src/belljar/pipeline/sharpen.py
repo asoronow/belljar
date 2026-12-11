@@ -1,7 +1,7 @@
 """Image sharpening pipeline step.
 
 Applies CLAHE contrast enhancement, unsharp masking, and white tophat
-filtering to improve tissue visibility before registration/detection.
+filtering to the image cells are detected in.
 """
 
 from __future__ import annotations
@@ -94,9 +94,8 @@ def sharpen_image(
     original_dtype = img.dtype
 
     if equalize:
-        img_8bit = (img / 256).astype(np.uint8) if img.dtype == np.uint16 else img.astype(np.uint8)
         clahe = cv2.createCLAHE(clipLimit=4.0, tileGridSize=(8, 8))
-        img = enhance_contrast(np.asarray(clahe.apply(img_8bit)))
+        img = enhance_contrast(np.asarray(clahe.apply(img)))
 
     sharpened = unsharp_mask(img, radius=radius, amount=amount, preserve_range=True)
     result = np.asarray(white_tophat(sharpened, disk(tophat_radius)))
@@ -105,7 +104,7 @@ def sharpen_image(
 
 
 class SharpenStep(PipelineStep[SharpenParams]):
-    """Sharpen tissue images for better registration and detection."""
+    """Sharpen the images cells are detected in."""
 
     @property
     def name(self) -> str:
@@ -172,4 +171,4 @@ class SharpenStep(PipelineStep[SharpenParams]):
             return {"height": result.shape[0], "width": result.shape[1]}
 
         run.each(progress, "Sharpening", sharpen)
-        return run.result(output_path=run.project.folder / "sharpened")
+        return run.result(output_path=run.project.folder / "sharpened_detection")

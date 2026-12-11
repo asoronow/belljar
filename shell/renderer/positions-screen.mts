@@ -23,6 +23,7 @@ import {
   type Range,
 } from "./positions-model.mjs";
 import { projectHash } from "./projects-model.mjs";
+import { createRowDivider } from "./row-divider.mjs";
 import { isSuperseded, sectionHash, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import type { TileKeeper } from "./tile-keeper.mjs";
@@ -159,16 +160,9 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
   const body = el(
     "div",
     { class: "positions", hidden: "" },
-    list,
     el(
       "div",
       { class: "positions__main" },
-      el(
-        "div",
-        { class: "positions__panes" },
-        el("div", { class: "position-pane" }, el("div", { class: "position-pane__label" }, "SECTION"), viewer.element, noTiles),
-        el("div", { class: "position-pane" }, el("div", { class: "position-pane__label" }, "ATLAS"), atlas),
-      ),
       el(
         "div",
         { class: "positions__controls" },
@@ -187,7 +181,15 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
           ]),
         ),
       ),
+      el(
+        "div",
+        { class: "positions__panes" },
+        el("div", { class: "position-pane" }, el("div", { class: "position-pane__label" }, "SECTION"), viewer.element, noTiles),
+        el("div", { class: "position-pane" }, el("div", { class: "position-pane__label" }, "ATLAS"), atlas),
+      ),
     ),
+    createRowDivider("positions", list),
+    list,
   );
   const element = el(
     "div",
@@ -283,7 +285,7 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
         return el("li", {}, item);
       }),
     );
-    list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+    list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     ap.set(position.ap, positions.apRange);
     tiltY.set(position.angleY, positions.angleRange);
     tiltX.set(position.angleX, positions.angleRange);

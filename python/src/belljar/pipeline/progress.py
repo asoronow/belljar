@@ -23,27 +23,45 @@ __all__ = [
     "StepCancelled",
     "decode_progress",
     "download_progress",
+    "may_stop",
     "stage",
     "stages_told_to",
 ]
 
-_stage_listener: ContextVar[Callable[[str], None] | None] = ContextVar("stage", default=None)
+_stage_listener: ContextVar[Callable[[str | None], None] | None] = ContextVar(
+    "stage", default=None
+)
 
 
 def stage(name: str) -> None:
     """Tell which stage the work of one section has come to, in a few fixed words.
 
     Whoever runs the work listens through :func:`stages_told_to`; where
-    nobody does, nothing is told.
+    nobody does, nothing is told. A run that was cancelled stops here: the
+    work of the section has written nothing yet.
+
+    Raises:
+        StepCancelled: If the run was cancelled.
     """
     listener = _stage_listener.get()
     if listener is not None:
         listener(name)
 
 
+def may_stop() -> None:
+    """Let a cancelled run stop inside the work of a section, where no stage begins.
+
+    Raises:
+        StepCancelled: If the run was cancelled.
+    """
+    listener = _stage_listener.get()
+    if listener is not None:
+        listener(None)
+
+
 @contextlib.contextmanager
-def stages_told_to(listener: Callable[[str], None]) -> Iterator[None]:
-    """Hand the stages told inside the block to a listener."""
+def stages_told_to(listener: Callable[[str | None], None]) -> Iterator[None]:
+    """Hand the stages told inside the block to a listener; None is a point that begins none."""
     token = _stage_listener.set(listener)
     try:
         yield
@@ -88,7 +106,8 @@ class Progress(Protocol):
         """Stop the run if it was asked to stop.
 
         A step calls this where stopping leaves nothing half done: before
-        each section, and between the chunks of a download.
+        each section, at the stages of the work of one, and between the
+        chunks of a download.
 
         Raises:
             StepCancelled: If the run was cancelled.
