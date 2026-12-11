@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { ShellApi } from "../../api.mjs";
+import { ViewerPane } from "../components/Viewer.js";
 import { sectionHash, tilesAnswer } from "../section-model.mjs";
 import type { AtlasSlice } from "../stores/positions-store.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { defaultChannels, tilesBase, type ChannelSetting } from "../viewer-model.mjs";
 import type { ViewerSource } from "../viewer.mjs";
-import { PositionViewer } from "./PositionViewer.js";
 
 const OUTLINE = [240, 168, 58, 255];
 const NOTHING = [0, 0, 0, 0];
@@ -91,12 +91,9 @@ export function SectionPane({ keeper, folder, stem }: SectionPaneProps): ReactEl
   return (
     <div className="position-pane">
       <div className="position-pane__label">SECTION</div>
-      <PositionViewer
-        label={stem}
-        source={image.kind === "ready" ? image.source : null}
-        channels={image.kind === "ready" ? image.channels : NO_CHANNELS}
-        hidden={image.kind === "none"}
-      />
+      <div className="position-pane__viewer" hidden={image.kind === "none"}>
+        <ViewerPane label={stem} source={image.kind === "ready" ? image.source : null} channels={image.kind === "ready" ? image.channels : NO_CHANNELS} />
+      </div>
       {image.kind === "none" ? (
         <a className="position-pane__note" href={sectionHash(folder, stem)}>
           {image.preparing ? "Preparing image" : "No tiles yet"}

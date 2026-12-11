@@ -1,6 +1,5 @@
 import OpenSeadragon from "openseadragon";
 
-import { el } from "./dom.mjs";
 import {
   MAX_SCALE,
   MIN_SHARE,
@@ -100,11 +99,20 @@ export interface Viewer {
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
-  /** Let go of what the viewer holds on the graphics card and in the page; it shows nothing after. */
+  /** Let go of the tiles, the overlays, the listeners and the drawing of the library; the viewer is not used after. */
   destroy(): void;
 }
 
 let made = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Readonly<Record<string, string>> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    element.setAttribute(name, value);
+  }
+  element.append(...children);
+  return element;
+}
 
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;
@@ -773,6 +781,13 @@ export function createViewer(options: ViewerOptions): Viewer {
     onTiles: (listener) => tilesListeners.add(listener),
     destroy() {
       api.setSource(null);
+      for (const laid of overlays.values()) {
+        laid.canvas.remove();
+      }
+      overlays.clear();
+      viewListeners.clear();
+      pointerListeners.clear();
+      tilesListeners.clear();
       stopRatioWatch?.();
       drawn?.destroy();
       drawn = null;

@@ -1,19 +1,19 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import { AlignmentScreen } from "../screens/AlignmentScreen.js";
 import { CreditsScreen } from "../screens/CreditsScreen.js";
 import { GuideScreen } from "../screens/GuideScreen.js";
 import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
 import { PositionsScreen } from "../screens/PositionsScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
+import { SectionScreen } from "../screens/SectionScreen.js";
 import { SetupScreen } from "../screens/SetupScreen.js";
 import { useApp } from "../stores/context.js";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { ErrorBoundary } from "./ErrorBoundary.js";
 import { useHash } from "./hooks.mjs";
-import type { LegacyScreens } from "./legacy.mjs";
-import { LegacyScreen } from "./LegacyScreen.js";
 import { Rail } from "./Rail.js";
 import { TITLES, railEntryOf, viewKey, viewOf, type View } from "./routes.mjs";
 import { NavigatedContext } from "./Screen.js";
@@ -24,17 +24,11 @@ const ENTER = { duration: 0.14, ease: "easeOut" } as const;
 
 /** The props of {@link App}. */
 export interface AppProps {
-  /** The hand-written screens, hosted for the views no component draws. */
-  readonly legacy: LegacyScreens;
   /** What sees that the sections of a project have images to show. */
   readonly keeper: TileKeeper;
 }
 
-function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly view: View; readonly hash: string; readonly navigated: boolean }): ReactElement {
-  const hosted = legacy.of(view);
-  if (hosted !== null) {
-    return <LegacyScreen hosted={hosted} hash={hash} moveFocus={navigated} />;
-  }
+function ViewOf({ view, keeper }: AppProps & { readonly view: View }): ReactElement {
   switch (view.route) {
     case "new-project":
       return <ProjectFormScreen />;
@@ -48,6 +42,10 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
       return <CreditsScreen />;
     case "positions":
       return <PositionsScreen folder={view.folder} keeper={keeper} />;
+    case "alignment":
+      return <AlignmentScreen folder={view.folder} keeper={keeper} />;
+    case "section":
+      return <SectionScreen folder={view.folder} stem={view.stem} keeper={keeper} />;
     case "project":
       return <ProjectScreen folder={view.folder} keeper={keeper} />;
     default:
@@ -61,7 +59,7 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
  * @remarks Only the view the app opened on gives way to Setup when something
  * is missing, and only once: the user is not taken from where they went since.
  */
-export function App({ legacy, keeper }: AppProps): ReactElement {
+export function App({ keeper }: AppProps): ReactElement {
   const hash = useHash();
   const view = viewOf(hash);
   const key = viewKey(view);
@@ -94,7 +92,7 @@ export function App({ legacy, keeper }: AppProps): ReactElement {
         <ErrorBoundary key={key}>
           <NavigatedContext.Provider value={navigated.current}>
             <motion.div className="view" key={key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={ENTER}>
-              <ViewOf view={view} hash={hash} legacy={legacy} keeper={keeper} navigated={navigated.current} />
+              <ViewOf view={view} keeper={keeper} />
             </motion.div>
           </NavigatedContext.Provider>
         </ErrorBoundary>

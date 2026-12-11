@@ -36,7 +36,8 @@ export function StoresProvider({ stores, children }: StoresProviderProps): React
   return <StoresContext.Provider value={stores}>{children}</StoresContext.Provider>;
 }
 
-function useStores(): Stores {
+/** The stores themselves, for what reads one outside a drawing. */
+export function useStores(): Stores {
   const stores = useContext(StoresContext);
   if (stores === null) {
     throw new Error("The stores are read under a StoresProvider");

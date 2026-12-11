@@ -99,3 +99,12 @@
   gap: 6px;
   align-items: center;
 }
+
+a.cell-map__cell:hover {
+  box-shadow: 0 0 0 2px var(--amber);
+}
+
+a.cell-map__cell:focus-visible {
+  position: relative;
+  z-index: 1;
+}
