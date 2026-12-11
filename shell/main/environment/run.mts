@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 
+/** How a command is run. */
 export interface RunOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
@@ -8,8 +9,9 @@ export interface RunOptions {
   onLine?(line: string): void;
 }
 
+/** How a command ended. */
 export interface Ran {
-  /** The exit status; null when the command could not be started or was ended by a signal. */
+  /** The exit status; null when the command could not be started or a signal ended it. */
   readonly status: number | null;
   /** The end of what the command wrote, for the record of a failure. */
   readonly tail: string;

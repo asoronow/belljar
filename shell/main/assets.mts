@@ -1,7 +1,10 @@
 import { extname, resolve, sep } from "node:path";
 
+/** The scheme the files of the window are served under. */
 export const APP_SCHEME = "belljar";
+/** The one host of {@link APP_SCHEME}. */
 export const APP_HOST = "app";
+/** The origin of the window's own page. */
 export const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
 
 /**
@@ -25,7 +28,7 @@ export function contentSecurityPolicy(styleNonce?: string): string {
 /** The policy of everything that is not a page. */
 export const CONTENT_SECURITY_POLICY = contentSecurityPolicy();
 
-/** Where a page keeps the nonce it was served with, for its script to read. */
+/** Where a page keeps the nonce it is served with, for its script to read. */
 export const STYLE_NONCE_META = '<meta name="style-nonce" content="" />';
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -39,6 +42,7 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".jpeg": "image/jpeg",
 };
 
+/** A file of the window and the content type it is served with. */
 export interface Asset {
   readonly path: string;
   readonly contentType: string;

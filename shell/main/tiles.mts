@@ -7,26 +7,28 @@ import { APP_HOST, APP_SCHEME } from "./assets.mjs";
 /**
  * The image tiles of a section, as the window is given them.
  *
- * A project keeps the tiles of each section under `tiles/<stem>/`: a
- * `meta.json`, and the tiles of each channel and level as
- * `<channel>/<level>/<col>_<row>.png`. The window loads a tile as an image
- * from `belljar://app/tiles/<folder>/<stem>/<channel>/<level>/<col>_<row>.png`,
- * with the folder of the project and the stem each written as one encoded
- * segment, and asks for the meta through the bridge. A section that has a
- * second image, the one its cells are detected in, keeps the tiles of that
- * one the same way under `tiles_detection/<stem>/`, loaded from
- * `belljar://app/tiles_detection/...`. Nothing else under a project is given,
- * and nothing of a folder the window was not shown or did not choose.
+ * A project keeps them under `tiles/<stem>/`: a `meta.json`, and each tile as
+ * `<channel>/<level>/<col>_<row>.png`; those of a detection image are kept the
+ * same way under `tiles_detection/<stem>/`. A tile is loaded from
+ * `belljar://app/tiles/<folder>/<stem>/<channel>/<level>/<col>_<row>.png`,
+ * the folder and the stem each one encoded segment. Nothing else under a
+ * project is given, and nothing of a folder the window does not know.
  */
 
 /** The folders of a project that hold tiles, by the image of a section they are of. */
 export const TILE_FOLDERS = { alignment: "tiles", detection: "tiles_detection" } as const;
+/** Which image of a section tiles are of. */
 export type TileImage = keyof typeof TILE_FOLDERS;
+/** The path of the URLs that name tiles of the alignment image. */
 export const TILES_PATH = "/tiles/";
+/** The path of the URLs that name tiles of the detection image. */
 export const DETECTION_TILES_PATH = "/tiles_detection/";
+/** The largest `meta.json` that is read, in bytes. */
 export const META_SIZE_LIMIT = 256 * 1024;
+/** The largest tile that is served, in bytes. */
 export const TILE_SIZE_LIMIT = 8 * 1024 * 1024;
 
+/** The tile a URL of the tiles path names. */
 export interface TileRequest {
   readonly folder: string;
   readonly stem: string;
@@ -49,6 +51,7 @@ function decoded(segment: string): string | null {
   }
 }
 
+/** Whether a value names a section: one path segment, as the server names every output of a section. */
 export function isStem(value: unknown): value is string {
   return typeof value === "string" && STEM.test(value);
 }
@@ -87,6 +90,7 @@ export function parseTileUrl(url: string): TileRequest | null {
   return INDEX.test(channel) && INDEX.test(level) && TILE.test(tile) ? { folder, stem, ...(image === "detection" ? { image } : {}), file: [channel, level, tile] } : null;
 }
 
+/** How the tiles of a section stand, with their meta when it can be read. */
 export type TileMeta =
   | { readonly tiles: "none" }
   | { readonly tiles: "unreadable" }
@@ -140,7 +144,7 @@ export async function tileFile(request: TileRequest, knows: (folder: string) => 
  * one. There is none before the tiles are built and for the moment in which
  * they are being replaced. One that is there and is larger than a meta can
  * be, or is not a meta within the bounds of a pyramid, is unreadable: the
- * tiles are to be built again. Whether the image they were made of has
+ * tiles are to be built again. Whether the image they are made of has
  * changed since is the server's to tell.
  */
 export async function readTileMeta(

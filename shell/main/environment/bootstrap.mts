@@ -11,6 +11,7 @@ import { builtPython, layoutOf, readCurrent, readState, versionDir, writeCurrent
 import { archiveUrl, interpreterListing, planOf, type Lock, type Manifest, type Plan } from "./manifest.mjs";
 import { run } from "./run.mjs";
 
+/** What a {@link Bootstrap} is made over. */
 export interface BootstrapOptions {
   readonly homeDir: string;
   readonly platform: string;
@@ -22,7 +23,7 @@ export interface BootstrapOptions {
   readonly locksDir: string;
   /** The address the interpreter archives are under. */
   readonly baseUrl: string;
-  /** The folder the interpreter archive that came with the app is in. */
+  /** The folder the interpreter archive that ships with the app is in. */
   readonly bundledDir: string;
   readonly env: NodeJS.ProcessEnv;
   /** The `uv` command that fetches the interpreter and installs the packages. */
@@ -35,7 +36,7 @@ export interface BootstrapOptions {
 
 /**
  * The pinned `uv` the environment is built with: the resource a packaged app
- * carries, or in a checkout the one `scripts/vendor-uv.mjs` fetched.
+ * carries, or in a checkout the one `scripts/vendor-uv.mjs` fetches.
  */
 export function uvPath(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
   const binary = where.platform === "win32" ? "uv.exe" : "uv";
@@ -44,14 +45,14 @@ export function uvPath(where: { readonly resourcesPath: string | null; readonly 
 
 /**
  * The folder the interpreter archive ships in: the resources of a packaged
- * app, or in a checkout where `scripts/vendor-python.mjs` put it.
+ * app, or in a checkout where `scripts/vendor-python.mjs` puts it.
  */
 export function bundledDir(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
   return where.resourcesPath ?? join(where.appRoot, "vendor", "python", `${where.platform}-${where.arch}`);
 }
 
 /**
- * Where `uv` is told the interpreter is: the archive that came with the app,
+ * Where `uv` is told the interpreter is: the archive that ships with the app,
  * or with none there its address under `baseUrl`. `uv` checks either against
  * the hash of the manifest.
  */
@@ -66,7 +67,9 @@ export interface BuildProgress {
   readonly fraction: number;
 }
 
+/** The builder of the Python environment the server runs from. */
 export interface Bootstrap {
+  /** How the environment of the manifest stands on this machine. */
   status(): Promise<EnvironmentStatus>;
   /**
    * Build the environment of the manifest and answer with how it stands
@@ -74,7 +77,7 @@ export interface Bootstrap {
    * while the stage is alive. A build asked for while one runs is that one.
    */
   build(onProgress?: (progress: BuildProgress) => void): Promise<EnvironmentStatus>;
-  /** Stop the build that runs. What it fetched is kept for the next one. */
+  /** Stop the build that runs. What it has fetched is kept for the next one. */
   stop(): void;
 }
 
@@ -93,7 +96,7 @@ class StageError extends Error {
   }
 }
 
-/** What is said of a build that failed, from the stage it failed in and what `uv` wrote. */
+/** The sentence that says why a build failed, from the stage it failed in and what `uv` wrote. */
 export function failureReason(stage: BuildStage, detail: string): string {
   switch (stage) {
     case "create":
@@ -121,12 +124,13 @@ function syncArgs(python: string, lockPath: string, lock: Lock): string[] {
     "--require-hashes",
     "--only-binary",
     ":all:",
-    // The lock of a second index was resolved across both; `uv` would otherwise take a package from the first index that has it.
+    // The lock of a second index is resolved across both; `uv` would otherwise take a package from the first index that has it.
     ...(lock.index === null ? [] : ["--extra-index-url", lock.index, "--index-strategy", "unsafe-best-match"]),
     lockPath,
   ];
 }
 
+/** Make the builder of the environment; nothing is built until `build` is called. */
 export function createBootstrap(options: BootstrapOptions): Bootstrap {
   const { platform, manifest } = options;
   const layout: Layout = layoutOf(options.homeDir);

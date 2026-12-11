@@ -1,3 +1,4 @@
+/** The web preferences the one window is created with. */
 export interface WindowPreferences {
   readonly preload: string;
   readonly contextIsolation: true;

@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 
 import { isRecord, type JobProgress, type Params, type ServerStatus } from "../api.mjs";
 
+/** How an {@link RpcClient} runs its server and how patient it is with it. */
 export interface RpcClientOptions {
   readonly command: string;
   readonly args: readonly string[];
@@ -17,8 +18,8 @@ export interface RpcClientOptions {
   readonly restartWindowMs?: number;
   readonly restartDelayMs?: number;
   /**
-   * How long a server that was started has to answer its first ping. One that
-   * has not by then is killed, and started again as one that died is.
+   * How long a started server has to answer its first ping. One that has
+   * not by then is killed, and started again as one that died is.
    */
   readonly startTimeoutMs?: number;
   /** The longest line, in characters, that is kept while waiting for its end. */
@@ -42,7 +43,7 @@ export class RpcError extends Error {
   }
 }
 
-/** The request had no server to go to, or the server ended before answering it. */
+/** The request has no server to go to, or the server ended before answering it. */
 export class ServerGoneError extends Error {
   constructor(message: string) {
     super(message);
@@ -58,6 +59,7 @@ export class RpcTimeoutError extends Error {
   }
 }
 
+/** The limits and listeners of one request. */
 export interface CallOptions {
   /**
    * Reject the call when it has not been answered by then. For the control
@@ -69,6 +71,7 @@ export interface CallOptions {
   readonly onProgress?: (progress: JobProgress) => void;
 }
 
+/** A request that is sent: its id and the promise of its answer. */
 export interface RpcRequest {
   readonly id: number;
   readonly result: Promise<unknown>;
@@ -93,7 +96,7 @@ const MAX_LINE_LENGTH = 16 * 1024 * 1024;
 
 /**
  * Call `take` with each line of a stream. A line that grows past `maxLength`
- * characters without ending is given up: what was kept of it is let go, the
+ * characters without ending is given up: what is kept of it is let go, the
  * rest of it is passed over as it comes, and `overflow` is told once.
  */
 function onLines(stream: Readable, maxLength: number, take: (line: string) => void, overflow: () => void): void {
@@ -172,17 +175,19 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     this.#killGraceMs = options.killGraceMs ?? 2_000;
   }
 
+  /** How the server stands. */
   get status(): ServerStatus {
     return this.#status;
   }
 
+  /** The process id of the server; null while none runs. */
   get pid(): number | null {
     return this.#child?.pid ?? null;
   }
 
   /**
-   * Start the server unless it is running. A server that had failed is given
-   * its full number of restarts again. Nothing is started after `killNow`.
+   * Start the server unless it is running. A failed server is given its full
+   * number of restarts again. Nothing is started after `killNow`.
    */
   start(): void {
     if (this.#killed || this.#child !== null || this.#stopping !== null) {
@@ -219,6 +224,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     return { id, result };
   }
 
+  /** Send a request and wait for its answer. */
   call(method: string, params?: Params, options: CallOptions = {}): Promise<unknown> {
     return this.request(method, params, options).result;
   }
