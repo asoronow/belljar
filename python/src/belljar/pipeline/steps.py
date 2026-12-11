@@ -12,7 +12,8 @@ The steps depend on one another through the files they read::
     max_projection  the image as it was read, where it has more planes than one
     sharpen         the detection image: its max projection when it is a stack
     estimate        the alignment image: its max projection when it is a stack
-    align           the same image, and the estimate of the section
+    align           the same image, the estimate of the section, and its painted mask
+                    when it has one
     detect          the sharpened detection image, else the image sharpen reads
     count           the detections and the annotation of every section that the
                     review of the alignment has not flagged
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from belljar.io.label_edits import label_edits_path
+from belljar.io.painted_masks import painted_mask_path
 from belljar.io.positions import estimate_file
 from belljar.io.review import read_alignment_review
 from belljar.io.verified_files import file_identity
@@ -209,6 +211,11 @@ def _image_and_estimate(
     given = {alignment.section_name for alignment in params.alignments or []}
     if section.stem not in given:
         inputs["estimate"] = estimate_file(project, section.stem)
+    mask = painted_mask_path(project, section.stem)
+    if mask.is_file():
+        # Stated only when there is one, so that the digest of a section without a mask is
+        # the one it was aligned under.
+        inputs["mask"] = mask
     return inputs
 
 

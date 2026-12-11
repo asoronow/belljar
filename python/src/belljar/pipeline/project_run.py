@@ -491,6 +491,7 @@ _MISSING = {
     "image": "The image of the section is not there.",
     "detection": "The detection image of the section is not there.",
     "estimate": "The section has no estimated position yet.",
+    "mask": "The painted mask of the section is not there.",
     "detections": "The section has no detections yet.",
     "annotation": "The section is not aligned yet.",
 }

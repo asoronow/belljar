@@ -43,6 +43,7 @@ and the dense registration take it.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import TYPE_CHECKING, Protocol
@@ -305,7 +306,9 @@ def align_section(
         cut: Atlas pixels to erase, of the shape of ``atlas``: a cut drawn or
             edited by hand. When given, no cut is searched for, and the atlas
             is cut along it whatever the damage and whether or not
-            ``cut_settings.enabled`` is on. An empty mask asks for no cut.
+            ``cut_settings.enabled`` is on, and the labels are taken from a
+            registration to the cut atlas however it fits: what the caller
+            erased carries no label. An empty mask asks for no cut.
         refine: Applied to the chosen registration to produce the final
             labels and map, before the labels come off the gaps. Without it
             the labels and the map are those of the registration, as they are
@@ -395,7 +398,7 @@ def align_section(
             fit_cut_refit=fit_cut_refit,
             explained_cut=explained_cut,
             explained_cut_refit=explained_cut_refit,
-            margin=cut_settings.fit_margin,
+            margin=math.inf if origin is CutOrigin.SUPPLIED else cut_settings.fit_margin,
         )
         if candidate is not Candidate.FIRST:
             prepared, chosen = {

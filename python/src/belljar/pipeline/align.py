@@ -27,6 +27,7 @@ from belljar.atlas.provider import AtlasProvider
 from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import ADULT
 from belljar.io import model_files
+from belljar.io.painted_masks import read_painted_mask
 from belljar.io.verified_files import (
     RegisteredFileError,
     ensure_file,
@@ -133,7 +134,10 @@ class AlignStep(PipelineStep[AlignParams]):
             if alignment is None:
                 placed = json.loads(planned.inputs["estimate"].read_text(encoding="utf-8"))
                 alignment = SliceAlignment(**placed["alignment"])
-            report = aligner.align_file(planned.inputs["image"], alignment, output_dir, polarity)
+            mask = read_painted_mask(run.project, planned.stem) if "mask" in planned.inputs else []
+            report = aligner.align_file(
+                planned.inputs["image"], alignment, output_dir, polarity, mask=mask
+            )
             check = check_warning(report)
             if check is not None:
                 warnings.append(check)
