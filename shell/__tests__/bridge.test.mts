@@ -50,6 +50,7 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "review.labels.set",
       "view.regions",
       "review.detections.get",
+      "log.get",
     ],
   );
 });

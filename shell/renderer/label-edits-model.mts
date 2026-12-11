@@ -1,19 +1,31 @@
 import { isRecord, type Params } from "../api.mjs";
 import type { Point, Size } from "./viewer-model.mjs";
 
-/** A change to the labels of a section: an area put outside the brain, or given to a region. */
+/**
+ * A change to the labels of a section: an area put outside the brain or given
+ * to a region, or every cortical layer of the section given to the region
+ * directly above it.
+ */
 export type LabelEdit =
   | { readonly kind: "erase"; readonly polygon: readonly Point[] }
-  | { readonly kind: "repaint"; readonly polygon: readonly Point[]; readonly region: number };
+  | { readonly kind: "repaint"; readonly polygon: readonly Point[]; readonly region: number }
+  | { readonly kind: "layers_to_parents" };
 
+/** The edit that gives every cortical layer of a section to its parent region. */
+export const LAYERS_TO_PARENTS: LabelEdit = { kind: "layers_to_parents" };
+
+/** The edits the server keeps for a section, with the limits it sets on them. */
 export interface LabelEdits {
   /** The size of the label map the polygons are given in. */
   readonly size: Size;
   readonly edits: readonly LabelEdit[];
+  /** How many edits a section may have. */
   readonly editsLimit: number;
+  /** How many corners an area may have. */
   readonly verticesLimit: number;
 }
 
+/** A region of the atlas of a project. */
 export interface Region {
   readonly id: number;
   readonly acronym: string;
@@ -25,6 +37,9 @@ function whole(value: unknown): number | null {
 }
 
 function parseEdit(edit: unknown): LabelEdit | null {
+  if (isRecord(edit) && edit["kind"] === "layers_to_parents") {
+    return LAYERS_TO_PARENTS;
+  }
   if (!isRecord(edit) || !Array.isArray(edit["polygon"]) || edit["polygon"].length < 3) {
     return null;
   }
@@ -56,6 +71,13 @@ export function parseLabelEdits(result: unknown): LabelEdits | null {
   return edits.every((edit) => edit !== null) ? { size: { width, height }, edits, editsLimit, verticesLimit } : null;
 }
 
+/** The sentence an answer to a save carries when the edits were kept and something else went wrong, or null. */
+export function parseWarning(result: unknown): string | null {
+  const warning = isRecord(result) ? result["warning"] : null;
+  return typeof warning === "string" && warning !== "" ? warning : null;
+}
+
+/** The regions the server answered with, or null when the answer is not written as that. */
 export function parseRegions(result: unknown): readonly Region[] | null {
   if (!isRecord(result) || !Array.isArray(result["regions"])) {
     return null;
@@ -97,28 +119,51 @@ export function toLabels(at: Point, section: Size, labels: Size): Point {
   return { x: along(at.x, section.width, labels.width), y: along(at.y, section.height, labels.height) };
 }
 
+/** An edit as it is named in the list of edits. */
 export function editText(edit: LabelEdit, regions: readonly Region[]): string {
   if (edit.kind === "erase") {
     return "Erase";
+  }
+  if (edit.kind === "layers_to_parents") {
+    return "Layers to parents";
   }
   const region = regions.find((candidate) => candidate.id === edit.region);
   return `Repaint · ${region?.acronym ?? String(edit.region)}`;
 }
 
+/** Whether the edits on screen differ from the saved ones. */
 export function isDirty(saved: readonly LabelEdit[], now: readonly LabelEdit[]): boolean {
   return JSON.stringify(saved) !== JSON.stringify(now);
 }
 
+/** What `review.labels.set` is asked with to keep the edits of a section. */
 export function saveParams(project: string, section: string, edits: readonly LabelEdit[]): Params {
   return {
     project,
     section,
-    edits: edits.map((edit) => ({
-      kind: edit.kind,
-      polygon: edit.polygon.map((corner) => [corner.x, corner.y]),
-      ...(edit.kind === "repaint" ? { region: edit.region } : {}),
-    })),
+    edits: edits.map((edit) =>
+      edit.kind === "layers_to_parents"
+        ? { kind: edit.kind }
+        : {
+            kind: edit.kind,
+            polygon: edit.polygon.map((corner) => [corner.x, corner.y]),
+            ...(edit.kind === "repaint" ? { region: edit.region } : {}),
+          },
+    ),
   };
+}
+
+/** Whether the edits give the layers of the section to their parents. */
+export function convertsLayers(edits: readonly LabelEdit[]): boolean {
+  return edits.some((edit) => edit.kind === "layers_to_parents");
+}
+
+/**
+ * The edits with the layers given to their parents after them, or without
+ * that edit when they hold it: it is in the list once or not at all.
+ */
+export function layersToggled(edits: readonly LabelEdit[]): readonly LabelEdit[] {
+  return convertsLayers(edits) ? edits.filter((edit) => edit.kind !== "layers_to_parents") : [...edits, LAYERS_TO_PARENTS];
 }
 
 /**

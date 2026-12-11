@@ -10,7 +10,8 @@ const DRAWING = "#ece2cc";
 /**
  * Draw the edits of the labels of a section into a canvas, which is given
  * the shape of the label map: each area filled and outlined in the colour of
- * its kind, and over them the corners of the outline being drawn.
+ * its kind, and over them the corners of the outline being drawn. An edit of
+ * the whole section has no area and is not drawn.
  *
  * @param size - The size of the label map the areas and the corners are given in.
  */
@@ -37,6 +38,9 @@ export function drawLabelEdits(canvas: HTMLCanvasElement, size: Size, edits: rea
   };
   context.lineWidth = 3;
   for (const edit of edits) {
+    if (edit.kind === "layers_to_parents") {
+      continue;
+    }
     // An erased area is dashed as well as coloured, so that the two kinds are told apart without the colour.
     context.setLineDash(edit.kind === "erase" ? [12, 8] : []);
     context.strokeStyle = edit.kind === "erase" ? ERASED : REPAINTED;

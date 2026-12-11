@@ -12,6 +12,7 @@ import { ViewerOverlay, ViewerPane } from "../components/Viewer.js";
 import { useNow } from "../frame/hooks.mjs";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { activityOf } from "../jobs-model.mjs";
+import { isInteractive } from "../key-target.mjs";
 import { createOutlineQueue } from "../outline-queue.mjs";
 import { projectHash } from "../projects-model.mjs";
 import { positionsHash, queued, runText } from "../run-model.mjs";
@@ -55,6 +56,7 @@ function ReviewBanner({ folder }: { readonly folder: string }): ReactElement | n
   const done = useReview((state) => reviewDone(state.sections));
   const buildTiles = useReview((state) => state.buildTiles);
   const failure = useLabelEdits((state) => state.failure);
+  const warning = useLabelEdits((state) => state.warning);
   const dirty = useLabelEdits(editsDirty);
   const job = useJobs((state) => (aligning === null ? undefined : state.jobs.find((candidate) => candidate.id === aligning.id)));
   const cancel = useJobs((state) => state.cancel);
@@ -80,6 +82,9 @@ function ReviewBanner({ folder }: { readonly folder: string }): ReactElement | n
   }
   if (dirty) {
     return <Banner kind="warning" text="Unsaved changes" />;
+  }
+  if (warning !== null) {
+    return <Banner kind="warning" text={warning} />;
   }
   if (problem !== null) {
     return <Banner kind={problem.kind} text={problem.text} />;
@@ -229,6 +234,10 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
         return;
       }
       if (event.key === " ") {
+        // A control with the focus is pressed by Space itself.
+        if (isInteractive(target)) {
+          return;
+        }
         event.preventDefault();
         void say("accepted");
       } else if (event.key === "f" || event.key === "F") {
