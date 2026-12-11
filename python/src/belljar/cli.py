@@ -656,8 +656,7 @@ def _add_align_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Has no effect: a run fails whenever the registration's weights are unavailable. "
-            "The option is accepted so that command lines written for earlier versions still "
-            "run."
+            "The option is accepted so that old command lines that give it still run."
         ),
     )
 
@@ -762,8 +761,8 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         required=True,
         help=(
-            "Directory of the align step's Annotation_<section>.tif files. The .npy files of "
-            "an earlier version and the .pkl files of the desktop app are read as well."
+            "Directory of the align step's Annotation_<section>.tif files. "
+            "Annotation_<section>.npy and Annotation_<section>.pkl files are read as well."
         ),
     )
     cnt.add_argument(
@@ -780,8 +779,8 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="CSV",
         help=(
             "count_results.csv from the count step; several files are added up into one "
-            "table. A file in the layout of earlier versions is read as well, and its rows "
-            "are marked one_level in the rollup column."
+            "table. A file laid out as one block per section and a Totals block is read as "
+            "well, and its rows are marked one_level in the rollup column."
         ),
     )
     col.add_argument(

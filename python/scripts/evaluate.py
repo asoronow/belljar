@@ -240,8 +240,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "count_results.csv of the count step, or collated_results.csv of the collate "
             "step: the rows of a region are added up over its sections and channels. A "
-            "count_results.csv in the layout of earlier versions is read by its Totals table, "
-            "and a CSV table like the hand counts is read as well."
+            "count_results.csv laid out as one block per section and a Totals block is read "
+            "by its Totals table, and a CSV table like the hand counts is read as well."
         ),
     )
     count.add_argument(
