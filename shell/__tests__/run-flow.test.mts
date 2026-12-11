@@ -97,6 +97,18 @@ test("a new project has its first steps ready and the ones that read from others
   assert.equal(nextRow(rows, new Set<RunStep>(["max_projection"]))?.key, "estimate", "sharpening is never the next step");
 });
 
+test("while a stack is not projected the steps that read its image are locked and max projection is next", async () => {
+  const { bridge } = await shell();
+
+  const rows = rowsOf(FOLDER, await status(bridge), null, null, ["detection"]);
+
+  assert.deepEqual(
+    rows.filter((row) => row.action?.kind !== "link" && row.images.length > 0).map((row) => `${row.key}:${row.state}`),
+    ["max_projection:ready", "sharpen:locked", "estimate:ready", "positions:locked", "align:locked", "review:locked", "detect:locked"],
+  );
+  assert.equal(nextRow(rows, NONE)?.key, "max_projection");
+});
+
 test("with no stack in the project a max projection has no row, and nothing waits on it or on sharpening", async () => {
   const { bridge } = await shell({ FAKE_SERVER_STACKS: "0" });
 

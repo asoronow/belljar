@@ -136,7 +136,8 @@ function reviewText(review: ReviewCount): string {
 
 /**
  * The rows of the steps of a project. A row is locked while a step it reads
- * from is done for no section. While a step runs no other can be started, so
+ * from is done for no section, and a step that reads images of which some are
+ * stacks while a stack is not projected. While a step runs no other can be started, so
  * no row offers to. A max projection that applies to no section has no row;
  * a step that needs detection images tells that the project has none. A review
  * needs the user from the moment it has a section to show until every one of
@@ -153,6 +154,9 @@ export function rowsOf(
   const counts = new Map(status.steps.map((step) => [step.step, step]));
   const open = (spec: RowSpec): boolean => status.sectionCount > 0 && spec.needs.every((step) => (counts.get(step)?.done ?? 0) > 0);
   const detection = counts.get("detect")?.total !== 0;
+  const projection = counts.get("max_projection");
+  const unprojected = projection !== undefined && projection.done < projection.total;
+  const waits = (spec: RowSpec): boolean => unprojected && spec.images !== "stacks" && spec.images.some((image) => stacks.includes(image));
   return ROWS.filter((spec) => spec.key !== "max_projection" || counts.get(spec.key)?.total !== 0).map((spec): StepRow => {
     const row = (state: RowState, count: string, action: RowAction | null): StepRow => ({
       key: spec.key,
@@ -187,7 +191,7 @@ export function rowsOf(
     if (running?.step === spec.key) {
       return row(running.started ? "running" : "queued", count, null);
     }
-    if (!open(spec)) {
+    if (!open(spec) || waits(spec)) {
       return row("locked", count, null);
     }
     const action: RowAction = { kind: "run", step: spec.key };
