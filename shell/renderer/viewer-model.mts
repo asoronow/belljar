@@ -232,8 +232,6 @@ export function pictureKey(base: string, revision: number, layers: readonly Laye
 /** A place of an overlay image in the section: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`. */
 export type Affine = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
 
-export const IDENTITY: Affine = [1, 0, 0, 1, 0, 0];
-
 /** The transform that lays an image of one size over a rectangle of the section. */
 export function affineOnto(image: Size, rect: Rect): Affine {
   return [rect.width / image.width, 0, 0, rect.height / image.height, rect.x, rect.y];

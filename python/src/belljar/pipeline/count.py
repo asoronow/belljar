@@ -51,21 +51,15 @@ themselves against that stated size; labels whose file states none, as the
 files of earlier versions do not, are held against the image of the cells.
 Labels less than 16 pixels wide or high are not the labels of a section.
 
-Labels read from an ``.npy`` file that is older than files the align step
-writes for the section, found beside it, are counted with a warning that
-names the files: a later alignment did not replace them.
-
 Files read
 ----------
 The cells of a section are read from ``<section>.json``, which
 :mod:`belljar.io.detection_files` describes, and its labels from
 ``Annotation_<section>.tif``, which :mod:`belljar.io.label_files` describes.
-Where a section has no such file, the one an earlier version wrote is read:
-``<section>.pkl`` for the cells, and ``Annotation_<section>.npy`` or the
-``Annotation_<section>.pkl`` of the desktop app for the labels. A pickle is
-read through :mod:`belljar.io.restricted_pickle`, which runs nothing the
-file names and refuses a file that names anything but arrays and the
-detections of this package.
+Where a section has no label file, ``Annotation_<section>.npy`` or the
+``Annotation_<section>.pkl`` of the desktop app is read. A pickle is read
+through :mod:`belljar.io.restricted_pickle`, which runs nothing the file
+names and refuses a file that names anything but arrays.
 """
 
 from __future__ import annotations
@@ -89,7 +83,7 @@ from belljar.io.count_tables import (
     write_colocalization_table,
     write_count_table,
 )
-from belljar.io.detection_files import read_detection_pickle, read_detections
+from belljar.io.detection_files import read_detections
 from belljar.io.formats import section_stem
 from belljar.io.label_edits import effective_label_pages
 from belljar.io.label_files import (
@@ -104,7 +98,6 @@ from belljar.io.restricted_pickle import load_restricted
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams, CountProjectParams, expect
 from belljar.pipeline.project_run import detection_pixel_size
-from belljar.pipeline.section_alignment import SectionFiles
 from belljar.registration.preprocessing import nearest_index
 from belljar.types import DetectionResult, StepResult
 
@@ -128,7 +121,7 @@ _SECTION_PREFIXES = ("Predictions_", "Annotation_")
 
 # The extensions a section's file may have, the one this version writes first: of two files
 # of one section, the first listed is read.
-_PREDICTION_SUFFIXES = (".json", ".pkl")
+_PREDICTION_SUFFIXES = (".json",)
 _ANNOTATION_SUFFIXES = (".tif", ".npy", ".pkl")
 
 _LABELS_LISTED = 10
@@ -138,7 +131,6 @@ _SIDES = 4
 _SIDE_NAMES = {UNKNOWN_SIDE: "unknown", LEFT_SIDE: "left", RIGHT_SIDE: "right"}
 _SIDE_ORDER = (LEFT_SIDE, RIGHT_SIDE, UNKNOWN_SIDE)
 
-_ANNOTATION_PREFIX = "Annotation_"
 _MIN_LABEL_SIDE = 16
 # Pixels of the labels gone through at once where their areas are counted.
 _BAND_PIXELS = 1 << 22
@@ -324,55 +316,6 @@ def one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
     """
     (w, h), (W, H) = sorted((one, other), key=lambda size: size[0] * size[1])  # noqa: N806
     return (w - 1) * H < (h + 1) * W and (h - 1) * W < (w + 1) * H
-
-
-def stale_array_labels(annotations: Path) -> list[str]:
-    """Files of a later alignment beside the ``.npy`` labels of a section.
-
-    The align step removes the ``.npy`` labels an earlier version left of a
-    section once it has written the section whole, so such labels beside
-    newer files of the step are not the labels of that alignment.
-
-    Args:
-        annotations: The file the labels of a section were read from.
-
-    Returns:
-        Names of the files the align step writes for the section that are
-        in the same directory and were written after ``annotations``; empty
-        for a file that is no ``Annotation_<section>.npy``.
-    """
-    stem = annotations.stem
-    if annotations.suffix.lower() != ".npy" or not stem.startswith(_ANNOTATION_PREFIX):
-        return []
-    try:
-        files = SectionFiles(annotations.parent, stem[len(_ANNOTATION_PREFIX) :])
-    except ValueError:
-        return []
-    written = annotations.stat().st_mtime_ns
-    return sorted(
-        path.name
-        for path in files.paths.values()
-        if path.is_file() and path.stat().st_mtime_ns > written
-    )
-
-
-def load_predictions(path: Path) -> list[DetectionResult]:
-    """Read the cells of a section from its prediction file.
-
-    Args:
-        path: ``<section>.json`` as the detect step writes it, or
-            ``<section>.pkl`` as an earlier version did.
-
-    Raises:
-        belljar.io.restricted_pickle.ForbiddenPickle: If a ``.pkl`` file
-            names anything but the detections of this package; nothing it
-            names has been run.
-        ValueError: If the file does not hold the detections of an image.
-        OSError: If the file cannot be read.
-    """
-    if path.suffix.lower() == ".pkl":
-        return read_detection_pickle(path)
-    return read_detections(path)
 
 
 @dataclass
@@ -697,10 +640,9 @@ class CountStep(PipelineStep[CountParams]):
             progress.report(i, total, f"Counting {section_name}", section=section_name)
 
             try:
-                detections = load_predictions(pred_path)
+                detections = read_detections(pred_path)
                 annotation = load_annotation(ann_path)
                 check_one_image(pred_path, detections, ann_path, annotation)
-                newer = stale_array_labels(ann_path)
                 counts = count_section(
                     section_name,
                     detections,
@@ -717,11 +659,6 @@ class CountStep(PipelineStep[CountParams]):
                 logger.exception("Counting failed for %s", section_name)
                 continue
             counted.append(counts)
-            if newer:
-                warnings.append(
-                    f"{section_name}: {ann_path.name} is older than {', '.join(newer)} beside it; "
-                    "the labels counted are not those of the alignment that wrote those files"
-                )
             if counts.unnamed_labels:
                 warnings.append(_unnamed_warning(section_name, counts))
 
@@ -790,7 +727,7 @@ class CountStep(PipelineStep[CountParams]):
             progress.raise_if_cancelled()
             progress.report(index, total, f"Counting {planned.stem}", section=planned.stem)
             try:
-                predictions = load_predictions(planned.inputs["detections"])
+                predictions = read_detections(planned.inputs["detections"])
                 annotation, sides = effective_label_pages(run.project, planned.stem)
                 check_one_image(
                     planned.inputs["detections"],

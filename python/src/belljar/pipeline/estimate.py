@@ -38,7 +38,6 @@ from belljar.pipeline.progress import StepCancelled
 from belljar.pipeline.project_run import (
     edited_alignments,
     estimate_file,
-    forget_edits,
 )
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import ADULT_POSITION_ATLAS, StepResult
@@ -349,15 +348,9 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         shown = SLICE_OF_SETTING[run.project.state.settings.hemispheres]
         alignments = _alignments_for(model, predictions, params.uncertainty, shown)
-        kept: list[str] = []
-        if params.discard_edits:
-            forget_edits(run.project)
-        else:
-            edited = edited_alignments(run.project)
-            kept = [a["section_name"] for a in alignments if a["section_name"] in edited]
-            alignments = [
-                {**edited.get(a["section_name"], a), "hemisphere": shown} for a in alignments
-            ]
+        edited = edited_alignments(run.project)
+        kept = [a["section_name"] for a in alignments if a["section_name"] in edited]
+        alignments = [{**edited.get(a["section_name"], a), "hemisphere": shown} for a in alignments]
         table = _table(
             alignments,
             model_path,

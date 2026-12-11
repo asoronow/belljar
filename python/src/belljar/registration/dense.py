@@ -27,9 +27,8 @@ several atlas inputs repeats none of it.
                         together.
     register_dense      The feature field, the polish and the labels.
 
-:func:`register_once` runs the three in a row for a section that is
-registered once. A section registered again, to a changed atlas slice, under
-another mask and from the affine already found, shares the rest::
+A section registered again, to a changed atlas slice, under another mask and
+from the affine already found, shares the rest::
 
     section = prepare_section(tissue, mask, extractor, settings)
     first = prepare(section, atlas, atlas_labels, extractor, settings)
@@ -60,15 +59,13 @@ import SimpleITK as sitk
 import torch
 
 from belljar.config import DenseRegistrationConfig
-from belljar.registration.features import load_dinov2_extractor, reduce_pair
+from belljar.registration.features import reduce_pair
 from belljar.registration.field import field_to_displacement, optimise_field
 from belljar.registration.labels import folding_share, resample_labels, smooth_labels
 from belljar.registration.outline import outline_affine
 from belljar.registration.polish import polish_transform
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
@@ -83,11 +80,9 @@ __all__ = [
     "Prepared",
     "SectionInput",
     "finish_registration",
-    "load_feature_extractor",
     "prepare",
     "prepare_section",
     "register_dense",
-    "register_once",
     "transform_before_polish",
 ]
 
@@ -182,31 +177,6 @@ class DenseResult:
     atlas_labels: NDArray[np.uint32]
     folding: float
     used_affine_fallback: bool
-
-
-def load_feature_extractor(
-    weights_path: Path | str,
-    settings: DenseRegistrationConfig | None = None,
-    device: str | torch.device | None = None,
-) -> FeatureExtractor:
-    """Load the feature model as the settings ask for it.
-
-    Args:
-        weights_path: The weights file of the feature model, the ``dinov2``
-            path of
-            :func:`belljar.registration.weights.ensure_registration_weights`.
-        settings: Registration settings; the defaults when omitted.
-            ``feature_long_side`` is read here.
-        device: Device to run the model on, as
-            :func:`belljar.registration.features.load_dinov2_extractor` takes
-            it.
-
-    Returns:
-        The extractor to hand to :func:`prepare_section` and :func:`prepare`.
-    """
-    if settings is None:
-        settings = DenseRegistrationConfig()
-    return load_dinov2_extractor(weights_path, device=device, long_side=settings.feature_long_side)
 
 
 def prepare_section(
@@ -491,23 +461,6 @@ def transform_before_polish(
     if settings.feature_field:
         transform.AddTransform(_feature_field_transform(prepared, settings))
     return transform
-
-
-def register_once(
-    tissue: GreyImage,
-    mask: BoolImage,
-    atlas: GreyImage,
-    atlas_labels: NDArray[np.integer],
-    extractor: FeatureExtractor | None,
-    settings: DenseRegistrationConfig | None = None,
-) -> DenseResult:
-    """Register a section to an atlas slice in one call.
-
-    Runs :func:`prepare_section`, :func:`prepare` and :func:`register_dense`
-    in a row, with their arguments and their errors.
-    """
-    section = prepare_section(tissue, mask, extractor, settings)
-    return register_dense(prepare(section, atlas, atlas_labels, extractor, settings), settings)
 
 
 def _shape(image: NDArray) -> tuple[int, int]:

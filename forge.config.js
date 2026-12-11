@@ -33,7 +33,6 @@ module.exports = {
 			/^\/tsconfig\.json$/,
 			/^\/forge\.config\.js$/,
 			/^\/package-lock\.json$/,
-			/^\/yarn\.lock$/,
 			/^\/README\.md$/,
 			/^\/LICENSE$/,
 		],

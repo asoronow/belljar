@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { parseTileUrl } from "../main/tiles.mjs";
 import {
-  IDENTITY,
   KEPT_BYTES,
   KEPT_TILES,
   MAX_SCALE,
@@ -213,7 +212,7 @@ test("an overlay is placed in the section and follows the view on the screen", (
 
   assert.deepEqual(onto, [10, 0, 0, 10, 0, 0]);
   assert.deepEqual(screenAffine(view, VIEWER, onto), [5, 0, 0, 5, -250, -250]);
-  assert.deepEqual(screenAffine(view, VIEWER, IDENTITY), [0.5, 0, 0, 0.5, -250, -250]);
+  assert.deepEqual(screenAffine(view, VIEWER, [1, 0, 0, 1, 0, 0]), [0.5, 0, 0, 0.5, -250, -250]);
   assert.deepEqual(screenAffine(view, VIEWER, [0, 2, -2, 0, 1500, 1100]), [0, 1, -1, 0, 500, 300], "a quarter turn about the centre");
   assert.equal(cssMatrix([5, 0, 0, 5, -250, -250.5]), "matrix(5, 0, 0, 5, -250, -250.5)");
   assert.equal(cssMatrix([1 / 3, 0, 0, 1e-9, 0, 0]), "matrix(0.333333, 0, 0, 0, 0, 0)", "no exponent, which CSS would not read");

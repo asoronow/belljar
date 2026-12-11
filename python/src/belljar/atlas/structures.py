@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from skimage import measure
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -67,34 +66,6 @@ def mask_slice_by_region(
     masked_annotation = np.where(keep_mask, annotation_slice, 0).astype(np.uint32)
 
     return masked_atlas, masked_annotation
-
-
-def add_outlines(
-    annotation_slice: NDArray,
-    color_annotation: NDArray,
-) -> NDArray:
-    """Add white outlines between unique regions in the annotation.
-
-    Args:
-        annotation_slice: 2D annotation image (uint32 region IDs).
-        color_annotation: 2D RGB color image to draw outlines on.
-
-    Returns:
-        Color image with region boundary outlines drawn in black.
-    """
-    result = color_annotation.copy()
-    unique_ids = np.unique(annotation_slice)
-
-    for region_id in unique_ids:
-        if region_id == 0:
-            continue
-        contours = measure.find_contours(annotation_slice == region_id, 0.5)
-        for contour in contours:
-            rows = np.clip(contour[:, 0].astype(np.int32), 0, result.shape[0] - 1)
-            cols = np.clip(contour[:, 1].astype(np.int32), 0, result.shape[1] - 1)
-            result[rows, cols] = 0
-
-    return result
 
 
 def colorize_annotation(

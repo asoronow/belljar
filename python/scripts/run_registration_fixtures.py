@@ -32,7 +32,7 @@ Output directory:
     settings.json         what identifies the run, which a resume is held to
     work/<group>/         the section images, hand-drawn labels and tissue masks handed over
     aligned/<group>/      the files of the align step
-    scores/<group>/       sections.csv and summary.json of ``belljar evaluate align``
+    scores/<group>/       sections.csv and summary.json of ``evaluate.py align``
     sections.csv          one row per section: what it scored, what the previous version did
     floors.json           every floor with its measured value, its bound and whether it holds
     floors.md             the same as a table, with the check flags and the timing
@@ -117,7 +117,6 @@ from pydantic import ValidationError
 import belljar
 from belljar.atlas.factory import create_atlas_provider
 from belljar.config import BelljarConfig
-from belljar.evaluation.align_run import evaluate_align, write_evaluation
 from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import load_annotation
@@ -125,6 +124,7 @@ from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
 from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment
+from belljar_dev.align_run import evaluate_align, write_evaluation
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence

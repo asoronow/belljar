@@ -1,4 +1,4 @@
-"""Scores of an alignment and of counts: the measures, an align run, and ``belljar evaluate``."""
+"""Scores of an alignment and of counts: the measures, an align run, and ``evaluate.py``."""
 
 from __future__ import annotations
 
@@ -9,20 +9,20 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from belljar.cli import main
 from belljar.config import BelljarConfig
-from belljar.evaluation.align_run import (
+from belljar.evaluation.measures import SectionMeasures, coverage, outline_dice, section_measures
+from belljar.evaluation.structures import StructureGroups
+from belljar_dev.align_run import (
     GROUND_TRUTH_COLUMNS,
     SECTION_COLUMNS,
     evaluate_align,
     structure_column,
 )
-from belljar.evaluation.measures import SectionMeasures, coverage, outline_dice, section_measures
-from belljar.evaluation.metrics import (
+from belljar_dev.metrics import (
     compare_paired,
     layer_accuracy,
 )
-from belljar.evaluation.structures import StructureGroups
+from evaluate import main
 from tests import alignment_synthetic as world
 from tests import evaluation_synthetic as syn
 
@@ -162,7 +162,6 @@ class TestEvaluateAlign:
             [
                 "--config",
                 config,
-                "evaluate",
                 "align",
                 "--align-dir",
                 str(synthetic_align_run.output_dir),
@@ -211,7 +210,6 @@ class TestEvaluateCount:
             [
                 "--config",
                 config,
-                "evaluate",
                 "count",
                 "--counts",
                 str(counts),

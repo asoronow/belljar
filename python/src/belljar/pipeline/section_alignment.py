@@ -29,10 +29,7 @@ Files
     tiled and compressed TIFF that names its atlas, the size of the image,
     the hemisphere and, when it was given, the size of a pixel. A second
     image in it holds the side of the atlas each pixel maps to.
-    :mod:`belljar.io.label_files` describes it. A version of this package
-    that wrote ``Annotation_<section>.npy`` in its place left a bare array
-    of the same ids; such a file is removed once the files of its section
-    are written whole again, and not before.
+    :mod:`belljar.io.label_files` describes it.
 ``Atlas_<section>.png``
     The atlas reference slice laid on the image as the labels were: for the
     dense registration through its final map, so that the two match pixel
@@ -235,8 +232,6 @@ _FILE_KINDS = {
     "Report": "json",
     _LABELS: LABEL_FILE_EXTENSION,
 }
-# The extension the labels of a section had before they were a TIFF.
-_EARLIER_LABELS = "npy"
 
 
 class Method(str, Enum):
@@ -567,13 +562,9 @@ class SectionFiles:
             kind: output_dir / f"{kind}_{name}.{extension}"
             for kind, extension in _FILE_KINDS.items()
         }
-        self._earlier_labels = output_dir / f"{_LABELS}_{name}.{_EARLIER_LABELS}"
 
     def remove(self) -> None:
         """Remove every file of the section, whichever run wrote it, and every part file.
-
-        Labels an earlier version left of the section as an array file stay:
-        they are the labels of the section until others are written whole.
 
         Raises:
             OSError: If a file is there and cannot be removed.
@@ -586,9 +577,8 @@ class SectionFiles:
         """Put the files of the section in place, or none of them.
 
         Every file is written beside its place first. The files are then
-        moved into place, the labels last, and labels an earlier version
-        left of the section as an array file are removed. If anything fails
-        on the way, every file of the section is removed again.
+        moved into place, the labels last. If anything fails on the way,
+        every file of the section is removed again.
 
         Args:
             contents: What each file holds, by its kind. The kinds a section
@@ -612,7 +602,6 @@ class SectionFiles:
                 part_path(self.paths[kind]).write_bytes(contents[kind])
             for kind in kinds:
                 os.replace(part_path(self.paths[kind]), self.paths[kind])
-            self._earlier_labels.unlink(missing_ok=True)
             complete = True
         finally:
             if not complete:

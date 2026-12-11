@@ -445,19 +445,19 @@ def _touch(directory, names):
 
 def test_pair_section_files_returns_pairs_in_stem_order(tmp_path):
     stems = ["s05", "s01", "s03", "s02", "s04"]
-    pred_dir = _touch(tmp_path / "pred", [f"{s}.pkl" for s in stems])
+    pred_dir = _touch(tmp_path / "pred", [f"{s}.json" for s in stems])
     ann_dir = _touch(tmp_path / "ann", [f"{s}.npy" for s in stems])
 
     pairs = pair_section_files(pred_dir, ann_dir)
 
     assert [stem for stem, _, _ in pairs] == ["s01", "s02", "s03", "s04", "s05"]
-    assert [p.name for _, p, _ in pairs] == [f"s0{i}.pkl" for i in range(1, 6)]
+    assert [p.name for _, p, _ in pairs] == [f"s0{i}.json" for i in range(1, 6)]
     assert [a.name for _, _, a in pairs] == [f"s0{i}.npy" for i in range(1, 6)]
 
 
 def test_pair_section_files_rejects_orphan_and_never_pairs_by_position(tmp_path):
     stems = ["s01", "s02", "s03", "s04", "s05"]
-    pred_dir = _touch(tmp_path / "pred", [f"{s}.pkl" for s in stems + ["orphan"]])
+    pred_dir = _touch(tmp_path / "pred", [f"{s}.json" for s in stems + ["orphan"]])
     ann_dir = _touch(tmp_path / "ann", [f"{s}.npy" for s in stems])
 
     with pytest.raises(SectionPairingError) as excinfo:

@@ -83,13 +83,6 @@ export interface ProjectRow {
   readonly action: RowAction | null;
 }
 
-export interface StripStep {
-  readonly label: string;
-  readonly count: string;
-  readonly state: CellState;
-  readonly mark: Mark;
-}
-
 export interface ProjectSettings {
   readonly pixelSizeUm: number | null;
   /** Whether the sections have a second image their cells are detected in. */
@@ -140,7 +133,6 @@ const MARKS = {
   unreadable: { tone: "fail", icon: "cross", word: "UNREADABLE" },
   checking: { tone: "plain", icon: "busy", word: "CHECKING" },
   unknown: { tone: "plain", icon: "ring", word: "UNKNOWN" },
-  pending: { tone: "plain", icon: "ring", word: "PENDING" },
 } as const satisfies Record<string, Mark>;
 
 function count(value: unknown): number | null {
@@ -369,25 +361,6 @@ export async function eachLimited<Item>(
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, work));
-}
-
-const STRIP_MARKS: Readonly<Record<CellState, Mark>> = {
-  done: MARKS.done,
-  failed: MARKS.failed,
-  partial: MARKS.inProgress,
-  empty: MARKS.pending,
-};
-
-export function stripOf(status: ProjectStatus): readonly StripStep[] {
-  return countedSteps(status).map((step) => {
-    const state = cellOf(step);
-    return {
-      label: step.label,
-      count: `${String(step.done)} / ${String(step.total)}`,
-      state,
-      mark: STRIP_MARKS[state],
-    };
-  });
 }
 
 export function projectMeta(status: ProjectStatus, settings: ProjectSettings | null): string {

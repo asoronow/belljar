@@ -14,7 +14,6 @@ import {
   projectMeta,
   rowOf,
   standingAfter,
-  stripOf,
   type ProjectStatus,
 } from "../renderer/projects-model.mjs";
 
@@ -243,21 +242,6 @@ test("a project not yet asked about offers nothing", () => {
 
 test("a row takes the name the project has now over the one it was listed under", () => {
   assert.equal(rowOf({ ...RECENT, name: "Old name" }, status([])).name, "Brain 6");
-});
-
-test("the strip gives each step its done count and a mark", () => {
-  const strip = stripOf(status([[10, 0], [4, 0], [7, 3]]));
-
-  assert.deepEqual(
-    strip.map((step) => [step.label, step.count, step.mark.word]),
-    [
-      ["Max projection", "10 / 10", "DONE"],
-      ["Estimate", "7 / 10", "FAILED"],
-      ["Align", "0 / 10", "PENDING"],
-      ["Detect", "0 / 10", "PENDING"],
-      ["Count", "0 / 10", "PENDING"],
-    ],
-  );
 });
 
 test("the meta line tells the sections and the settings in words", () => {

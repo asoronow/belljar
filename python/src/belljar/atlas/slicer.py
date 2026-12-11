@@ -90,40 +90,6 @@ def slice_3d_volume(
     return slice_2d
 
 
-def slice_atlas_and_annotation(
-    atlas: NDArray,
-    annotation: NDArray,
-    z_position: float,
-    x_angle: float = 0.0,
-    y_angle: float = 0.0,
-    z_angle: float = 0.0,
-) -> tuple[NDArray, NDArray]:
-    """Slice both atlas and annotation volumes at the same position/angles.
-
-    Uses linear interpolation for the atlas image and nearest-neighbor
-    for the annotation volume to preserve label integrity. The atlas slice
-    keeps the dtype of ``atlas``.
-
-    Args:
-        atlas: 3D atlas reference volume (uint8, see AtlasProvider.reference).
-        annotation: 3D annotation volume (uint32 region IDs).
-        z_position: AP position.
-        x_angle: X tilt in degrees.
-        y_angle: Y tilt in degrees.
-        z_angle: In-plane rotation in degrees.
-
-    Returns:
-        Tuple of (atlas_slice, annotation_slice).
-    """
-    atlas_slice = slice_3d_volume(atlas, z_position, x_angle, y_angle, z_angle, order=1)
-
-    annotation_slice = slice_3d_volume(
-        annotation, z_position, x_angle, y_angle, z_angle, order=0
-    ).astype(np.uint32)
-
-    return atlas_slice, annotation_slice
-
-
 def slice_3d_volume_linear(
     volume: NDArray,
     z_position: float,
@@ -167,31 +133,3 @@ def slice_3d_volume_linear(
     rows_inside, columns_inside = np.nonzero(inside)
     slice_2d[inside] = volume[planes[inside], rows_inside, columns_inside]
     return slice_2d
-
-
-def slice_atlas_and_annotation_linear(
-    atlas: NDArray,
-    annotation: NDArray,
-    z_position: float,
-    x_angle: float = 0.0,
-    y_angle: float = 0.0,
-) -> tuple[NDArray, NDArray]:
-    """Slice the atlas and the annotation along one plane of the linear tilt model.
-
-    Both volumes are sampled at the nearest plane, as
-    :func:`slice_3d_volume_linear` does it.
-
-    Args:
-        atlas: 3D atlas reference volume.
-        annotation: 3D annotation volume on the same grid.
-        z_position: AP position of the slice at its first row and column.
-        x_angle: Tilt along the columns in degrees.
-        y_angle: Tilt along the rows in degrees.
-
-    Returns:
-        The atlas slice, of the dtype of ``atlas``, and the annotation slice
-        as uint32.
-    """
-    atlas_slice = slice_3d_volume_linear(atlas, z_position, x_angle, y_angle)
-    annotation_slice = slice_3d_volume_linear(annotation, z_position, x_angle, y_angle)
-    return atlas_slice, annotation_slice.astype(np.uint32)

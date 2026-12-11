@@ -338,29 +338,10 @@ def layer_boundary_distances(
     )
 
 
-def boundary_amplitude(mask: BoolImage, sigma: float) -> float | None:
-    """Mean distance between a region's outline and a smoothed copy of it.
-
-    Smooths the region with a Gaussian, counts the pixels the smoothing flips
-    and divides by the length of the smoothed outline. Staircase edges and
-    ripples finer than ``sigma`` raise it; the overall shape does not.
-
-    Args:
-        mask: Boolean image of the region.
-        sigma: Smoothing scale in pixels.
-
-    Returns:
-        Amplitude in pixels, or None when the region has fewer than 400 pixels
-        or vanishes when smoothed.
-    """
-    require_images(mask=mask)
-    return _boundary_amplitude(mask, sigma)
-
-
 def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) -> float | None:
     """Fine staircase amplitude of the cortical layer boundaries.
 
-    Averages ``boundary_amplitude`` over the five regions that run from the
+    Averages the boundary amplitude over the five regions that run from the
     pia down to the bottom of each cortical layer in turn, so every layer
     interface is measured once as the lower edge of one region.
 
