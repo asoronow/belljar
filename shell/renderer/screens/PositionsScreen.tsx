@@ -8,6 +8,7 @@ import { Checkbox } from "../components/Checkbox.js";
 import { KeyLegend, type KeyHint } from "../components/KeyLegend.js";
 import { SegmentedChoice } from "../components/SegmentedChoice.js";
 import { ScreenHeading } from "../frame/Screen.js";
+import { isInteractive } from "../key-target.mjs";
 import {
   acceptedText,
   allAccepted,
@@ -39,11 +40,8 @@ const KEYS: readonly KeyHint[] = [
   { keys: ["↑", "↓"], label: "Position" },
 ];
 
-/** The controls that answer the keys of the screen themselves while they have the focus. */
+/** The controls that answer the keys of the screen themselves while they have the focus, the arrows among them. */
 const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .viewer';
-
-/** The controls Space presses while they have the focus; the arrows are not theirs. */
-const PRESSED = "button, a[href]";
 
 const FADE = { duration: 0.12 } as const;
 
@@ -114,7 +112,8 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       if (event.altKey || event.ctrlKey || event.metaKey || focused?.closest(OWN_KEYS) != null) {
         return;
       }
-      if (event.key === " " && focused?.closest(PRESSED) != null) {
+      // A control with the focus is pressed by Space itself; the arrows are not its own.
+      if (event.key === " " && isInteractive(target)) {
         return;
       }
       const asked = keyMove(event.key);
