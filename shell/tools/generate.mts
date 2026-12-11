@@ -8,8 +8,7 @@ import { brokenLinks, moduleOf, renderPage, type RenderedPage } from "./guide.mj
 /**
  * Write what the window loads of the guide and the credits, as modules under
  * `shell/renderer/generated`: the window is given scripts of its own origin
- * and cannot fetch a file, so each page is a module that exports its tree
- * of elements and text.
+ * and cannot fetch a file, so each page is a module that exports its HTML.
  */
 
 export interface Guide {
@@ -106,7 +105,7 @@ export async function generate(appRoot: string): Promise<void> {
     ),
   );
   for (const page of guide.pages) {
-    await writeFile(join(out, "guide", `${page.slug}.mjs`), moduleOf("nodes", page.nodes));
+    await writeFile(join(out, "guide", `${page.slug}.mjs`), moduleOf("html", page.html));
   }
   if (guide.images.length > 0) {
     await mkdir(join(out, "guide-images"), { recursive: true });

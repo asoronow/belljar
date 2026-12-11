@@ -5,7 +5,7 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promi
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { LATEST_NAME, RELEASES_URL, platformFolder } from "../main/updates.mjs";
+import { LATEST_NAME, installerName, platformFolder } from "../main/updates.mjs";
 
 const BUCKET_RELEASES = "gs://belljar_updates/releases";
 
@@ -31,8 +31,8 @@ function only(made: readonly string[], test: (name: string) => boolean, what: st
 /**
  * What the folder of a platform holds after a release, of the files a build
  * made. On Windows it is the feed Squirrel wrote; elsewhere the installer
- * under a name that carries its version, and the `latest.json` that points
- * the app at it.
+ * under a name that carries its version, and the `latest.json` that tells
+ * the app of that version.
  */
 export function feedFiles(platform: string, arch: string, version: string, made: readonly string[]): readonly FeedFile[] {
   if (platform === "win32") {
@@ -42,12 +42,11 @@ export function feedFiles(platform: string, arch: string, version: string, made:
       { from: only(made, (name) => name === "RELEASES", "RELEASES"), name: "RELEASES", feed: true },
     ];
   }
-  const extension = platform === "darwin" ? ".dmg" : ".deb";
-  const name = `Belljar-${version}-${arch}${extension}`;
-  const url = `${RELEASES_URL}/${platformFolder(platform, arch)}/${name}`;
+  const name = installerName(platform, arch, version);
+  const extension = name.slice(name.lastIndexOf("."));
   return [
     { from: only(made, (file) => file.endsWith(extension), extension), name, feed: false },
-    { from: null, name: LATEST_NAME, content: `${JSON.stringify({ version, url }, null, 2)}\n`, feed: true },
+    { from: null, name: LATEST_NAME, content: `${JSON.stringify({ version }, null, 2)}\n`, feed: true },
   ];
 }
 

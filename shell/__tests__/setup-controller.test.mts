@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import type { InvokeOutcome, Progress, ShellApi } from "../api.mjs";
-import type { AgeRange } from "../renderer/ages.mjs";
+import type { AgeRange } from "../shared/ages.mjs";
 import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
 import { STALL_MS, viewOf } from "../renderer/setup-model.mjs";
 import { harness, watcher, type Harness } from "./setup-harness.mjs";
@@ -308,19 +308,17 @@ test("one setup builds the environment, then fetches the atlas, then the models,
   await settled();
   assert.equal(viewOf(controller.state()).needed, true);
 
-  made.report("install 1 4", 500);
+  made.report("install", 500);
   assert.equal(controller.state().build, null, "no build runs yet");
   controller.setUp();
   controller.setUp();
   assert.deepEqual(line(), ["Starting", "0:00", null]);
-  made.report("download 11000000 22000000", 375);
-  assert.deepEqual(line(), ["Downloading", "11 MB of 22 MB", 0.125]);
-  made.report("unpack", 250);
+  made.report("create", 0);
   clock += 7000;
   controller.tick();
-  assert.deepEqual(line(), ["Unpacking", "0:07", null]);
-  made.report("install 53 106", 750);
-  assert.deepEqual(line(), ["Installing packages", "53 of 106", 0.25]);
+  assert.deepEqual(line(), ["Preparing", "0:07", null]);
+  made.report("install", 200);
+  assert.deepEqual(line(), ["Installing packages", "0:00", null]);
 
   made.end("ready");
   await until(() => controller.state().run === null, "the end of the setup");
@@ -336,7 +334,7 @@ test("a build that tells nothing for too long has stalled, and a retry stops it 
   const { controller } = follow(made.shell, () => clock);
   await settled();
   controller.setUp();
-  made.report("install 53 106", 600);
+  made.report("install", 600);
 
   clock += STALL_MS;
   controller.tick();
@@ -345,7 +343,7 @@ test("a build that tells nothing for too long has stalled, and a retry stops it 
   controller.tick();
   assert.deepEqual(viewOf(controller.state()).banner, { kind: "stalled", text: "Setup has stalled" });
   assert.equal(viewOf(controller.state()).summary.word, "STALLED");
-  made.report("install 54 106", 610);
+  made.report("install", 610);
   assert.equal(viewOf(controller.state()).banner?.kind, "progress", "a build that is heard of again has not stalled");
 
   controller.retry();

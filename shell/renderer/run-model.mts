@@ -1,6 +1,5 @@
-import type { Progress, StepMethod } from "../api.mjs";
+import { isRecord, type Progress, type StepMethod } from "../api.mjs";
 import { alignmentHash } from "./alignment-model.mjs";
-import { isRecord } from "./json.mjs";
 import { OPTIONAL_STEPS, type ProjectStatus, type ReviewCount } from "./projects-model.mjs";
 import { formatElapsed, type Mark } from "./setup-model.mjs";
 

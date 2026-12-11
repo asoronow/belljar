@@ -10,7 +10,8 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 
 import { isRecord } from "../api.mjs";
-import { DEFAULTS_FIELDS, isChanged, parseDefaults, readRefusal, refusalFor, shownFields } from "../renderer/defaults-model.mjs";
+import { isChanged, parseDefaults, readRefusal, refusalFor, shownFields } from "../renderer/defaults-model.mjs";
+import { DEFAULTS_FIELDS } from "../shared/defaults-fields.mjs";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "settings-contract.json");
 const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");

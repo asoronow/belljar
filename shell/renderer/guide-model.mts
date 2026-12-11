@@ -1,4 +1,4 @@
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 
 export interface GuidePage {
   readonly slug: string;
@@ -72,94 +72,8 @@ export function pageModule(page: GuidePage): string {
   return `./generated/guide/${page.slug}.mjs`;
 }
 
-/** A piece of a page: text, or an element with its attributes and what it holds. */
-export type GuideNode = string | readonly [tag: string, attributes: Readonly<Record<string, string>>, children: readonly GuideNode[]];
-
-/** The elements a page is made of, each with the attributes it may carry. */
-const ELEMENTS: Readonly<Record<string, readonly string[]>> = {
-  a: ["href", "class", "aria-label"],
-  blockquote: [],
-  br: [],
-  code: [],
-  em: [],
-  h2: ["id"],
-  h3: ["id"],
-  h4: ["id"],
-  h5: ["id"],
-  h6: ["id"],
-  hr: [],
-  img: ["src", "alt"],
-  li: [],
-  ol: ["start"],
-  p: [],
-  pre: [],
-  s: [],
-  span: ["class"],
-  strong: [],
-  table: [],
-  tbody: [],
-  td: [],
-  th: [],
-  thead: [],
-  tr: [],
-  ul: [],
-};
-
-const IMAGE_SOURCE = /^generated\/guide-images\/[A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g)$/;
-const CLASS = /^guide-[a-z-]+$/;
-
-export function isGuideElement(tag: string): boolean {
-  return Object.hasOwn(ELEMENTS, tag);
-}
-
-/**
- * Whether an element of a page may carry an attribute with a value: a link
- * leads into the guide, an image comes from the images of the guide, an id
- * and a class are the guide's own.
- */
-export function attributeAllowed(tag: string, name: string, value: string): boolean {
-  if (!isGuideElement(tag) || !(ELEMENTS[tag] ?? []).includes(name)) {
-    return false;
-  }
-  switch (name) {
-    case "href":
-      return value.startsWith(`${GUIDE_HASH}/`);
-    case "src":
-      return IMAGE_SOURCE.test(value);
-    case "id":
-      return value.startsWith(ANCHOR_PREFIX) && NAME.test(value.slice(ANCHOR_PREFIX.length));
-    case "class":
-      return CLASS.test(value);
-    case "start":
-      return /^\d+$/.test(value);
-    default:
-      return true;
-  }
-}
-
-function isNode(value: unknown): value is GuideNode {
-  if (typeof value === "string") {
-    return true;
-  }
-  if (!Array.isArray(value) || value.length !== 3) {
-    return false;
-  }
-  const [tag, attributes, children]: unknown[] = value;
-  return (
-    typeof tag === "string" &&
-    isGuideElement(tag) &&
-    isRecord(attributes) &&
-    Object.entries(attributes).every(([name, held]) => typeof held === "string" && attributeAllowed(tag, name, held)) &&
-    Array.isArray(children) &&
-    children.every(isNode)
-  );
-}
-
-/**
- * The tree of a page from its module; null when the module holds anything but
- * the elements and attributes of a page.
- */
-export function nodesOf(module: unknown): readonly GuideNode[] | null {
-  const nodes = isRecord(module) ? module["nodes"] : null;
-  return Array.isArray(nodes) && nodes.every(isNode) ? nodes : null;
+/** The HTML of a page from its module; null when the module holds none. */
+export function htmlOf(module: unknown): string | null {
+  const html = isRecord(module) ? module["html"] : null;
+  return typeof html === "string" ? html : null;
 }

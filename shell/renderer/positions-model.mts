@@ -1,4 +1,4 @@
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 import type { Mark } from "./setup-model.mjs";
 
 /** What of its atlas slice a section shows: all of it, the cerebrum alone, or all but the cerebrum. */

@@ -1,6 +1,5 @@
-import type { Params } from "../api.mjs";
-import { isRecord } from "./json.mjs";
-import type { Size } from "./pyramid.mjs";
+import { isRecord, type Params } from "../api.mjs";
+import type { Size } from "../shared/pyramid.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 import type { Point } from "./viewer-model.mjs";

@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { AGE_RANGES } from "../renderer/ages.mjs";
+import { AGE_RANGES } from "../shared/ages.mjs";
 import { INITIAL_ATLASES, atlasRows, atlasesAfter, parseAgeRanges } from "../renderer/atlases-model.mjs";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "atlas-contract.json");

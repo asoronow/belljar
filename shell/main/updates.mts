@@ -11,9 +11,9 @@ import { BUCKET_URL } from "./environment/manifest.mjs";
  * `<platform>-<arch>`. On Windows that folder is a Squirrel feed (`RELEASES`
  * and the packages it names): the update is downloaded in the background and
  * is installed when the app restarts. Elsewhere the folder holds a
- * `latest.json` of `{"version": str, "url": str}`, the url being that of the
- * installer under the same folder: the app only tells that there is a newer
- * version, and opens that address when asked to.
+ * `latest.json` of `{"version": str}` beside the installer of that version:
+ * the app only tells that there is a newer version, and opens the address of
+ * its installer when asked to.
  *
  * Nothing here interrupts the user: a check that fails is written to the log
  * and is otherwise as if there were no update.
@@ -64,37 +64,22 @@ function numbers(version: string): readonly [number, number, number] | null {
 export function isNewer(candidate: string, than: string): boolean {
   const theirs = numbers(candidate);
   const ours = numbers(than);
-  if (theirs === null || ours === null) {
-    return false;
-  }
-  for (const [index, part] of theirs.entries()) {
-    const own = ours[index] ?? 0;
-    if (part !== own) {
-      return part > own;
-    }
-  }
-  return false;
+  return theirs !== null && ours !== null && theirs.join(".").localeCompare(ours.join("."), undefined, { numeric: true }) > 0;
 }
 
 export function platformFolder(platform: string, arch: string): string {
   return `${platform}-${arch}`;
 }
 
-/**
- * The newer version a `latest.json` tells of, or null: when it is not
- * written as one, names no later version, or points anywhere but into the
- * folder it was read from.
- */
-export function newerIn(latest: unknown, version: string, folderUrl: string): { readonly version: string; readonly url: string } | null {
-  if (!isRecord(latest)) {
-    return null;
-  }
-  const { version: told, url } = latest;
-  if (typeof told !== "string" || typeof url !== "string" || !isNewer(told, version)) {
-    return null;
-  }
-  const name = url.startsWith(`${folderUrl}/`) ? url.slice(folderUrl.length + 1) : "";
-  return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) ? { version: told, url } : null;
+/** The name of the installer of a version in the folder of its platform. */
+export function installerName(platform: string, arch: string, version: string): string {
+  return `Belljar-${version}-${arch}${platform === "darwin" ? ".dmg" : ".deb"}`;
+}
+
+/** The newer version a `latest.json` tells of, as three numbers; null when it tells of none. */
+export function newerIn(latest: unknown, version: string): string | null {
+  const told = isRecord(latest) ? latest["version"] : null;
+  return typeof told === "string" && isNewer(told, version) ? (numbers(told)?.join(".") ?? null) : null;
 }
 
 async function readLatest(url: string): Promise<unknown> {
@@ -134,8 +119,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
         }
         options.background.checkForUpdates();
       } else {
-        const newer = newerIn(await readLatest(`${folderUrl}/${LATEST_NAME}`), options.version, folderUrl);
-        download = newer?.url ?? null;
+        const newer = newerIn(await readLatest(`${folderUrl}/${LATEST_NAME}`), options.version);
+        download = newer === null ? null : `${folderUrl}/${installerName(options.platform, options.arch, newer)}`;
       }
     } catch (error) {
       options.log(`update: ${error instanceof Error ? error.message : String(error)}`);

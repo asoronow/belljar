@@ -32,7 +32,8 @@ for (const kept of [
   "/shell/renderer/generated/guide-contents.mjs",
   "/shell/renderer/generated/guide/align.mjs",
   "/shell/renderer/generated/credits.mjs",
-  "/shell/renderer/vendor/openseadragon.min.js",
+  "/shell/renderer/app.js",
+  "/shell/renderer/vendor/openseadragon-LICENSE.txt",
   "/shell/environment.json",
   "/shell/environment/default.txt",
   "/shell/environment/cuda-windows.txt",
@@ -46,9 +47,6 @@ for (const kept of [
 }
 
 for (const dropped of [
-  "/src",
-  "/src/main.ts",
-  "/src/entry.ts",
   "/py",
   "/py/map.py",
   "/python/tests/test_server.py",
@@ -58,6 +56,7 @@ for (const dropped of [
   "/csv/structure_map.pkl",
   "/legacy_atlas.nrrd",
   "/scripts/vendor-fonts.mjs",
+  "/vendor/uv/darwin-arm64/uv",
   "/docs/belljar_guide.pdf",
   "/.github/workflows/ci.yml",
   "/.claude",
@@ -65,7 +64,6 @@ for (const dropped of [
   "/shell/__tests__/fake-server.mjs",
   "/shell/tools/generate.mjs",
   "/docs/guide/align.md",
-  "/tsconfig.json",
   "/forge.config.js",
   "/package-lock.json",
   "/.env",

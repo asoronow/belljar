@@ -325,13 +325,13 @@ test("the environment tile and the banner tell how the build stands, with the on
   assert.equal(viewOf(needed).needed, true);
   assert.deepEqual(viewOf(needed).summary, { tone: "warn", icon: "alert", word: "NEEDS YOU" });
 
-  const building = ready({ ...down, environment: { state: "building", problem: null }, build: { stage: "install", counted: { done: 3, of: 12 }, fraction: 0.5 } });
+  const building = ready({ ...down, environment: { state: "building", problem: null }, build: { stage: "install", fraction: 0.5 }, now: 5000 });
   assert.deepEqual(tileOf(building), ["BUILDING", "run"]);
-  assert.deepEqual(viewOf(building).banner, { kind: "progress", text: "Installing packages", detail: "3 of 12", fraction: 0.5, cancel: "offered" });
-  assert.deepEqual(viewOf({ ...building, stopping: true }).banner, { kind: "progress", text: "Installing packages", detail: "3 of 12", fraction: 0.5, cancel: "stopping" });
+  assert.deepEqual(viewOf(building).banner, { kind: "progress", text: "Installing packages", detail: "0:05", fraction: null, cancel: "offered" });
+  assert.deepEqual(viewOf({ ...building, stopping: true }).banner, { kind: "progress", text: "Installing packages", detail: "0:05", fraction: null, cancel: "stopping" });
   for (const stage of BUILD_STAGES) {
-    const told = viewOf({ ...building, build: { stage, counted: null, fraction: 0.5 }, now: 5000 }).banner;
-    assert.ok(told?.kind === "progress" && told.text !== "" && told.detail === "0:05" && told.fraction === null, `${stage} is named, and shown by how long it has run`);
+    const told = viewOf({ ...building, build: { stage, fraction: 0.5 } }).banner;
+    assert.ok(told?.kind === "progress" && told.text !== "", `${stage} is named`);
   }
   assert.equal(viewOf(building).summary.word, "BUILDING");
 
@@ -382,11 +382,10 @@ test("what is missing is told part by part, and is not known before the environm
   assert.equal(viewOf(ready({ server: "failed" })).needed, true, "a server that did not start is told of on Setup");
 });
 
-test("a report of a build names its stage and what the stage counts, and one that names none is not taken", () => {
-  assert.deepEqual(parseBuild({ current: 250, total: 1000, message: "download 5 20" }), { stage: "download", counted: { done: 5, of: 20 }, fraction: 0.25 });
-  assert.deepEqual(parseBuild({ current: 900, total: 1000, message: "verify" }), { stage: "verify", counted: null, fraction: 0.9 });
+test("a report of a build names its stage, and one that names none is not taken", () => {
+  assert.deepEqual(parseBuild({ current: 900, total: 1000, message: "verify" }), { stage: "verify", fraction: 0.9 });
   assert.equal(parseBuild({ current: 0, total: 0, message: "" }), null);
-  assert.equal(parseBuild({ current: 1, total: 2, message: "compile 1 2" }), null);
+  assert.equal(parseBuild({ current: 1, total: 2, message: "compile" }), null);
   assert.equal(formatElapsed(754_999), "12:34");
 });
 

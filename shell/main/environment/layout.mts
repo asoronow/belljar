@@ -2,26 +2,24 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { isRecord } from "../../api.mjs";
+import { BUILD_STAGES, isRecord, type BuildStage } from "../../api.mjs";
 import { isVersion } from "./manifest.mjs";
 
 /**
  * Where the environments the app builds are kept, under `.belljar` in the
  * home of the user:
  *
- *     environment/state.json      how the build of a version stands
+ *     environment/state.json      the version built last, and what its build failed with
  *     environment/current.json    the version the server is run from
- *     environment/downloads/      the interpreter archives
- *     environment/wheels/         wheels to install from without a network, when someone put them there
- *     environment/<version>/python   the interpreter as unpacked
+ *     environment/cache/          what `uv` fetched
+ *     environment/<version>/python   the interpreter
  *     environment/<version>/env      the environment the packages are installed in
  */
 export interface Layout {
   readonly root: string;
   readonly state: string;
   readonly current: string;
-  readonly downloads: string;
-  readonly wheels: string;
+  readonly cache: string;
 }
 
 export function layoutOf(homeDir: string): Layout {
@@ -30,8 +28,7 @@ export function layoutOf(homeDir: string): Layout {
     root,
     state: join(root, "state.json"),
     current: join(root, "current.json"),
-    downloads: join(root, "downloads"),
-    wheels: join(root, "wheels"),
+    cache: join(root, "cache"),
   };
 }
 
@@ -42,56 +39,30 @@ export function versionDir(layout: Layout, version: string): string {
   return join(layout.root, version);
 }
 
-/** The interpreter of an unpacked archive. */
-export function unpackedPython(folder: string, platform: string): string {
-  return platform === "win32" ? join(folder, "python", "python.exe") : join(folder, "python", "bin", "python3");
-}
-
 /** The interpreter of the environment built in the folder of a version. */
 export function builtPython(folder: string, platform: string): string {
   return platform === "win32" ? join(folder, "env", "Scripts", "python.exe") : join(folder, "env", "bin", "python3");
 }
 
-export const STEPS = ["download", "unpack", "create", "install", "verify", "switch"] as const;
-export type Step = (typeof STEPS)[number];
-
-export type FailureReason = "download" | "mismatch" | "archive" | "command" | "verify";
-
 export interface BuildState {
-  /** The version the steps are of; null before any build. */
+  /** The version built last; null before any build. */
   readonly version: string | null;
-  /** The steps of that version that are done, in the order they are run. */
-  readonly steps: readonly Step[];
-  readonly lastError: { readonly step: Step; readonly reason: FailureReason; readonly detail: string } | null;
-  /** The versions whose folders were made here: the only ones a reset removes. */
-  readonly created: readonly string[];
+  /** The stage its build failed in and what was written of the failure; null when it did not fail. */
+  readonly lastError: { readonly stage: BuildStage; readonly detail: string } | null;
 }
 
-export const NO_STATE: BuildState = { version: null, steps: [], lastError: null, created: [] };
-
-const REASONS: readonly FailureReason[] = ["download", "mismatch", "archive", "command", "verify"];
-
-function isStep(value: unknown): value is Step {
-  return STEPS.some((step) => step === value);
-}
+export const NO_STATE: BuildState = { version: null, lastError: null };
 
 function parseState(raw: unknown): BuildState {
-  if (!isRecord(raw) || raw["schema"] !== 1) {
+  if (!isRecord(raw) || raw["schema"] !== 1 || !isVersion(raw["version"])) {
     return NO_STATE;
   }
-  const version = isVersion(raw["version"]) ? raw["version"] : null;
-  const steps = Array.isArray(raw["steps"]) ? raw["steps"].filter(isStep) : [];
-  const created = Array.isArray(raw["created"]) ? raw["created"].filter(isVersion) : [];
   const error = raw["last_error"];
-  const reason = isRecord(error) ? REASONS.find((known) => known === error["reason"]) : undefined;
-  const lastError =
-    isRecord(error) && isStep(error["step"]) && reason !== undefined
-      ? { step: error["step"], reason, detail: typeof error["detail"] === "string" ? error["detail"] : "" }
-      : null;
-  // Steps are done in order: one recorded after a step that is not done is not counted.
-  const firstMissing = STEPS.findIndex((step) => !steps.includes(step));
-  const done = firstMissing === -1 ? [...STEPS] : STEPS.slice(0, firstMissing);
-  return { version, steps: version === null ? [] : done, lastError: version === null ? null : lastError, created };
+  const stage = isRecord(error) ? BUILD_STAGES.find((known) => known === error["stage"]) : undefined;
+  return {
+    version: raw["version"],
+    lastError: isRecord(error) && stage !== undefined ? { stage, detail: typeof error["detail"] === "string" ? error["detail"] : "" } : null,
+  };
 }
 
 export async function readState(layout: Layout): Promise<BuildState> {
@@ -111,13 +82,7 @@ async function replaceFile(path: string, text: string): Promise<void> {
 
 export async function writeState(layout: Layout, state: BuildState): Promise<void> {
   await mkdir(layout.root, { recursive: true });
-  const written = {
-    schema: 1,
-    version: state.version,
-    steps: state.steps,
-    last_error: state.lastError,
-    created: state.created,
-  };
+  const written = { schema: 1, version: state.version, last_error: state.lastError };
   await replaceFile(layout.state, `${JSON.stringify(written, null, 2)}\n`);
 }
 

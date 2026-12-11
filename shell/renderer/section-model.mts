@@ -1,8 +1,7 @@
-import type { InvokeOutcome } from "../api.mjs";
-import { isRecord } from "./json.mjs";
+import { type InvokeOutcome, isRecord } from "../api.mjs";
 import type { Region } from "./positions-model.mjs";
 import { NO_MARKS, NOTHING_DUE, stepLabelOf, type Due, type ReviewMarks } from "./projects-model.mjs";
-import { parsePyramid, type Pyramid } from "./pyramid.mjs";
+import { parsePyramid, type Pyramid } from "../shared/pyramid.mjs";
 
 export type SectionState = "running" | "failed" | "flagged" | "review" | "done" | "partial" | "empty";
 

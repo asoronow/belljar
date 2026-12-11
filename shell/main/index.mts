@@ -8,7 +8,7 @@ import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, sh
 import { BUILD_ENVIRONMENT, CHANNELS, type FolderPurpose, type InvokeOutcome, type Progress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
-import { createBootstrap } from "./environment/bootstrap.mjs";
+import { createBootstrap, uvPath } from "./environment/bootstrap.mjs";
 import { hasNvidia } from "./environment/gpu.mjs";
 import { currentPython } from "./environment/layout.mjs";
 import { ENVIRONMENT_URL, parseManifest } from "./environment/manifest.mjs";
@@ -69,6 +69,8 @@ interface EnvironmentWiring {
   readonly homeDir: string;
   readonly appRoot: string;
   readonly allowOverrides: boolean;
+  /** The `uv` command the environment is built with. */
+  readonly uv: string;
   report(progress: Progress): void;
   /** Start the server anew, from the environment that is current now. */
   restartServer(): Promise<void>;
@@ -104,19 +106,20 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     locksDir: manifestPath === MANIFEST ? LOCKS : join(dirname(manifestPath), "environment"),
     baseUrl,
     env: process.env,
+    uv: wiring.uv,
     hasNvidia: () => hasNvidia(process.platform, process.env),
   });
   return {
     status: () => bootstrap.status(),
     async build() {
       const before = await bootstrap.status();
-      const after = await bootstrap.build(({ stage, counted, fraction }) => {
+      const after = await bootstrap.build(({ stage, fraction }) => {
         wiring.report({
           id: 0,
           method: BUILD_ENVIRONMENT,
           current: Math.round(fraction * BUILD_PARTS),
           total: BUILD_PARTS,
-          message: counted === null ? stage : `${stage} ${String(counted.done)} ${String(counted.of)}`,
+          message: stage,
           section: null,
           etaSeconds: null,
         started: false,
@@ -202,6 +205,7 @@ export function startShell(): void {
     homeDir,
     appRoot,
     allowOverrides,
+    uv: uvPath({ resourcesPath: app.isPackaged ? process.resourcesPath : null, appRoot, platform: process.platform, arch: process.arch }),
     report: (progress) => {
       toWindow(CHANNELS.progress, progress);
     },

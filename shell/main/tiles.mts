@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 
-import { metaOf, parsePyramid } from "../renderer/pyramid.mjs";
+import { metaOf, parsePyramid } from "../shared/pyramid.mjs";
 import { APP_HOST, APP_SCHEME } from "./assets.mjs";
 
 /**

@@ -1,6 +1,7 @@
 import type { ShellApi } from "../api.mjs";
 import { statusMark } from "./components.mjs";
-import { entryText, isChanged, readEntry, shownFields, type DefaultsField, type FieldValue } from "./defaults-model.mjs";
+import type { DefaultsField, FieldValue } from "../shared/defaults-fields.mjs";
+import { entryText, isChanged, readEntry, shownFields } from "./defaults-model.mjs";
 import { createDefaultsStore } from "./defaults-store.mjs";
 import { el, icon } from "./dom.mjs";
 

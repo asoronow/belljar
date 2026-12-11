@@ -12,7 +12,7 @@ import {
   type Person,
 } from "./credits-model.mjs";
 import { el } from "./dom.mjs";
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
 const CREDITS_MODULE = "./generated/credits.mjs";

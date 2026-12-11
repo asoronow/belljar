@@ -20,8 +20,8 @@ import {
   type ShellMethod,
   type UpdateStatus,
 } from "../api.mjs";
-import { AGE_RANGES } from "../renderer/ages.mjs";
-import { DEFAULTS_FIELDS } from "../renderer/defaults-model.mjs";
+import { AGE_RANGES } from "../shared/ages.mjs";
+import { DEFAULTS_FIELDS } from "../shared/defaults-fields.mjs";
 import { RpcError, RpcTimeoutError, type CallOptions } from "./rpc-client.mjs";
 import { isStem, type TileImage, type TileMeta } from "./tiles.mjs";
 

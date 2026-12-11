@@ -1,9 +1,8 @@
-import type { ShellApi } from "../api.mjs";
+import { isRecord, type ShellApi } from "../api.mjs";
 import { labelPixel } from "./alignment-model.mjs";
 import { button } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
-import { isRecord } from "./json.mjs";
 import {
   closed,
   editText,

@@ -1,6 +1,5 @@
-import type { LegacySource } from "../api.mjs";
-import type { AgeRange } from "./ages.mjs";
-import { isRecord } from "./json.mjs";
+import { isRecord, type LegacySource } from "../api.mjs";
+import type { AgeRange } from "../shared/ages.mjs";
 
 export interface Choice<Value extends string> {
   readonly value: Value;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { AGE_RANGES } from "../renderer/ages.mjs";
+import { AGE_RANGES } from "../shared/ages.mjs";
 import {
   AGE_CHOICES,
   EMPTY_FORM,

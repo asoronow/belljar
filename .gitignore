@@ -145,3 +145,7 @@ python/ESTIMATOR_IMPROVEMENTS.md
 shell/**/*.mjs
 shell/**/*.cjs
 shell/renderer/generated/
+shell/renderer/app.js
+
+# Fetched by scripts/vendor-uv.mjs when the app is started or packaged
+/vendor/
