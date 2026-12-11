@@ -10,8 +10,8 @@
  * (every section but the last has labels to review). No model and no atlas
  * is in that home, so the steps that load one answer that it is not ready.
  *
- * The server is run with the interpreter `BELLJAR_PYTHON` names, or else the
- * one of the environment the app built. The scratch folder is printed, and
+ * The server is run with the interpreter `BELLJAR_PYTHON` names, or else a
+ * `python3` or `python` on the path that can import it. The scratch folder is printed, and
  * removed when the window is closed; `--keep` leaves it in place.
  */
 import { spawn } from "node:child_process";

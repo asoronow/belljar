@@ -1,10 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { isRecord } from "../api.mjs";
-import { currentPython } from "../main/environment/layout.mjs";
-import { serverCommand, type ServerCommand } from "../main/server-command.mjs";
+import { serverCommand, serverEnv, type ServerCommand } from "../main/server-command.mjs";
 
 /** The checkout: the folder that holds `python/` and `shell/`. */
 export const APP_ROOT = join(import.meta.dirname, "..", "..");
@@ -32,22 +30,30 @@ export interface FixtureProject {
   readonly sections: readonly string[];
 }
 
+/** Whether an interpreter is there and has the server and all it imports, with the package of this checkout on its path. */
+function runsServer(python: string, env: NodeJS.ProcessEnv): boolean {
+  return spawnSync(python, ["-c", "import belljar.server"], { env: serverEnv(env, APP_ROOT), stdio: "ignore" }).status === 0;
+}
+
 /**
  * The interpreter a real server is run with outside the app: the one
- * `BELLJAR_PYTHON` names, or else the one of the environment the app built
- * in the user's home.
+ * `BELLJAR_PYTHON` names, or else the first of `python3` and `python` on the
+ * path that can import the server. The user's home is not looked at.
  *
- * @throws When neither is there.
+ * @throws When there is none.
  */
 export function fixturePython(env: NodeJS.ProcessEnv = process.env): string {
   const named = env["BELLJAR_PYTHON"];
-  const python = named === undefined || named === "" ? currentPython(homedir(), process.platform) : named;
-  if (python === null) {
+  if (named !== undefined && named !== "") {
+    return named;
+  }
+  const found = ["python3", "python"].find((python) => runsServer(python, env));
+  if (found === undefined) {
     throw new Error(
-      "No Python to run the server with. Set BELLJAR_PYTHON to an interpreter that has the dependencies of python/ installed, or build the environment of the app once from its Setup screen.",
+      "No Python to run the server with. Set BELLJAR_PYTHON to an interpreter that has the dependencies of python/ installed; neither python3 nor python on the path can import belljar.server.",
     );
   }
-  return python;
+  return found;
 }
 
 /**
