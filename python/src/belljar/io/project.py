@@ -15,13 +15,10 @@ it where the platform can, so a reader finds the state before the change or
 after it, and so does a restart after a power cut. It holds one section per line. A process that is
 killed while it writes can leave such a file behind, which nothing reads.
 
-The state is written first and its line of the history after it, flushed to
-the disk before the change is reported as made. A process that is killed
-between the two leaves a state whose last change the history lacks: the
-history can lag the state by one entry, and the state is the one to trust.
-Killed while it appends, it leaves a last line that is cut short. Whoever
-reads the history skips a line that is not JSON; the next line appended
-starts on a line of its own.
+The state is written first and its line of the history after it. The
+history is a log for people and nothing reads it back: a process that is
+killed can leave it without the last change or with a last line cut short,
+and the state is the one to trust.
 
 Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 
@@ -47,7 +44,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -550,10 +547,11 @@ class Project:
                         folders_made.append(wanted)
                 project._token = write_durably(folder / PROJECT_FILE, project._content(), new=True)
                 files_made.append(folder / PROJECT_FILE)
-                with open(folder / HISTORY_FILE, "xb") as history:
+                with open(folder / HISTORY_FILE, "x", encoding="utf-8", newline="\n") as history:
                     files_made.append(folder / HISTORY_FILE)
-                    line = _history_line("created", name=state.name, sections=len(sections))
-                    _append(history, line)
+                    history.write(
+                        _history_line("created", name=state.name, sections=len(sections))
+                    )
             except BaseException as error:
                 for file_made in files_made:
                     with contextlib.suppress(OSError):
@@ -977,8 +975,11 @@ class Project:
         sections = ",\n".join([lines[section.stem] for section in self.state.sections])
         return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
 
-    def note(self, event: str, **details: Any) -> None:
-        """Add a line to the history for a change to a file of the project other than its state.
+    def _save(self) -> None:
+        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
+
+    def record(self, event: str, **details: Any) -> None:
+        """Add a line to the history of the project.
 
         Args:
             event: What happened, in a word.
@@ -987,35 +988,13 @@ class Project:
         with self._lock:
             self._record(event, **details)
 
-    def _save(self) -> None:
-        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
-
-    def record(self, event: str, **details: Any) -> None:
-        """Add a line to the history of the project, for a change kept beside ``project.json``."""
-        with self._lock:
-            self._record(event, **details)
-
     def _record(self, event: str, **details: Any) -> None:
-        line = _history_line(event, **details)
-        with open(self.folder / HISTORY_FILE, "ab+") as history:
-            # A line cut short by a process that was killed is closed, so that this one does
-            # not run on from it.
-            if history.seek(0, os.SEEK_END) > 0:
-                history.seek(-1, os.SEEK_END)
-                if history.read(1) != b"\n":
-                    line = b"\n" + line
-            _append(history, line)
+        with open(self.folder / HISTORY_FILE, "a", encoding="utf-8", newline="\n") as history:
+            history.write(_history_line(event, **details))
 
 
-def _history_line(event: str, **details: Any) -> bytes:
-    line = json.dumps({"time": _now(), "event": event, **details}, allow_nan=False)
-    return f"{line}\n".encode()
-
-
-def _append(history: BinaryIO, line: bytes) -> None:
-    history.write(line)
-    history.flush()
-    os.fsync(history.fileno())
+def _history_line(event: str, **details: Any) -> str:
+    return json.dumps({"time": _now(), "event": event, **details}, allow_nan=False) + "\n"
 
 
 def _refuse_project(folder: Path) -> None:

@@ -268,5 +268,5 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
         "time": datetime.now(timezone.utc).isoformat(),
     }
     _write(_review_file(project), review)
-    project.note("positions", sections=len(positions), edited=len(edited))
+    project.record("positions", sections=len(positions), edited=len(edited))
     return _answer(alignments, atlas, review)
