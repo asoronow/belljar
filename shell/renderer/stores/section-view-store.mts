@@ -96,8 +96,6 @@ export function createSectionViewStore(
   let revision = 0;
   /** The channels as they were set for the image that is not shown. */
   let otherChannels: readonly ChannelSetting[] = [];
-  /** The builds the user stopped here: one that ended otherwise without tiles is not told as stopped. */
-  const stopped = new Set<string>();
   let listening: Unsubscribe | null = null;
 
   return createStore<SectionViewState>()((set, get) => {
@@ -174,19 +172,15 @@ export function createSectionViewStore(
     async function follow(folder: string, stem: string, asking: number, id: string, done: Promise<InvokeOutcome>): Promise<void> {
       set({ source: null, notice: { kind: "building", id } });
       const outcome = await done;
-      const wasStopped = stopped.delete(id);
       if (asking !== asked) {
         return;
       }
       if (!outcome.ok) {
-        if (!isSuperseded(outcome)) {
-          showFailure(failureSentence(outcome.error, NOT_BUILT));
-        } else if (wasStopped) {
+        // A build is cancelled only by the user, from here or from the list of the runs.
+        if (isSuperseded(outcome)) {
           showMissing("Building stopped");
         } else {
-          // Not stopped from here: what is on the disk says how the section stands.
-          set({ notice: { kind: "none" } });
-          await load(folder, stem, asking);
+          showFailure(failureSentence(outcome.error, NOT_BUILT));
         }
         return;
       }
@@ -272,7 +266,6 @@ export function createSectionViewStore(
       cancelBuild() {
         const { notice } = get();
         if (notice.kind === "building") {
-          stopped.add(notice.id);
           jobs.getState().cancel(notice.id);
         }
       },
