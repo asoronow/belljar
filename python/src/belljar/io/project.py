@@ -66,7 +66,7 @@ from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Sequence
 
     from belljar.io.atomic import FileToken
     from belljar.pipeline.progress import Progress
@@ -636,21 +636,6 @@ class Project:
         output = _output(step)
         folder = self.folder / output.folder
         return any((folder / name).is_file() for name in output.names(stem))
-
-    def remaining(self, step: StepName, stems: Iterable[str] | None = None) -> list[str]:
-        """The sections among ``stems`` a step has yet to be run for, in the order given.
-
-        Args:
-            step: The step.
-            stems: The sections asked about; all of them, in the order of
-                the project, when None. One file is looked up per section,
-                and one more where it has the output of an earlier version.
-
-        Raises:
-            ProjectError: If there is no such step or section.
-        """
-        asked = [section.stem for section in self.state.sections] if stems is None else stems
-        return [stem for stem in asked if not self.is_done(step, stem)]
 
     def mark(
         self,

@@ -50,7 +50,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from belljar.io.atomic import written_whole
 from belljar.io.label_edits import label_edits_path
 from belljar.io.project import STEPS, Project, ProjectError, applies
 from belljar.io.review import read_alignment_review
@@ -779,19 +778,6 @@ def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
         if isinstance(alignment, dict):
             held[stem] = alignment
     return held
-
-
-def forget_edits(project: Project) -> None:
-    """Mark no section as corrected or accepted, for estimates that replace every position."""
-    path = _edits_file(project)
-    try:
-        review = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    if isinstance(review, dict) and (review.get("edited") or review.get("accepted")):
-        with written_whole(path) as part:
-            cleared = {**review, "edited": [], "accepted": []}
-            part.write_text(json.dumps(cleared, indent=2), encoding="utf-8")
 
 
 def _given_alignment(params: ProjectStepParams, stem: str) -> bool:

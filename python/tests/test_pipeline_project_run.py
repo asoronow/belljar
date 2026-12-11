@@ -227,7 +227,7 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
-    def test_estimate_run_again_keeps_an_accepted_position_unless_told_to_discard(
+    def test_estimate_run_again_keeps_an_accepted_position(
         self, stacks: Path, estimator: list[str]
     ) -> None:
         _run("estimate", stacks)
@@ -251,13 +251,9 @@ class TestWholeProject:
         kept = _run("estimate", stacks, force=True)
         held = plane()
         assert region("s1") == "C"
-        discarded = _run("estimate", stacks, force=True, discard_edits=True)
 
         assert held == 555.0 and kept.metrics["positions_kept"] == 2
         assert "2 accepted positions are kept: s1, s2" in kept.warnings
-        assert plane() != 555.0 and discarded.metrics["positions_kept"] == 0
-        review = json.loads((stacks / "estimates" / "review.json").read_text())
-        assert review["edited"] == [] and review["accepted"] == []
 
     def test_changed_region_makes_align_due_for_that_section_alone(
         self, stacks: Path, estimator: list[str]
