@@ -12,6 +12,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "postinstall": "node scripts/prepare-pty.mjs",
     "compile": "tsc -p shell && tsc -p shell/renderer && tsc -p shell/renderer/__tests__ && node shell/tools/generate.mjs && node shell/tools/bundle.mjs",
     "test": "npm run compile && node --test --test-timeout=60000 \"shell/__tests__/**/*.test.mjs\" \"shell/renderer/__tests__/*.test.mjs\"",
     "lock:environment": "npm run compile && node shell/tools/lock-environment.mjs",
@@ -24,7 +25,11 @@
     "package": "electron-forge package",
     "make": "electron-forge make",
     "release": "npm run compile && node shell/tools/release.mjs",
-    "docs": "node scripts/build-docs.mjs"
+    "docs": "node scripts/build-docs.mjs",
+    "reference:cli": "npm run compile && node shell/tools/cli-reference.mjs"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
@@ -38,6 +43,8 @@
     "@types/node": "^24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "45.3.0",
     "esbuild": "0.28.2",
     "markdown-it": "14.1.0",
@@ -55,5 +62,8 @@
       "glob": "^14.0.5",
       "minimatch": "^11.0.8"
     }
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
   }
 }

@@ -17,6 +17,12 @@ export const CHANNELS = {
   progress: "belljar:progress",
   serverState: "belljar:server-state",
   log: "belljar:log",
+  consoleStart: "belljar:console-start",
+  consoleWrite: "belljar:console-write",
+  consoleResize: "belljar:console-resize",
+  consoleRestart: "belljar:console-restart",
+  consoleData: "belljar:console-data",
+  consoleExit: "belljar:console-exit",
 } as const;
 
 /**
@@ -226,6 +232,46 @@ export interface ShellApi {
    * followed (`log.follow`), a burst at a time, each time as `log.get` answers.
    */
   onLog(listener: (answer: unknown) => void): Unsubscribe;
+}
+
+/** The size of a terminal, in characters. */
+export interface ConsoleSize {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+/**
+ * How the shell of the console stands once it was asked for: running, not
+ * started because the app's Python environment is not there, or failed to
+ * start.
+ */
+export const CONSOLE_STATES = ["running", "unavailable", "failed"] as const;
+export type ConsoleState = (typeof CONSOLE_STATES)[number];
+
+/**
+ * The one shell of the console, which the main process runs in a
+ * pseudoterminal and keeps while the app runs.
+ *
+ * @remarks What is typed is all the window sends of a command: the shell,
+ * its folder and its environment are the main process's to choose.
+ */
+export interface ConsoleApi {
+  /** Start the shell at this size, or answer how the one that runs stands. */
+  start(size: ConsoleSize): Promise<ConsoleState>;
+  /** Send what was typed. */
+  write(data: string): void;
+  resize(size: ConsoleSize): void;
+  /** End the shell and start another. */
+  restart(size: ConsoleSize): Promise<ConsoleState>;
+  /** What the shell writes, as it writes it. */
+  onData(listener: (data: string) => void): Unsubscribe;
+  /** Told once for each shell that ended by itself. */
+  onExit(listener: () => void): Unsubscribe;
+}
+
+/** Everything the preload gives the window: the server's side and the console. */
+export interface WindowApi extends ShellApi {
+  readonly console: ConsoleApi;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

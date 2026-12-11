@@ -1,7 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import type { ShellApi } from "../api.mjs";
+import type { WindowApi } from "../api.mjs";
+import { createConsoleTerminal } from "./console-terminal.mjs";
 import { App } from "./frame/App.js";
 import { createAppStore } from "./stores/app-store.mjs";
 import { StoresProvider, type Stores } from "./stores/context.js";
@@ -19,7 +20,7 @@ import { createTileKeeper } from "./tile-keeper.mjs";
 
 declare global {
   interface Window {
-    readonly belljar: ShellApi;
+    readonly belljar: WindowApi;
   }
 }
 
@@ -63,10 +64,11 @@ if (root !== null) {
     positions: createPositionsStore(shell),
     stepSettings: createStepSettingsStore(shell),
   };
+  const terminal = createConsoleTerminal(window.belljar.console, document);
   createRoot(root).render(
     <StrictMode>
       <StoresProvider stores={stores}>
-        <App keeper={keeper} />
+        <App keeper={keeper} terminal={terminal} />
       </StoresProvider>
     </StrictMode>,
   );

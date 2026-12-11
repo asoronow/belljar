@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire, Module } from "node:module";
 import { join } from "node:path";
 
-import type { ShellApi } from "../api.mjs";
+import type { WindowApi } from "../api.mjs";
 
 const require = createRequire(import.meta.url);
 const PRELOAD = join(import.meta.dirname, "..", "preload", "preload.cjs");
@@ -20,6 +20,8 @@ export interface Deferred {
 export class FakeElectron {
   readonly listeners = new Map<string, Listener[]>();
   readonly invocations: Deferred[] = [];
+  /** What the preload sent without asking for an answer. */
+  readonly sent: { readonly channel: string; readonly args: readonly unknown[] }[] = [];
   exposed: { readonly name: string; readonly api: unknown } | null = null;
   /** Given, it answers what the preload invokes, as the main process would. */
   main: ((channel: string, args: readonly unknown[]) => Promise<unknown>) | null = null;
@@ -33,6 +35,9 @@ export class FakeElectron {
         channel,
         (this.listeners.get(channel) ?? []).filter((kept) => kept !== listener),
       );
+    },
+    send: (channel: string, ...args: unknown[]): void => {
+      this.sent.push({ channel, args });
     },
     invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>
       this.main?.(channel, args) ??
@@ -54,16 +59,16 @@ export class FakeElectron {
   }
 
   get channels(): string[] {
-    return [...new Set([...this.listeners.keys(), ...this.invocations.map((made) => made.channel)])].sort();
+    return [...new Set([...this.listeners.keys(), ...this.invocations.map((made) => made.channel), ...this.sent.map((made) => made.channel)])].sort();
   }
 }
 
-function isShellApi(value: unknown): value is ShellApi {
-  return typeof value === "object" && value !== null && ["invoke", "run", "onServerState", "onLog"].every((name) => name in value);
+function isWindowApi(value: unknown): value is WindowApi {
+  return typeof value === "object" && value !== null && ["invoke", "run", "onServerState", "onLog", "console"].every((name) => name in value);
 }
 
 /** Run the preload as built, against a stand-in for electron, and take what it exposes to the window. */
-export function loadPreload(): { electron: FakeElectron; api: ShellApi } {
+export function loadPreload(): { electron: FakeElectron; api: WindowApi } {
   const electron = new FakeElectron();
   const stand = new Module(ELECTRON);
   stand.exports = electron;
@@ -77,6 +82,6 @@ export function loadPreload(): { electron: FakeElectron; api: ShellApi } {
   }
   assert.equal(electron.exposed?.name, "belljar");
   const api = electron.exposed.api;
-  assert.ok(isShellApi(api));
+  assert.ok(isWindowApi(api));
   return { electron, api };
 }

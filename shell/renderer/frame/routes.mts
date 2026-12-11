@@ -1,4 +1,5 @@
 import { folderOfAlignmentHash } from "../alignment-model.mjs";
+import { CONSOLE_HASH } from "../console-model.mjs";
 import { folderOfDetectionsHash } from "../detections-model.mjs";
 import { isGuideHash } from "../guide-model.mjs";
 import { LOG_HASH } from "../log-model.mjs";
@@ -8,7 +9,7 @@ import { folderOfHash } from "../projects-model.mjs";
 import { sectionOfHash } from "../section-model.mjs";
 
 /** The entries of the side rail. */
-export const RAIL_ENTRIES = ["projects", "setup", "guide", "credits"] as const;
+export const RAIL_ENTRIES = ["projects", "setup", "guide", "console", "credits"] as const;
 /** An entry of the side rail. */
 export type RailEntry = (typeof RAIL_ENTRIES)[number];
 /** Where on the rail the view on screen is marked: at an entry, or at the status line the log is opened from. */
@@ -16,7 +17,7 @@ export type RailPlace = RailEntry | "log";
 
 /** The view a hash of the window names, with what it is a view of. */
 export type View =
-  | { readonly route: "projects" | "new-project" | "setup" | "guide" | "credits" | "log" }
+  | { readonly route: "projects" | "new-project" | "setup" | "guide" | "console" | "credits" | "log" }
   | { readonly route: "project" | "edit-project" | "positions" | "alignment" | "detections"; readonly folder: string }
   | { readonly route: "section"; readonly folder: string; readonly stem: string };
 
@@ -35,13 +36,14 @@ export const TITLES: Readonly<Record<Route, string>> = {
   detections: "Review detections",
   setup: "Setup",
   guide: "Guide",
+  console: "Console",
   credits: "Credits",
   log: "Log",
 };
 
 /** The place on the rail a view belongs to. */
 export function railEntryOf(route: Route): RailPlace {
-  return route === "setup" || route === "guide" || route === "credits" || route === "log" ? route : "projects";
+  return route === "setup" || route === "guide" || route === "console" || route === "credits" || route === "log" ? route : "projects";
 }
 
 /** The view a hash names; a hash that names none is the list of projects. */
@@ -75,6 +77,9 @@ export function viewOf(hash: string): View {
   }
   if (hash === LOG_HASH) {
     return { route: "log" };
+  }
+  if (hash === CONSOLE_HASH) {
+    return { route: "console" };
   }
   if (hash === "#new-project" || hash === "#setup" || hash === "#credits") {
     return { route: hash === "#new-project" ? "new-project" : hash === "#setup" ? "setup" : "credits" };

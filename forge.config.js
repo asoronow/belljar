@@ -22,6 +22,9 @@ module.exports = {
 			}
 		},
 	},
+	// node-pty is the one native module, and it is built against Node-API: the binary npm
+	// installed loads in Electron as it is, so nothing is built again against Electron's headers.
+	rebuildConfig: { onlyModules: [] },
 	packagerConfig: {
 		asar: false,
 		icon: "assets/icons/icon",

@@ -5,9 +5,10 @@ import { spawn } from "node:child_process";
 
 import { app, autoUpdater, BrowserWindow, dialog, ipcMain, protocol, session, shell, type OpenDialogOptions } from "electron";
 
-import { CHANNELS, type FolderPurpose, type InvokeOutcome, type JobProgress, type StampedStatus } from "../api.mjs";
+import { CHANNELS, type ConsoleState, type FolderPurpose, type InvokeOutcome, type JobProgress, type StampedStatus } from "../api.mjs";
 import { APP_ORIGIN, APP_SCHEME, isAppUrl } from "./assets.mjs";
 import { createBridge, type EnvironmentTarget } from "./bridge.mjs";
+import { consoleSize, createConsole } from "./console.mjs";
 import { bundledDir, createBootstrap, uvPath } from "./environment/bootstrap.mjs";
 import { hasNvidia } from "./environment/gpu.mjs";
 import { currentPython } from "./environment/layout.mjs";
@@ -274,6 +275,37 @@ export function startShell(): void {
   });
   ipcMain.handle(CHANNELS.serverState, (): StampedStatus => stamped);
 
+  const terminal = createConsole({
+    platform: process.platform,
+    homeDir,
+    env: process.env,
+    appRoot,
+    server: commandNow,
+    onData: (data) => {
+      toWindow(CHANNELS.consoleData, data);
+    },
+    onExit: () => {
+      toWindow(CHANNELS.consoleExit, null);
+    },
+  });
+  ipcMain.handle(CHANNELS.consoleStart, (event, size: unknown): Promise<ConsoleState> => {
+    return isAppUrl(event.senderFrame?.url) ? terminal.start(consoleSize(size)) : Promise.resolve("failed");
+  });
+  ipcMain.handle(CHANNELS.consoleRestart, (event, size: unknown): Promise<ConsoleState> => {
+    return isAppUrl(event.senderFrame?.url) ? terminal.restart(consoleSize(size)) : Promise.resolve("failed");
+  });
+  ipcMain.on(CHANNELS.consoleWrite, (event, data: unknown) => {
+    if (isAppUrl(event.senderFrame?.url) && typeof data === "string") {
+      terminal.write(data);
+    }
+  });
+  ipcMain.on(CHANNELS.consoleResize, (event, asked: unknown) => {
+    const size = consoleSize(asked);
+    if (isAppUrl(event.senderFrame?.url) && size !== null) {
+      terminal.resize(size);
+    }
+  });
+
   app.on("second-instance", () => {
     if (window !== null && !window.isDestroyed()) {
       if (window.isMinimized()) {
@@ -292,12 +324,14 @@ export function startShell(): void {
       return;
     }
     event.preventDefault();
+    terminal.kill();
     void client.stop().finally(() => {
       serverStopped = true;
       app.quit();
     });
   });
   process.on("exit", () => {
+    terminal.kill();
     client.killNow();
   });
 

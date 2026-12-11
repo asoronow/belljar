@@ -18,10 +18,25 @@ function snapshot(electron: FakeElectron): Deferred {
   return asked;
 }
 
-test("the preload exposes the four functions and nothing else", () => {
+test("the preload exposes the four functions and the console, and nothing else", () => {
   const { api } = loadPreload();
 
-  assert.deepEqual(Object.keys(api).sort(), ["invoke", "onLog", "onServerState", "run"]);
+  assert.deepEqual(Object.keys(api).sort(), ["console", "invoke", "onLog", "onServerState", "run"]);
+  assert.deepEqual(Object.keys(api.console).sort(), ["onData", "onExit", "resize", "restart", "start", "write"]);
+});
+
+test("the console sends what is typed and passes on what the shell writes, until unsubscribed", () => {
+  const { electron, api } = loadPreload();
+  const written: string[] = [];
+
+  api.console.write("ls\r");
+  const stop = api.console.onData((data) => written.push(data));
+  electron.push(CHANNELS.consoleData, "file");
+  stop();
+  electron.push(CHANNELS.consoleData, "late");
+
+  assert.deepEqual(electron.sent, [{ channel: CHANNELS.consoleWrite, args: ["ls\r"] }]);
+  assert.deepEqual(written, ["file"]);
 });
 
 test("the preload speaks on the channels the main process listens on", () => {
@@ -31,6 +46,13 @@ test("the preload speaks on the channels the main process listens on", () => {
   api.run("models.fetch").cancel();
   api.onServerState(() => undefined);
   api.onLog(() => undefined);
+  const size = { cols: 80, rows: 24 };
+  void api.console.start(size);
+  void api.console.restart(size);
+  api.console.write("");
+  api.console.resize(size);
+  api.console.onData(() => undefined);
+  api.console.onExit(() => undefined);
 
   assert.deepEqual(electron.channels, Object.values(CHANNELS).sort());
 });
