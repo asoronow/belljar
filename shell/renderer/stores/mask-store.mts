@@ -55,11 +55,21 @@ export function maskOf(masks: Masks, section: string): readonly Stroke[] {
   return masks[section] ?? NO_STROKES;
 }
 
-function same(one: readonly Stroke[], other: readonly Stroke[]): boolean {
-  return one.length === other.length && one.every((stroke, index) => stroke === other[index]);
+function sameStroke(one: Stroke, other: Stroke | undefined): boolean {
+  return (
+    one === other ||
+    (other !== undefined &&
+      one.radiusUm === other.radiusUm &&
+      one.points.length === other.points.length &&
+      one.points.every(([x, y], index) => x === other.points[index]?.[0] && y === other.points[index]?.[1]))
+  );
 }
 
-/** The sections whose mask on screen is not the saved one. */
+function same(one: readonly Stroke[], other: readonly Stroke[]): boolean {
+  return one === other || (one.length === other.length && one.every((stroke, index) => sameStroke(stroke, other[index])));
+}
+
+/** The sections whose mask on screen has other strokes than the saved one. */
 export function unsavedMasks(state: Pick<MaskState, "saved" | "now">): readonly string[] {
   return Object.keys(state.now).filter((section) => !same(maskOf(state.now, section), maskOf(state.saved, section)));
 }

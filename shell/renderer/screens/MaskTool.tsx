@@ -37,8 +37,8 @@ export interface MaskBarProps {
 
 /**
  * The brush of the mask tool and what is done with the strokes painted:
- * the last taken back, all taken off, or the masks saved. Shown while the
- * tool is on.
+ * the last taken back, all taken off, or the masks that changed saved. Shown
+ * while the tool is on.
  */
 export function MaskBar({ section }: MaskBarProps): ReactElement | null {
   const tool = useMask((state) => state.tool);

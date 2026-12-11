@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { motion } from "motion/react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import type { ShellApi } from "../../api.mjs";
 import { ViewerPane } from "../components/Viewer.js";
 import { sectionHash, tilesAnswer } from "../section-model.mjs";
+import { useMask } from "../stores/context.js";
 import type { AtlasSlice } from "../stores/positions-store.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { defaultChannels, tilesBase, type ChannelSetting } from "../viewer-model.mjs";
@@ -13,6 +15,7 @@ const OUTLINE = [240, 168, 58, 255];
 const ERASED = [224, 72, 56, 150];
 const NOTHING = [0, 0, 0, 0];
 const NO_CHANNELS: readonly ChannelSetting[] = [];
+const RESIZE = { duration: 0.15 } as const;
 
 /** What the section pane needs of the keeper of the tiles, and of the shell through it. */
 export type PaneKeeper = Pick<TileKeeper, "waiting" | "onSettled" | "onChange"> & { readonly shell: Pick<ShellApi, "invoke"> };
@@ -157,17 +160,21 @@ export interface AtlasPaneProps {
   readonly slice: AtlasSlice | null;
   /** The section whose plane it is, and whose mask is painted on it. */
   readonly section: string;
+  /** What stands in the bar of the pane beside the mask tool while it is on. */
+  readonly children?: ReactNode;
 }
 
 /**
  * The plane of the atlas the section is thought to be cut at, with the
  * outlines of its regions and what the mask of the section erases of it,
- * under the tool that paints that mask.
+ * under the tool that paints that mask. The pane takes the size its place
+ * gives it in a short move when the tool is turned on or off.
  *
  * @remarks A plane given while an earlier one is still being read takes its
  * place: the earlier one is never drawn.
  */
-export function AtlasPane({ slice, section }: AtlasPaneProps): ReactElement {
+export function AtlasPane({ slice, section, children }: AtlasPaneProps): ReactElement {
+  const tool = useMask((state) => state.tool);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [drawn, setDrawn] = useState<DrawnSlice | null>(null);
 
@@ -191,16 +198,17 @@ export function AtlasPane({ slice, section }: AtlasPaneProps): ReactElement {
   }, [slice]);
 
   return (
-    <div className="position-pane">
+    <motion.div className="position-pane" layout layoutDependency={tool} transition={RESIZE}>
       <div className="position-pane__label">
         ATLAS
+        <MaskBar section={section} />
+        {tool ? children : null}
         <MaskToggle />
       </div>
-      <MaskBar section={section} />
       <div className="position-pane__slice">
         <canvas className="position-pane__atlas" role="img" aria-label="Atlas" ref={canvas} />
         <MaskLayer section={section} drawn={drawn} />
       </div>
-    </div>
+    </motion.div>
   );
 }

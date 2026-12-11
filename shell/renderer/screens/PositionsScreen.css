@@ -153,18 +153,34 @@
   touch-action: none;
 }
 
+/* While the mask is painted, the atlas has the row of the panes to itself. */
+.positions__panes[data-masking] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.positions__panes[data-masking] > .position-pane:first-child {
+  display: none;
+}
+
 .mask-bar {
+  flex: 1 1 auto;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--panel-line);
+  min-width: 0;
+  margin: 0 16px;
+  color: var(--cream);
+  font-family: var(--font-text);
   font-size: 13px;
+  letter-spacing: normal;
+}
+
+.position-pane__label .key-legend {
+  margin-right: 16px;
 }
 
 .mask-bar__brush {
-  flex: 1 1 160px;
+  flex: 0 1 280px;
   display: flex;
   align-items: center;
   gap: 8px;

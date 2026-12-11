@@ -84,7 +84,7 @@ test("the Positions screen shows the section under review, its dials and marks, 
   made.getState().close();
 });
 
-test("the mask tool offers its brush and what is done with the strokes, tags a section that has a mask, and tells when a mask is full", async () => {
+test("the mask tool takes the place of the dials, offers its brush and one way to save, tags a section that has a mask, and tells when a mask is full", async () => {
   const { store, drawn } = screenOver();
   await store.getState().open(FOLDER);
   await settled();
@@ -98,9 +98,13 @@ test("the mask tool offers its brush and what is done with the strokes, tags a s
   assert.match(read, />60 µm</);
   assert.match(read, /Undo<.*Clear<.*Save</);
   assert.match(read, /Mask full\. Undo or clear to paint\./);
-  assert.match(read, /Unsaved changes.*Save mask/);
+  assert.doesNotMatch(read, /Unsaved changes|Save mask|Front to back/);
   assert.match(read, /s2<\/span><span class="region-tag">MASK/);
   assert.doesNotMatch(read, /s1<\/span><span class="region-tag">MASK/);
+
+  store.mask.getState().setTool(false);
+
+  assert.match(drawn(), /Unsaved changes.*Save mask.*Front to back/s);
   store.getState().close();
 });
 

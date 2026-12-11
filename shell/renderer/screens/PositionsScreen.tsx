@@ -1,3 +1,4 @@
+import { motion } from "motion/react";
 import { useEffect, useState, type ReactElement } from "react";
 
 import { BackLink } from "../components/BackLink.js";
@@ -39,7 +40,12 @@ const KEYS: readonly KeyHint[] = [
 ];
 
 /** The controls that answer the keys of the screen themselves while they have the focus. */
-const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .mask-bar, .viewer';
+const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .viewer';
+
+/** The controls Space presses while they have the focus; the arrows are not theirs. */
+const PRESSED = "button, a[href]";
+
+const FADE = { duration: 0.12 } as const;
 
 const planeText = (value: number): string => String(Math.round(value));
 
@@ -56,7 +62,9 @@ export interface PositionsScreenProps {
  * be cut at, where the position along the brain, the two angles of the cut
  * and the part of the brain shown are corrected, and each section accepted.
  * The sections not yet accepted are predicted from the accepted ones in a
- * dialog, and a mask is painted on the plane of a section.
+ * dialog, and a mask is painted on the plane of a section. While the mask
+ * is painted the plane has the room of the dials and of the image of the
+ * section; the keys of the screen stay.
  */
 export function PositionsScreen({ folder, keeper }: PositionsScreenProps): ReactElement {
   const held = usePositions((state) => state.folder);
@@ -78,6 +86,7 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const masks = useMask((state) => state.saved);
   const masksUnsaved = useMask((state) => unsavedMasks(state).length > 0);
   const maskFailure = useMask((state) => state.failure);
+  const masking = useMask((state) => state.tool);
   const maskSaving = useMask((state) => state.saving);
   const saveMasks = useMask((state) => state.save);
   const [predicting, setPredicting] = useState(false);
@@ -86,6 +95,8 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const position = loaded ? now.sections[selected] : undefined;
   const dirty = loaded && (isUnsaved({ saved, now }) || masksUnsaved);
   const told = failure ?? maskFailure;
+  // A stroke begun under the pointer must not move the slice: while the mask is painted its own Save tells of it.
+  const unsavedTold = loaded && (isUnsaved({ saved, now }) || (masksUnsaved && (!masking || leaving)));
 
   useEffect(() => {
     void open(folder);
@@ -99,7 +110,11 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
     }
     const onKey = (event: KeyboardEvent): void => {
       const { target } = event;
-      if (event.altKey || event.ctrlKey || event.metaKey || (target instanceof Element && target.closest(OWN_KEYS) !== null)) {
+      const focused = target instanceof Element ? target : null;
+      if (event.altKey || event.ctrlKey || event.metaKey || focused?.closest(OWN_KEYS) != null) {
+        return;
+      }
+      if (event.key === " " && focused?.closest(PRESSED) != null) {
         return;
       }
       const asked = keyMove(event.key);
@@ -183,9 +198,9 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       <BannerSlot>
         {told !== null ? (
           <Banner key="failure" kind="error" text={told} />
-        ) : dirty ? (
+        ) : unsavedTold ? (
           <Banner key="unsaved" kind="warning" text="Unsaved changes">
-            {masksUnsaved ? (
+            {masksUnsaved && !masking ? (
               <Button variant="quiet" disabled={maskSaving} onPress={() => void saveMasks()}>
                 Save mask
               </Button>
@@ -209,44 +224,48 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       {!loaded || position === undefined ? null : (
         <div className="positions">
           <div className="positions__main">
-            <div className="positions__controls">
-              <PositionDial
-                label="Front to back"
-                value={position.ap}
-                range={now.apRange}
-                step={1}
-                show={planeText}
-                onChange={(value) => {
-                  edit((positions, at) => withAp(positions, at, value));
-                }}
-              />
-              {angle("Tilt left to right", "angleY")}
-              {angle("Tilt top to bottom", "angleX")}
-              <div className="dial dial--check">
-                <Checkbox
-                  label="Same angles for all sections"
-                  checked={position.linked}
-                  onChange={(linked) => {
-                    edit((positions, at) => withLinked(positions, at, linked));
+            {masking ? null : (
+              <motion.div className="positions__controls" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}>
+                <PositionDial
+                  label="Front to back"
+                  value={position.ap}
+                  range={now.apRange}
+                  step={1}
+                  show={planeText}
+                  onChange={(value) => {
+                    edit((positions, at) => withAp(positions, at, value));
                   }}
                 />
-                <span id="positions-region" className="visually-hidden">
-                  Part of the brain in the section
-                </span>
-                <SegmentedChoice
-                  labelledBy="positions-region"
-                  options={REGION_CHOICES}
-                  value={position.region}
-                  onChange={(region) => {
-                    edit((positions, at) => withRegion(positions, at, region));
-                  }}
-                />
-                <KeyLegend hints={KEYS} />
-              </div>
-            </div>
-            <div className="positions__panes">
+                {angle("Tilt left to right", "angleY")}
+                {angle("Tilt top to bottom", "angleX")}
+                <div className="dial dial--check">
+                  <Checkbox
+                    label="Same angles for all sections"
+                    checked={position.linked}
+                    onChange={(linked) => {
+                      edit((positions, at) => withLinked(positions, at, linked));
+                    }}
+                  />
+                  <span id="positions-region" className="visually-hidden">
+                    Part of the brain in the section
+                  </span>
+                  <SegmentedChoice
+                    labelledBy="positions-region"
+                    options={REGION_CHOICES}
+                    value={position.region}
+                    onChange={(region) => {
+                      edit((positions, at) => withRegion(positions, at, region));
+                    }}
+                  />
+                  <KeyLegend hints={KEYS} />
+                </div>
+              </motion.div>
+            )}
+            <div className="positions__panes" data-masking={masking ? "" : undefined}>
               <SectionPane keeper={keeper} folder={folder} stem={position.section} />
-              <AtlasPane slice={slice} section={position.section} />
+              <AtlasPane slice={slice} section={position.section}>
+                <KeyLegend hints={KEYS} />
+              </AtlasPane>
             </div>
           </div>
           <PositionList saved={saved} now={now} masks={masks} selected={selected} onSelect={select} />
