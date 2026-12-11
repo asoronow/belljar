@@ -5,7 +5,7 @@ models of the dense registration, and its refinement. The models are taken
 from the holder of the step, which loads each once for the weight file as it
 is on the disk and hands it to every run after. Each section then goes
 through `belljar.pipeline.section_alignment.SectionAligner`, which writes its
-files and its report; that module describes both.
+files and its report.
 
 A weight file that is missing or is not the registered one stops the run,
 and so does a model that cannot be loaded from its verified file, or whose
@@ -73,6 +73,7 @@ class AlignStep(PipelineStep[AlignParams]):
     """Register tissue sections to atlas slices."""
 
     def held_models(self) -> tuple[HeldModel[object], ...]:
+        """Return the holders of the segmentation model and the feature extractor."""
         return (self.models.segmentation, self.models.features)
 
     def run(self, progress: Progress, params: AlignParams, run: ProjectRun) -> StepResult:
@@ -122,6 +123,17 @@ class AlignStep(PipelineStep[AlignParams]):
     def run_sections(
         self, progress: Progress, params: AlignParams, run: ProjectRun
     ) -> StepResult:
+        """Align each planned section and write its labels, report and pictures.
+
+        A section is placed by the alignment the request gives for it, or
+        else by its estimate, and its painted mask is erased from the atlas
+        slice when it has one. A section that wants looking at is named in a
+        warning of the result.
+
+        Raises:
+            StepError: If the atlas, the positions or the registration
+                would fail every section in turn.
+        """
         aligner = self._aligner(progress, params.positions_atlas)
         output_dir = run.project.folder / "annotations"
         setting = params.polarity or run.project.state.settings.image_type

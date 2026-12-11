@@ -4,62 +4,13 @@ Reads the cells the detect step found in each section and the labels the
 align step warped onto it, and writes two tables that
 `belljar.io.count_tables` describes: ``count_results.csv``, the cells
 and the area of every region of every section, and ``colocalization.csv``,
-the cells that two channels of a section share.
+the cells that two channels of a section share. `count_section` tells how a
+section is counted, and `check_one_image` which labels and cells go together.
 
-Regions
--------
-A cell belongs to the label under the centre of its box: the pixel whose
-column and row are the coordinates of the centre rounded down. The cell, like
-a pixel of that label, counts for the region of the label and for every
-region above it in the atlas, so the count of a region is that of the regions
-below it plus the cells on pixels labelled with the region itself. A section
-has a row for every region with at least one pixel or one cell in it.
-
-A cell on label 0 is outside the tissue: it counts for no region and is
-reported in a row of its own. So is a cell whose centre is not on the image.
-A centre that rounds down onto the last column or row is on the image; one at
-the right or bottom edge or past it, or left of or above the first pixel, is
-not.
-
-Grid
-----
-Areas are counted in pixels of the image the cells were detected on. The
-labels may be made on a smaller copy of that image, so a pixel of the image
-has the label of the pixel of the labels its centre falls in: with a pixel
-``i`` reaching from ``i`` to ``i + 1`` and its centre at ``i + 0.5``, column
-``i`` of an image ``W`` wide reads column ``floor((i + 0.5) * w / W)`` of
-labels ``w`` wide, and rows likewise. The cell is looked up by the pixel its
-centre is on, and the area of a label is the number of image pixels that
-read it; the labels are never laid out at the size of the image.
-
-Hemispheres
------------
-A label file may state the side of the atlas each of its pixels maps to. The
-cells and the area of a region are then counted for each side apart, a pixel
-of the image reading the side as it reads the label, and the sides of a
-region add up to what the region holds. Labels that state no sides, as the
-files of earlier versions do not, and a cell that is not on the image, are
-of the side ``unknown``.
-
-The labels and the cells of a section have to be of one image, and a section
-whose files are not is left out with a warning that names both. Two sizes
-are of one image when the smaller is the larger at one scale, each of its
-sides less than a pixel from the scaled side, as rounding or cutting off the
-fraction leaves it. The size of the image of the cells is held against the
-one a label file states for the image it was made for, and the labels
-themselves against that stated size; labels whose file states none, as the
-files of earlier versions do not, are held against the image of the cells.
-Labels less than 16 pixels wide or high are not the labels of a section.
-
-Files read
-----------
 The cells of a section are read from ``<section>.json``, which
 `belljar.io.detection_files` describes, and its labels from
 ``Annotation_<section>.tif``, which `belljar.io.label_files` describes, as a
-person edited them. `load_annotation` also reads the ``.npy`` file of an
-earlier version and the ``.pkl`` of the desktop app, the latter through
-`belljar.io.restricted_pickle`, which runs nothing the file names and
-refuses a file that names anything but arrays.
+person edited them.
 """
 
 from __future__ import annotations
@@ -119,7 +70,7 @@ logger = logging.getLogger(__name__)
 COUNT_RESULTS_NAME = "count_results.csv"
 COLOCALIZATION_NAME = "colocalization.csv"
 
-# Output prefixes written by the v1 detection and alignment scripts.
+# The prefixes the detection and alignment scripts of v1 give their output files.
 _SECTION_PREFIXES = ("Predictions_", "Annotation_")
 
 _LABELS_LISTED = 10
@@ -134,7 +85,7 @@ _BAND_PIXELS = 1 << 22
 
 
 def output_stem(path: Path) -> str:
-    """Section key: prefix removed, then the stem every step names a section by.
+    """Return the section an output file is of: its name without the prefix, as a section stem.
 
     The v1 detector names output from the first dot of the image name while
     the v1 aligner names from the last, so the first-dot stem is the only key
@@ -150,6 +101,10 @@ def output_stem(path: Path) -> str:
 
 def load_annotation(path: Path) -> NDArray:
     """Read the labels of a section from its annotation file.
+
+    A ``.pkl`` file is read through `belljar.io.restricted_pickle`, which
+    runs nothing the file names and refuses a file that names anything but
+    arrays.
 
     Args:
         path: ``Annotation_<section>.tif`` as the align step writes it,
@@ -200,6 +155,12 @@ def check_one_image(
 ) -> None:
     """Check that the labels and the cells of a section are of one image.
 
+    The size of the image of the cells is held against the one a label file
+    states for the image it was made for, and the labels themselves against
+    that stated size; labels whose file states none, as the files of
+    earlier versions do not, are held against the image of the cells. Two
+    sizes are of one image as `one_image` tells it.
+
     Args:
         predictions: The file the cells were read from.
         detections: The cells of each channel.
@@ -209,9 +170,8 @@ def check_one_image(
     Raises:
         ValueError: If the labels are no image of at least 16 pixels a
             side, or the labels, the image a label file states and the
-            image of the cells are not of one image as the module tells it.
-            Channels that do not state one image size are left to
-            `count_section`.
+            image of the cells are not of one image. Channels that do not
+            state one image size are left to `count_section`.
     """
     if annotation.ndim != 2 or min(annotation.shape) < _MIN_LABEL_SIDE:
         raise ValueError(
@@ -249,7 +209,8 @@ def one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
     """Tell whether two sizes, each a width and a height, are one image at two scales.
 
     The smaller is the larger at a scale ``f`` when each of its sides is
-    less than a pixel from the scaled side: ``|w - W * f| < 1`` and
+    less than a pixel from the scaled side, as rounding or cutting off the
+    fraction leaves it: ``|w - W * f| < 1`` and
     ``|h - H * f| < 1`` for one ``f``, which holds when the ranges of ``f``
     the two sides allow overlap.
     """
@@ -308,6 +269,36 @@ def count_section(
     sides: NDArray[np.uint8] | None = None,
 ) -> SectionCounts:
     """Count the cells of every channel of a section in the regions of its labels.
+
+    **Regions.** A cell belongs to the label under the centre of its box:
+    the pixel whose column and row are the coordinates of the centre rounded
+    down. The cell, like a pixel of that label, counts for the region of the
+    label and for every region above it in the atlas, so the count of a
+    region is that of the regions below it plus the cells on pixels labelled
+    with the region itself. A section has a row for every region with at
+    least one pixel or one cell in it.
+
+    A cell on label 0 is outside the tissue: it counts for no region and is
+    reported in a row of its own. So is a cell whose centre is not on the
+    image. A centre that rounds down onto the last column or row is on the
+    image; one at the right or bottom edge or past it, or left of or above
+    the first pixel, is not.
+
+    **Grid.** Areas are counted in pixels of the image the cells were
+    detected on. The labels may be made on a smaller copy of that image, so
+    a pixel of the image has the label of the pixel of the labels its centre
+    falls in: with a pixel ``i`` reaching from ``i`` to ``i + 1`` and its
+    centre at ``i + 0.5``, column ``i`` of an image ``W`` wide reads column
+    ``floor((i + 0.5) * w / W)`` of labels ``w`` wide, and rows likewise.
+    The cell is looked up by the pixel its centre is on, and the area of a
+    label is the number of image pixels that read it; the labels are never
+    laid out at the size of the image.
+
+    **Hemispheres.** With ``sides``, the cells and the area of a region are
+    counted for each side apart, a pixel of the image reading the side as it
+    reads the label, and the sides of a region add up to what the region
+    holds. Labels that state no sides, as the files of earlier versions do
+    not, and a cell that is not on the image, are of the side ``unknown``.
 
     Args:
         section: Name of the section.
@@ -501,7 +492,7 @@ def _cells_per_label(
 ) -> dict[int, dict[int, int]]:
     """Count the cells whose centre is on each label, by side.
 
-    A centre that is not on the image, as the module tells it, is on label 0
+    A centre that is not on the image, as `count_section` tells it, is on label 0
     and of no known side.
     """
     centres = np.floor((boxes[:, :2] + boxes[:, 2:]) / 2.0)
@@ -576,6 +567,16 @@ class CountStep(PipelineStep[CountParams]):
     """Count detected cells per brain region."""
 
     def run_sections(self, progress: Progress, params: CountParams, run: ProjectRun) -> StepResult:
+        """Count the planned sections and write the two tables of all of them together.
+
+        The labels of a section are read as a person edited them. A section
+        that cannot be counted, or whose labels and cells are not of one
+        image, is marked failed and named in a warning, and the others go
+        on.
+
+        Raises:
+            StepError: If the project states no pixel size for a section.
+        """
         by_stem = {section.stem: section for section in run.project.state.sections}
         sizes = {
             planned.stem: detection_pixel_size(

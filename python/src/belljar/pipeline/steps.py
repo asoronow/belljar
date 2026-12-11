@@ -7,16 +7,18 @@ class is. The module of a step is imported when the class is first asked
 for: the steps bring in torch, OpenCV and the other libraries they compute
 with, which a caller that plans a run or checks a request has no use for.
 
-The steps depend on one another through the files they read::
+The steps depend on one another through the files they read:
 
-    max_projection  the image as it was read, where it has more planes than one
-    sharpen         the detection image: its max projection when it is a stack
-    estimate        the alignment image: its max projection when it is a stack
-    align           the same image, the estimate of the section, and its painted mask
-                    when it has one
-    detect          the sharpened detection image, else the image sharpen reads
-    count           the detections and the annotation of every section that the
-                    review of the alignment has not flagged
+```
+max_projection  the image as it was read, where it has more planes than one
+sharpen         the detection image: its max projection when it is a stack
+estimate        the alignment image: its max projection when it is a stack
+align           the same image, the estimate of the section, and its painted mask
+                when it has one
+detect          the sharpened detection image, else the image sharpen reads
+count           the detections and the annotation of every section that the
+                review of the alignment has not flagged
+```
 
 A stack is read by no step but ``max_projection``: a step that reads an image
 is refused for a section whose image is a stack with no max projection. No
@@ -153,7 +155,8 @@ def _projection_settings(
     config: BelljarConfig, project: Project, params: MaxProjectionParams
 ) -> dict[str, Any]:
     if project.state.settings.detection_multichannel:
-        # Stated only when set, so that a projection made before the setting was there stands.
+        # Stated only when set, so that the digest of a project without the setting holds no key
+        # for it.
         return {"detection_multichannel": True}
     return {}
 
@@ -248,9 +251,8 @@ def _estimate_settings(
     }
 
 
-# Settings that are gone, at the one value each can have had in a project whose sections
-# stand: the digests of those sections hold them, and without them every section would read
-# as out of date.
+# Settings no run reads, each at the one value the digests of aligned sections hold for it:
+# without them every such section would read as out of date.
 _CLASSICAL_REGISTRATION = {
     "affine_iterations": 100,
     "affine_step_length": 1.0,

@@ -5,38 +5,19 @@ A project is made of the images, which stay where they are, and what the
 other folders hold for its sections is brought into the project's own
 files, in the formats this version writes:
 
-    max          ``<section>.tif``                    copied
-    sharpened    ``<section>.tif``                    copied, as the sharpened image
-                                                      cells are detected in
-    alignment    ``Annotation_<section>.pkl``,        written as the label file
-                 ``.npy`` or ``.tif``
-                 ``alignment.pkl``                    written as the estimate of each section
-    detections   ``Predictions_<section>.pkl``        written as the detections file
-    counts       ``count_results.csv``                written as the count table
+```
+max          <section>.tif                 copied
+sharpened    <section>.tif                 copied, as the sharpened image
+                                           cells are detected in
+alignment    Annotation_<section>.pkl,     written as the label file
+             .npy or .tif
+             alignment.pkl                 written as the estimate of each section
+detections   Predictions_<section>.pkl     written as the detections file
+counts       count_results.csv             written as the count table
+```
 
-The desktop app detected cells in a second folder of images where it had
-one. Given as ``detection_images``, they are paired with the images in
-sorted order as `Project.create` pairs them, and the detections of a
-section are then those named by its detection image and of its size, and
-its sharpened image is the one named by its detection image.
-
-``alignment.pkl`` is looked for in the alignment folder and then beside the
-images, where the desktop app wrote it. A file belongs to the section whose
-name it has up to the first dot, after the prefix of its kind. Each folder
-is listed once and nothing below it is looked at; nothing in it is changed.
-
-A step is marked done for a section only when the section's output of it
-was brought in. No run made such an output, so its state holds what
-`belljar.pipeline.project_run.imported_summary` says, and a later run
-of the step leaves it be until an input of the section changes.
-
-Labels brought in say nothing of sides, since the desktop app kept none: a
-count of them has ``unknown`` for its hemisphere until the section is
-aligned again.
-
-What was not brought in, a file of no section, a section with no file, a
-file that could not be read, is listed in the result and in
-``logs/import-report.json``, each with its reason.
+`LegacySources` tells which file of a folder belongs to a section, and
+`import_legacy` what an import marks and reports.
 """
 
 from __future__ import annotations
@@ -96,7 +77,27 @@ _MIN_LABEL_SIDE = 16
 
 @dataclass(frozen=True)
 class LegacySources:
-    """The folders of the desktop app a project is made of; None for one that is not given."""
+    """The folders of the desktop app a project is made of; None for one that is not given.
+
+    A file belongs to the section whose name it has up to the first dot,
+    after the prefix of its kind. Each folder is listed once and nothing
+    below it is looked at; nothing in it is changed.
+
+    Attributes:
+        images: The section images, which stay where they are.
+        detection_images: The second folder of images the desktop app
+            detected cells in, where it had one. They are paired with the
+            images in sorted order as `belljar.io.project.Project.create`
+            pairs them, and the detections of a section are then those
+            named by its detection image and of its size, and its sharpened
+            image is the one named by its detection image.
+        max: The max projections.
+        sharpened: The sharpened images.
+        alignment: The label files. ``alignment.pkl`` is looked for here
+            and then beside the images, where the desktop app writes it.
+        detections: The detection files.
+        counts: The folder of ``count_results.csv``.
+    """
 
     images: Path
     detection_images: Path | None = None
@@ -166,6 +167,19 @@ def import_legacy(
     settings: ProjectSettings | None = None,
 ) -> tuple[Project, dict[str, Any]]:
     """Make a project of the images of the desktop app and bring its outputs in.
+
+    A step is marked done for a section only when the section's output of it
+    was brought in. No run made such an output, so its state holds what
+    `belljar.pipeline.project_run.imported_summary` says, and a later run
+    of the step leaves it be until an input of the section changes.
+
+    Labels brought in say nothing of sides, since the desktop app keeps
+    none: a count of them has ``unknown`` for its hemisphere until the
+    section is aligned again.
+
+    What was not brought in, a file of no section, a section with no file, a
+    file that could not be read, is listed in the result and in
+    ``logs/import-report.json``, each with its reason.
 
     An import that is cancelled or fails takes back the project and every
     file it wrote.
