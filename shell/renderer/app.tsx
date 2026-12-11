@@ -7,6 +7,7 @@ import { createLegacyScreens } from "./frame/legacy.mjs";
 import { createAppStore } from "./stores/app-store.mjs";
 import { StoresProvider, type Stores } from "./stores/context.js";
 import { createJobsStore } from "./stores/jobs-store.mjs";
+import { createPositionsStore } from "./stores/positions-store.mjs";
 import { createProjectsStore } from "./stores/projects-store.mjs";
 import { createSettingsStore } from "./stores/settings-store.mjs";
 import { setStyleNonce } from "./style-nonce.mjs";
@@ -31,6 +32,7 @@ if (root !== null) {
     projects: createProjectsStore(shell),
     settings: createSettingsStore(shell),
     jobs,
+    positions: createPositionsStore(shell),
   };
   const legacy = createLegacyScreens(keeper, stores);
   createRoot(root).render(

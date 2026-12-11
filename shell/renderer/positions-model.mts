@@ -254,7 +254,10 @@ export function sliceParams(position: Position): Record<string, unknown> {
 }
 
 /** What a key does on the screen: accept this section, show another, or move this one a plane on. */
-export function keyMove(key: string): { readonly accept: true } | { readonly section: number } | { readonly ap: number } | null {
+export type KeyMove = { readonly accept: true } | { readonly section: number } | { readonly ap: number };
+
+/** What a key asks for; null for a key the screen does not answer to. */
+export function keyMove(key: string): KeyMove | null {
   switch (key) {
     case " ":
       return { accept: true };

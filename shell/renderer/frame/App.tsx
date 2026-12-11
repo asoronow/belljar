@@ -1,6 +1,7 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import { PositionsScreen } from "../screens/PositionsScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
 import { useApp } from "../stores/context.js";
@@ -29,6 +30,9 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
   const hosted = legacy.of(view);
   if (hosted !== null) {
     return <LegacyScreen hosted={hosted} hash={hash} moveFocus={navigated} />;
+  }
+  if (view.route === "positions") {
+    return <PositionsScreen folder={view.folder} keeper={keeper} />;
   }
   return view.route === "project" ? <ProjectScreen folder={view.folder} keeper={keeper} /> : <ProjectsScreen />;
 }
