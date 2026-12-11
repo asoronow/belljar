@@ -33,8 +33,8 @@ test("a refusal of the server is passed on in its own words", async () => {
   });
 });
 
-for (const purpose of ["images", "project", "legacy"]) {
-  test(`choosing the ${purpose} folder opens a dialog here and answers with the folder chosen`, async () => {
+for (const purpose of ["images", "project", "legacy", "model"]) {
+  test(`choosing for ${purpose} opens a dialog here and answers with what was chosen`, async () => {
     const server = targets();
     server.chosen = "/Volumes/Scope/brain6";
 

@@ -40,6 +40,7 @@ const NOT_THE_WINDOW: InvokeOutcome = {
 const FOLDER_DIALOGS: Readonly<Record<FolderPurpose, OpenDialogOptions>> = {
   images: { title: "Images folder", buttonLabel: "Choose", properties: ["openDirectory"] },
   legacy: { title: "Folder of the older version", buttonLabel: "Choose", properties: ["openDirectory"] },
+  model: { title: "Detection model", buttonLabel: "Choose", properties: ["openFile"] },
   // The folder of a project may be one made on the spot.
   project: {
     title: "Save the project to",

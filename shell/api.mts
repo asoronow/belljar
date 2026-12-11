@@ -81,6 +81,7 @@ export const SERVER_METHODS = [
   "review.labels.get",
   "review.labels.set",
   "view.regions",
+  "review.detections.get",
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
@@ -99,7 +100,8 @@ export type LegacySource = (typeof LEGACY_SOURCES)[number];
 
 /**
  * What the main process answers itself. `shell.chooseFolder` takes `{purpose}`
- * and answers with the absolute path of the folder the user chose, or null;
+ * and answers with the absolute path of the folder the user chose, or of the
+ * file where the purpose is one, or null;
  * `shell.tileMeta` takes `{folder, stem, detection}` and answers with how the
  * tiles of that section stand; `shell.update` looks for a newer version first
  * when `{check: true}` is given; `shell.applyUpdate` restarts into an update
@@ -157,7 +159,8 @@ export interface UpdateStatus {
   readonly state: (typeof UPDATE_STATES)[number];
 }
 
-export const FOLDER_PURPOSES = ["images", "project", "legacy"] as const;
+/** What the user is asked to choose in a dialog of the system: a folder, or for `model` one file. */
+export const FOLDER_PURPOSES = ["images", "project", "legacy", "model"] as const;
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
 export type ServerMethod = (typeof SERVER_METHODS)[number];
