@@ -4,7 +4,6 @@ import { createGuideScreen } from "../guide-screen.mjs";
 import { createNewProjectScreen } from "../new-project-screen.mjs";
 import { createPositionsScreen } from "../positions-screen.mjs";
 import { projectHash } from "../projects-model.mjs";
-import { createSectionScreen } from "../section-screen.mjs";
 import { createSetupScreen, type Screen } from "../setup-screen.mjs";
 import type { Stores } from "../stores/context.js";
 import type { TileKeeper } from "../tile-keeper.mjs";
@@ -46,7 +45,6 @@ export interface LegacyScreens {
  */
 export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyScreens {
   const jobs = keeper.shell;
-  const section = createSectionScreen(jobs, keeper);
   const positions = createPositionsScreen(jobs, keeper);
   const alignment = createAlignmentScreen(jobs, keeper);
   const newProject = createNewProjectScreen(jobs, (folder) => {
@@ -84,13 +82,12 @@ export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyS
       switch (view.route) {
         case "projects":
         case "project":
+        case "section":
           return null;
         case "new-project":
           return { screen: newProject, open: nothing };
         case "edit-project":
           return { screen: editProject, open: () => editProject.open(view.folder) };
-        case "section":
-          return { screen: section, open: () => section.open(view.folder, view.stem) };
         case "positions":
           return { screen: positions, open: () => positions.open(view.folder) };
         case "alignment":

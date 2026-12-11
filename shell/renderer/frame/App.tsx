@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactElement } from "react";
 
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
+import { SectionScreen } from "../screens/SectionScreen.js";
 import { useApp } from "../stores/context.js";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { ErrorBoundary } from "./ErrorBoundary.js";
@@ -29,6 +30,9 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
   const hosted = legacy.of(view);
   if (hosted !== null) {
     return <LegacyScreen hosted={hosted} hash={hash} moveFocus={navigated} />;
+  }
+  if (view.route === "section") {
+    return <SectionScreen folder={view.folder} stem={view.stem} keeper={keeper} />;
   }
   return view.route === "project" ? <ProjectScreen folder={view.folder} keeper={keeper} /> : <ProjectsScreen />;
 }
