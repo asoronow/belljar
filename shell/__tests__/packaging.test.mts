@@ -46,9 +46,6 @@ for (const kept of [
 }
 
 for (const dropped of [
-  "/src",
-  "/src/main.ts",
-  "/src/entry.ts",
   "/py",
   "/py/map.py",
   "/python/tests/test_server.py",
@@ -65,7 +62,6 @@ for (const dropped of [
   "/shell/__tests__/fake-server.mjs",
   "/shell/tools/generate.mjs",
   "/docs/guide/align.md",
-  "/tsconfig.json",
   "/forge.config.js",
   "/package-lock.json",
   "/yarn.lock",

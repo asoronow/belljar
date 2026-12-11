@@ -17,7 +17,6 @@ module.exports = {
 		// slash. They are anchored there: a bare name would also drop every folder of that
 		// name further down, python/src among them.
 		ignore: [
-			/^\/src($|\/)/,
 			/^\/\.[^/]+($|\/)/,
 			/^\/py($|\/)/,
 			// Of python/ the app runs only the server's source.
@@ -30,7 +29,6 @@ module.exports = {
 			/^\/docs($|\/)/,
 			/^\/shell\/__tests__($|\/)/,
 			/^\/shell\/tools($|\/)/,
-			/^\/tsconfig\.json$/,
 			/^\/forge\.config\.js$/,
 			/^\/package-lock\.json$/,
 			/^\/yarn\.lock$/,

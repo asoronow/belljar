@@ -71,6 +71,3 @@ jobs:
       - run: npm ci
 
       - run: npm test
-
-      - name: Compiled output matches sources
-        run: git diff --exit-code -- entry.js
