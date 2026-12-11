@@ -102,3 +102,31 @@ jobs:
       - run: npm test
         env:
           BELLJAR_PYTHON: python
+
+  # Builds the documentation site and fails on any warning; nothing is published.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      # TypeDoc resolves the types the app imports from these; none of their scripts is run.
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The generators import the package, which loads nothing but pydantic until a step runs,
+      # so the tools of the docs extra are installed without the package and its dependencies.
+      - name: Install the documentation tools
+        run: |
+          python -c "import tomllib; print(*tomllib.load(open('python/pyproject.toml', 'rb'))['project']['optional-dependencies']['docs'], sep='\n')" > "$RUNNER_TEMP/docs.txt"
+          pip install "pydantic>=2.0" -r "$RUNNER_TEMP/docs.txt"
+
+      - run: npm run docs
