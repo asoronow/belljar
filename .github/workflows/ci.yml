@@ -60,6 +60,7 @@ jobs:
 
   node:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
@@ -70,4 +71,34 @@ jobs:
 
       - run: npm ci
 
+      # The tests of the shell run the real server, so they need its interpreter and its
+      # packages: the same ones, from the same cache, as the python job. No model or atlas
+      # is fetched.
+      - uses: actions/setup-python@v5
+        id: python
+        with:
+          python-version: "3.12"
+
+      - name: Install system libraries
+        run: sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0
+
+      - uses: actions/cache@v4
+        id: packages
+        with:
+          path: ${{ env.pythonLocation }}
+          key: packages-${{ runner.os }}-${{ steps.python.outputs.python-version }}-${{ hashFiles('python/pyproject.toml', '.github/workflows/ci.yml') }}
+
+      - name: Install CPU torch and the dependencies
+        if: steps.packages.outputs.cache-hit != 'true'
+        working-directory: python
+        run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[dev,train]"
+
+      - name: Install package
+        working-directory: python
+        run: pip install --no-deps -e .
+
       - run: npm test
+        env:
+          BELLJAR_PYTHON: python
