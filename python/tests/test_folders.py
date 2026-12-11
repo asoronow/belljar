@@ -529,6 +529,27 @@ class TestDetect:
             "s2.json",
         ]
 
+    def test_options_given_take_the_place_of_the_application_settings(
+        self,
+        found: list[int],
+        images: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        made: list[Any] = []
+        monkeypatch.setattr(
+            detect_module, "create_detection_model", lambda path, config: made.append(config)
+        )
+        params = self._params(
+            images, tmp_path, confidence=0.3, min_area=50.0, save_visualizations=False
+        )
+
+        detect_folder(BelljarConfig(home_dir=tmp_path / "home"), NoProgress(), params)
+
+        settings = made[0]
+        assert (settings.confidence_threshold, settings.area_threshold) == (0.3, 50.0)
+        assert (settings.tile_size, settings.eccentricity_threshold) == (640, 0.95)
+
     def test_folder_without_images_fails_and_lets_the_model_go(
         self, found: list[int], tmp_path: Path
     ) -> None:

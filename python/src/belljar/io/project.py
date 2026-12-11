@@ -57,7 +57,7 @@ from pydantic import (
 
 from belljar.config import AgeRange
 from belljar.io.atomic import write_whole
-from belljar.pipeline.params import PolaritySetting
+from belljar.pipeline.params import CountOptions, DetectSettings, PolaritySetting, SharpenOptions
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
 
@@ -209,6 +209,10 @@ class ProjectSettings(_Model):
             channels, each counted on its own. A max projection then keeps
             the channels of a stack apart; without it a detection TIFF of
             several channels is refused.
+        sharpen: How the detection images are sharpened.
+        detect: How cells are detected, and with which model.
+        count: How cells are counted and told to be the same cell in two
+            channels.
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
@@ -217,6 +221,9 @@ class ProjectSettings(_Model):
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["whole", "left", "right"] = "whole"
     detection_multichannel: bool = False
+    sharpen: SharpenOptions = Field(default_factory=SharpenOptions)
+    detect: DetectSettings = Field(default_factory=DetectSettings)
+    count: CountOptions = Field(default_factory=CountOptions)
 
     @field_validator("hemispheres", mode="before")
     @classmethod

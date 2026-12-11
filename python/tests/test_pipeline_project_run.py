@@ -176,7 +176,7 @@ SETTINGS_DIGESTS = {
     "estimate": "ff73580625239ba6",
     "align": "396f10865b4a0600",
     "detect": "30ef693b9112d655",
-    "count": "aee339c62e84215b",
+    "count": "f65d49c258190c68",
 }
 """The first digits of the SHA-256 of what the digest of each step takes of the settings.
 
@@ -206,7 +206,7 @@ PROJECT_DIGESTS = {
     "estimate": ["01aa3b4f18b5f19c", "01aa3b4f18b5f19c", "01aa3b4f18b5f19c"],
     "align": ["0d3503f0f8ef6d73", "8394bf15a5f39acb", "3254c6e6781593f4"],
     "detect": ["5ba37a9b4b495a67", "d451d649803cee34", "06375b55c8efc57b"],
-    "count": ["b44f73e2892df56f", "b44f73e2892df56f", "b44f73e2892df56f"],
+    "count": ["16797c66f9e1ee31", "16797c66f9e1ee31", "16797c66f9e1ee31"],
 }
 """The digest of each section for each step, as projects at hand hold them.
 

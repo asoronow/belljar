@@ -156,6 +156,7 @@ from belljar.pipeline.not_ready import not_ready as _not_ready
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.project_run import due, redo_after, run_in_project
 from belljar.pipeline.shared_models import SharedModels
+from belljar.pipeline.step_settings import step_settings
 from belljar.pipeline.steps import (
     STEP_NAMES,
     params_model,
@@ -1196,12 +1197,17 @@ class BelljarServer:
         the only file read: the name, the settings and the sections in
         order, each with what was read of its image and the state of the
         steps run for it. With ``sections`` false, the sections are left
-        out.
+        out. ``settings`` holds the settings of the project as they are
+        kept, those of its steps under ``sharpen``, ``detect`` and
+        ``count``, where a detection option that was never set is null.
+        ``step_settings`` holds the same three with the value each step
+        runs by in place of every null, as
+        `belljar.pipeline.step_settings.step_settings` gives them.
 
         Errors: -32602 for a folder that holds no project the server can
         read.
         """
-        opened = _project_open(params)
+        opened = _project_open(params, self.config)
         _remember(self.config.home_dir, opened)
         return opened
 
@@ -2043,11 +2049,12 @@ def _view_tiles_status(params: Any) -> dict[str, Any]:
     }
 
 
-def _project_open(params: Any) -> dict[str, Any]:
+def _project_open(params: Any, config: BelljarConfig) -> dict[str, Any]:
     """Return a project as ``project.open`` answers it; `BelljarServer._project_open` has more."""
     request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
-        opened = _project_to_dict(Project.open(request.folder))
+        project = Project.open(request.folder)
+        opened = {**_project_to_dict(project), "step_settings": step_settings(project, config)}
     if not request.sections:
         del opened["sections"]
     return opened
@@ -2234,6 +2241,34 @@ def _project_set_settings(params: Any) -> dict[str, Any]:
 
     Params: ``{"folder": str, "settings": {...}}``; nested objects merge
     field by field, as ``config.set`` merges the settings of the server.
+    The settings are those of `belljar.io.project.ProjectSettings`. Those
+    of the steps are nested under the name of each:
+
+    ``sharpen``
+        ``{"equalize": bool, "radius": float, "amount": float}``, as
+        `belljar.pipeline.params.SharpenOptions` describes them: on, 3 and
+        2 unless set.
+    ``detect``
+        ``{"model": "cell_bodies" | "nuclei" | null, "model_path": str |
+        null, "confidence": float | null, "tile_size": int | null,
+        "min_area": float | null, "max_eccentricity": float | null}``, as
+        `belljar.pipeline.params.DetectSettings` describes them. Null
+        leaves an option to the application settings: the model for cell
+        bodies, 0.5, 640, 200 and 0.95 unless those were changed. A
+        ``model_path`` is used in place of ``model`` until it is set to
+        null.
+    ``count``
+        ``{"include_layers": bool, "colocalization_method":
+        "centroid_distance" | "centroid_in_box" | "iou",
+        "colocalization_threshold": float | null}``, as
+        `belljar.pipeline.params.CountOptions` describes them: layers on,
+        centres within 10 micrometres unless set. A threshold belongs to
+        its rule, so a change of the rule states the new threshold or null
+        with it.
+
+    A step whose setting changed has its sections to do again, and so have
+    the steps that read what it writes; ``project.preview_edit`` tells
+    which before anything is written.
 
     Answers the settings of the project.
 

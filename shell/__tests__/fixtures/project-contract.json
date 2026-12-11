@@ -10,7 +10,45 @@
       "age": "adult",
       "image_type": "auto",
       "hemispheres": "whole",
-      "detection_multichannel": false
+      "detection_multichannel": false,
+      "sharpen": {
+        "equalize": true,
+        "radius": 3.0,
+        "amount": 2.0
+      },
+      "detect": {
+        "confidence": null,
+        "tile_size": null,
+        "min_area": null,
+        "max_eccentricity": null,
+        "model": null,
+        "model_path": null
+      },
+      "count": {
+        "include_layers": true,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": null
+      }
+    },
+    "step_settings": {
+      "sharpen": {
+        "equalize": true,
+        "radius": 3.0,
+        "amount": 2.0
+      },
+      "detect": {
+        "model": "cell_bodies",
+        "model_path": null,
+        "confidence": 0.5,
+        "tile_size": 640,
+        "min_area": 200.0,
+        "max_eccentricity": 0.95
+      },
+      "count": {
+        "include_layers": true,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": 10.0
+      }
     }
   },
   "project.status": {
@@ -416,7 +454,25 @@
       "age": "adult",
       "image_type": "auto",
       "hemispheres": "whole",
-      "detection_multichannel": false
+      "detection_multichannel": false,
+      "sharpen": {
+        "equalize": true,
+        "radius": 3.0,
+        "amount": 2.0
+      },
+      "detect": {
+        "confidence": null,
+        "tile_size": null,
+        "min_area": null,
+        "max_eccentricity": null,
+        "model": null,
+        "model_path": null
+      },
+      "count": {
+        "include_layers": true,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": null
+      }
     },
     "sections": [
       {
@@ -487,7 +543,25 @@
     "age": "adult",
     "image_type": "auto",
     "hemispheres": "whole",
-    "detection_multichannel": false
+    "detection_multichannel": false,
+    "sharpen": {
+      "equalize": true,
+      "radius": 3.0,
+      "amount": 2.0
+    },
+    "detect": {
+      "confidence": null,
+      "tile_size": null,
+      "min_area": null,
+      "max_eccentricity": null,
+      "model": null,
+      "model_path": null
+    },
+    "count": {
+      "include_layers": true,
+      "colocalization_method": "centroid_distance",
+      "colocalization_threshold": null
+    }
   },
   "project.create": {
     "folder": "/fixture/made",
@@ -500,7 +574,25 @@
       "age": "adult",
       "image_type": "auto",
       "hemispheres": "whole",
-      "detection_multichannel": false
+      "detection_multichannel": false,
+      "sharpen": {
+        "equalize": true,
+        "radius": 3.0,
+        "amount": 2.0
+      },
+      "detect": {
+        "confidence": null,
+        "tile_size": null,
+        "min_area": null,
+        "max_eccentricity": null,
+        "model": null,
+        "model_path": null
+      },
+      "count": {
+        "include_layers": true,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": null
+      }
     },
     "sections": [
       {
@@ -590,7 +682,25 @@
       "age": "adult",
       "image_type": "auto",
       "hemispheres": "whole",
-      "detection_multichannel": false
+      "detection_multichannel": false,
+      "sharpen": {
+        "equalize": true,
+        "radius": 3.0,
+        "amount": 2.0
+      },
+      "detect": {
+        "confidence": null,
+        "tile_size": null,
+        "min_area": null,
+        "max_eccentricity": null,
+        "model": null,
+        "model_path": null
+      },
+      "count": {
+        "include_layers": true,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": null
+      }
     },
     "sections": [
       {

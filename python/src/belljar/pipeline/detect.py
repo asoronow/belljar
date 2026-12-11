@@ -25,6 +25,7 @@ from belljar.pipeline.not_ready import cannot_run
 from belljar.pipeline.params import DetectParams
 from belljar.pipeline.progress import stage
 from belljar.pipeline.shared_models import weights_key
+from belljar.pipeline.step_settings import detection_in_force, detection_weights
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
     from sahi.models.base import DetectionModel
 
+    from belljar.config import DetectionConfig
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
     from belljar.pipeline.shared_models import HeldModel
@@ -61,9 +63,13 @@ def write_detection_pictures(
 class DetectStep(PipelineStep[DetectParams]):
     """Detect cells/neurons in tissue images using YOLO + SAHI."""
 
-    def detector(self, model_path: Path) -> DetectionModel:
-        """Return the detection model of a weight file, from the holder of the step."""
-        config = self.config.detection
+    def detector(self, model_path: Path, config: DetectionConfig) -> DetectionModel:
+        """Return the detection model of a weight file, from the holder of the step.
+
+        Args:
+            model_path: The weight file.
+            config: The detection settings of the run.
+        """
         # The confidence threshold is set in the model when it is made.
         return self.models.detector.model(
             (weights_key(model_path), config.confidence_threshold),
@@ -76,16 +82,17 @@ class DetectStep(PipelineStep[DetectParams]):
     def run_sections(
         self, progress: Progress, params: DetectParams, run: ProjectRun
     ) -> StepResult:
-        config = self.config.detection
+        config = detection_in_force(self.config, run.project, params)
+        name, given = detection_weights(self.config, run.project, params)
         try:
-            model_path = model_file(config.model_name, self.config.models_dir, params.model_path)
+            model_path = model_file(name, self.config.models_dir, given)
         except RegisteredFileError as error:
             raise cannot_run(error) from error
         except FileNotFoundError as error:
             raise cannot_run(
                 error, "The detection model is not ready on this machine.", "weights_missing"
             ) from error
-        model = self.detector(model_path)
+        model = self.detector(model_path, config)
 
         def detect(planned: Planned) -> dict[str, Any]:
             channels = detection_planes(planned.inputs["image"])

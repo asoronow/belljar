@@ -39,6 +39,20 @@ DEFAULT_SETTINGS = {
     "image_type": "auto",
     "hemispheres": "whole",
     "detection_multichannel": False,
+    "sharpen": {"equalize": True, "radius": 3.0, "amount": 2.0},
+    "detect": {
+        "confidence": None,
+        "tile_size": None,
+        "min_area": None,
+        "max_eccentricity": None,
+        "model": None,
+        "model_path": None,
+    },
+    "count": {
+        "include_layers": True,
+        "colocalization_method": "centroid_distance",
+        "colocalization_threshold": None,
+    },
 }
 ERASE_B = {"kind": "erase", "polygon": [[200, 0], [250, 0], [250, 100], [200, 100]]}
 LAYER_1_TO_B = {
@@ -223,7 +237,16 @@ class TestProject:
 
         opened = _result(client, "project.open", {"folder": str(folder)})
 
+        in_force = opened.pop("step_settings")
         assert opened == {"folder": str(folder), **json.loads((folder / PROJECT_FILE).read_text())}
+        assert in_force["detect"] == {
+            "model": "cell_bodies",
+            "model_path": None,
+            "confidence": 0.5,
+            "tile_size": 640,
+            "min_area": 200.0,
+            "max_eccentricity": 0.95,
+        }
         assert opened["sections"][1]["steps"] == {
             "align": {"status": "done", "summary": {"overlap": 0.5}}
         }
