@@ -12,6 +12,7 @@ import type { InvokeOutcome, Params } from "../../api.mjs";
 import { AlignmentReview, createReviewStores } from "../screens/AlignmentScreen.js";
 import { ReviewProvider } from "../screens/review-context.js";
 import { SectionView } from "../screens/SectionScreen.js";
+import { StepSettingsFields } from "../screens/StepSettingsDialog.js";
 import { createAppStore } from "../stores/app-store.mjs";
 import { StoresProvider, type Stores } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
@@ -21,6 +22,7 @@ import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSectionViewStore } from "../stores/section-view-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
 import { createSetupStore } from "../stores/setup-store.mjs";
+import { createStepSettingsStore } from "../stores/step-settings-store.mjs";
 
 const FOLDER = "/fixture/brain";
 /** The tiles of a section of two channels, as the main process tells them. */
@@ -45,6 +47,7 @@ function windowOver(answers: Readonly<Record<string, (params: Params | undefined
     newProject: current(createProjectFormStore(shell, () => undefined)),
     editProject: current(createProjectFormStore(shell, () => undefined, true)),
     positions: current(createPositionsStore(shell)),
+    stepSettings: current(createStepSettingsStore(shell)),
   };
   const keeper = {
     shell: { invoke: shell.invoke, run: jobs.getState().start },
@@ -123,4 +126,32 @@ test("the Section screen shows the section with its channels, and offers its det
   assert.match(page, /aria-label="Channel 2"[^>]*aria-pressed="true"/);
   assert.match(page, /aria-label="Tint of channel 1"/);
   assert.match(page, /<div class="stage">/);
+});
+
+test("the settings of a step show the values in force, and tell what a change leads to or why it cannot be saved", async () => {
+  const previewed: unknown[] = [];
+  const { stores } = windowOver({
+    "project.open": () => contract["project.open"],
+    "project.preview_edit": (params) => {
+      previewed.push(params?.["settings"]);
+      return { ...contract["project.preview_edit"], redo: ["detect", "count"] };
+    },
+  });
+  const settings = stores.stepSettings.getState();
+  await settings.open(FOLDER, "detect");
+
+  const read = drawn(stores, <StepSettingsFields />);
+  settings.change("detect", { confidence: "0.7", model: "nuclei" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const changed = drawn(stores, <StepSettingsFields />);
+  settings.change("detect", { model: "custom" });
+  const unfit = drawn(stores, <StepSettingsFields />);
+
+  assert.match(read, /Detection model.*data-state="on"[^>]*>Cell bodies<.*Nuclei.*Custom/);
+  assert.match(read, /Tile size<\/label>.*value="640".*Confidence<\/label>.*value="0\.5".*Minimum area<\/label>.*value="200".*Maximum eccentricity<\/label>.*value="0\.95"/);
+  assert.doesNotMatch(read, /class="banner"|MODEL FILE/);
+  assert.deepEqual(previewed, [{ detect: { model: "nuclei", confidence: 0.7 } }]);
+  assert.match(changed, /Detect, Count will need to run again/);
+  assert.match(unfit, /Choose the model file/);
+  assert.match(unfit, /MODEL FILE.*None chosen.*aria-label="Choose the model file"/);
 });

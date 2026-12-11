@@ -2,6 +2,7 @@ import { isRecord, type JobProgress, type StepMethod } from "../api.mjs";
 import { alignmentHash } from "./alignment-model.mjs";
 import { OPTIONAL_STEPS, type ProjectStatus, type ReviewCount } from "./projects-model.mjs";
 import { formatElapsed, type Mark } from "./setup-model.mjs";
+import { isSettingsStep, type SettingsStep } from "./step-settings-model.mjs";
 
 /** The steps the window runs, in the order they are run. */
 export const RUN_STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"] as const;
@@ -34,6 +35,8 @@ export interface StepRow {
   /** How far the step is, in a few characters; empty where nothing is counted. */
   readonly count: string;
   readonly action: RowAction | null;
+  /** The step whose settings the row opens; null for a row that has none, or none to change at the moment. */
+  readonly settings: SettingsStep | null;
 }
 
 /** How far a run is, as its reports told it. */
@@ -135,7 +138,8 @@ function reviewText(review: ReviewCount): string {
  * The rows of the steps of a project. A row is locked while a step it reads
  * from is done for no section, and a step that reads images of which some are
  * stacks while a stack is not projected. While a step runs no other can be started, so
- * no row offers to. A max projection that applies to no section has no row;
+ * no row offers to, nor to change settings. A step that has settings offers them unless
+ * the project has no images for it. A max projection that applies to no section has no row;
  * a step that needs detection images tells that the project has none. A review
  * needs the user from the moment it has a section to show until every one of
  * them was accepted or flagged; that of the positions no longer once every
@@ -163,6 +167,7 @@ export function rowsOf(
       mark: MARKS[state],
       count,
       action: running === null ? action : null,
+      settings: running === null && state !== "absent" && isSettingsStep(spec.key) ? spec.key : null,
     });
     if (!detection && OF_DETECTION.includes(spec.key)) {
       return row("absent", NO_DETECTION_IMAGES, null);

@@ -17,10 +17,12 @@ import {
   type ReviewSection,
 } from "../renderer/alignment-model.mjs";
 import { closed, editText, isDirty as editsDirty, parseLabelEdits, parseRegions, regionNamed, saveParams } from "../renderer/label-edits-model.mjs";
+import { redoOf } from "../renderer/new-project-model.mjs";
 import { acceptParams, isDirty, parsePositions, withAp } from "../renderer/positions-model.mjs";
 import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
 import { failedSections, lastRun, nextRow, queued, rowsOf, runAfter, runError, runFraction, runText, stepMethod, type RunStep, type Running } from "../renderer/run-model.mjs";
 import { isSuperseded } from "../renderer/section-model.mjs";
+import { STARTING_FORMS, changedSettings, parseStepSettings, settingsParams } from "../renderer/step-settings-model.mjs";
 import { realShell, resultOf, type RealShell } from "./real-shell.mjs";
 
 let shell: RealShell;
@@ -34,6 +36,8 @@ let plain = "";
 let estimated = "";
 /** Three sections with estimates, the first two aligned. */
 let aligned = "";
+/** Three images of one plane, nothing done, with the folder of their images. */
+let paired = { project: "", images: "" };
 
 const MANY = 200;
 const NONE = new Set<RunStep>();
@@ -50,6 +54,8 @@ before(async () => {
   plain = projectOf(await shell.fixture({ stage: "created" }));
   estimated = projectOf(await shell.fixture({ stage: "estimated" }));
   aligned = projectOf(await shell.fixture({ stage: "aligned" }));
+  const made = await shell.fixture({ stage: "created" });
+  paired = { project: projectOf(made), images: made.images };
   await shell.ready();
 });
 
@@ -228,4 +234,38 @@ test("the outlines of a section, the region under the pointer and an edit of its
 
   const unaligned = await shell.api.invoke("view.label_outlines", { project: aligned, section: "s3" });
   assert.deepEqual(unaligned.ok ? null : [unaligned.error.code, unaligned.error.message], [-32602, "the section s3 is not aligned"]);
+});
+
+test("a step setting saved through the real server makes the step due, as the preview told", async () => {
+  const { project } = paired;
+  const open = async (): Promise<unknown> => resultOf(await shell.api.invoke("project.open", { folder: project }), "project.open");
+  const sharpenRow = async (): Promise<unknown[]> => {
+    const row = rowsOf(project, await status(project), null).find((candidate) => candidate.key === "sharpen");
+    return [row?.state, row?.count, row?.settings];
+  };
+  const unpaired = await sharpenRow();
+  resultOf(await shell.api.invoke("project.set_detection_images", { folder: project, detection_images: paired.images }), "project.set_detection_images");
+  const ran = resultOf(await shell.api.run(stepMethod("sharpen"), { project }).done, "pipeline.sharpen");
+  const sharpened = await sharpenRow();
+  const forms = parseStepSettings(await open());
+  assert.ok(forms !== null);
+  const params = settingsParams("sharpen", { forms, reset: false }, { ...forms, sharpen: { ...forms.sharpen, radius: "5" } });
+  assert.ok(params !== null);
+
+  const preview = resultOf(await shell.api.invoke("project.preview_edit", { folder: project, settings: params }), "project.preview_edit");
+  resultOf(await shell.api.invoke("project.set_settings", { folder: project, settings: params }), "project.set_settings");
+  const kept = parseStepSettings(await open());
+
+  assert.deepEqual([failedSections(ran), runError(ran)], [[], null]);
+  assert.deepEqual(forms, STARTING_FORMS);
+  assert.deepEqual(params, { sharpen: { radius: 5 } });
+  assert.deepEqual(redoOf(preview), ["sharpen"]);
+  assert.deepEqual([unpaired, sharpened, await sharpenRow()], [
+    ["absent", "No detection images", null],
+    ["done", "3 / 3", "sharpen"],
+    ["optional", "0 / 3", "sharpen"],
+  ]);
+  assert.deepEqual([...((await status(project)).due.get("sharpen") ?? [])], ["s1", "s2", "s3"]);
+  assert.ok(kept !== null);
+  assert.deepEqual(changedSettings("sharpen", STARTING_FORMS, kept), ["Radius 5 px"]);
 });

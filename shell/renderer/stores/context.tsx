@@ -8,6 +8,7 @@ import type { PositionsState, PositionsStore } from "./positions-store.mjs";
 import type { ProjectsState, ProjectsStore } from "./projects-store.mjs";
 import type { SettingsState, SettingsStore } from "./settings-store.mjs";
 import type { SetupStore, SetupStoreState } from "./setup-store.mjs";
+import type { StepSettingsState, StepSettingsStore } from "./step-settings-store.mjs";
 
 /** The stores of the window, one for each concern. */
 export interface Stores {
@@ -21,6 +22,8 @@ export interface Stores {
   /** The form a project that is there is changed with. */
   readonly editProject: ProjectFormStore;
   readonly positions: PositionsStore;
+  /** The settings of a step of a project, while their dialog is open. */
+  readonly stepSettings: StepSettingsStore;
 }
 
 const StoresContext = createContext<Stores | null>(null);
@@ -82,4 +85,9 @@ export function useProjectForm<Picked>(editing: boolean, selector: (state: Proje
 /** Read from the review of positions; the component is drawn again when what the selector picks changes. */
 export function usePositions<Picked>(selector: (state: PositionsState) => Picked): Picked {
   return useStore(useStores().positions, selector);
+}
+
+/** Read from the step settings dialog; the component is drawn again when what the selector picks changes. */
+export function useStepSettings<Picked>(selector: (state: StepSettingsState) => Picked): Picked {
+  return useStore(useStores().stepSettings, selector);
 }

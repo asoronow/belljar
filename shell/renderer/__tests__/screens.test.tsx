@@ -22,6 +22,7 @@ import { createPositionsStore } from "../stores/positions-store.mjs";
 import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
 import { createSetupStore } from "../stores/setup-store.mjs";
+import { createStepSettingsStore } from "../stores/step-settings-store.mjs";
 
 const FOLDER = "/fixture/brain";
 
@@ -70,6 +71,7 @@ function recorded(server: ServerStatus = "starting"): { readonly stores: Stores;
       newProject: current(createProjectFormStore(shell, () => undefined)),
       editProject: current(createProjectFormStore(shell, () => undefined, true)),
       positions: current(createPositionsStore(shell)),
+      stepSettings: current(createStepSettingsStore(shell)),
     },
   };
 }
