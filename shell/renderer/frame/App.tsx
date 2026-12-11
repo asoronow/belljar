@@ -1,8 +1,12 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import { CreditsScreen } from "../screens/CreditsScreen.js";
+import { GuideScreen } from "../screens/GuideScreen.js";
+import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
+import { SetupScreen } from "../screens/SetupScreen.js";
 import { useApp } from "../stores/context.js";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { ErrorBoundary } from "./ErrorBoundary.js";
@@ -30,7 +34,22 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
   if (hosted !== null) {
     return <LegacyScreen hosted={hosted} hash={hash} moveFocus={navigated} />;
   }
-  return view.route === "project" ? <ProjectScreen folder={view.folder} keeper={keeper} /> : <ProjectsScreen />;
+  switch (view.route) {
+    case "new-project":
+      return <ProjectFormScreen />;
+    case "edit-project":
+      return <ProjectFormScreen folder={view.folder} />;
+    case "setup":
+      return <SetupScreen />;
+    case "guide":
+      return <GuideScreen />;
+    case "credits":
+      return <CreditsScreen />;
+    case "project":
+      return <ProjectScreen folder={view.folder} keeper={keeper} />;
+    default:
+      return <ProjectsScreen />;
+  }
 }
 
 /**

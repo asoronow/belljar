@@ -4,8 +4,9 @@ import { afterEach, test } from "node:test";
 
 import type { InvokeOutcome, JobProgress, ShellApi } from "../api.mjs";
 import type { AgeRange } from "../shared/ages.mjs";
-import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
-import { STALL_MS, viewOf } from "../renderer/setup-model.mjs";
+import type { AtlasRow, AtlasesState } from "../renderer/atlases-model.mjs";
+import { STALL_MS, viewOf, type SetupState } from "../renderer/setup-model.mjs";
+import { atlasRowsOf, createSetupStore, type SetupStoreState } from "../renderer/stores/setup-store.mjs";
 import { answeringShell } from "./scripted-shell.mjs";
 import { harness, watcher, type Harness } from "./setup-harness.mjs";
 
@@ -16,6 +17,13 @@ afterEach(async () => {
     await made.close();
   }
 });
+
+/** The store as the tests ask it: what it holds now, and what it does. */
+interface SetupController extends Pick<SetupStoreState, "setUp" | "retry" | "stop" | "tick" | "atlasAction"> {
+  state(): SetupState;
+  atlases(): AtlasesState;
+  rows(): AtlasRow[];
+}
 
 interface Setup {
   readonly made: Harness;
@@ -29,9 +37,20 @@ interface Setup {
 function follow(shell: ShellApi, now?: () => number): Omit<Setup, "made"> {
   const watch = watcher();
   const seen: Record<string, string[]> = {};
-  let controller: SetupController | null = null;
+  const store = createSetupStore(shell, now === undefined ? {} : { now });
+  const { setUp, retry, stop, tick, atlasAction } = store.getState();
+  const created: SetupController = {
+    state: () => store.getState().setup,
+    atlases: () => store.getState().atlases,
+    rows: () => atlasRowsOf(store.getState()),
+    setUp,
+    retry,
+    stop,
+    tick,
+    atlasAction,
+  };
   const note = (): void => {
-    for (const row of controller?.rows() ?? []) {
+    for (const row of created.rows()) {
       const words = (seen[row.range] ??= []);
       if (words.at(-1) !== row.mark.word) {
         words.push(row.mark.word);
@@ -39,8 +58,7 @@ function follow(shell: ShellApi, now?: () => number): Omit<Setup, "made"> {
     }
     watch.changed();
   };
-  const created = createSetupController(shell, { onChange: note, ...(now === undefined ? {} : { now }) });
-  controller = created;
+  store.subscribe(note);
   note();
   return {
     controller: created,
