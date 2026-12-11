@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DINOV2_MODEL",
-    "FEATURE_COMPONENTS",
-    "FEATURE_LONG_SIDE",
     "PATCH_SIZE",
     "WEIGHTS_SUFFIX",
     "FeatureExtractor",
@@ -50,8 +48,6 @@ logger = logging.getLogger(__name__)
 DINOV2_MODEL = "vit_small_patch14_dinov2.lvd142m"
 WEIGHTS_SUFFIX = ".safetensors"
 PATCH_SIZE = 14
-FEATURE_LONG_SIDE = 1260
-FEATURE_COMPONENTS = 24
 
 _IMAGENET_MEAN = (0.485, 0.456, 0.406)
 _IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -137,7 +133,8 @@ class _Dinov2Extractor:
 def load_dinov2_extractor(
     weights_path: Path | str,
     device: str | torch.device | None = None,
-    long_side: int = FEATURE_LONG_SIDE,
+    *,
+    long_side: int,
 ) -> FeatureExtractor:
     """Load the DINOv2 ViT-S/14 model ``DINOV2_MODEL`` from local weights.
 
@@ -207,7 +204,7 @@ def load_dinov2_extractor(
 
 
 def reduce_pair(
-    first: torch.Tensor, second: torch.Tensor, components: int = FEATURE_COMPONENTS
+    first: torch.Tensor, second: torch.Tensor, components: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Project two feature maps onto the principal components of their pooled vectors.
 

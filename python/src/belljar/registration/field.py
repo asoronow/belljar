@@ -39,21 +39,11 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 __all__ = [
-    "BENDING_WEIGHT",
-    "CONTROL_GRIDS",
-    "FIELD_ITERATIONS",
-    "FIELD_LEARNING_RATE",
-    "OUTLINE_WEIGHT",
     "covers_feature_grid",
     "field_to_displacement",
     "optimise_field",
 ]
 
-CONTROL_GRIDS = (5, 9, 17)
-FIELD_ITERATIONS = 150
-FIELD_LEARNING_RATE = 0.01
-BENDING_WEIGHT = 0.2
-OUTLINE_WEIGHT = 4.0
 
 _MIN_GRID = 2
 _OUTLINE_BLUR_CELLS = 5
@@ -66,11 +56,11 @@ def optimise_field(
     tissue_mask: BoolImage,
     atlas_mask_on_section: BoolImage,
     *,
-    grids: Sequence[int] = CONTROL_GRIDS,
-    iterations: int = FIELD_ITERATIONS,
-    bending_weight: float = BENDING_WEIGHT,
-    outline_weight: float = OUTLINE_WEIGHT,
-    learning_rate: float = FIELD_LEARNING_RATE,
+    grids: Sequence[int],
+    iterations: int,
+    bending_weight: float,
+    outline_weight: float,
+    learning_rate: float,
 ) -> torch.Tensor:
     """Fit the displacement at which the atlas features match the section features.
 

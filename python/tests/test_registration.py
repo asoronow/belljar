@@ -11,6 +11,7 @@ import SimpleITK as sitk
 import torch
 from torch.nn import functional
 
+from belljar.config import DenseRegistrationConfig
 from belljar.registration.features import reduce_pair
 from belljar.registration.field import optimise_field
 from belljar.registration.labels import (
@@ -47,6 +48,15 @@ FULL = np.ones((ROWS, COLUMNS), bool)
 
 CELL = 2 / (COLUMNS - 1)
 THIRD_OF_A_CELL = CELL / 3
+
+_SETTINGS = DenseRegistrationConfig()
+FIT = {
+    "grids": _SETTINGS.control_grids,
+    "iterations": _SETTINGS.field_iterations,
+    "bending_weight": _SETTINGS.bending_weight,
+    "outline_weight": _SETTINGS.outline_weight,
+    "learning_rate": _SETTINGS.field_learning_rate,
+}
 
 
 def _positions(rows: int = ROWS, columns: int = COLUMNS) -> torch.Tensor:
@@ -89,7 +99,7 @@ def test_known_smooth_displacement_is_recovered() -> None:
     atlas = _pattern(positions)
     tissue = _pattern(positions + true)
 
-    field = optimise_field(tissue, atlas, FULL, FULL, outline_weight=0.0)
+    field = optimise_field(tissue, atlas, FULL, FULL, **{**FIT, "outline_weight": 0.0})
 
     assert field.shape == (1, 2, 17, 17)
     assert not field.requires_grad
@@ -101,7 +111,7 @@ def test_known_smooth_displacement_is_recovered() -> None:
 def test_identical_feature_maps_need_no_displacement() -> None:
     features = _pattern(_positions())
 
-    field = optimise_field(features, features, FULL, FULL)
+    field = optimise_field(features, features, FULL, FULL, **FIT)
 
     assert field.abs().max() < CELL / 10
 
