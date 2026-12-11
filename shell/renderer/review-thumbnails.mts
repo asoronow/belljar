@@ -15,18 +15,18 @@ const AHEAD = "160px";
 export interface Thumbnails {
   /**
    * The picture of a section: the same element each time it is asked for,
-   * empty until the section comes into view with its tiles and its labels.
+   * empty until the section comes into view, ready, with its tiles.
    */
-  of(stem: string, aligned: boolean): HTMLCanvasElement;
+  of(stem: string, ready: boolean): HTMLCanvasElement;
   /** Show the sections of a project, or of none; what was drawn of another is let go. */
   open(folder: string | null): void;
-  /** Draw a section again, whose tiles or labels have changed. */
+  /** Draw a section again, whose tiles or outlines have changed. */
   refresh(stem: string): void;
 }
 
 interface Kept {
   readonly canvas: HTMLCanvasElement;
-  aligned: boolean;
+  ready: boolean;
   seen: boolean;
   /** Counts the drawings of the section, so that one begun before a refresh draws nothing. */
   drawing: number;
@@ -53,15 +53,20 @@ export async function pictureOf(png: string): Promise<ImageBitmap> {
 }
 
 /**
- * The small pictures of the sections in the strip of the review: the
- * smallest level of the tiles of each, under the outlines of its labels.
- * `askOutlines` asks the server for the outlines of a section, one request
- * at a time, and answers null for a request that was given up.
+ * The small pictures of the sections in the strip of a review: the smallest
+ * level of the tiles of each, under the outlines of its labels where those
+ * are asked for.
+ *
+ * @param askOutlines - Asks the server for the outlines of a section, one
+ * request at a time, and answers null for a request that was given up; null
+ * for pictures without outlines.
+ * @param detection - Whether the pictures are of the detection images of the sections.
  */
 export function createThumbnails(
   shell: Pick<ShellApi, "invoke">,
   root: HTMLElement,
-  askOutlines: (folder: string, stem: string, maxSize: number) => Promise<InvokeOutcome | null>,
+  askOutlines: ((folder: string, stem: string, maxSize: number) => Promise<InvokeOutcome | null>) | null,
+  detection = false,
 ): Thumbnails {
   let folder: string | null = null;
   let revision = 0;
@@ -84,33 +89,33 @@ export function createThumbnails(
   );
 
   async function draw(stem: string, section: Kept): Promise<void> {
-    if (folder === null || !section.aligned || !section.seen || section.drawn) {
+    if (folder === null || !section.ready || !section.seen || section.drawn) {
       return;
     }
     const at = folder;
     const mine = ++section.drawing;
     const stale = (): boolean => folder !== at || section.drawing !== mine;
-    const meta = await shell.invoke("shell.tileMeta", { folder: at, stem });
+    const meta = await shell.invoke("shell.tileMeta", { folder: at, stem, detection });
     const answer = meta.ok ? tilesAnswer(meta.result) : null;
     if (stale() || answer === null || answer.tiles !== "ready") {
       return;
     }
     const { pyramid } = answer;
     const level = pyramid.levels.at(-1);
-    const base = tilesBase(at, stem);
+    const base = tilesBase(at, stem, detection);
     const [tiles, told] = await Promise.all([
       Promise.all(thumbnailTiles(pyramid).map((key) => loadImage(tileUrl(base, key, revision)))).catch(() => null),
-      askOutlines(at, stem, OUTLINES_SIZE),
+      askOutlines === null ? null : askOutlines(at, stem, OUTLINES_SIZE),
     ]);
     const outlines = told?.ok === true ? parseOutlines(told.result) : null;
-    if (stale() || tiles === null || outlines === null || level === undefined) {
+    if (stale() || tiles === null || (askOutlines !== null && outlines === null) || level === undefined) {
       return;
     }
-    const lines = await pictureOf(outlines.png);
+    const lines = outlines === null ? null : await pictureOf(outlines.png);
     const context = section.canvas.getContext("2d");
     const mixing = scratch.getContext("2d");
     if (stale() || context === null || mixing === null) {
-      lines.close();
+      lines?.close();
       return;
     }
     const { width, height } = section.canvas;
@@ -137,14 +142,16 @@ export function createThumbnails(
       context.drawImage(scratch, 0, 0);
     }
     context.globalCompositeOperation = "source-over";
-    context.drawImage(lines, place.x, place.y, place.width, place.height);
-    lines.close();
+    if (lines !== null) {
+      context.drawImage(lines, place.x, place.y, place.width, place.height);
+      lines.close();
+    }
     section.drawn = true;
     section.canvas.setAttribute("data-drawn", "");
   }
 
   return {
-    of(stem, aligned) {
+    of(stem, ready) {
       let section = kept.get(stem);
       if (section === undefined) {
         const canvas = document.createElement("canvas");
@@ -152,13 +159,13 @@ export function createThumbnails(
         canvas.width = THUMBNAIL.width * DENSITY;
         canvas.height = THUMBNAIL.height * DENSITY;
         canvas.setAttribute("aria-hidden", "true");
-        section = { canvas, aligned, seen: false, drawing: 0, drawn: false };
+        section = { canvas, ready, seen: false, drawing: 0, drawn: false };
         kept.set(stem, section);
         stems.set(canvas, stem);
         observer.observe(canvas);
       }
-      if (section.aligned !== aligned) {
-        section.aligned = aligned;
+      if (section.ready !== ready) {
+        section.ready = ready;
         void draw(stem, section);
       }
       return section.canvas;
