@@ -11,10 +11,12 @@ export interface CheckboxProps {
   readonly checked: boolean;
   onChange(checked: boolean): void;
   readonly disabled?: boolean;
+  /** The id of what tells more of it, read out after its label. */
+  readonly describedBy?: string;
 }
 
 /** One thing that is so or is not, with its label beside it. */
-export function Checkbox({ label, checked, onChange, disabled = false }: CheckboxProps): ReactElement {
+export function Checkbox({ label, checked, onChange, disabled = false, describedBy }: CheckboxProps): ReactElement {
   const id = useId();
   return (
     <div className="field__inline">
@@ -23,6 +25,7 @@ export function Checkbox({ label, checked, onChange, disabled = false }: Checkbo
         className="check"
         checked={checked}
         disabled={disabled}
+        aria-describedby={describedBy}
         onCheckedChange={(state) => {
           onChange(state === true);
         }}

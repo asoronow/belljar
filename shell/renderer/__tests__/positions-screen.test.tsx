@@ -11,8 +11,10 @@ import { createAppStore } from "../stores/app-store.mjs";
 import { StoresProvider } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
 import { createPositionsStore } from "../stores/positions-store.mjs";
+import { createProjectFormStore } from "../stores/project-form-store.mjs";
 import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
+import { createSetupStore } from "../stores/setup-store.mjs";
 
 const FOLDER = "/fixture/brain";
 
@@ -31,6 +33,9 @@ test("the Positions screen shows the section under review, its dials and marks, 
     settings: createSettingsStore(shell),
     jobs: createJobsStore(shell),
     positions,
+    setup: createSetupStore(shell),
+    newProject: createProjectFormStore(shell, () => undefined),
+    editProject: createProjectFormStore(shell, () => undefined, true),
   };
   const keeper = { keep: () => Promise.resolve(), waiting: () => false, onSettled: () => () => undefined, onChange: () => () => undefined, shell };
   const drawn = (): string =>

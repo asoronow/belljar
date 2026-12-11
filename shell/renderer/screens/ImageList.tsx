@@ -5,7 +5,16 @@ import { IMAGE_MARKS, SECTION_STATE_WORDS, sectionHash, type ImageTold, type Sec
 import "./ImageList.css";
 import "./SectionMap.css";
 
-function Image({ mark, told }: { readonly mark: string; readonly told: ImageTold | null }): ReactElement {
+/** The props of {@link SectionImage}. */
+export interface SectionImageProps {
+  /** The fixed mark of what the image is for. */
+  readonly mark: string;
+  /** What is told of the image; null for a section that has none. */
+  readonly told: ImageTold | null;
+}
+
+/** One image of a section: what it is for, its file, its size, and why it is refused or large. */
+export function SectionImage({ mark, told }: SectionImageProps): ReactElement {
   return (
     <span className="image-list__image" {...(told === null ? { "data-empty": "" } : {})}>
       <span className="image-list__mark">{mark}</span>
@@ -46,8 +55,8 @@ export const ImageList = memo(function ImageList({ folder, sections }: ImageList
                 {section.stem}
                 {tag === null ? null : <span className="region-tag">{tag}</span>}
               </span>
-              <Image mark={IMAGE_MARKS.alignment} told={section.alignment} />
-              <Image mark={IMAGE_MARKS.detection} told={section.detection} />
+              <SectionImage mark={IMAGE_MARKS.alignment} told={section.alignment} />
+              <SectionImage mark={IMAGE_MARKS.detection} told={section.detection} />
               <span className="image-list__failure">{section.failure ?? ""}</span>
             </a>
           </li>

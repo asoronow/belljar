@@ -76,6 +76,13 @@
       "copyright": "Copyright (C) 2009 CodePlex Foundation; Copyright (C) 2010-2025 OpenSeadragon contributors",
       "licence": "BSD 3-Clause License",
       "licenceFile": "openseadragon-LICENSE.txt"
+    },
+    {
+      "name": "uv",
+      "version": "0.13.6",
+      "copyright": "Copyright (c) 2025 Astral Software Inc.",
+      "licence": "MIT License or Apache License 2.0",
+      "licenceFile": "uv-LICENSE-MIT.txt"
     }
   ]
 }

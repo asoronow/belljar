@@ -46,6 +46,8 @@ export function Banner({ kind, text, progress, waiting, children }: BannerProps)
 
 /** The props of {@link BannerSlot}. */
 export interface BannerSlotProps {
+  /** The id a control names the slot by, when what is in it describes the control. */
+  readonly id?: string;
   /** The banner, a plain note, or nothing. */
   readonly children?: ReactNode;
 }
@@ -56,9 +58,9 @@ export interface BannerSlotProps {
  * @remarks The slot stays in the page and only what is in it changes: a live
  * region is read out when its content changes, not when it is itself put in.
  */
-export function BannerSlot({ children }: BannerSlotProps): ReactElement {
+export function BannerSlot({ id, children }: BannerSlotProps): ReactElement {
   return (
-    <div className="banner-slot" role="status" aria-live="polite">
+    <div className="banner-slot" id={id} role="status" aria-live="polite">
       {children}
     </div>
   );

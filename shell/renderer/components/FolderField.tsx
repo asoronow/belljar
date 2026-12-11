@@ -18,20 +18,22 @@ export interface FolderFieldProps {
   readonly onRemove?: () => void;
   /** True while the screen waits for this folder before anything else. */
   readonly needed?: boolean;
+  /** What stands in place of the path while no folder is chosen. */
+  readonly empty?: string;
   readonly hint?: string;
   /** What else belongs to the folder, under its row. */
   readonly children?: ReactNode;
 }
 
 /** A folder the user chooses in a dialog of the system, shown by its path. */
-export function FolderField({ legend, label, path, onChoose, onRemove, needed = false, hint, children }: FolderFieldProps): ReactElement {
+export function FolderField({ legend, label, path, onChoose, onRemove, needed = false, empty = "None chosen", hint, children }: FolderFieldProps): ReactElement {
   const named = label.toLowerCase();
   return (
     <fieldset className="field-panel" {...(needed ? { "data-needed": "" } : {})}>
       <legend className="field-panel__legend">{legend}</legend>
       <div className="field-panel__row">
         <span className="path" role="group" aria-label={label} {...(path === null ? { "data-empty": "" } : {})}>
-          {path ?? "None chosen"}
+          {path ?? empty}
         </span>
         {onRemove === undefined || path === null ? null : (
           <Button variant="quiet" onPress={onRemove} label={`Remove the ${named}`}>
@@ -39,7 +41,7 @@ export function FolderField({ legend, label, path, onChoose, onRemove, needed = 
           </Button>
         )}
         {onChoose === undefined ? null : (
-          <Button variant="quiet" onPress={onChoose} label={`Choose the ${named}`}>
+          <Button variant={needed ? "primary" : "quiet"} onPress={onChoose} label={`Choose the ${named}`}>
             Choose
           </Button>
         )}
