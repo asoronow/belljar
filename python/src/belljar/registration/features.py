@@ -145,11 +145,6 @@ def load_dinov2_extractor(
     nothing is asked of the Hugging Face hub and nothing is read from its
     cache, so loading works the same with and without a network.
 
-    A registration normally gets its extractor from
-    :func:`belljar.registration.dense.load_feature_extractor`, which takes the
-    long side from the registration settings, so that the settings stay the
-    one place it is chosen.
-
     Only moving the model to a device is guarded here. An operator the
     accelerator lacks is not met until an image goes through the model, and
     the error is then raised by that call: there is no fallback to the CPU
