@@ -197,7 +197,7 @@ def test_steps_of_detection_are_refused_in_a_project_without_detection_images(
     folder = tmp_path / "brain"
     Project.create(folder, folders[0])
 
-    for step in ("sharpen", "detect", "count", "collate"):
+    for step in ("sharpen", "detect", "count"):
         with pytest.raises(ProjectError, match="no detection images"):
             _run(step, folder, make=_never)
 

@@ -16,7 +16,6 @@ The steps depend on one another through the files they read::
     detect          the sharpened detection image, else the image sharpen reads
     count           the detections and the annotation of every section that the
                     review of the alignment has not flagged
-    collate         the table of the counts
 
 A stack is read by no step but ``max_projection``: a step that reads an image
 is refused for a section whose image is a stack with no max projection. No
@@ -36,7 +35,6 @@ from belljar.io.review import read_alignment_review
 from belljar.io.verified_files import file_identity
 from belljar.pipeline.params import (
     AlignParams,
-    CollateParams,
     CountParams,
     DetectParams,
     EstimateParams,
@@ -93,6 +91,8 @@ class StepSpec:
         params: The model its requests are checked against.
         module: The module of its class.
         class_name: The name of its class.
+        inputs: Gives the files it reads for a section, by what each is; it
+            raises `StepError` when one is known not to be there.
         reads: The steps whose output it reads; a section they do again is
             one it has to do again.
         version: Raised when what the step writes changes, so that every
@@ -103,9 +103,6 @@ class StepSpec:
             detection image.
         not_for: The reason code and the sentence of a section it is not
             for.
-        inputs: Gives the files it reads for a section, by what each is; it
-            raises `StepError` when one is known not to be there. None for a
-            step that is not run section by section.
         settings: Gives the parameters and settings that decide what it
             writes.
         output: Gives where it leaves its output for a section, when that
@@ -122,12 +119,12 @@ class StepSpec:
     params: type[StepParams]
     module: str
     class_name: str
+    inputs: Callable[[Project, Section, Any], dict[str, Path]]
     reads: tuple[str, ...] = ()
     version: int = 1
     whole_project: bool = False
     for_detection_images: bool = False
     not_for: tuple[str, str] = (NO_DETECTION_IMAGE, "The section has no detection image.")
-    inputs: Callable[[Project, Section, Any], dict[str, Path]] | None = None
     settings: Callable[[BelljarConfig, Project, Any], dict[str, Any]] = _no_settings
     output: Callable[[Project, Section, dict[str, Path]], Path | None] = _fixed_output
     also_reads: Callable[[Project, str], list[Path]] = _nothing_else
@@ -388,19 +385,11 @@ _SPECS = (
         left_out=_flagged,
         imported_inputs=_counted_files_brought_in,
     ),
-    StepSpec(
-        "collate",
-        CollateParams,
-        "belljar.pipeline.collate",
-        "CollateStep",
-        reads=("count",),
-        for_detection_images=True,
-    ),
 )
 _BY_NAME = {spec.name: spec for spec in _SPECS}
 
 STEP_NAMES = tuple(_BY_NAME)
-"""The steps in the order they run."""
+"""The steps in the order they run, which is that of `belljar.io.project.STEPS`."""
 
 
 def step_spec(step_name: str) -> StepSpec:

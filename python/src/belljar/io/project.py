@@ -296,6 +296,14 @@ class Section(_Model):
     detection: DetectionImage | None = None
     steps: dict[StepName, StepState] = Field(default_factory=dict)
 
+    @field_validator("steps", mode="before")
+    @classmethod
+    def _steps_kept(cls, steps: object) -> object:
+        """Leave out the state of a step this version keeps none of."""
+        if isinstance(steps, dict):
+            return {name: state for name, state in steps.items() if name in _OUTPUTS}
+        return steps
+
     @property
     def has_stack(self) -> bool:
         """Whether an image of the section has planes for a max projection to flatten."""

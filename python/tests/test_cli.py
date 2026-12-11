@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from belljar.atlas import factory
 from belljar.atlas.files import AtlasFile
 from belljar.cli import main
 from belljar.config import AtlasConfig, BelljarConfig
@@ -13,6 +14,7 @@ from belljar.io.model_files import WeightFile
 from belljar.io.project import Project
 from belljar.pipeline import project_run
 from belljar.types import StepResult
+from tests import count_synthetic
 from tests.project_images import write_png
 from tests.weights_source import LocalSource
 
@@ -52,7 +54,6 @@ class TestRun:
             ("align", {"polarity": "brightfield"}),
             ("detect", {"model_path": Path("cells.pt")}),
             ("count", {"include_layers": True, "pixel_size_um": 0.65}),
-            ("collate", {"include_layers": True}),
         ]
 
     def test_run_stops_at_the_step_that_fails_and_says_why(
@@ -71,6 +72,36 @@ class TestRun:
             main(["--config", config, "run"])
 
         assert refused.value.code == 2
+
+
+class TestCollate:
+    def test_count_files_are_added_up_into_one_table_in_the_output_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        atlas = count_synthetic.atlas()
+        monkeypatch.setattr(factory, "create_atlas_provider", lambda config: atlas)
+        for name in ("s1", "s2"):
+            count_synthetic.write_section(tmp_path, name)
+        assert count_synthetic.count_in_project(tmp_path).success
+        counts = tmp_path / "project" / "counts" / "count_results.csv"
+
+        code = main(["collate", "--input-csv", str(counts), "--output-dir", str(tmp_path / "out")])
+
+        assert code == 0
+        rows = count_synthetic.read_table(tmp_path / "out" / "collated_results.csv")
+        assert {row["sections"] for row in rows} == {"2"}
+        assert {row["acronym"]: row["count"] for row in rows if row["channel"] == "0"} == {
+            "root": "20",
+            "A": "12",
+            "B": "8",
+            "outside": "4",
+        }
+
+    def test_file_that_is_not_there_is_refused(self, tmp_path: Path) -> None:
+        absent = str(tmp_path / "absent.csv")
+
+        assert main(["collate", "--input-csv", absent, "--output-dir", str(tmp_path)]) == 1
+        assert not (tmp_path / "collated_results.csv").exists()
 
 
 class TestModels:

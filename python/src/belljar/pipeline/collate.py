@@ -1,8 +1,7 @@
-"""Results collation pipeline step.
+"""Count files added up over their sections, for the ``belljar collate`` command.
 
-Adds the counts of a project up over its sections into
-``collated_results.csv``, one row per region and channel, which
-`belljar.io.count_tables` describes.
+The table is ``collated_results.csv``, one row per region and channel, which
+`belljar.io.count_tables` describes. No step of a project writes it.
 
 `collate_counts` also reads a count file in the layout of earlier versions.
 Its regions hold their own cells but not those of the regions below them, so
@@ -25,10 +24,6 @@ from belljar.io.count_tables import (
     read_count_table,
     write_collated_table,
 )
-from belljar.pipeline.base import PipelineStep
-from belljar.pipeline.params import CollateParams
-from belljar.pipeline.progress import StepError
-from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -36,8 +31,6 @@ if TYPE_CHECKING:
 
     from belljar.atlas.hierarchy import Region
     from belljar.io.count_tables import CountRow, Rollup
-    from belljar.pipeline.progress import Progress
-    from belljar.pipeline.project_run import ProjectRun
 
 logger = logging.getLogger(__name__)
 
@@ -155,48 +148,34 @@ def _collated(rollup: Rollup, channel: int, total: _Sum) -> CollatedRow:
     )
 
 
-class CollateStep(PipelineStep[CollateParams]):
-    """Collate counting results across sections into a summary."""
+def write_collated(
+    inputs: Sequence[Path],
+    output_dir: Path,
+    structure_map: Mapping[int, Mapping[str, Any]],
+    include_layers: bool = False,
+) -> tuple[Path, list[CollatedRow]]:
+    """Collate count files into ``collated_results.csv`` in a directory.
 
-    def run_sections(
-        self, progress: Progress, params: CollateParams, run: ProjectRun
-    ) -> StepResult:
-        """Collate the table of the counts of a project into its ``counts`` folder.
+    Args:
+        inputs: The count files, as `collate_counts` takes them.
+        output_dir: Where the table is written; made when it is not there.
+        structure_map: The structures of the atlas the regions are named in.
+        include_layers: Whether layers keep rows of their own.
 
-        The table is small and is written anew by every run; the project
-        keeps no state of it.
-        """
-        counts = run.project.folder / "counts"
-        table = counts / "count_results.csv"
-        progress.raise_if_cancelled()
-        progress.report(0, 2, "Collating results")
-        try:
-            rows = collate_counts(
-                [table], self.atlas_provider.structure_map, params.include_layers
-            )
-        except (OSError, ValueError) as error:
-            logger.exception("Collation failed")
-            raise StepError(str(error)) from error
-        if not rows:
-            raise StepError(f"No region has a row in {table.name}")
-        output_path = counts / COLLATED_RESULTS_NAME
-        with written_whole(output_path) as part:
-            write_collated_table(part, rows)
-        progress.report(2, 2, "Done")
+    Returns:
+        The path of the table and its rows.
 
-        in_regions = [row for row in rows if row.region_id != OUTSIDE_ID]
-        return StepResult(
-            success=True,
-            output_path=str(output_path),
-            sections=[],
-            metrics={
-                "total_count": sum(
-                    row.count
-                    for row in in_regions
-                    if row.rollup == "one_level" or not row.parent_acronym
-                ),
-                "regions_with_counts": len(
-                    {(row.rollup, row.acronym) for row in in_regions if row.count > 0}
-                ),
-            },
-        )
+    Raises:
+        OSError: If a file cannot be read or the table cannot be written.
+        ValueError: If a file is given twice, is refused as a count file, or
+            no region has a row in any of them.
+    """
+    rows = collate_counts(inputs, structure_map, include_layers)
+    if not rows:
+        names = ", ".join(path.name for path in inputs)
+        raise ValueError(f"No region has a row in {names}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / COLLATED_RESULTS_NAME
+    with written_whole(output_path) as part:
+        write_collated_table(part, rows)
+    return output_path, rows

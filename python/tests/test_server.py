@@ -106,6 +106,14 @@ class TestProtocol:
             "message": "Method not found: pipeline.nonsense",
         }
 
+    def test_collating_is_no_method_of_the_server(self, client: Client, tmp_path: Path) -> None:
+        response = client.call("pipeline.collate", {"project": str(tmp_path)})
+
+        assert response["error"] == {
+            "code": -32601,
+            "message": "Method not found: pipeline.collate",
+        }
+
     def test_params_that_do_not_fit_are_invalid_params_with_a_line_per_problem(
         self, client: Client
     ) -> None:

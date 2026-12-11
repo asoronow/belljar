@@ -18,7 +18,7 @@ from belljar.detection import detector
 from belljar.detection.screening import screen_predictions
 from belljar.imaging.polarity import Polarity, decide, from_pixels, to_bright_tissue
 from belljar.pipeline.max_projection import max_project_file
-from belljar.pipeline.params import AlignParams, CollateParams
+from belljar.pipeline.params import AlignParams, CountParams
 from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class TestParamsModels:
         "cls,kwargs",
         [
             (AlignParams, {"project": "/p", "alignments": []}),
-            (CollateParams, {"project": "/p"}),
+            (CountParams, {"project": "/p"}),
         ],
     )
     def test_extra_fields_rejected(self, cls, kwargs) -> None:

@@ -184,8 +184,8 @@ A change here makes every project do the sections of that step again, once.
 """
 
 
-def test_steps_are_declared_in_the_order_a_project_keeps_them_with_collate_last() -> None:
-    assert (*STEPS, "collate") == STEP_NAMES
+def test_steps_are_declared_in_the_order_a_project_keeps_them() -> None:
+    assert STEP_NAMES == STEPS
 
 
 @pytest.mark.parametrize("name", STEPS)

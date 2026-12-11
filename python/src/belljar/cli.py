@@ -3,6 +3,7 @@
 Usage:
     belljar run --project FOLDER [--model-path model.pt] [--detection-model yolo.pt]
         [--polarity brightfield] [--age-range p11_17] [--no-fetch]
+    belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
     belljar server
     belljar models status
     belljar models fetch
@@ -108,7 +109,6 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
             "include_layers": args.include_layers,
             **{name: value for name, value in count.items() if value is not None},
         },
-        "collate": {"include_layers": args.include_layers},
     }
     if args.detection_model is None:
         del steps["detect"]
@@ -128,6 +128,35 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
             logger.info("  %s: %s", told["section"], told["outcome"])
         if not _logged(name, result):
             return 1
+    return 0
+
+
+def _run_collate(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Add count files up into one table, in the regions of the configured atlas."""
+    # Imported here: the other commands have no use for the atlas or the count tables.
+    from belljar.atlas.factory import create_atlas_provider
+    from belljar.io.verified_files import RegisteredFileError
+    from belljar.pipeline.collate import write_collated
+
+    missing = [path for path in args.input_csv if not path.is_file()]
+    if missing:
+        for path in missing:
+            logger.error("Input CSV does not exist: %s", path)
+        return 1
+    try:
+        structure_map = create_atlas_provider(config).structure_map
+        output_path, rows = write_collated(
+            args.input_csv, args.output_dir, structure_map, args.include_layers
+        )
+    except (OSError, ValueError, RegisteredFileError) as error:
+        logger.error("Step 'collate' failed: %s", error)
+        return 1
+    logger.info("Output: %s", output_path)
+    if len({row.rollup for row in rows}) > 1:
+        logger.warning(
+            "The count files are of two layouts. The rows of the layout of earlier versions "
+            "have the rollup one_level and are not added to the others."
+        )
     return 0
 
 
@@ -326,7 +355,7 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
 
     run = subparsers.add_parser(
-        "run", help="Run the full pipeline (estimate -> align -> detect -> count -> collate)."
+        "run", help="Run the steps of a project (estimate -> align -> detect -> count)."
     )
     run.add_argument(
         "--project",
@@ -356,6 +385,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_count_options(run)
     _add_align_options(run)
+
+    col = subparsers.add_parser("collate", help="Collate counts into summary CSV.")
+    col.add_argument(
+        "--input-csv",
+        type=Path,
+        required=True,
+        nargs="+",
+        metavar="CSV",
+        help=(
+            "count_results.csv from the count step; several files are added up into one "
+            "table. A file in the layout of earlier versions is read as well, and its rows "
+            "are marked one_level in the rollup column."
+        ),
+    )
+    col.add_argument(
+        "--output-dir", type=Path, required=True, help="Output directory for summary CSV."
+    )
+    col.add_argument(
+        "--include-layers", action="store_true", help="Keep cortical layers as separate rows."
+    )
 
     subparsers.add_parser("server", help="Start the JSON-RPC server (for Electron frontend).")
 
@@ -436,6 +485,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run":
         return _run_project_steps(args, config)
+
+    if args.command == "collate":
+        return _run_collate(args, config)
 
     if args.command == "models":
         return _run_models(args, config)

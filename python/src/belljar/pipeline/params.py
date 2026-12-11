@@ -194,13 +194,3 @@ class CountParams(_WholeProjectParams):
         if self.colocalization_threshold is not None:
             return self.colocalization_threshold
         return COLOCALIZATION_THRESHOLDS.get(self.colocalization_method)
-
-
-class CollateParams(StepParams):
-    """What the collate step is asked for.
-
-    Attributes:
-        include_layers: Whether layers keep rows of their own.
-    """
-
-    include_layers: bool = False

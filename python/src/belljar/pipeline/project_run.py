@@ -293,7 +293,7 @@ def run_in_project(
         stacks = [told[2] for told in run.outcomes.values() if told[1] == NOT_PROJECTED]
         if stacks and stacks[0] is not None:
             return run.cannot_run(StepError(stacks[0], NOT_PROJECTED))
-    if spec.inputs is not None and not run.planned:
+    if not run.planned:
         return run.result()
     try:
         return make_step(config).run(progress, params, run)
@@ -324,16 +324,12 @@ def plan(
 ) -> ProjectRun:
     """Tell which sections a run has to do, looking each file up by its path.
 
-    A step that is not run section by section has an empty plan.
-
     Raises:
         ProjectError: If the project has no section of a stem given.
     """
     spec = step_spec(step_name)
     sections = project.sections_named(params.sections)
     stems = [section.stem for section in sections]
-    if spec.inputs is None:
-        return ProjectRun(project, step_name)
     step = _kept_step(step_name)
     run = ProjectRun(project, step, _asked=stems)
     settings = settings_text(spec, project, config, params)
