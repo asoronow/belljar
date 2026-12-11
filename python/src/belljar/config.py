@@ -1,7 +1,4 @@
-"""Centralized configuration for Belljar.
-
-Replaces hardcoded values scattered across demons.py, find_neurons.py, map.py, etc.
-"""
+"""The settings of Belljar: one model per group, gathered in `belljar.config.BelljarConfig`."""
 
 from __future__ import annotations
 
@@ -14,6 +11,7 @@ ALLEN_CCFV3_2022_ATLAS = "allen_ccfv3_2022_10um"
 """Name of the atlas Belljar keeps as files of its own; every other name is BrainGlobe's."""
 
 DEFAULT_REFERENCE = "default"
+"""Name that stands for the reference image an atlas has as its own."""
 ALLEN_CCFV3_2022_REFERENCES = ("averaged_nissl", "single_brain_nissl")
 """Reference images of the atlas Belljar keeps as files; the first is its default."""
 PAINTED_REFERENCE = "painted"
@@ -33,6 +31,7 @@ AgeRange = Literal["adult", "p28_55", "p18_27", "p11_17", "p7_10", "p4_6"]
 ``"p4_6"`` is postnatal day 4 to 6.
 """
 ADULT: AgeRange = "adult"
+"""The age range of an adult animal, which leaves the choice of atlas to its name."""
 
 
 class AgeRangeAtlas(NamedTuple):
@@ -214,7 +213,7 @@ class DenseRegistrationConfig(StrictModel):
         return self
 
     def itk_execution(self) -> ItkExecution:
-        """Thread count and polish sampling that follow from ``exact``.
+        """Return the thread count and polish sampling that follow from ``exact``.
 
         Exact runs sample fewer pixels at the polish's finest level, where a
         single thread costs the most time.
@@ -671,7 +670,15 @@ class TrainingConfig(StrictModel):
 
 
 class EstimationConfig(StrictModel):
-    """Configuration for slice position estimation."""
+    """Configuration for slice position estimation.
+
+    Attributes:
+        normalization_mean: Mean brightness subtracted from an image, on a
+            scale of 0 to 1, before the estimator sees it. 0.1253 unless given.
+        normalization_std: Spread of brightness the image is then divided
+            by, on the same scale. 0.0986 unless given.
+        data_generation: How the training images of the estimator are generated.
+    """
 
     input_size: int = Field(default=256, description="Input image size for the estimator model")
     normalization_mean: float = 0.1253
@@ -698,7 +705,18 @@ class EstimationConfig(StrictModel):
 
 
 class BelljarConfig(StrictModel):
-    """Top-level application configuration."""
+    """Every setting of Belljar, in one group per part of the pipeline.
+
+    Attributes:
+        dense_registration: How a section is registered to its atlas slice.
+        atlas_cut: How the atlas is cut along the tears of a damaged section.
+        refinement: How a registration is refined once it is chosen.
+        align: How the align step runs.
+        detection: How cells are detected.
+        atlas: Which atlas and reference image are used.
+        estimation: How the position of a section in the atlas is estimated.
+        training: How the estimator is trained.
+    """
 
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
@@ -715,6 +733,7 @@ class BelljarConfig(StrictModel):
 
     @property
     def models_dir(self) -> Path:
+        """Where the model files are kept."""
         return self.home_dir / "models"
 
     @property

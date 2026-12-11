@@ -5,9 +5,11 @@ The images and the project are those the Python tests make
 What was made is printed as one line of JSON: ``{"images": str, "project":
 str | null, "sections": [str]}``.
 
-Usage, from ``python/``::
+Usage, from ``python/``:
 
-    PYTHONPATH=src:. python scripts/fixture_project.py FOLDER --stage aligned
+```
+PYTHONPATH=src:. python scripts/fixture_project.py FOLDER --stage aligned
+```
 
 A step stands only for the server whose home the project was made for: start
 it with ``HOME=FOLDER/home``, or name the ``.belljar`` folder of its home with

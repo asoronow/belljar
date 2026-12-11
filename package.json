@@ -23,7 +23,8 @@
     "start:fixture": "npm run compile && node shell/tools/start-fixture.mjs",
     "package": "electron-forge package",
     "make": "electron-forge make",
-    "release": "npm run compile && node shell/tools/release.mjs"
+    "release": "npm run compile && node shell/tools/release.mjs",
+    "docs": "node scripts/build-docs.mjs"
   },
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",

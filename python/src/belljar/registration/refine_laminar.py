@@ -3,9 +3,11 @@
 Cortical layers differ along the depth of the cortex and look alike along
 it, so what a registration can still get wrong inside the cortex is how deep
 each layer boundary lies. The correction is therefore a shift along depth
-alone::
+alone:
 
-    shift(p) = sum over knots k of  c_k(p) * B_k(depth(p))
+```
+shift(p) = sum over knots k of  c_k(p) * B_k(depth(p))
+```
 
 ``depth`` is the relative cortical depth of a pixel: 0 at the bottom of layer
 1 and 1 at the white matter. The ``B_k`` are hat functions on evenly spaced
@@ -168,19 +170,18 @@ def laminar_residual(
     section and the atlas image, both lightly blurred. Its loss has four
     parts.
 
-        brightness    One minus the correlation of the section with the
-                      shifted atlas image inside a window around every
-                      pixel, averaged over the cortex that is tissue.
-        along cortex  ``laminar_along_cortex_weight`` times the squared
-                      number of control points per side, times the mean
-                      squared difference of neighbouring control points.
-        along depth   ``laminar_along_depth_weight`` times the squared number
-                      of knots, times the mean squared second difference of
-                      the shift from knot to knot, the two ends taken as
-                      zero.
-        inversion     ``laminar_inversion_weight`` times the mean squared
-                      amount by which the stretch between two knots thins
-                      beyond ``_FREE_THINNING`` of itself.
+    - **brightness**: One minus the correlation of the section with the
+      shifted atlas image inside a window around every pixel, averaged over
+      the cortex that is tissue.
+    - **along cortex**: ``laminar_along_cortex_weight`` times the squared
+      number of control points per side, times the mean squared difference
+      of neighbouring control points.
+    - **along depth**: ``laminar_along_depth_weight`` times the squared
+      number of knots, times the mean squared second difference of the shift
+      from knot to knot, the two ends taken as zero.
+    - **inversion**: ``laminar_inversion_weight`` times the mean squared
+      amount by which the stretch between two knots thins beyond
+      ``_FREE_THINNING`` of itself.
 
     A shift is the hyperbolic tangent of a free value times
     ``laminar_max_shift``, so no knot moves farther than that share of the
@@ -209,10 +210,6 @@ def laminar_residual(
         1, and zero everywhere when the labels hold too little cortex for a
         depth coordinate, none of it is tissue, or the reduced image is less
         than two pixels wide or high.
-
-    Raises:
-        ValueError: If ``tissue`` or ``atlas_on_section`` is not an 8-bit
-            grayscale image, or the images, labels and mask differ in shape.
     """
     if settings is None:
         settings = RefinementConfig()
@@ -302,12 +299,12 @@ def laminar_residual(
 
 
 def _as_batch(image: NDArray) -> torch.Tensor:
-    """An image as a float32 tensor of shape (1, 1, rows, columns)."""
+    """Return an image as a float32 tensor of shape (1, 1, rows, columns)."""
     return torch.from_numpy(np.ascontiguousarray(image))[None, None].float()
 
 
 def _depth_hats(depth: torch.Tensor, knots: int) -> torch.Tensor:
-    """The hat function of every knot inside the cortex, evaluated at each pixel's depth.
+    """Evaluate the hat function of every knot inside the cortex at each pixel's depth.
 
     Args:
         depth: Relative depth, of shape (1, 1, rows, columns).
@@ -323,7 +320,7 @@ def _depth_hats(depth: torch.Tensor, knots: int) -> torch.Tensor:
 
 
 def _box_mean(image: torch.Tensor, window: int) -> torch.Tensor:
-    """Mean over a square window around every pixel, counting only pixels inside the image."""
+    """Average over a square window around every pixel, counting only pixels inside the image."""
     half = window // 2
     along_y = functional.avg_pool2d(image, (window, 1), 1, (half, 0), count_include_pad=False)
     return functional.avg_pool2d(along_y, (1, window), 1, (0, half), count_include_pad=False)
@@ -332,7 +329,7 @@ def _box_mean(image: torch.Tensor, window: int) -> torch.Tensor:
 def _local_correlation(
     first: torch.Tensor, second: torch.Tensor, weight: torch.Tensor, window: int
 ) -> torch.Tensor:
-    """Correlation of two images inside a window around every pixel, averaged under a weight.
+    """Correlate two images inside a window around every pixel and average under a weight.
 
     Variances are held above ``_MIN_VARIANCE``, so a window of one brightness
     gives a correlation of zero and not a division by zero.

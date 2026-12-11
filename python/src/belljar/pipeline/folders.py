@@ -114,6 +114,7 @@ class MaxProjectionFolder(FolderParams):
     output_dir: Path
 
     def input_errors(self) -> list[str]:
+        """Tell of an input directory that is not there."""
         return _input_dir_errors(self.input_dir)
 
 
@@ -136,6 +137,7 @@ class SharpenFolder(SharpenOptions, FolderParams):
     equalize: bool = False
 
     def input_errors(self) -> list[str]:
+        """Tell of an input directory that is not there."""
         return _input_dir_errors(self.input_dir)
 
 
@@ -148,9 +150,10 @@ class EstimateFolder(FolderParams):
         model_path: The weights of the estimator; the registered file in
             the models folder when None.
         uncertainty: Whether each position is predicted several times with
-            dropout and the spread kept with it.
+            dropout and the spread kept with it. Off unless asked for.
         hemisphere: What the sections hold: the whole brain (``"W"``), its
-            left half (``"L"``) or its right (``"R"``).
+            left half (``"L"``) or its right (``"R"``). The whole brain
+            unless given.
     """
 
     title: ClassVar[str] = "Estimate"
@@ -162,6 +165,7 @@ class EstimateFolder(FolderParams):
     hemisphere: Literal["W", "L", "R"] = "W"
 
     def input_errors(self) -> list[str]:
+        """Tell of an input directory, or a model file that is named, that is not there."""
         errors = _input_dir_errors(self.input_dir)
         # A model that is named must be there; without a name the models folder is looked in
         # when the command runs.
@@ -180,11 +184,12 @@ class AlignFolder(FolderParams):
             its image without the extension.
         positions_atlas: The atlas whose planes the positions of
             ``alignments`` count, as `belljar.pipeline.params.AlignParams`
-            describes.
-        polarity: How the images show their tissue.
+            describes. None unless given.
+        polarity: How the images show their tissue. ``"auto"`` unless
+            given, which decides it image by image.
         pixel_size_um: Size in micrometres of one pixel of the images, when
             it is known. The label file of each section then states it;
-            nothing else of the command depends on it.
+            nothing else of the command depends on it. None unless given.
     """
 
     title: ClassVar[str] = "Align"
@@ -197,6 +202,7 @@ class AlignFolder(FolderParams):
     pixel_size_um: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
     def input_errors(self) -> list[str]:
+        """Tell of an input directory that is not there, and of alignments that name no section."""
         errors = _input_dir_errors(self.input_dir)
         if not self.alignments:
             errors.append("alignments list is empty")
@@ -213,7 +219,7 @@ class DetectFolder(DetectOptions, FolderParams):
         output_dir: Where ``<image>.json`` is written for each.
         model_path: The weights of the detection model.
         save_visualizations: Whether a picture of each channel is written
-            with the boxes of its cells drawn on it.
+            with the boxes of its cells drawn on it. On unless turned off.
     """
 
     title: ClassVar[str] = "Detect"
@@ -224,6 +230,7 @@ class DetectFolder(DetectOptions, FolderParams):
     save_visualizations: bool = True
 
     def input_errors(self) -> list[str]:
+        """Tell of an input directory or a model file that is not there."""
         errors = _input_dir_errors(self.input_dir)
         if not self.model_path.is_file():
             errors.append(f"Model file does not exist: {self.model_path}")
@@ -253,6 +260,7 @@ class CountFolder(CountOptions, FolderParams):
     pixel_size_um: float = Field(gt=0, allow_inf_nan=False)
 
     def input_errors(self) -> list[str]:
+        """Tell of a directory of predictions or of annotations that is not there."""
         errors: list[str] = []
         if not self.predictions_dir.is_dir():
             errors.append(f"Predictions directory does not exist: {self.predictions_dir}")
@@ -267,7 +275,8 @@ class CollateFolder(FolderParams):
     Attributes:
         input_csv: The count file to collate, or several of them.
         output_dir: Where the table is written.
-        include_layers: Whether layers keep rows of their own.
+        include_layers: Whether layers keep rows of their own. Off unless
+            asked for.
     """
 
     title: ClassVar[str] = "Collate"
@@ -282,6 +291,7 @@ class CollateFolder(FolderParams):
         return self.input_csv if isinstance(self.input_csv, list) else [self.input_csv]
 
     def input_errors(self) -> list[str]:
+        """Tell of each count file that is not there, or that none is given."""
         if not self.input_csvs:
             return ["No input CSV was given"]
         return [
@@ -614,7 +624,7 @@ def align_folder(
 
     Each aligned section has ``Annotation_<section>.tif`` and
     ``Report_<section>.json`` in the output directory, which
-    `belljar.pipeline.section_alignment` describes. Every alignment answers
+    `belljar.pipeline.section_alignment.SectionFiles` describes. Every alignment answers
     for the files of its section: what an earlier run left of them is
     removed before the section is aligned, so a section that fails, or has
     no image, has no file there afterwards.
@@ -842,10 +852,11 @@ def count_folder(
     """Count the cells of every section that has a detection file and an annotation file.
 
     The tables are ``count_results.csv`` and ``colocalization.csv``, which
-    `belljar.io.count_tables` describes, and `belljar.pipeline.count` tells
-    how a section is counted. The files of the two folders are paired by
-    section, as `pair_section_files` does. A section that cannot be counted
-    is named in a warning and the run goes on with the next.
+    `belljar.io.count_tables` describes, and
+    `belljar.pipeline.count.count_section` tells how a section is counted.
+    The files of the two folders are paired by section, as
+    `pair_section_files` does. A section that cannot be counted is named in
+    a warning and the run goes on with the next.
 
     Args:
         config: Application settings.

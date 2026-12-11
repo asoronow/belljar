@@ -1,19 +1,17 @@
 """Measures of registered labels against hand-drawn labels, and paired comparison of runs.
 
-    Dice per structure     Overlap of ten large structures, the five cortical
-                           layers and the brain outline.
-    Hausdorff distance     How far the outline of each of those structures
-                           lies from the hand-drawn one at the 95th
-                           percentile, measured both ways.
-    Layer accuracy         Share of the hand-drawn cortical layer pixels that
-                           the registration puts in the same layer.
-    Boundary distance      How far each registered layer interface lies from
-                           the hand-drawn one, measured both ways.
-    Jaggedness             Fine staircase amplitude of the layer boundaries, in
-                           pixels. Needs no hand-drawn labels.
-    Waviness               Spread of each layer interface's cortical depth over
-                           a short stretch, in pixels. Needs no hand-drawn
-                           labels.
+- Dice per structure: overlap of ten large structures, the five cortical
+  layers and the brain outline.
+- Hausdorff distance: how far the outline of each of those structures lies
+  from the hand-drawn one at the 95th percentile, measured both ways.
+- Layer accuracy: share of the hand-drawn cortical layer pixels that the
+  registration puts in the same layer.
+- Boundary distance: how far each registered layer interface lies from the
+  hand-drawn one, measured both ways.
+- Jaggedness: fine staircase amplitude of the layer boundaries, in pixels.
+  Needs no hand-drawn labels.
+- Waviness: spread of each layer interface's cortical depth over a short
+  stretch, in pixels. Needs no hand-drawn labels.
 
 Label images hold one atlas structure id per pixel, 0 for unlabelled.
 """
@@ -165,7 +163,7 @@ def dice_per_structure(
     groups: StructureGroups,
     min_px: int = 300,
 ) -> dict[str, float | None]:
-    """Dice overlap of each scored structure between two label images.
+    """Compute the Dice overlap of each scored structure between two label images.
 
     Args:
         predicted: Registered label image.
@@ -200,7 +198,7 @@ def hausdorff95_per_structure(
     groups: StructureGroups,
     min_px: int = 300,
 ) -> dict[str, float | None]:
-    """95th-percentile Hausdorff distance of each scored structure between two label images.
+    """Compute the 95th-percentile Hausdorff distance of each scored structure.
 
     The boundary of a structure is every pixel of it that touches a pixel
     outside it, so the edge of the image is no boundary. The distance from
@@ -230,12 +228,12 @@ def hausdorff95_per_structure(
 
 
 def mean_dice(table: Mapping[str, float | None]) -> float | None:
-    """Mean of the scored entries of a Dice table, or None when there are none."""
+    """Return the mean of the scored entries of a Dice table, or None when there are none."""
     return _mean_of_present(list(table.values()))
 
 
 def mean_layer_dice(table: Mapping[str, float | None]) -> float | None:
-    """Mean Dice of the scored cortical layers, or None when there are none."""
+    """Return the mean Dice of the scored cortical layers, or None when there are none."""
     return _mean_of_present([table[name] for name in LAYER_NAMES])
 
 
@@ -261,7 +259,7 @@ def layer_code_map(labels: LabelImage, groups: StructureGroups) -> NDArray[np.ui
 def layer_accuracy(
     predicted: LabelImage, reference: LabelImage, groups: StructureGroups
 ) -> float | None:
-    """Share of the reference's cortical layer pixels given the same layer.
+    """Return the share of the reference's cortical layer pixels given the same layer.
 
     Args:
         predicted: Registered label image.
@@ -331,7 +329,7 @@ def layer_boundary_distances(
 
 
 def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) -> float | None:
-    """Fine staircase amplitude of the cortical layer boundaries.
+    """Measure the fine staircase amplitude of the cortical layer boundaries.
 
     Averages the boundary amplitude over the five regions that run from the
     pia down to the bottom of each cortical layer in turn, so every layer
@@ -353,7 +351,7 @@ def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) 
 
 
 def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> float | None:
-    """Spread of each layer interface's cortical depth over a short stretch.
+    """Measure the spread of each layer interface's cortical depth over a short stretch.
 
     For the four interfaces between cortical layers, takes the relative depth
     (0 at the pia, 1 at the white matter) of the interface pixels inside a
@@ -466,7 +464,7 @@ def compare_paired(
 
 
 def _bootstrap_interval_of_the_mean(values: NDArray[np.float64]) -> tuple[float, float]:
-    """Percentile bootstrap interval of the mean of a sample, repeatable from a fixed seed."""
+    """Return the percentile bootstrap interval of the mean of a sample, from a fixed seed."""
     draws = np.random.default_rng(BOOTSTRAP_SEED).integers(
         0, values.size, size=(BOOTSTRAP_RESAMPLES, values.size)
     )
@@ -521,14 +519,14 @@ def _as_floats(values: Sequence[float | None] | NDArray[np.floating]) -> NDArray
 
 
 def _interface(codes: NDArray[np.uint8], upper: int, lower: int) -> BoolImage:
-    """Pixels of two layers that touch the other layer."""
+    """Return the pixels of two layers that touch the other layer."""
     in_upper = codes == upper
     in_lower = codes == lower
     return (dilate(in_upper) & in_lower) | (dilate(in_lower) & in_upper)
 
 
 def _exact_distance_to(mask: BoolImage) -> NDArray[np.float64]:
-    """Exact Euclidean distance from every pixel to the nearest pixel of the mask."""
+    """Return the exact Euclidean distance from every pixel to the nearest pixel of the mask."""
     return np.asarray(ndimage.distance_transform_edt(~mask), dtype=np.float64)
 
 
@@ -542,7 +540,7 @@ def _summarise(distances: NDArray[np.float64], in_micrometres: bool) -> Distance
 
 
 def _cortex_down_to_each_layer(masks: LabelMasks, groups: StructureGroups) -> list[BoolImage]:
-    """Masks of the cortex from the pia down to the bottom of each layer in turn."""
+    """Return masks of the cortex from the pia down to the bottom of each layer in turn."""
     regions: list[BoolImage] = []
     for depth in range(1, len(groups.layers) + 1):
         regions.append(masks.of_any(groups.layers[:depth]))

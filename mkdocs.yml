@@ -1,0 +1,104 @@
+# The documentation site: the guide of the app and the reference generated from the code.
+# Build it with `npm run docs`, which runs TypeDoc first and then `mkdocs build --strict`.
+site_name: Belljar
+site_description: Align mouse brain sections to the Allen atlas and count cells per region.
+docs_dir: docs
+site_dir: site
+
+# The offline plugin turns this off so that every link names a file and the site opens from
+# disk; it is stated here so that a served site has the same addresses.
+use_directory_urls: false
+
+exclude_docs: |
+  belljar_guide.pdf
+  guide/contents.json
+
+nav:
+  - Home: index.md
+  - Guide: guide/
+  - Reference:
+      - Command line: reference/cli.md
+      - Settings: reference/settings.md
+      - Server methods: reference/server.md
+      - Python API: reference/python/
+      - TypeScript API: reference/typescript/
+
+theme:
+  name: material
+  # No typeface is fetched from Google Fonts; the system ones are used.
+  font: false
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.prune
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+
+extra:
+  generator: false
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - offline
+  - gen-files:
+      scripts:
+        - python/scripts/docs_pages.py
+  - literate-nav:
+      nav_file: SUMMARY.md
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [python/src]
+          load_external_modules: false
+          options:
+            docstring_style: google
+            docstring_options:
+              ignore_init_summary: true
+              returns_multiple_items: false
+            docstring_section_style: table
+            filters: public
+            heading_level: 1
+            members_order: source
+            merge_init_into_class: true
+            separate_signature: true
+            show_root_heading: true
+            show_root_full_path: true
+            show_signature_annotations: true
+            show_source: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            signature_crossrefs: true
+
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn

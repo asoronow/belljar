@@ -25,7 +25,7 @@ def dilate(mask: BoolImage) -> BoolImage:
 
 
 def distance_to(mask: BoolImage) -> NDArray[np.float32]:
-    """Distance from every pixel to the nearest pixel of the mask (5x5 chamfer approximation)."""
+    """Return the distance from every pixel to the nearest pixel of the mask (5x5 chamfer)."""
     distance = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)
     return np.asarray(distance, dtype=np.float32)
 
@@ -52,7 +52,7 @@ class LabelMasks:
         return self._index
 
     def of(self, ids: NDArray[np.int64]) -> BoolImage:
-        """Read-only mask of the pixels whose id is in ``ids``."""
+        """Return the read-only mask of the pixels whose id is in ``ids``."""
         # Entries are keyed by the identity of the id array and hold on to it,
         # so the key cannot be reused by another array while the entry lives.
         entry = self._masks.get(id(ids))
@@ -65,7 +65,7 @@ class LabelMasks:
         return entry[1]
 
     def of_any(self, id_sets: Sequence[NDArray[np.int64]]) -> BoolImage:
-        """Mask of the pixels whose id is in any of ``id_sets``."""
+        """Return the mask of the pixels whose id is in any of ``id_sets``."""
         mask = np.zeros(self.labels.shape, dtype=bool)
         for ids in id_sets:
             mask |= self.of(ids)

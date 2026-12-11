@@ -41,10 +41,12 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 RECENT_FILE = "recent_projects.json"
+"""Name of the file of the list, in the Belljar home."""
 RECENT_LIMIT = 50
 """The number of projects kept; the one opened longest ago is let go first."""
 
 SCHEMA_VERSION = 1
+"""The version of the layout of the file that is written."""
 
 # Held from the reading of the list to its writing, so that a project recorded by the
 # worker thread and one recorded by the thread that reads the requests are both kept.
@@ -90,7 +92,7 @@ def forget(home_dir: Path, folder: Path) -> bool:
 
 
 def listed(home_dir: Path) -> list[dict[str, Any]]:
-    """The list, newest first, each project marked ``missing`` when its file is gone.
+    """Return the list, newest first, each project marked ``missing`` when its file is gone.
 
     A project whose folder was moved, deleted or is on a volume that is not
     mounted stays on the list, so that the user sees what became of it and
@@ -128,7 +130,7 @@ def _same(recorded: str, real: str) -> bool:
 
 
 def _read(home_dir: Path) -> list[dict[str, Any]]:
-    """The entries of the file that name a folder, a name and a time; none without a list.
+    """Read the entries of the file that name a folder, a name and a time; none without a list.
 
     Raises:
         RecentProjectsError: If the file is there and cannot be read.

@@ -1,118 +1,19 @@
 """One section through the align step: prepared, registered, measured and written out.
 
-    tissue    The image is read as it is stored, its polarity is decided, and
-              it is reduced to 8-bit grayscale with bright tissue.
-    slice     The atlas is cut along the plane the alignment states.
-    register  By the dense registration of the run.
-    measure   The label-free measures of the labels on the prepared tissue,
-              and from them whether the section wants looking at. They are
-              taken inside a tissue mask thresholded from the image, which
-              keeps every piece of tissue, and never inside a mask the
-              registration made: where the registration missed a piece, its
-              own mask misses it too, and the two would agree that nothing
-              is wrong.
-    write     The files below, each named by its section.
+- **tissue**: The image is read as it is stored, its polarity is decided,
+  and it is reduced to 8-bit grayscale with bright tissue.
+- **slice**: The atlas is cut along the plane the alignment states.
+- **register**: By the dense registration of the run.
+- **measure**: The label-free measures of the labels on the prepared tissue,
+  and from them whether the section wants looking at. They are taken inside
+  a tissue mask thresholded from the image, which keeps every piece of
+  tissue, and never inside a mask the registration made: where the
+  registration missed a piece, its own mask misses it too, and the two
+  would agree that nothing is wrong.
+- **write**: The files of the section, each named by its section.
 
-The files of a section are all there and of one run, or none is there.
-Each is written under its name followed by ``.part`` and moved into place,
-the labels last, so that labels in the output directory mean the report and
-the pictures are beside them. A section that fails leaves no file behind,
-and what an earlier version left of it under other names is removed with
-them.
-
-Files
------
-``Annotation_<section>.tif``
-    The labels: one atlas structure id per pixel of the image, uint32, as a
-    tiled and compressed TIFF that names its atlas, the size of the image,
-    the hemisphere and, when it was given, the size of a pixel. A second
-    image in it holds the side of the atlas each pixel maps to.
-    `belljar.io.label_files` describes it.
-``Report_<section>.json``
-    What was done to the section and how it came out, as strict JSON.
-``Atlas_<section>.png``, ``Label_<section>.png``, ``Composite_<section>.png``
-    The pictures of the alignment, which
-    `belljar.pipeline.alignment_pictures` describes.
-
-Report
-------
-A report is one JSON object. A value that could not be computed is null, and
-no number is NaN or infinite. Keys may be added; ``schema`` is raised when
-one changes its meaning or goes away.
-
-``schema``
-    Version of this layout, ``REPORT_SCHEMA``.
-``section``, ``belljar_version``
-    Name of the section, and the version of the package that wrote the report.
-``seconds``
-    Time the section took, from reading its image until its files were ready
-    to be written, to the millisecond.
-``method``
-    ``name`` is ``"dense"`` and ``fallback_reason`` null: the keys of reports
-    written when there was a second registration.
-``slice``
-    The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
-    ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
-    ``positions_atlas`` is the atlas of the run as the position counts it:
-    its ``name``, the number of its ``planes``, and the ``first_plane`` and
-    the ``last_plane`` of its brain. ``converted_from`` is null when the
-    position was stated in planes of the atlas the section was aligned to,
-    or of one whose brain lies between the same planes. Otherwise it holds
-    the ``atlas`` the position was stated in, its ``planes``,
-    ``first_plane`` and ``last_plane`` and the ``ap_position`` stated, and
-    the ``ap_position`` of the slice is that position at the same share of
-    the way through the brain of the atlas of the run, as
-    `belljar.types.PositionAtlas.plane_in` gives it.
-``polarity``
-    The polarity the image was read in and what decided it, as
-    `belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
-``alignment``
-    What the registration measured and decided, as
-    `belljar.registration.section.AlignmentReport.to_dict` gives it. Its
-    ``polished_before_choice`` says when the registrations of a cut section
-    were compared. True: after their polish, and ``fit_first``, ``fit_cut``,
-    ``fit_cut_refit``, ``explained_cut`` and ``explained_cut_refit`` are of
-    polished registrations. False: before their polish, or the polish is
-    off. Null: the atlas was not cut.
-``classical``
-    Null; a key of reports written when there was a second registration.
-``measures``
-    The label-free measures of the final labels, as
-    `belljar.registration.measures.SectionMeasures.to_dict` gives them,
-    taken on the prepared tissue inside the mask ``measures_mask`` names.
-    ``coverage`` is therefore the share of all the tissue on the image that
-    carries a label, where ``tissue_coverage`` under ``alignment`` is the
-    share of the tissue the registration found: a section of which a piece
-    was missed has a high ``tissue_coverage`` and a low ``coverage``.
-``measures_mask``
-    Name of the tissue mask the measures were taken inside:
-    ``"tissue_reference_mask"``, the mask
-    `belljar.registration.measures.tissue_reference_mask` thresholds from
-    the prepared tissue.
-``check_folding``
-    Whether the registration, or the map the labels came through, folds on
-    more of the section than passes unremarked.
-``check_position``
-    Whether the labels may sit in the wrong place: the layer 4 label lies at
-    either end of the depth range its offset is searched over, the labelled
-    area and the tissue overlap with a Dice under ``MIN_OUTLINE_DICE``, or
-    the position was converted from another atlas, which no measure of the
-    section confirms.
-``atlas``
-    ``name`` and ``reference`` of the atlas, its ``version`` as its
-    distributor states it (null for an atlas that states none), the
-    ``age_range`` of the settings that selected it, its ``files``
-    (``name``, ``file_name`` and ``sha256`` of each, none for an atlas that
-    is not kept as registered files), and ``missing_structure_groups``, the
-    structure groups the atlas has no structure for: the measures that read
-    one of them are null.
-``weights``
-    ``name``, ``file_name`` and ``sha256`` of each weight file the
-    registration ran on.
-``torch_threads``
-    Number of threads torch computed on while the section was aligned. The
-    last bits of every fit depend on it, so two runs agree to the pixel only
-    on the same number.
+`SectionFiles` describes the files of a section, and
+`SectionAligner.report` the report among them.
 """
 
 from __future__ import annotations
@@ -189,8 +90,13 @@ __all__ = [
 ]
 
 REPORT_SCHEMA = 2
+"""The version of the layout of a report, which `SectionAligner.report` describes."""
+
 MIN_OUTLINE_DICE = 0.9
+"""The Dice of the labelled area and the tissue under which a position wants checking."""
+
 MEASURES_MASK = "tissue_reference_mask"
+"""The name a report gives the tissue mask its measures are taken inside."""
 
 # Files beside the labels that only earlier versions wrote; a section aligned again loses them.
 _EARLIER_KINDS = (("Masks", "npz"),)
@@ -422,6 +328,25 @@ def position_wants_checking(measures: SectionMeasures) -> bool:
 class SectionFiles:
     """The label file, the report and the pictures of one section in an output directory.
 
+    The files of a section are all there and of one run, or none is there.
+    Each is written under its name followed by ``.part`` and moved into
+    place, the labels last, so that labels in the output directory mean the
+    report and the pictures are beside them. A section that fails leaves no
+    file behind, and what an earlier version left of it under other names is
+    removed with them.
+
+    - ``Annotation_<section>.tif``: The labels: one atlas structure id per
+      pixel of the image, uint32, as a tiled and compressed TIFF that names
+      its atlas, the size of the image, the hemisphere and, when it is
+      given, the size of a pixel. A second image in it holds the side of the
+      atlas each pixel maps to. `belljar.io.label_files` describes it.
+    - ``Report_<section>.json``: What was done to the section and how it
+      came out, as strict JSON, laid out as `SectionAligner.report`
+      describes.
+    - ``Atlas_<section>.png``, ``Label_<section>.png``,
+      ``Composite_<section>.png``: The pictures of the alignment, which
+      `belljar.pipeline.alignment_pictures` describes.
+
     Attributes:
         labels: Where the labels go. Their presence marks the section aligned.
         report: Where the report goes.
@@ -579,13 +504,80 @@ class SectionAligner:
     def report(self, aligned: AlignedSection, seconds: float) -> dict[str, Any]:
         """Describe an aligned section as its report file holds it.
 
+        A report is one JSON object. A value that could not be computed is
+        null, and no number is NaN or infinite. Keys may be added;
+        ``schema`` is raised when one changes its meaning or goes away.
+
+        - ``schema``: Version of this layout, ``REPORT_SCHEMA``.
+        - ``section``, ``belljar_version``: Name of the section, and the
+          version of the package that wrote the report.
+        - ``seconds``: Time the section took, from reading its image until
+          its files were ready to be written, to the millisecond.
+        - ``method``: ``name`` is ``"dense"`` and ``fallback_reason`` null,
+          in every report.
+        - ``slice``: The alignment the atlas slice was cut by:
+          ``ap_position``, ``x_angle``, ``y_angle``, ``z_angle``,
+          ``tilt_model``, ``hemisphere`` and ``region``. ``positions_atlas``
+          is the atlas of the run as the position counts it: its ``name``,
+          the number of its ``planes``, and the ``first_plane`` and the
+          ``last_plane`` of its brain. ``converted_from`` is null when the
+          position was stated in planes of the atlas the section was aligned
+          to, or of one whose brain lies between the same planes. Otherwise
+          it holds the ``atlas`` the position was stated in, its ``planes``,
+          ``first_plane`` and ``last_plane`` and the ``ap_position`` stated,
+          and the ``ap_position`` of the slice is that position at the same
+          share of the way through the brain of the atlas of the run, as
+          `belljar.types.PositionAtlas.plane_in` gives it.
+        - ``polarity``: The polarity the image was read in and what decided
+          it, as `belljar.imaging.polarity.PolarityDecision.to_dict` gives
+          it.
+        - ``alignment``: What the registration measured and decided, as
+          `belljar.registration.section.AlignmentReport.to_dict` gives it.
+          Its ``polished_before_choice`` says when the registrations of a
+          cut section were compared. True: after their polish, and
+          ``fit_first``, ``fit_cut``, ``fit_cut_refit``, ``explained_cut``
+          and ``explained_cut_refit`` are of polished registrations. False:
+          before their polish, or the polish is off. Null: the atlas was not
+          cut.
+        - ``classical``: Null, in every report.
+        - ``measures``: The label-free measures of the final labels, as
+          `belljar.registration.measures.SectionMeasures.to_dict` gives
+          them, taken on the prepared tissue inside the mask
+          ``measures_mask`` names. ``coverage`` is therefore the share of
+          all the tissue on the image that carries a label, where
+          ``tissue_coverage`` under ``alignment`` is the share of the tissue
+          the registration found: a section of which a piece was missed has
+          a high ``tissue_coverage`` and a low ``coverage``.
+        - ``measures_mask``: Name of the tissue mask the measures were taken
+          inside: ``"tissue_reference_mask"``, the mask
+          `belljar.registration.measures.tissue_reference_mask` thresholds
+          from the prepared tissue.
+        - ``check_folding``: Whether the registration, or the map the labels
+          came through, folds on more of the section than passes unremarked.
+        - ``check_position``: Whether the labels may sit in the wrong place:
+          the layer 4 label lies at either end of the depth range its offset
+          is searched over, the labelled area and the tissue overlap with a
+          Dice under ``MIN_OUTLINE_DICE``, or the position was converted
+          from another atlas, which no measure of the section confirms.
+        - ``atlas``: ``name`` and ``reference`` of the atlas, its
+          ``version`` as its distributor states it (null for an atlas that
+          states none), the ``age_range`` of the settings that selected it,
+          its ``files`` (``name``, ``file_name`` and ``sha256`` of each,
+          none for an atlas that is not kept as registered files), and
+          ``missing_structure_groups``, the structure groups the atlas has
+          no structure for: the measures that read one of them are null.
+        - ``weights``: ``name``, ``file_name`` and ``sha256`` of each weight
+          file the registration ran on.
+        - ``torch_threads``: Number of threads torch computed on while the
+          section was aligned. The last bits of every fit depend on it, so
+          two runs agree to the pixel only on the same number.
+
         Args:
             aligned: The section.
             seconds: Time the section took.
 
         Returns:
-            The report, laid out as the module describes, of values strict
-            JSON can hold.
+            The report, of values strict JSON can hold.
         """
         alignment, registered = aligned.alignment, aligned.registered
         return strict(

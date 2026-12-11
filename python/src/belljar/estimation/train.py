@@ -4,13 +4,19 @@ Trains the ResNet50-based SliceEstimator on synthetic atlas slices with
 9-value anchoring vector labels. Supports AMP mixed precision, cosine LR
 with warmup, wandb logging, checkpointing, and early stopping.
 
-Usage (programmatic):
-    from belljar.estimation.train import train
-    from belljar.config import TrainingConfig, EstimationConfig
-    best_path = train(data_dir, TrainingConfig(), EstimationConfig(), output_dir)
+From Python:
 
-Usage (CLI):
-    python scripts/train_estimator.py --data-dir /data/training --output-dir /data/model
+```python
+from belljar.estimation.train import train
+from belljar.config import TrainingConfig, EstimationConfig
+best_path = train(data_dir, TrainingConfig(), EstimationConfig(), output_dir)
+```
+
+From the command line:
+
+```bash
+python scripts/train_estimator.py --data-dir /data/training --output-dir /data/model
+```
 """
 
 from __future__ import annotations
@@ -60,7 +66,7 @@ def anchoring_loss(
     target: torch.Tensor,
     cosine_weight: float = 0.0,
 ) -> torch.Tensor:
-    """Weighted MSE loss for 9-value anchoring vectors.
+    """Compute the weighted MSE loss for 9-value anchoring vectors.
 
     Args:
         pred: Predicted anchoring vectors, shape (B, 9).
@@ -91,6 +97,12 @@ class AnchoringLossWithUncertainty(nn.Module):
     """
 
     def __init__(self, cosine_weight: float = 0.0) -> None:
+        """Start the three log-variances at 0.
+
+        Args:
+            cosine_weight: Weight for cosine similarity loss on direction vectors.
+                When > 0, adds ``w * (2 - cos_sim(u) - cos_sim(v))`` to the loss.
+        """
         super().__init__()
         self.log_var_origin = nn.Parameter(torch.zeros(1))
         self.log_var_u = nn.Parameter(torch.zeros(1))
@@ -98,6 +110,7 @@ class AnchoringLossWithUncertainty(nn.Module):
         self.cosine_weight = cosine_weight
 
     def forward(self, pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        """Return the scalar loss of predicted against target anchoring vectors, shape (B, 9)."""
         slices = [
             (0, 3, self.log_var_origin),
             (3, 6, self.log_var_u),
@@ -128,7 +141,7 @@ class AnchoringLossWithUncertainty(nn.Module):
 def geodesic_rotation_loss(
     pred_dirs: torch.Tensor, target_dirs: torch.Tensor
 ) -> torch.Tensor:
-    """Geodesic distance on SO(3) between predicted and target rotation matrices.
+    """Compute the geodesic distance on SO(3) between predicted and target rotations.
 
     Constructs rotation matrices from direction vectors u and v by computing
     w = u x v (cross product) to form R = [u | v | w]. The geodesic distance
@@ -149,17 +162,14 @@ def geodesic_rotation_loss(
     target_v = target_dirs[:, 3:]
     target_w = torch.linalg.cross(target_u, target_v, dim=-1)
 
-    # Build rotation matrices: (B, 3, 3) with columns [u, v, w]
+    # (B, 3, 3) with columns [u, v, w]
     R_pred = torch.stack([pred_u, pred_v, pred_w], dim=-1)
     R_target = torch.stack([target_u, target_v, target_w], dim=-1)
 
-    # R_pred^T @ R_target
     R_rel = torch.bmm(R_pred.transpose(1, 2), R_target)
 
-    # trace of each (B, 3, 3) matrix
     trace = R_rel.diagonal(dim1=-2, dim2=-1).sum(dim=-1)
 
-    # Geodesic distance: arccos(clamp((trace - 1) / 2, -1, 1))
     cos_angle = torch.clamp((trace - 1.0) / 2.0, -1.0, 1.0)
     angle = torch.acos(cos_angle)
 
@@ -180,28 +190,26 @@ def _compute_loss(
         labels: Ground truth anchoring vectors, shape (B, 9).
         loss_type: One of "mse", "cosine", "geodesic".
         direction_cosine_weight: Weight for cosine term (only used with "cosine").
-        loss_fn: Optional learned uncertainty weights module.
+        loss_fn: Optional learned uncertainty weights module. It takes the
+            place of the fixed weights for "mse" and "cosine"; "geodesic"
+            does not read it.
 
     Returns:
         Scalar loss tensor.
     """
     if loss_type == "geodesic":
-        # MSE for origin (0:3) + geodesic for directions (3:9)
         origin_weights = ANCHORING_WEIGHTS[:3].to(preds.device)
         origin_mse = (origin_weights * (preds[:, :3] - labels[:, :3]) ** 2).mean()
         geo_loss = geodesic_rotation_loss(preds[:, 3:9], labels[:, 3:9])
         return origin_mse + geo_loss
 
-    # For "mse" and "cosine", use learned uncertainty weights if provided
     if loss_fn is not None:
         return loss_fn(preds, labels)
 
-    # Fallback to fixed-weight losses
     if loss_type == "cosine":
         base = anchoring_loss(preds, labels, cosine_weight=direction_cosine_weight)
         return base
 
-    # Default: "mse"
     return anchoring_loss(preds, labels, cosine_weight=0.0)
 
 
@@ -226,7 +234,7 @@ def _mixup_batch(
         alpha: Beta distribution parameter. Higher = more mixing.
 
     Returns:
-        Tuple of (mixed_images, mixed_labels).
+        The mixed images, then the mixed labels.
     """
     if alpha <= 0.0:
         return images, labels
@@ -252,14 +260,14 @@ def _compute_sample_weights(
     samples and 1.0 to the rest.
 
     Args:
-        model: Trained model (set to eval mode internally).
+        model: Model being trained; left in train mode.
         dataset: Training dataset.
         device: Compute device.
         top_fraction: Fraction of hardest samples to upweight.
         batch_size: Batch size for inference.
 
     Returns:
-        List of per-sample weights (length = len(dataset)).
+        One weight per sample of the dataset, in its order.
     """
     model.eval()
     weights_tensor = ANCHORING_WEIGHTS.to(device)
@@ -277,7 +285,6 @@ def _compute_sample_weights(
 
     model.train()
 
-    # Threshold: top_fraction get weight 3.0, rest get 1.0
     n_hard = max(1, int(len(per_sample_losses) * top_fraction))
     threshold = sorted(per_sample_losses, reverse=True)[min(n_hard - 1, len(per_sample_losses) - 1)]
     sample_weights = [3.0 if loss >= threshold else 1.0 for loss in per_sample_losses]
@@ -299,18 +306,23 @@ def train(
 ) -> Path:
     """Train the slice position estimator.
 
+    The checkpoint of the epoch with the lowest validation loss is kept as
+    ``best_model.pt``. Training stops early when that loss has not improved
+    for the configured number of epochs.
+
     Args:
         data_dir: Directory with PNGs + metadata.pkl from data generation.
         config: Training hyperparameters.
         estimation_config: Model/preprocessing configuration.
-        output_dir: Directory for checkpoints and logs.
+        output_dir: Directory for checkpoints.
+        device: Device to train on. If None, CUDA where there is one, else
+            the Apple GPU, else the CPU.
 
     Returns:
         Path to the best checkpoint file.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Reproducibility
     torch.manual_seed(config.seed)
     np.random.seed(config.seed)
 
@@ -654,7 +666,7 @@ def _save_checkpoint(
     training_config: TrainingConfig,
     loss_fn: AnchoringLossWithUncertainty | None = None,
 ) -> None:
-    """Save an enriched checkpoint."""
+    """Save a checkpoint: the weights with the optimizer, scheduler, metrics and both configs."""
     data: dict = {
         "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict(),

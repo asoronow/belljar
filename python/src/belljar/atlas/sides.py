@@ -1,7 +1,5 @@
 """The two sides of an atlas: which is which, and where the plane between them lies.
 
-Sides
------
 Left and right are those of the image, not of the animal. The volumes of an
 atlas have the medial-lateral axis last, and a coronal slice is shown with
 its low columns on the left: the left side is the one of the low columns and
@@ -13,19 +11,9 @@ of the atlas falls in its image, wherever in the image that is.
 Which side is the left of the animal depends on how the section was mounted
 and imaged, which neither the atlas nor the image tells.
 
-The plane between the sides
----------------------------
-The plane is the one the annotation is its own mirror image about. It is
-looked for among the planes that lie on the edge of a column or through the
-middle of one, up to ``_REACH`` of the width to either side of the middle of
-the volume, on a few coronal planes spread over the brain. The plane taken
-is the one about which most labelled voxels have a voxel of the same label
-on the other side, the nearer to the middle of two that are as good. An
-annotation that names its two sides apart, or holds one side alone, mirrors
-onto itself nowhere: where fewer than ``_MIN_AGREEMENT`` of the labelled
-voxels agree about the best plane, the plane is the middle of the volume.
-
-A column the plane runs through the middle of is on the left.
+The plane between the sides is the one the annotation is its own mirror
+image about, as `mirror_plane` finds it. A column the plane runs through the
+middle of is on the left.
 """
 
 from __future__ import annotations
@@ -47,7 +35,17 @@ _MIN_AGREEMENT = 0.5
 
 
 def mirror_plane(annotation: NDArray[np.integer], labelled_planes: tuple[int, int]) -> float:
-    """Where the plane between the two sides of an annotation lies.
+    """Find where the plane between the two sides of an annotation lies.
+
+    The plane is looked for among the planes that lie on the edge of a column
+    or through the middle of one, up to ``_REACH`` of the width to either
+    side of the middle of the volume, on a few coronal planes spread over
+    the brain. The plane taken is the one about which most labelled voxels
+    have a voxel of the same label on the other side, the nearer to the
+    middle of two that are as good. An annotation that names its two sides
+    apart, or holds one side alone, mirrors onto itself nowhere: where fewer
+    than ``_MIN_AGREEMENT`` of the labelled voxels agree about the best
+    plane, the plane is the middle of the volume.
 
     Args:
         annotation: The structure id of every voxel, the medial-lateral axis
@@ -84,10 +82,10 @@ def mirror_plane(annotation: NDArray[np.integer], labelled_planes: tuple[int, in
 
 
 def side_of_columns(width: int, plane: float) -> NDArray[np.uint8]:
-    """The side of each column of a volume ``width`` wide whose sides meet at ``plane``."""
+    """Return the side of each column of a volume ``width`` wide whose sides meet at ``plane``."""
     return np.where(np.arange(width) < plane, LEFT_SIDE, RIGHT_SIDE).astype(np.uint8)
 
 
 def side_of_half(width: int, half: str) -> NDArray[np.uint8]:
-    """The side of each of the ``width`` columns of the half ``"L"`` or ``"R"`` of a volume."""
+    """Return the side of each of the ``width`` columns of the half ``"L"`` or ``"R"``."""
     return np.full(width, LEFT_SIDE if half == "L" else RIGHT_SIDE, dtype=np.uint8)

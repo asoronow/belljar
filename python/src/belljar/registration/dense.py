@@ -1,50 +1,20 @@
 """Dense registration: atlas labels onto a section, pixel by pixel.
 
-Given a section image, a mask of the section, the atlas slice chosen for it
-and that slice's labels, the registration builds one transform from section
-points to atlas points in up to three stages, each starting from the one
-before.
-
-    outline     An affine transform that lays the atlas outline over the
-                section outline.
-    features    A smooth displacement field at which the features of the
-                atlas, already under the affine, match the features of the
-                section.
-    polish      A B-spline correction that maximises the mutual information
-                of the grey values.
-
-The atlas labels are then resampled through the whole transform once, by
-nearest neighbour, and the steps that leaves along region boundaries are
-rounded by a vote.
+One transform from section points to atlas points is built in up to three
+stages, each starting from the one before: an affine that lays the atlas
+outline over the section outline, a smooth displacement field at which the
+features of the atlas match those of the section, and a B-spline polish that
+maximises the mutual information of the grey values. The atlas labels are
+then resampled through the whole transform once, by nearest neighbour, and
+the steps that leaves along region boundaries are rounded by a vote.
 
 The work is split by what it depends on, so that a section registered to
-several atlas inputs repeats none of it.
-
-    prepare_section     The section alone: its contrast-enhanced image and its
-                        features, before they are reduced.
-    prepare             The section with one atlas slice: the outline affine,
-                        the atlas under it, and the features of both reduced
-                        together.
-    register_dense      The feature field, the polish and the labels.
-
-A section registered again, to a changed atlas slice, under another mask and
-from the affine already found, shares the rest::
-
-    section = prepare_section(tissue, mask, extractor, settings)
-    first = prepare(section, atlas, atlas_labels, extractor, settings)
-    again = prepare(
-        section.with_mask(other_mask), cut_atlas, cut_labels, extractor, settings,
-        affine=first.affine,
-    )
-
-The registration itself splits at the polish, its costliest fit:
-`transform_before_polish` fits what comes before it and
-`finish_registration` does the rest. A registration carries the
-transform it was given to polish, so that one fitted without the polish can
-be finished with it and no fit is repeated::
-
-    unpolished = register_dense(prepared, settings.model_copy(update={"polish": False}))
-    polished = finish_registration(prepared, unpolished.before_polish, settings)
+several atlas inputs repeats none of it: `prepare_section` takes the section
+alone, `prepare` the section with one atlas slice, and `register_dense` fits
+the feature field and the polish and carries the labels over. The
+registration itself splits at the polish, its costliest fit, into
+`transform_before_polish` and `finish_registration`, so that a registration
+fitted without the polish can be finished with it and no fit is repeated.
 """
 
 from __future__ import annotations
@@ -108,12 +78,7 @@ class SectionInput:
     raw_features: torch.Tensor | None
 
     def with_mask(self, mask: BoolImage) -> SectionInput:
-        """Return the same section under another mask, sharing its images and features.
-
-        Raises:
-            ValueError: If ``mask`` does not have the shape of the section or
-                is empty.
-        """
+        """Return the same section under another mask, sharing its images and features."""
         return replace(self, mask=np.asarray(mask, dtype=bool))
 
 
@@ -197,10 +162,7 @@ def prepare_section(
         The section side of a registration.
 
     Raises:
-        ValueError: If ``tissue`` is not an 8-bit grayscale image, ``mask``
-            does not have its shape or is empty, the feature field is on and
-            no extractor is given, or the extractor returns something other
-            than a float32 tensor of shape (1, channels, rows, columns).
+        ValueError: If the feature field is on and no extractor is given.
     """
     if settings is None:
         settings = DenseRegistrationConfig()
@@ -252,12 +214,11 @@ def prepare(
         The preparation.
 
     Raises:
-        ValueError: If ``atlas`` is not an 8-bit grayscale image,
-            ``atlas_labels`` does not have its shape or labels no pixel,
-            ``affine`` is not a transform of the plane, the feature field is
-            on and the section holds no features or no extractor is given, or
-            the extractor returns something other than a float32 tensor of
-            shape (1, channels, rows, columns).
+        ValueError: If ``atlas_labels`` does not have the shape of ``atlas``
+            or labels no pixel, ``affine`` is not a transform of the plane,
+            the feature field is on and the section holds no features or no
+            extractor is given, or the outline affine is fitted and the
+            section mask is not a 2-D image or is empty.
     """
     if settings is None:
         settings = DenseRegistrationConfig()
@@ -461,7 +422,7 @@ def _shape(image: NDArray) -> tuple[int, int]:
 def _feature_inputs(
     section: SectionInput, extractor: FeatureExtractor | None, settings: DenseRegistrationConfig
 ) -> tuple[torch.Tensor, FeatureExtractor] | None:
-    """The section's raw features and the extractor for the atlas; None with the field off."""
+    """Return the section's raw features and the atlas extractor; None with the field off."""
     if not settings.feature_field:
         return None
     if section.raw_features is None:

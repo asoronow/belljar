@@ -9,9 +9,7 @@ Lists, tuples, dictionaries, numbers, strings and bytes need no name and are
 read as they are. Any other name stops the reading with
 `ForbiddenPickle` before anything is called.
 
-What an array may be
---------------------
-An array holds numbers of a fixed size: booleans, integers, floats or
+**What an array may be.** An array holds numbers of a fixed size: booleans, integers, floats or
 complex numbers. An array of Python objects is refused, since each of its
 elements is a pickle of its own. An array has at most four dimensions and
 exactly the bytes its shape and type call for.

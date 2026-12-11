@@ -152,3 +152,7 @@ shell/renderer/__tests__/window-check.css
 
 # Fetched by scripts/vendor-uv.mjs and scripts/vendor-python.mjs when the app is started or packaged
 /vendor/
+
+# Built by `npm run docs`: the TypeScript reference TypeDoc writes, and the site
+/docs/reference/
+/site/

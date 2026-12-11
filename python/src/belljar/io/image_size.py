@@ -16,6 +16,7 @@ from typing import Literal, TypedDict
 __all__ = ["ImageSize", "Role", "check_image_size", "machine_memory_bytes"]
 
 Role = Literal["alignment", "detection"]
+"""What an image is used for: its section is aligned by it, or its cells are detected in it."""
 
 GB = 2**30
 
@@ -40,14 +41,20 @@ SLOW_SECONDS = 600
 
 
 class ImageSize(TypedDict):
-    """``level`` is ``"ok"`` or ``"large"``; ``reason`` says what to expect of a large image."""
+    """What to expect of an image of a given size.
+
+    Attributes:
+        level: ``"ok"``, or ``"large"`` for an image the steps are slow on or
+            short of memory for.
+        reason: What to expect of a large image; None for one that is ok.
+    """
 
     level: Literal["ok", "large"]
     reason: str | None
 
 
 def machine_memory_bytes() -> int | None:
-    """The memory of this machine; None where it cannot be told."""
+    """Return the memory of this machine; None where it cannot be told."""
     try:
         if sys.platform == "win32":
             kilobytes = ctypes.c_ulonglong(0)

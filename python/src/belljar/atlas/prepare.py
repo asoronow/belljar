@@ -95,7 +95,7 @@ def age_range_status(config: BelljarConfig) -> list[AgeRangeStatus]:
 
 
 def _atlas_of(age_range: AgeRange, settings: AtlasConfig) -> AtlasConfig:
-    """The atlas settings of one age range, valid as settings of their own."""
+    """Return the atlas settings of one age range, valid as settings of their own."""
     if age_range != ADULT:
         return AtlasConfig(age_range=age_range)
     if settings.age_range == ADULT:

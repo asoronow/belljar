@@ -92,11 +92,21 @@ class DetectStep(PipelineStep[DetectParams]):
         )
 
     def held_models(self) -> tuple[HeldModel[object], ...]:
+        """Return the holder of the detection model."""
         return (self.models.detector,)
 
     def run_sections(
         self, progress: Progress, params: DetectParams, run: ProjectRun
     ) -> StepResult:
+        """Detect the cells of each planned section, channel by channel.
+
+        The cells of a section are written to its detections file, with a
+        picture of each channel beside it.
+
+        Raises:
+            StepError: If the weight file of the detection model is not
+                ready on this machine.
+        """
         config = detection_in_force(self.config, run.project, params)
         name, given = detection_weights(self.config, run.project, params)
         try:

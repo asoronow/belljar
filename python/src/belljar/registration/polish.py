@@ -132,7 +132,7 @@ def polish_transform(
 
 
 def _with_mask(image: GreyImage, mask: BoolImage, image_name: str, mask_name: str) -> sitk.Image:
-    """The image rescaled to between 0 and 1, cut to its blurred mask, with the mask blended in."""
+    """Rescale the image to between 0 and 1, cut it to its blurred mask and blend the mask in."""
     mask = np.asarray(mask)
     if mask.shape != image.shape:
         raise ValueError(

@@ -29,7 +29,7 @@ class Server:
         self._next = 0
 
     def ask(self, method: str, params: Any) -> dict[str, Any]:
-        """The answer to a request, as ``{"result": ...}`` or ``{"error": ...}``.
+        """Return the answer to a request, as ``{"result": ...}`` or ``{"error": ...}``.
 
         Raises:
             RuntimeError: If the server ends before it answers.
@@ -48,7 +48,7 @@ class Server:
                 return frame
 
     def result(self, method: str, params: Any) -> Any:
-        """The result of a request that must not fail.
+        """Return the result of a request that must not fail.
 
         Raises:
             RuntimeError: If the server answers with an error.
@@ -108,7 +108,7 @@ def linked_home(home: Path, folder: Path) -> Path:
 
 
 def _in_hub_cache(url: str) -> Path | None:
-    """The file of the revision a Hugging Face address names, when the local cache holds it."""
+    """Return the file a Hugging Face address names, when the local cache holds its revision."""
     parts = urlsplit(url).path.split("/")
     if urlsplit(url).netloc != "huggingface.co" or len(parts) != 6:
         return None

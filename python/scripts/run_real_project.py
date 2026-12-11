@@ -16,10 +16,12 @@ A second call with the same ``--work`` goes on with the same project, so
 This loads the estimator, the registration models and the detector, and
 takes minutes. With ``--linked`` nothing is written under the home directory.
 
-Usage::
+Usage:
 
-    python scripts/run_real_project.py --home ~/.belljar --linked \\
-        --images FOLDER --work FOLDER --pixel-size 10
+```
+python scripts/run_real_project.py --home ~/.belljar --linked \\
+    --images FOLDER --work FOLDER --pixel-size 10
+```
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ def link_app_models(home: Path, linked: Path) -> None:
 
 
 def files_of(project: Path) -> dict[str, float]:
-    """Each file of the outputs of a project, by its path in it, with when it was written."""
+    """Map each output file of a project, by its path in it, to when it was written."""
     return {
         str(file.relative_to(project)): file.stat().st_mtime
         for folder in OUTPUT_FOLDERS
@@ -94,6 +96,7 @@ def run_step(
 
 
 def show(row: dict[str, Any]) -> None:
+    """Print what `run_step` tells of a step: its outcomes, messages and files written."""
     counts = " ".join(f"{name}={len(stems)}" for name, stems in row["outcomes"].items() if stems)
     reasons = sorted(set(row["reasons"].values()))
     print(
@@ -112,6 +115,11 @@ def show(row: dict[str, Any]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the steps named and keep what each answered in ``report.json``.
+
+    Returns:
+        0 when every step of the report succeeded, otherwise 1.
+    """
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--home", type=Path, required=True, help="Belljar home directory")
     parser.add_argument("--images", type=Path, required=True, help="Folder of section images")

@@ -37,8 +37,8 @@ COLOCALIZATION_THRESHOLDS: dict[ColocalizationMethod, float] = {
 """The threshold of each rule that has one, when a request gives none.
 
 Micrometres between the centres for ``centroid_distance``; the overlap of the
-boxes over the area both cover for ``iou``, which earlier versions fixed at
-this value. That overlap says nothing of a distance without the size of the
+boxes over the area both cover for ``iou``, the value of earlier versions.
+That overlap says nothing of a distance without the size of the
 boxes, so the distance is not derived from it.
 """
 
@@ -63,7 +63,7 @@ class StepParams(BaseModel):
         sections: The stems of the sections to run the step for; every
             section of the project when None.
         force: Whether a section is done again though the project says it is
-            done as it would be done now.
+            done as it would be done now. Off unless asked for.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -124,7 +124,7 @@ class EstimateParams(_WholeProjectParams):
         model_path: The weights of the estimator; the registered file in
             the models folder when None.
         uncertainty: Whether each position is predicted several times with
-            dropout and the spread kept with it.
+            dropout and the spread kept with it. Off unless asked for.
     """
 
     model_path: Path | None = None
@@ -136,9 +136,11 @@ class AlignParams(StepParams):
 
     Attributes:
         alignments: Where sections lie, each named by its stem. A section
-            without one is placed where the estimate step put it.
+            without one is placed where the estimate step put it. None
+            unless given.
         positions_atlas: The atlas whose planes the positions of
-            ``alignments`` count. Alignments that name none are in the planes
+            ``alignments`` count; None unless given. Alignments that name
+            none are in the planes
             of the atlas of the run when the run is for an adult, whatever
             that atlas is, and in those of
             ``belljar.types.ADULT_POSITION_ATLAS`` when the run is for a

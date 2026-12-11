@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 def create_atlas_provider(config: BelljarConfig) -> AtlasSource:
     """Return the provider of the atlas ``config.atlas`` selects, by name or by age range.
 
-    The atlas kept as files is served by :class:`FileAtlasProvider`, every
-    other name by BrainGlobe through :class:`AtlasProvider`. Neither reads
+    The atlas kept as files is served by `FileAtlasProvider`, every
+    other name by BrainGlobe through `AtlasProvider`. Neither reads
     anything until it is asked for a volume.
 
     Args:
