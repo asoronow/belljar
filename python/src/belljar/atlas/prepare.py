@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from belljar.atlas.files import AtlasFile
     from belljar.atlas.nrrd_cache import DecodeProgress
     from belljar.config import AgeRange, BelljarConfig
     from belljar.io.verified_files import FileStatus, RegisteredFile
@@ -49,7 +48,7 @@ class AtlasVolumeStatus:
         cache_built: Whether the decoded volume is there.
     """
 
-    file: FileStatus[AtlasFile]
+    file: FileStatus
     cache_path: Path
     cache_built: bool
 

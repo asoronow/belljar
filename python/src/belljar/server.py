@@ -2222,7 +2222,7 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     return told
 
 
-def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
+def _file_status_to_dict(status: FileStatus) -> dict[str, Any]:
     """Describe a file and how it stands; ``credit`` is there for a file that has one."""
     file = status.file
     described = {
