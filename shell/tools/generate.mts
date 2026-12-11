@@ -2,11 +2,12 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promi
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { parseReference, type ReferenceCommand } from "../shared/cli-reference.mjs";
 import { packagedPackages, parseCredits, type Credits } from "./credits.mjs";
 import { brokenLinks, moduleOf, renderPage, type RenderedPage } from "./guide.mjs";
 
 /**
- * Write what the window loads of the guide and the credits, as modules under
+ * Write what the window loads of the guide, the credits and the command line reference, as modules under
  * `shell/renderer/generated`: the window is given scripts of its own origin
  * and cannot fetch a file, so each page is a module that exports its HTML.
  */
@@ -89,11 +90,25 @@ export async function buildCredits(appRoot: string): Promise<Credits> {
   return { ...written, packages: await packagedPackages(appRoot, dependencies, RUNTIME) };
 }
 
+/**
+ * Read the command line reference kept in the repository.
+ *
+ * @throws When the file is not a reference.
+ */
+export async function buildCliReference(appRoot: string): Promise<readonly ReferenceCommand[]> {
+  const reference = parseReference(JSON.parse(await readFile(join(appRoot, "shell", "cli-reference.json"), "utf8")));
+  if (reference === null) {
+    throw new Error("shell/cli-reference.json is not a command line reference; write it again with npm run reference:cli");
+  }
+  return reference;
+}
+
 export async function generate(appRoot: string): Promise<void> {
   const guideDir = join(appRoot, "docs", "guide");
   const out = join(appRoot, "shell", "renderer", "generated");
   const guide = await buildGuide(guideDir);
   const credits = await buildCredits(appRoot);
+  const reference = await buildCliReference(appRoot);
 
   await rm(out, { recursive: true, force: true });
   await mkdir(join(out, "guide"), { recursive: true });
@@ -114,6 +129,7 @@ export async function generate(appRoot: string): Promise<void> {
     }
   }
   await writeFile(join(out, "credits.mjs"), moduleOf("credits", credits));
+  await writeFile(join(out, "cli-reference.mjs"), moduleOf("commands", reference));
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

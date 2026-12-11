@@ -1,7 +1,9 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import type { ConsoleTerminal } from "../console-terminal.mjs";
 import { AlignmentScreen } from "../screens/AlignmentScreen.js";
+import { ConsoleScreen } from "../screens/ConsoleScreen.js";
 import { CreditsScreen } from "../screens/CreditsScreen.js";
 import { DetectionsScreen } from "../screens/DetectionsScreen.js";
 import { GuideScreen } from "../screens/GuideScreen.js";
@@ -28,9 +30,11 @@ const ENTER = { duration: 0.14, ease: "easeOut" } as const;
 export interface AppProps {
   /** What sees that the sections of a project have images to show. */
   readonly keeper: TileKeeper;
+  /** The terminal of the console, kept while the window is open. */
+  readonly terminal: ConsoleTerminal;
 }
 
-function ViewOf({ view, keeper, before }: AppProps & { readonly view: View; readonly before: string }): ReactElement {
+function ViewOf({ view, keeper, terminal, before }: AppProps & { readonly view: View; readonly before: string }): ReactElement {
   switch (view.route) {
     case "log":
       return <LogScreen shell={keeper.shell} back={before} />;
@@ -42,6 +46,8 @@ function ViewOf({ view, keeper, before }: AppProps & { readonly view: View; read
       return <SetupScreen />;
     case "guide":
       return <GuideScreen />;
+    case "console":
+      return <ConsoleScreen terminal={terminal} />;
     case "credits":
       return <CreditsScreen />;
     case "positions":
@@ -65,7 +71,7 @@ function ViewOf({ view, keeper, before }: AppProps & { readonly view: View; read
  * @remarks Only the view the app opened on gives way to Setup when something
  * is missing, and only once: the user is not taken from where they went since.
  */
-export function App({ keeper }: AppProps): ReactElement {
+export function App({ keeper, terminal }: AppProps): ReactElement {
   const hash = useHash();
   const view = viewOf(hash);
   const key = viewKey(view);
@@ -102,7 +108,7 @@ export function App({ keeper }: AppProps): ReactElement {
         <ErrorBoundary key={key}>
           <NavigatedContext.Provider value={navigated.current}>
             <motion.div className="view" key={key} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={ENTER}>
-              <ViewOf view={view} keeper={keeper} before={before.current} />
+              <ViewOf view={view} keeper={keeper} terminal={terminal} before={before.current} />
             </motion.div>
           </NavigatedContext.Provider>
         </ErrorBoundary>

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
-import { CHANNELS, type InvokeOutcome, type JobProgress, type ProgressFrame, type ShellApi, type StampedStatus } from "../api.mjs";
+import { CHANNELS, type InvokeOutcome, type JobProgress, type ProgressFrame, type StampedStatus, type Unsubscribe, type WindowApi } from "../api.mjs";
 
 type ProgressListener = (progress: JobProgress) => void;
 
@@ -14,7 +14,18 @@ ipcRenderer.on(CHANNELS.progress, (_event: IpcRendererEvent, frame: ProgressFram
   }
 });
 
-const api: ShellApi = {
+/** Pass on what the main process sends on a channel, until what is returned is called. */
+function subscribe<Payload>(channel: string, listener: (payload: Payload) => void): Unsubscribe {
+  const forward = (_event: IpcRendererEvent, payload: Payload): void => {
+    listener(payload);
+  };
+  ipcRenderer.on(channel, forward);
+  return () => {
+    ipcRenderer.removeListener(channel, forward);
+  };
+}
+
+const api: WindowApi = {
   invoke(method, params) {
     return ipcRenderer.invoke(CHANNELS.invoke, method, params);
   },
@@ -59,6 +70,20 @@ const api: ShellApi = {
       subscribed = false;
       ipcRenderer.removeListener(CHANNELS.serverState, forward);
     };
+  },
+  console: {
+    start: (size) => ipcRenderer.invoke(CHANNELS.consoleStart, size),
+    write(data) {
+      ipcRenderer.send(CHANNELS.consoleWrite, data);
+    },
+    resize(size) {
+      ipcRenderer.send(CHANNELS.consoleResize, size);
+    },
+    restart: (size) => ipcRenderer.invoke(CHANNELS.consoleRestart, size),
+    onData: (listener) => subscribe<string>(CHANNELS.consoleData, listener),
+    onExit: (listener) => subscribe<null>(CHANNELS.consoleExit, () => {
+      listener();
+    }),
   },
 };
 

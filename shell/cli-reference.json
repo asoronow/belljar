@@ -1,0 +1,750 @@
+{
+  "commands": [
+    {
+      "name": "belljar",
+      "summary": "Belljar: automatic alignment tool for mouse brain histology.",
+      "usage": "belljar [-h] [--log-level {DEBUG,INFO,WARNING,ERROR}] [--config CONFIG] {max_projection,sharpen,estimate,align,detect,count,collate,run,server,models,atlas} ...",
+      "options": [
+        {
+          "flags": [
+            "--log-level"
+          ],
+          "value": "text",
+          "choices": [
+            "DEBUG",
+            "INFO",
+            "WARNING",
+            "ERROR"
+          ],
+          "default": "INFO",
+          "required": false,
+          "help": "Logging verbosity (default: INFO)."
+        },
+        {
+          "flags": [
+            "--config"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "JSON file of BelljarConfig overrides (default: built-in defaults)."
+        }
+      ]
+    },
+    {
+      "name": "belljar max_projection",
+      "summary": "Max-project z-stacks to 2D images.",
+      "usage": "belljar max_projection [-h] --input-dir INPUT_DIR --output-dir OUTPUT_DIR",
+      "options": [
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of z-stack TIFFs."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for projected images."
+        }
+      ]
+    },
+    {
+      "name": "belljar sharpen",
+      "summary": "Sharpen tissue images.",
+      "usage": "belljar sharpen [-h] --input-dir INPUT_DIR --output-dir OUTPUT_DIR [--equalize] [--radius RADIUS] [--amount AMOUNT]",
+      "options": [
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of tissue section images."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for sharpened images."
+        },
+        {
+          "flags": [
+            "--equalize"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Apply CLAHE before sharpening."
+        },
+        {
+          "flags": [
+            "--radius"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Unsharp mask radius in pixels (default: 3)."
+        },
+        {
+          "flags": [
+            "--amount"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Unsharp mask amount (default: 2)."
+        }
+      ]
+    },
+    {
+      "name": "belljar estimate",
+      "summary": "Estimate slice positions and angles.",
+      "usage": "belljar estimate [-h] --input-dir INPUT_DIR --output-dir OUTPUT_DIR [--model-path MODEL_PATH] [--uncertainty] [--hemisphere {W,L,R}]",
+      "options": [
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of tissue section images."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for estimates JSON."
+        },
+        {
+          "flags": [
+            "--model-path"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Path to estimator model checkpoint."
+        },
+        {
+          "flags": [
+            "--uncertainty"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Enable MC Dropout uncertainty estimation."
+        },
+        {
+          "flags": [
+            "--hemisphere"
+          ],
+          "value": "text",
+          "choices": [
+            "W",
+            "L",
+            "R"
+          ],
+          "default": "W",
+          "required": false,
+          "help": "What the sections hold: the whole brain (W), its left half (L) or its right (R)."
+        }
+      ]
+    },
+    {
+      "name": "belljar align",
+      "summary": "Register tissue sections to atlas.",
+      "usage": "belljar align [-h] --input-dir INPUT_DIR --output-dir OUTPUT_DIR --estimates ESTIMATES [--pixel-size-um UM] [--polarity {auto,fluorescence,brightfield}] [--age-range {adult,p28_55,p18_27,p11_17,p7_10,p4_6}] [--no-fetch] [--no-fallback]",
+      "options": [
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of tissue section images."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for registration results."
+        },
+        {
+          "flags": [
+            "--estimates"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Path to estimates.json from estimate step."
+        },
+        {
+          "flags": [
+            "--pixel-size-um"
+          ],
+          "value": "um",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Size in micrometres of one pixel of the section images, a finite number above zero. The label file of each section then states it."
+        },
+        {
+          "flags": [
+            "--polarity"
+          ],
+          "value": "text",
+          "choices": [
+            "auto",
+            "fluorescence",
+            "brightfield"
+          ],
+          "default": "auto",
+          "required": false,
+          "help": "How the images show their tissue: bright on a dark slide (fluorescence) or dark on a bright one (brightfield). Decided image by image when left at auto (default)."
+        },
+        {
+          "flags": [
+            "--age-range"
+          ],
+          "value": "text",
+          "choices": [
+            "adult",
+            "p28_55",
+            "p18_27",
+            "p11_17",
+            "p7_10",
+            "p4_6"
+          ],
+          "default": null,
+          "required": false,
+          "help": "Age of the animal, which selects the atlas: adult (P56 and older), p28_55 (P28 to P55), p18_27 (P18 to P27), p11_17 (P11 to P17), p7_10 (P7 to P10), p4_6 (P4 to P6). The atlas of a range other than adult is a DeMBA atlas, downloaded through BrainGlobe when it is not on this machine (default: the age range of the configuration)."
+        },
+        {
+          "flags": [
+            "--no-fetch"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Do not download the registration's weights or a BrainGlobe atlas when they are missing; the step then fails and says what is not ready."
+        },
+        {
+          "flags": [
+            "--no-fallback"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that command lines written for earlier versions still run."
+        }
+      ]
+    },
+    {
+      "name": "belljar detect",
+      "summary": "Detect cells in tissue sections.",
+      "usage": "belljar detect [-h] --input-dir INPUT_DIR --output-dir OUTPUT_DIR --model-path MODEL_PATH [--no-visualizations] [--confidence CONFIDENCE] [--tile-size PIXELS] [--min-area PIXELS] [--max-eccentricity MAX_ECCENTRICITY]",
+      "options": [
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of tissue section images."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for detection results."
+        },
+        {
+          "flags": [
+            "--model-path"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Path to the YOLO detection model."
+        },
+        {
+          "flags": [
+            "--no-visualizations"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Skip writing the BBoxes_ pictures."
+        },
+        {
+          "flags": [
+            "--confidence"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "How sure the model has to be of a cell, above 0 and below 1 (default: 0.5 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--tile-size"
+          ],
+          "value": "pixels",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Side of the square tiles the image is cut into for the model, which should be the size the model was trained at (default: 640 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--min-area"
+          ],
+          "value": "pixels",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Area in square pixels a box has to be larger than for its cell to be kept (default: 200 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--max-eccentricity"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "How elongated a cell may be and still be kept, above 0 (a circle) and below 1 (a line) (default: 0.95 unless the application settings say otherwise)."
+        }
+      ]
+    },
+    {
+      "name": "belljar count",
+      "summary": "Count detected cells per brain region.",
+      "usage": "belljar count [-h] --predictions-dir PREDICTIONS_DIR --annotations-dir ANNOTATIONS_DIR --output-dir OUTPUT_DIR [--include-layers | --no-include-layers] [--pixel-size-um UM] [--colocalization {centroid_distance,centroid_in_box,iou}] [--colocalization-threshold THRESHOLD]",
+      "options": [
+        {
+          "flags": [
+            "--predictions-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of the detect step's <section>.json files."
+        },
+        {
+          "flags": [
+            "--annotations-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Directory of the align step's Annotation_<section>.tif files. The .npy files of an earlier version and the .pkl files of the desktop app are read as well."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for count results."
+        },
+        {
+          "flags": [
+            "--include-layers",
+            "--no-include-layers"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Count the layers of the cortex as regions of their own, or with --no-include-layers as part of the area above them (default: counted on their own; in a project, what the project states)."
+        },
+        {
+          "flags": [
+            "--pixel-size-um"
+          ],
+          "value": "um",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Size in micrometres of one pixel of the images the cells were detected on, a finite number above zero. Areas and densities are computed from it, and counting is refused without it."
+        },
+        {
+          "flags": [
+            "--colocalization"
+          ],
+          "value": "{centroid_distance,centroid_in_box,iou}",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Rule by which a cell of one channel and a cell of another are the same cell: their centres lie within the threshold, the centre of either lies in the box of the other, or their boxes overlap above the threshold (default: centroid_distance)."
+        },
+        {
+          "flags": [
+            "--colocalization-threshold"
+          ],
+          "value": "threshold",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Threshold of the rule: micrometres for centroid_distance (default: 10), a share of 0.05 to below 1 for iou (default: 0.5). centroid_in_box takes none."
+        }
+      ]
+    },
+    {
+      "name": "belljar collate",
+      "summary": "Collate counts into summary CSV.",
+      "usage": "belljar collate [-h] --input-csv CSV [CSV ...] --output-dir OUTPUT_DIR [--include-layers]",
+      "options": [
+        {
+          "flags": [
+            "--input-csv"
+          ],
+          "value": "csv",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "count_results.csv from the count step; several files are added up into one table. A file in the layout of earlier versions is read as well, and its rows are marked one_level in the rollup column."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": true,
+          "help": "Output directory for summary CSV."
+        },
+        {
+          "flags": [
+            "--include-layers"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Keep cortical layers as separate rows."
+        }
+      ]
+    },
+    {
+      "name": "belljar run",
+      "summary": "Run the full pipeline on a folder of sections (estimate -> align -> detect -> count -> collate), or the steps of a project (estimate -> align -> detect -> count).",
+      "usage": "belljar run [-h] [--project PROJECT] [--input-dir INPUT_DIR] [--output-dir OUTPUT_DIR] [--model-path MODEL_PATH] [--uncertainty] [--detection-model DETECTION_MODEL | --detections-dir DETECTIONS_DIR] [--confidence CONFIDENCE] [--tile-size PIXELS] [--min-area PIXELS] [--max-eccentricity MAX_ECCENTRICITY] [--include-layers | --no-include-layers] [--pixel-size-um UM] [--colocalization {centroid_distance,centroid_in_box,iou}] [--colocalization-threshold THRESHOLD] [--polarity {auto,fluorescence,brightfield}] [--age-range {adult,p28_55,p18_27,p11_17,p7_10,p4_6}] [--no-fetch] [--no-fallback]",
+      "options": [
+        {
+          "flags": [
+            "--project"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Folder of a project: the steps read and write its files, and each does only the sections it has yet to be run for. Takes the place of --input-dir and --output-dir."
+        },
+        {
+          "flags": [
+            "--input-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Directory of tissue section images."
+        },
+        {
+          "flags": [
+            "--output-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Output directory for all results."
+        },
+        {
+          "flags": [
+            "--model-path"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Path to estimator model checkpoint."
+        },
+        {
+          "flags": [
+            "--uncertainty"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Enable MC Dropout uncertainty estimation."
+        },
+        {
+          "flags": [
+            "--detection-model"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Path to the YOLO detection model. In a project no cells are detected without it, and the cells of an earlier run are counted."
+        },
+        {
+          "flags": [
+            "--detections-dir"
+          ],
+          "value": "path",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Existing detection files; skips the detect step. Read with --input-dir only: a project counts its own detection files."
+        },
+        {
+          "flags": [
+            "--confidence"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "How sure the model has to be of a cell, above 0 and below 1 (default: 0.5 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--tile-size"
+          ],
+          "value": "pixels",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Side of the square tiles the image is cut into for the model, which should be the size the model was trained at (default: 640 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--min-area"
+          ],
+          "value": "pixels",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Area in square pixels a box has to be larger than for its cell to be kept (default: 200 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--max-eccentricity"
+          ],
+          "value": "number",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "How elongated a cell may be and still be kept, above 0 (a circle) and below 1 (a line) (default: 0.95 unless the application settings say otherwise)."
+        },
+        {
+          "flags": [
+            "--include-layers",
+            "--no-include-layers"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Count the layers of the cortex as regions of their own, or with --no-include-layers as part of the area above them (default: counted on their own; in a project, what the project states)."
+        },
+        {
+          "flags": [
+            "--pixel-size-um"
+          ],
+          "value": "um",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Size in micrometres of one pixel of the images the cells were detected on, a finite number above zero. Areas and densities are computed from it, and counting is refused without it."
+        },
+        {
+          "flags": [
+            "--colocalization"
+          ],
+          "value": "{centroid_distance,centroid_in_box,iou}",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Rule by which a cell of one channel and a cell of another are the same cell: their centres lie within the threshold, the centre of either lies in the box of the other, or their boxes overlap above the threshold (default: centroid_distance)."
+        },
+        {
+          "flags": [
+            "--colocalization-threshold"
+          ],
+          "value": "threshold",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Threshold of the rule: micrometres for centroid_distance (default: 10), a share of 0.05 to below 1 for iou (default: 0.5). centroid_in_box takes none."
+        },
+        {
+          "flags": [
+            "--polarity"
+          ],
+          "value": "text",
+          "choices": [
+            "auto",
+            "fluorescence",
+            "brightfield"
+          ],
+          "default": "auto",
+          "required": false,
+          "help": "How the images show their tissue: bright on a dark slide (fluorescence) or dark on a bright one (brightfield). Decided image by image when left at auto (default)."
+        },
+        {
+          "flags": [
+            "--age-range"
+          ],
+          "value": "text",
+          "choices": [
+            "adult",
+            "p28_55",
+            "p18_27",
+            "p11_17",
+            "p7_10",
+            "p4_6"
+          ],
+          "default": null,
+          "required": false,
+          "help": "Age of the animal, which selects the atlas: adult (P56 and older), p28_55 (P28 to P55), p18_27 (P18 to P27), p11_17 (P11 to P17), p7_10 (P7 to P10), p4_6 (P4 to P6). The atlas of a range other than adult is a DeMBA atlas, downloaded through BrainGlobe when it is not on this machine (default: the age range of the configuration)."
+        },
+        {
+          "flags": [
+            "--no-fetch"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Do not download the registration's weights or a BrainGlobe atlas when they are missing; the step then fails and says what is not ready."
+        },
+        {
+          "flags": [
+            "--no-fallback"
+          ],
+          "value": "flag",
+          "choices": [],
+          "default": null,
+          "required": false,
+          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that command lines written for earlier versions still run."
+        }
+      ]
+    },
+    {
+      "name": "belljar server",
+      "summary": "Start the JSON-RPC server (for Electron frontend).",
+      "usage": "belljar server [-h]",
+      "options": []
+    },
+    {
+      "name": "belljar models",
+      "summary": "Show or download the registration's weights.",
+      "usage": "belljar models [-h] {status,fetch} ...",
+      "options": []
+    },
+    {
+      "name": "belljar models status",
+      "summary": "List the weight files and whether each is present and verified.",
+      "usage": "belljar models status [-h]",
+      "options": []
+    },
+    {
+      "name": "belljar models fetch",
+      "summary": "Download the missing weight files and verify the ones that are there.",
+      "usage": "belljar models fetch [-h]",
+      "options": []
+    },
+    {
+      "name": "belljar atlas",
+      "summary": "Show or download the configured atlas's files.",
+      "usage": "belljar atlas [-h] {status,fetch} ...",
+      "options": []
+    },
+    {
+      "name": "belljar atlas status",
+      "summary": "List the atlas files and whether each is present, verified and decoded, and whether the atlas of each age range is on this machine.",
+      "usage": "belljar atlas status [-h]",
+      "options": []
+    },
+    {
+      "name": "belljar atlas fetch",
+      "summary": "Download the missing atlas files, verify the ones that are there, and decode them into the atlas cache.",
+      "usage": "belljar atlas fetch [-h] [--age-range {adult,p28_55,p18_27,p11_17,p7_10,p4_6}]",
+      "options": [
+        {
+          "flags": [
+            "--age-range"
+          ],
+          "value": "text",
+          "choices": [
+            "adult",
+            "p28_55",
+            "p18_27",
+            "p11_17",
+            "p7_10",
+            "p4_6"
+          ],
+          "default": null,
+          "required": false,
+          "help": "Age of the animal, which selects the atlas: adult (P56 and older), p28_55 (P28 to P55), p18_27 (P18 to P27), p11_17 (P11 to P17), p7_10 (P7 to P10), p4_6 (P4 to P6). The atlas of a range other than adult is a DeMBA atlas, downloaded through BrainGlobe when it is not on this machine (default: the age range of the configuration)."
+        }
+      ]
+    }
+  ]
+}
