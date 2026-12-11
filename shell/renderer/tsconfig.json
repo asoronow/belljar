@@ -3,6 +3,9 @@
   "compilerOptions": {
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": [],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
     "noEmit": true
   },
   "include": ["./**/*", "../preload/**/*", "../shared/**/*", "../api.mts"]
