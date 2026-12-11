@@ -150,7 +150,7 @@ STEPS: tuple[StepName, ...] = (
 
 
 def applies(step: str, section: Section) -> bool:
-    """Whether a step is run for a section: the one rule the runs and the counts go by.
+    """Tell whether a step is run for a section: the one rule the runs and the counts go by.
 
     A max projection is for a section that has a stack; sharpening,
     detection and counting are for one that has a detection image.
@@ -368,7 +368,7 @@ class Mismatch:
 
 
 def _stem_key(stem: str) -> str:
-    """What two stems share when their outputs would be one file on some filesystem.
+    """Return what two stems share when their outputs would be one file on some filesystem.
 
     macOS and Windows keep one file for two names that differ in case, and
     macOS for two that spell an accented letter differently.
@@ -393,7 +393,7 @@ _LOCKS_GUARD = threading.Lock()
 
 
 def project_lock(folder: Path) -> threading.RLock:
-    """The lock of a project folder: one for the folder, however it is spelled, in this process.
+    """Return the lock of a project folder: one in this process, however the folder is spelled.
 
     Whoever reads a project in order to change it holds the lock from the
     reading to the writing. The methods of `Project` that change the
@@ -439,7 +439,7 @@ class Project:
         progress: Progress | None = None,
         multichannel: bool = False,
     ) -> list[Section]:
-        """The sections `create` would make of the images given, and nothing made.
+        """Return the sections `create` would make of the images given, and nothing made.
 
         ``multichannel`` is the setting ``detection_multichannel`` the
         detection images are read by.
@@ -558,20 +558,20 @@ class Project:
         return cls(folder, _load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
-        """Where ``step`` leaves its output for the section ``stem``."""
+        """Tell where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
 
     def detection_max_path(self, stem: str) -> Path:
-        """Where the max projection of the detection image of the section ``stem`` is kept."""
+        """Tell where the max projection of the detection image of the section ``stem`` is kept."""
         return self.folder / "max_detection" / f"{stem}.tif"
 
     def detection_tiles_folder(self, stem: str) -> Path:
-        """Where the display tiles of the detection image of the section ``stem`` are kept."""
+        """Tell where the display tiles of the detection image of the section ``stem`` are kept."""
         return self.folder / "tiles_detection" / stem
 
     def tiles_folder(self, stem: str) -> Path:
-        """Where the display tiles of the section ``stem`` are kept.
+        """Tell where the display tiles of the section ``stem`` are kept.
 
         A project made before it kept tiles has no ``tiles`` folder until
         the first tiles are built.
@@ -579,7 +579,7 @@ class Project:
         return self.folder / "tiles" / stem
 
     def is_done(self, step: StepName, stem: str) -> bool:
-        """Whether a step need not be run again for a section.
+        """Tell whether a step need not be run again for a section.
 
         It need not when its status says done and its output is in place.
 
@@ -729,7 +729,7 @@ class Project:
         self._change("settings", apply)
 
     def with_multichannel(self, multichannel: bool) -> list[Section]:
-        """The sections with their detection images read as the setting has them; nothing is made.
+        """Return the sections with their detection images read as the setting has them.
 
         A TIFF without axes is read as other channels and planes when the
         setting changes. What sharpening and the max projection made of such
@@ -745,7 +745,7 @@ class Project:
     def with_detection_images(
         self, detection_images: Path | Sequence[Path] | None, multichannel: bool | None = None
     ) -> list[Section]:
-        """The sections as they would be with other detection images, or none; nothing is made.
+        """Return the sections as they would be with other detection images, or none.
 
         The images are paired with the sections as `create` pairs them,
         and read by ``multichannel``, or when it is None by the setting of
@@ -785,7 +785,7 @@ class Project:
         self._change("detection_images", apply)
 
     def detection_max(self, stem: str) -> Path | None:
-        """The max projection of the detection image a section has now; None when none was made.
+        """Return the max projection of a section's detection image; None when none was made.
 
         The file alone does not tell: one made of an image the section had
         before stays where it was.
@@ -855,7 +855,7 @@ class Project:
         return found
 
     def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
-        """The sections of the stems given, in their order; every section for None.
+        """Return the sections of the stems given, in their order; every section for None.
 
         Raises:
             ProjectError: If the project has no section of a stem given.
@@ -922,7 +922,7 @@ def _refuse_project(folder: Path) -> None:
 
 
 def _encoded(state: ProjectFile) -> bytes:
-    """The state as ``project.json`` holds it: its head, then one section a line."""
+    """Return the state as ``project.json`` holds it: its head, then one section a line."""
     head = state.model_dump_json(exclude={"sections"})
     sections = ",\n".join(section.model_dump_json() for section in state.sections)
     return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
@@ -936,7 +936,7 @@ def _section_of(state: ProjectFile, stem: str) -> Section:
 
 
 def _with_multichannel(sections: Sequence[Section], multichannel: bool) -> list[Section]:
-    """The sections with their detection images read as the setting has them."""
+    """Return the sections with their detection images read as the setting has them."""
     read_anew: list[Section] = []
     for section in sections:
         source = None if section.detection is None else Path(section.detection.source)
@@ -957,7 +957,7 @@ def _with_detection_images(
     detection_images: Path | Sequence[Path] | None,
     multichannel: bool,
 ) -> list[Section]:
-    """The sections with other detection images, or none, read by the setting given."""
+    """Return the sections with other detection images, or none, read by the setting given."""
     paired = _paired(len(sections), detection_images)
     return [
         section.model_copy(
@@ -1035,7 +1035,7 @@ def _unreadable(path: Path, content: bytes, error: ValidationError) -> ProjectEr
 
 
 def _sources(images: Path | Sequence[Path]) -> list[Path]:
-    """The images of a new project, as absolute paths in natural order of their names."""
+    """Return the images of a new project, as absolute paths in natural order of their names."""
     from belljar.io.formats import is_supported_image, list_images, section_stem
 
     if isinstance(images, Path):
@@ -1068,7 +1068,7 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
 
 
 def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Sequence[Path | None]:
-    """The detection image of each of ``count`` sections, in natural order of their names.
+    """Return the detection image of each of ``count`` sections, in natural order of their names.
 
     Raises:
         ProjectError: If there are not as many as the sections.
