@@ -1,4 +1,3 @@
-import { createAlignmentScreen } from "../alignment-screen.mjs";
 import { createCreditsScreen } from "../credits-screen.mjs";
 import { createGuideScreen } from "../guide-screen.mjs";
 import { createNewProjectScreen } from "../new-project-screen.mjs";
@@ -46,7 +45,6 @@ export interface LegacyScreens {
 export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyScreens {
   const jobs = keeper.shell;
   const positions = createPositionsScreen(jobs, keeper);
-  const alignment = createAlignmentScreen(jobs, keeper);
   const newProject = createNewProjectScreen(jobs, (folder) => {
     void keeper.keep(folder);
     // A creation the user walked away from does not pull them back: the list of
@@ -83,6 +81,7 @@ export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyS
         case "projects":
         case "project":
         case "section":
+        case "alignment":
           return null;
         case "new-project":
           return { screen: newProject, open: nothing };
@@ -90,8 +89,6 @@ export function createLegacyScreens(keeper: TileKeeper, stores: Stores): LegacyS
           return { screen: editProject, open: () => editProject.open(view.folder) };
         case "positions":
           return { screen: positions, open: () => positions.open(view.folder) };
-        case "alignment":
-          return { screen: alignment, open: () => alignment.open(view.folder) };
         case "setup":
           return { screen: setup, open: nothing };
         case "guide":

@@ -11,6 +11,7 @@ const OUTLINES_SIZE = 256;
 /** How far outside the strip a section is drawn ahead of being scrolled to. */
 const AHEAD = "160px";
 
+/** The small pictures of the sections of one project, each drawn when it comes into view. */
 export interface Thumbnails {
   /**
    * The picture of a section: the same element each time it is asked for,
@@ -45,7 +46,8 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-async function pictureOf(png: string): Promise<ImageBitmap> {
+/** The picture a PNG in base64 holds. */
+export async function pictureOf(png: string): Promise<ImageBitmap> {
   const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
   return createImageBitmap(new Blob([bytes], { type: "image/png" }));
 }
@@ -57,7 +59,7 @@ async function pictureOf(png: string): Promise<ImageBitmap> {
  * at a time, and answers null for a request that was given up.
  */
 export function createThumbnails(
-  shell: ShellApi,
+  shell: Pick<ShellApi, "invoke">,
   root: HTMLElement,
   askOutlines: (folder: string, stem: string, maxSize: number) => Promise<InvokeOutcome | null>,
 ): Thumbnails {

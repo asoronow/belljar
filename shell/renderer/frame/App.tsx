@@ -1,6 +1,7 @@
 import { MotionConfig, motion } from "motion/react";
 import { useEffect, useRef, type ReactElement } from "react";
 
+import { AlignmentScreen } from "../screens/AlignmentScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
 import { SectionScreen } from "../screens/SectionScreen.js";
@@ -30,6 +31,9 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
   const hosted = legacy.of(view);
   if (hosted !== null) {
     return <LegacyScreen hosted={hosted} hash={hash} moveFocus={navigated} />;
+  }
+  if (view.route === "alignment") {
+    return <AlignmentScreen folder={view.folder} keeper={keeper} />;
   }
   if (view.route === "section") {
     return <SectionScreen folder={view.folder} stem={view.stem} keeper={keeper} />;
