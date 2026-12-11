@@ -49,6 +49,12 @@ from belljar.pipeline.progress import (
     NOT_PROJECTED,
     StepError,
 )
+from belljar.pipeline.step_settings import (
+    count_options,
+    detection_in_force,
+    detection_weights,
+    sharpen_options,
+)
 from belljar.viewer.tile_status import best_image
 
 if TYPE_CHECKING:
@@ -58,7 +64,7 @@ if TYPE_CHECKING:
     from belljar.io.project import Project, Section
     from belljar.pipeline.base import PipelineStep
 
-__all__ = ["STEP_NAMES", "StepSpec", "detection_model", "params_model", "step_class", "step_spec"]
+__all__ = ["STEP_NAMES", "StepSpec", "params_model", "step_class", "step_spec"]
 
 
 def _source_image(project: Project, section: Section) -> dict[str, Path]:
@@ -218,7 +224,7 @@ def _detections_and_annotation(
 def _sharpen_settings(
     config: BelljarConfig, project: Project, params: SharpenParams
 ) -> dict[str, Any]:
-    return params.model_dump(include={"equalize", "radius", "amount"})
+    return sharpen_options(project, params).model_dump()
 
 
 def _estimate_settings(
@@ -279,19 +285,13 @@ def _align_settings(
     }
 
 
-def detection_model(config: BelljarConfig, params: DetectParams) -> Path:
-    """Return the weights a detection uses: those given, else those of the settings."""
-    if params.model_path is not None:
-        return params.model_path
-    return config.models_dir / config.detection.model_name
-
-
 def _detect_settings(
     config: BelljarConfig, project: Project, params: DetectParams
 ) -> dict[str, Any]:
+    name, given = detection_weights(config, project, params)
     return {
-        "detection": config.detection.model_dump(mode="json"),
-        "model": file_identity(detection_model(config, params)),
+        "detection": detection_in_force(config, project, params).model_dump(mode="json"),
+        "model": file_identity(given or config.models_dir / name),
     }
 
 
@@ -299,13 +299,14 @@ def _count_settings(
     config: BelljarConfig, project: Project, params: CountParams
 ) -> dict[str, Any]:
     of_the_project = project.state.settings
+    options = count_options(project, params)
     return {
         "atlas": _atlas_settings(config),
         "pixel_size_um": params.pixel_size_um or of_the_project.pixel_size_um,
         "detection_pixel_size_um": of_the_project.detection_pixel_size_um,
-        "include_layers": params.include_layers,
-        "colocalization_method": params.colocalization_method,
-        "colocalization_threshold": params.colocalization_threshold_in_use,
+        "include_layers": options.include_layers,
+        "colocalization_method": options.colocalization_method,
+        "colocalization_threshold": options.colocalization_threshold_in_use,
         "tables": "counts",
     }
 

@@ -171,10 +171,6 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   }
   const steps: StepCount[] = [];
   for (const [step, counts] of Object.entries(result["steps"])) {
-    // Collating is run from the command line alone: the window has no part in it.
-    if (step === "collate") {
-      continue;
-    }
     const done = isRecord(counts) ? count(counts["done"]) : null;
     const failed = isRecord(counts) ? count(counts["failed"]) : null;
     const pending = isRecord(counts) ? count(counts["pending"]) : null;

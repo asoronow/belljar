@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from belljar.pipeline.params import CountOptions, PolaritySetting
+from belljar.pipeline.params import CountOptions, DetectOptions, PolaritySetting, SharpenOptions
 from belljar.types import PositionAtlas, SliceAlignment, StepResult
 
 if TYPE_CHECKING:
@@ -117,15 +117,16 @@ class MaxProjectionFolder(FolderParams):
         return _input_dir_errors(self.input_dir)
 
 
-class SharpenFolder(FolderParams):
+class SharpenFolder(SharpenOptions, FolderParams):
     """What the sharpening of a folder is asked for.
+
+    The options are those of `belljar.pipeline.params.SharpenOptions`.
 
     Attributes:
         input_dir: Directory of the images.
         output_dir: Where ``<section>.tif`` is written for each.
-        equalize: Whether the contrast is equalised tile by tile first.
-        radius: Radius of the unsharp mask, in pixels.
-        amount: How strongly the unsharp mask is applied.
+        equalize: Whether the contrast is equalised tile by tile first. Off
+            unless asked for, as the command has it.
     """
 
     title: ClassVar[str] = "Sharpen"
@@ -133,8 +134,6 @@ class SharpenFolder(FolderParams):
     input_dir: Path
     output_dir: Path
     equalize: bool = False
-    radius: float = 3.0
-    amount: float = 2.0
 
     def input_errors(self) -> list[str]:
         return _input_dir_errors(self.input_dir)
@@ -204,15 +203,17 @@ class AlignFolder(FolderParams):
         return errors
 
 
-class DetectFolder(FolderParams):
+class DetectFolder(DetectOptions, FolderParams):
     """What the detection of cells in a folder is asked for.
+
+    The options are those of `belljar.pipeline.params.DetectOptions`.
 
     Attributes:
         input_dir: Directory of the images.
         output_dir: Where ``<image>.json`` is written for each.
         model_path: The weights of the detection model.
-        save_visualizations: Whether the image of each channel that has a
-            cell is written with the boxes of its cells drawn on it.
+        save_visualizations: Whether a picture of each channel is written
+            with the boxes of its cells drawn on it.
     """
 
     title: ClassVar[str] = "Detect"
@@ -747,10 +748,10 @@ def detect_folder(
 
     The file holds the cells of each channel of the image, as
     `belljar.io.detection_files` describes, and the count command reads it.
-    With ``save_visualizations``, ``<image>_ch<channel>_detections.png``
-    shows each channel that has a cell with the boxes of its cells. An image
-    that cannot be read is named in a warning and the run goes on with the
-    next.
+    With ``save_visualizations``, a picture of each channel shows the boxes
+    of its cells, named as `belljar.io.detection_files.detection_pictures`
+    tells. An image that cannot be read is named in a warning and the run
+    goes on with the next.
 
     Args:
         config: Application settings.
@@ -782,10 +783,11 @@ def _detect(step: DetectStep, progress: Progress, params: DetectFolder) -> StepR
     from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
     from belljar.io.formats import list_images, section_stem
     from belljar.pipeline.detect import write_detection_pictures
+    from belljar.pipeline.step_settings import detection_config
 
     params.output_dir.mkdir(parents=True, exist_ok=True)
-    config = step.config.detection
-    model = step.detector(params.model_path)
+    config = detection_config(step.config.detection, params)
+    model = step.detector(params.model_path, config)
 
     files = list_images(params.input_dir)
     if not files:
@@ -803,7 +805,8 @@ def _detect(step: DetectStep, progress: Progress, params: DetectFolder) -> StepR
         )
         try:
             results: list[DetectionResult] = []
-            for channel_index, channel in enumerate(detection_planes(file_path)):
+            channels = detection_planes(file_path)
+            for channel_index, channel in enumerate(channels):
                 results.append(detect_neurons(channel, model, config, channel_index=channel_index))
                 total_detections += results[-1].count
             write_whole(
@@ -811,7 +814,7 @@ def _detect(step: DetectStep, progress: Progress, params: DetectFolder) -> StepR
                 encode_detections(results),
             )
             if params.save_visualizations:
-                write_detection_pictures(file_path, results, params.output_dir)
+                write_detection_pictures(file_path.stem, channels, results, params.output_dir)
             processed += 1
         except Exception as error:
             warnings.append(f"Failed to process {file_path.name}: {error}")

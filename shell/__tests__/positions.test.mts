@@ -1,14 +1,11 @@
-// The positions of the sections: what the screen makes of an edit, and the way of a save
-// through the bridge to the stand-in server.
+// The positions of the sections: what the screen makes of an edit, and the params of a save
+// as the bridge passes them on.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, afterEach, test } from "node:test";
+import { test } from "node:test";
 
 import { isRecord } from "../api.mjs";
-import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
-import { RpcClient } from "../main/rpc-client.mjs";
 import {
   acceptParams,
   acceptedText,
@@ -27,10 +24,8 @@ import {
   withRegion,
   type Positions,
 } from "../renderer/positions-model.mjs";
-import { isSuperseded } from "../renderer/section-model.mjs";
 import { invoke, targets } from "./bridge-targets.mjs";
 
-const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 const FIXTURE = join(import.meta.dirname, "fixtures", "project-contract.json");
 
 function row(section: string, ap: number, more: Record<string, unknown> = {}): Record<string, unknown> {
@@ -171,69 +166,4 @@ test("a hash names the project whose positions are shown, and the arrow keys mov
   assert.equal(positionsFolderOfHash("#project/%2Fdata"), null);
   assert.equal(positionsFolderOfHash("#positions/%E0%A4%A"), null);
   assert.deepEqual(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "a"].map(keyMove), [{ section: -1 }, { section: 1 }, { ap: 1 }, { ap: -1 }, null]);
-});
-
-const started: RpcClient[] = [];
-const scratch: string[] = [];
-
-afterEach(async () => {
-  for (const made of started.splice(0)) {
-    made.killNow();
-    await made.stop();
-  }
-});
-
-after(async () => {
-  for (const folder of scratch) {
-    await rm(folder, { recursive: true, force: true });
-  }
-});
-
-async function shell(env: Record<string, string>): Promise<{ bridge: Bridge; folder: string }> {
-  const folder = await realpath(await mkdtemp(join(tmpdir(), "belljar-positions-")));
-  scratch.push(folder);
-  const client = new RpcClient({ command: process.execPath, args: [FAKE_SERVER], env: { ...process.env, FAKE_SERVER_PROJECT_DIR: folder, ...env } });
-  started.push(client);
-  const bridge = flowBridge({
-    request: (method, params, options) => client.request(method, params, options),
-    cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
-    restartServer: () => undefined,
-    chooseFolder: () => Promise.resolve(null),
-    readTileMeta: () => Promise.resolve({ tiles: "none" }),
-  });
-  client.start();
-  assert.equal((await bridge("projects.recent", undefined)).ok, true);
-  return { bridge, folder };
-}
-
-test("positions are read, corrected and saved through the server, and a slice asked for twice is answered once", async () => {
-  const { bridge, folder } = await shell({ FAKE_SERVER_ESTIMATED: "1", FAKE_SERVER_SLICE_MS: "150" });
-  const got = await bridge("review.positions.get", { folder });
-  const saved = got.ok ? parsePositions(got.result) : null;
-  assert.ok(saved !== null);
-  assert.equal(saved.sections.length, 6);
-  const now = withAp(saved, 2, 512);
-  const first = now.sections[2];
-  assert.ok(first !== undefined);
-
-  const [older, newer] = await Promise.all([bridge("view.atlas_slice", sliceParams(first)), bridge("view.atlas_slice", { ...sliceParams(first), ap: 513 })]);
-  assert.equal(isSuperseded(older) || older.ok, true);
-  assert.equal(newer.ok && isRecord(newer.result) && typeof newer.result["reference_png"], "string");
-
-  const set = await bridge("review.positions.set", acceptParams(folder, saved, now, 2));
-  const after = set.ok ? parsePositions(set.result) : null;
-  assert.ok(after !== null);
-  assert.deepEqual(after.sections.map((position) => position.edited), [false, false, true, false, false, false]);
-  assert.deepEqual(after.sections.map((position) => position.accepted), [false, false, true, false, false, false]);
-  assert.equal(after.sections[2]?.ap, 512);
-  assert.equal(isDirty(after, now), false);
-});
-
-test("a project without estimates has no positions", async () => {
-  const { bridge, folder } = await shell({});
-
-  const got = await bridge("review.positions.get", { folder });
-
-  assert.equal(!got.ok && got.error.code, -32602);
-  assert.match(got.ok ? "" : got.error.message, /have not been estimated/);
 });

@@ -1,44 +1,37 @@
-// The settings of the Setup screen as they are saved, against the stand-in server and against
-// a shell whose answers the test holds back.
+// The settings of the Setup screen as they are saved, on the real server and against a shell
+// whose answers the test holds back.
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
 
 import type { InvokeOutcome, ShellApi } from "../api.mjs";
 import { NOT_SAVED, isChanged, parseDefaults } from "../renderer/defaults-model.mjs";
 import { createSettingsStore } from "../renderer/stores/settings-store.mjs";
-import { harness, watcher, type Harness } from "./setup-harness.mjs";
+import { realShell, type RealShell } from "./real-shell.mjs";
 
 const TILE = "detection.tile_size";
-const open: Harness[] = [];
+const THREADS = "align.torch_threads";
+let served: RealShell;
 
-afterEach(async () => {
-  for (const made of open.splice(0)) {
-    await made.close();
-  }
+before(async () => {
+  served = await realShell();
+  await served.ready();
 });
 
-async function served(env: Record<string, string> = {}): Promise<Harness> {
-  const made = harness(env);
-  open.push(made);
-  const watch = watcher();
-  made.client.on("status", () => {
-    watch.changed();
-  });
-  made.client.start();
-  await watch.until(() => made.client.status === "ready", "the server");
-  return made;
-}
+after(async () => {
+  await served.close();
+});
 
 test("two changes of one field made without waiting end at the second, on the server and in the window", async () => {
-  const { shell } = await served();
-  const store = createSettingsStore(shell).getState;
+  const store = createSettingsStore(served.api).getState;
   assert.equal(await store().load(), true);
 
   const first = store().hold(TILE, 512);
   const second = store().hold(TILE, 640);
 
   assert.deepEqual([await first, await second], [{ kind: "saved" }, { kind: "saved" }]);
-  const kept = await shell.invoke("settings.get");
+  const kept = await served.api.invoke("settings.get");
   assert.ok(kept.ok);
   assert.equal(parseDefaults(kept.result)?.values[TILE], 640);
   assert.deepEqual(parseDefaults(kept.result)?.kept, [], "back at its default, the field follows it again");
@@ -47,8 +40,7 @@ test("two changes of one field made without waiting end at the second, on the se
 });
 
 test("a change and the reset of its field made without waiting leave the field at its default", async () => {
-  const { shell } = await served();
-  const store = createSettingsStore(shell).getState;
+  const store = createSettingsStore(served.api).getState;
   await store().load();
 
   const set = store().hold(TILE, 512);
@@ -60,31 +52,41 @@ test("a change and the reset of its field made without waiting leave the field a
 });
 
 test("a value the server refuses is told in its words, and the change after it is saved", async () => {
-  const { shell } = await served({ FAKE_SERVER_SETTINGS_REFUSE: TILE });
-  const store = createSettingsStore(shell).getState;
+  const store = createSettingsStore(served.api).getState;
   await store().load();
 
-  const refused = store().hold(TILE, 700);
-  const saved = store().hold("align.torch_threads", 2);
+  const refused = store().hold(THREADS, 0);
+  const saved = store().hold(TILE, 512);
 
-  assert.deepEqual(await refused, { kind: "failed", problem: "Value error, this machine cannot use that value" });
+  assert.deepEqual(await refused, { kind: "failed", problem: "Input should be greater than or equal to 1" });
   assert.deepEqual(await saved, { kind: "saved" });
-  assert.equal(store().defaults?.values[TILE], 640);
-  assert.equal(store().defaults?.values["align.torch_threads"], 2);
+  assert.deepEqual([store().defaults?.values[THREADS], store().defaults?.values[TILE]], [4, 512]);
+  assert.deepEqual(await store().hold(TILE, "default"), { kind: "saved" });
 });
 
-test("a change made on a settings file with a problem ends the problem", async () => {
-  const { shell } = await served({ FAKE_SERVER_SETTINGS_STATUS: "malformed" });
-  const store = createSettingsStore(shell).getState;
-  await store().load();
-  assert.equal(store().defaults?.problem, "The saved settings were damaged. The defaults are in use.");
+test("a damaged settings file is told as a problem, which a change ends", async () => {
+  const damaged = await realShell({
+    prepare: async (home) => {
+      await mkdir(join(home, ".belljar"));
+      await writeFile(join(home, ".belljar", "settings.json"), "{not json");
+    },
+  });
+  try {
+    await damaged.ready();
+    const store = createSettingsStore(damaged.api).getState;
+    await store().load();
+    const problem = store().defaults?.problem;
 
-  assert.deepEqual(await store().hold(TILE, 512), { kind: "saved" });
+    assert.deepEqual(await store().hold(TILE, 512), { kind: "saved" });
 
-  assert.equal(store().defaults?.problem, null);
+    assert.equal(problem, "The saved settings were damaged. The defaults are in use.");
+    assert.equal(store().defaults?.problem, null);
+  } finally {
+    await damaged.close();
+  }
 });
 
-const DEFAULTS = { detection: { confidence_threshold: 0.85, tile_size: 640 }, align: { torch_threads: 4, fetch_weights: true } };
+const DEFAULTS = { detection: { confidence_threshold: 0.5, tile_size: 640 }, align: { torch_threads: 4, fetch_weights: true } };
 
 /** A shell that keeps settings by itself and answers each request when the test lets it. */
 function held(): { shell: ShellApi; asked: string[]; answer(with_?: InvokeOutcome | Error): Promise<void> } {

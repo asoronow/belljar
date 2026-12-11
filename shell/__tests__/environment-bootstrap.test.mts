@@ -15,7 +15,8 @@ import { currentPython, layoutOf, readState } from "../main/environment/layout.m
 import type { Manifest } from "../main/environment/manifest.mjs";
 import { run } from "../main/environment/run.mjs";
 import { environmentPython, isOverridden, serverCommand } from "../main/server-command.mjs";
-import { ARCHIVE_FILE, FAKE_PYTHON, FAKE_SERVER, FAKE_UV, LOCK_TEXT, manifestOf } from "./environment-fixtures.mjs";
+import { APP_ROOT, fixturePython } from "../tools/fixture.mjs";
+import { ARCHIVE_FILE, FAKE_PYTHON, FAKE_UV, LOCK_TEXT, manifestOf } from "./environment-fixtures.mjs";
 
 const POSIX = process.platform !== "win32";
 const READY: EnvironmentStatus = { state: "ready", problem: null };
@@ -54,8 +55,8 @@ async function scene(): Promise<Scene> {
     PATH: process.env["PATH"],
     FAKE_UV_LOG: log,
     FAKE_PYTHON: join(folder, "python"),
-    FAKE_NODE: process.execPath,
-    FAKE_SERVER_PATH: FAKE_SERVER,
+    REAL_PYTHON: fixturePython(),
+    HOME: home,
     PYTHONPATH: "/somewhere/else",
   };
   return {
@@ -66,7 +67,7 @@ async function scene(): Promise<Scene> {
         homeDir: home,
         platform: "linux",
         arch: "x64",
-        appRoot: folder,
+        appRoot: APP_ROOT,
         manifest,
         locksDir: locks,
         baseUrl: BASE_URL,
@@ -185,7 +186,7 @@ test("a new version whose installation fails leaves the working one in use, and 
 
 test("an environment whose server does not answer is not switched to", { skip: !POSIX }, async () => {
   const made = await scene();
-  made.env["FAKE_SERVER"] = "broken";
+  made.env["FAKE_PYTHON_BROKEN"] = "1";
 
   assert.deepEqual(await made.bootstrap().build(), { state: "failed", problem: "build", reason: "The new environment did not start" });
   assert.equal(currentPython(made.home, "linux"), null);

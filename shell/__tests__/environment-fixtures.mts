@@ -1,7 +1,6 @@
 // What the tests of the environment build from: scripts that stand in for `uv` and for the
 // interpreter it sets up.
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 
 import type { Manifest } from "../main/environment/manifest.mjs";
 
@@ -26,10 +25,15 @@ case "$1" in
 esac
 `;
 
-/** A script in place of an interpreter: it runs the stand-in server, or with FAKE_SERVER=broken ends at once. */
+/**
+ * A script in place of the interpreter `uv` would install: it runs the
+ * interpreter REAL_PYTHON names with its arguments, so the server it starts
+ * is the real one, or with FAKE_PYTHON_BROKEN=1 ends at once as an
+ * interpreter without the package does.
+ */
 export const FAKE_PYTHON = `#!/bin/sh
-if [ "$FAKE_SERVER" = "broken" ]; then echo "ModuleNotFoundError" >&2; exit 3; fi
-exec "$FAKE_NODE" "$FAKE_SERVER_PATH"
+if [ "$FAKE_PYTHON_BROKEN" = "1" ]; then echo "ModuleNotFoundError" >&2; exit 3; fi
+exec "$REAL_PYTHON" "$@"
 `;
 
 export function sha256(data: Buffer | string): string {
@@ -52,5 +56,3 @@ export function manifestOf(change: { version?: string; published?: boolean; cuda
     },
   };
 }
-
-export const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");

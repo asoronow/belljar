@@ -59,12 +59,31 @@ class TestRun:
         assert result.metrics["sections_done"] == len(ALIGNED)
         assert result.metrics["sections_failed"] == len(NAMES) - len(ALIGNED)
 
-    def test_each_aligned_section_has_its_labels_and_report_and_the_others_none(
+    def test_each_aligned_section_has_its_labels_report_and_pictures_and_the_others_none(
         self, run: Run
     ) -> None:
+        kinds = ("Annotation", "Report", "Atlas", "Label", "Composite")
         assert sorted(path.stem for path in run.output_dir.iterdir()) == sorted(
-            f"{kind}_{section}" for section in ALIGNED for kind in ("Annotation", "Report")
+            f"{kind}_{section}" for section in ALIGNED for kind in kinds
         )
+
+    def test_pictures_of_a_section_are_of_its_image_and_in_the_colours_of_the_atlas(
+        self, run: Run
+    ) -> None:
+        name = ALIGNED[0]
+        labels = read_labels(run.output_dir / f"Annotation_{name}.tif")
+
+        atlas, label, composite = (
+            cv2.imread(str(run.output_dir / f"{kind}_{name}.png"), cv2.IMREAD_UNCHANGED)
+            for kind in ("Atlas", "Label", "Composite")
+        )
+
+        assert atlas.shape == labels.shape
+        assert label.shape == composite.shape == (*labels.shape, 3)
+        blue, green, red = synthetic.STRUCTURES[synthetic.STRIATUM]["color"][::-1]
+        shown = {tuple(map(int, pixel)) for pixel in label[labels == synthetic.STRIATUM]}
+        assert shown == {(blue, green, red), (0, 0, 0)}
+        assert not label[labels == 0].any()
 
     def test_labels_of_a_section_are_on_the_grid_of_its_image(self, run: Run) -> None:
         shape = synthetic.synthetic_slide(torn=False).tissue.shape

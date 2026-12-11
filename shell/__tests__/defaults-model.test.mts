@@ -19,8 +19,8 @@ import {
 import { DEFAULTS_FIELDS, type NumberField } from "../shared/defaults-fields.mjs";
 
 const DEFAULTS = {
-  align: { fetch_weights: true, classical_fallback: true, torch_threads: 4 },
-  detection: { confidence_threshold: 0.85, tile_size: 640, overlap_ratio: 0.1 },
+  align: { fetch_weights: true, torch_threads: 4 },
+  detection: { confidence_threshold: 0.5, area_threshold: 200, eccentricity_threshold: 0.95, tile_size: 640, overlap_ratio: 0.1, model_name: "chaosdruid.pt" },
 };
 
 function answer(change: Record<string, unknown> = {}, values: Record<string, unknown> = {}): Record<string, unknown> {
@@ -51,7 +51,7 @@ test("a field holds what the user set, and its default where the user set nothin
   assert.ok(read !== null);
   assert.equal(read.problem, null);
   assert.deepEqual(read.values, {
-    "detection.confidence_threshold": 0.85,
+    "detection.confidence_threshold": 0.5,
     "detection.tile_size": 512,
     "align.torch_threads": 4,
     "align.fetch_weights": true,
@@ -71,7 +71,7 @@ test("a field the user set is told from one that follows its default, whatever i
 });
 
 test("a field the server tells no default of, or one of another type, is not shown", () => {
-  const read = parseDefaults(answer({ defaults: { align: { fetch_weights: "yes", torch_threads: 4 }, detection: { confidence_threshold: 0.85 } } }));
+  const read = parseDefaults(answer({ defaults: { align: { fetch_weights: "yes", torch_threads: 4 }, detection: { confidence_threshold: 0.5 } } }));
   assert.ok(read !== null);
 
   assert.deepEqual(shownFields(read).map((made) => made.key), ["detection.confidence_threshold", "align.torch_threads"]);
@@ -91,7 +91,7 @@ test("a field is set to a new value, reset when put back at its default, and lef
   assert.deepEqual(changeOf(read, "detection.tile_size", 256), { method: "settings.set", params: { values: { detection: { tile_size: 256 } } } });
   assert.deepEqual(changeOf(read, "detection.tile_size", 640), { method: "settings.reset", params: { keys: ["detection.tile_size"] } });
   assert.equal(changeOf(read, "detection.tile_size", 512), null);
-  assert.equal(changeOf(read, "detection.confidence_threshold", 0.85), null);
+  assert.equal(changeOf(read, "detection.confidence_threshold", 0.5), null);
   assert.deepEqual(changeOf(read, "align.torch_threads", 4), { method: "settings.reset", params: { keys: ["align.torch_threads"] } });
   assert.deepEqual(changeOf(read, "align.fetch_weights", false), { method: "settings.set", params: { values: { align: { fetch_weights: false } } } });
 });

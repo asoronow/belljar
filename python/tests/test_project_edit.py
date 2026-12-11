@@ -98,6 +98,36 @@ def test_a_changed_setting_makes_the_steps_that_read_it_due(
     assert after["steps"] == before["steps"]
 
 
+def test_a_changed_step_setting_is_kept_and_makes_that_step_and_the_later_ones_due(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png", "s2.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=stains)
+    _finish(project, config, "sharpen", "estimate", "align", "detect", "count")
+    at = str(folder)
+
+    def redo(**settings: Any) -> list[str]:
+        return _result(client, "project.preview_edit", folder=at, settings=settings)["redo"]
+
+    unchanged = redo()
+    sharpen, detect = redo(sharpen={"radius": 5.0}), redo(detect={"model": "nuclei"})
+    count = redo(count={"colocalization_method": "iou", "colocalization_threshold": 0.4})
+    _result(client, "project.set_settings", folder=at, settings={"detect": {"confidence": 0.3}})
+    opened = _result(client, "project.open", folder=at)
+
+    assert unchanged == []
+    assert sharpen == ["sharpen", "detect", "count"]
+    assert detect == ["detect", "count"]
+    assert count == ["count"]
+    assert opened["settings"]["detect"]["confidence"] == 0.3
+    assert opened["settings"]["detect"]["tile_size"] is None
+    in_force = opened["step_settings"]["detect"]
+    assert (in_force["confidence"], in_force["tile_size"]) == (0.3, 640)
+    due = _result(client, "project.status", folder=at)["due"]
+    assert due == {"detect": ["s1", "s2"], "count": ["s1", "s2"]}
+
+
 def test_detection_images_added_are_paired_and_detection_then_applies(
     tmp_path: Path, client: Client
 ) -> None:

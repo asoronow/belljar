@@ -1,22 +1,45 @@
-// What the Setup screen asks of the server and in what order, against the stand-in server.
+// What the Setup screen asks of the server and in what order: on the real server for what it
+// tells of a home that holds nothing, and against shells the test answers for the fetches and
+// the build, which the real server does over the network alone.
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { test } from "node:test";
 
 import type { InvokeOutcome, JobProgress, ShellApi } from "../api.mjs";
-import type { AgeRange } from "../shared/ages.mjs";
+import { AGE_RANGES, type AgeRange } from "../shared/ages.mjs";
 import type { AtlasRow, AtlasesState } from "../renderer/atlases-model.mjs";
 import { STALL_MS, viewOf, type SetupState } from "../renderer/setup-model.mjs";
 import { atlasRowsOf, createSetupStore, type SetupStoreState } from "../renderer/stores/setup-store.mjs";
 import { answeringShell } from "./scripted-shell.mjs";
-import { harness, watcher, type Harness } from "./setup-harness.mjs";
+import { realShell } from "./real-shell.mjs";
 
-const open: Harness[] = [];
-
-afterEach(async () => {
-  for (const made of open.splice(0)) {
-    await made.close();
-  }
-});
+/** A waiting that ends when something holds, looked at each time `changed` is called. */
+function watcher(): { changed(): void; until(holds: () => boolean, what: string): Promise<void> } {
+  const waiting = new Set<() => void>();
+  return {
+    changed() {
+      for (const look of [...waiting]) {
+        look();
+      }
+    },
+    until(holds, what) {
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiting.delete(look);
+          reject(new Error(`Never came about: ${what}`));
+        }, 10_000);
+        const look = (): void => {
+          if (holds()) {
+            clearTimeout(timer);
+            waiting.delete(look);
+            resolve();
+          }
+        };
+        waiting.add(look);
+        look();
+      });
+    },
+  };
+}
 
 /** The store as the tests ask it: what it holds now, and what it does. */
 interface SetupController extends Pick<SetupStoreState, "setUp" | "retry" | "stop" | "tick" | "atlasAction"> {
@@ -26,7 +49,6 @@ interface SetupController extends Pick<SetupStoreState, "setUp" | "retry" | "sto
 }
 
 interface Setup {
-  readonly made: Harness;
   readonly controller: SetupController;
   /** The word of each row each time it changed, by its age range. */
   readonly seen: Record<string, string[]>;
@@ -34,7 +56,7 @@ interface Setup {
   until(holds: () => boolean, what: string): Promise<void>;
 }
 
-function follow(shell: ShellApi, now?: () => number): Omit<Setup, "made"> {
+function follow(shell: ShellApi, now?: () => number): Setup {
   const watch = watcher();
   const seen: Record<string, string[]> = {};
   const store = createSetupStore(shell, now === undefined ? {} : { now });
@@ -68,116 +90,19 @@ function follow(shell: ShellApi, now?: () => number): Omit<Setup, "made"> {
   };
 }
 
-/** A controller on a server that has answered everything the screen asks when it is ready. */
-async function setup(env: Record<string, string> = {}): Promise<Setup> {
-  const made = harness({ FAKE_SERVER_FETCH_STEP_MS: "20", ...env });
-  open.push(made);
-  const followed = follow(made.shell);
-  made.client.start();
-  await followed.until(() => followed.controller.state().system !== null && followed.controller.atlases().onDisk !== null, "the first answers");
-  return { made, ...followed };
-}
+test("on a real server whose home holds nothing, every atlas is told as missing and a setup as needed", async () => {
+  const served = await realShell();
+  try {
+    const { controller, until } = follow(served.api);
+    await until(() => controller.state().system !== null && controller.atlases().onDisk !== null, "the first answers");
 
-test("the atlases asked for are fetched one at a time, in the order they were asked for", async () => {
-  const { made, controller, seen, word, until } = await setup({ FAKE_SERVER_ATLAS_PROGRESS: "1" });
-
-  controller.atlasAction("p7_10", "download");
-  controller.atlasAction("p4_6", "download");
-  controller.atlasAction("p28_55", "download");
-  assert.deepEqual([word("p7_10"), word("p4_6"), word("p28_55"), word("p11_17")], ["WAITING", "WAITING", "WAITING", "MISSING"]);
-  await until(() => word("p28_55") === "READY", "the last atlas");
-
-  assert.deepEqual(made.fetches, ["atlas.fetch:p7_10", "atlas.fetch:p4_6", "atlas.fetch:p28_55"]);
-  assert.equal(made.mostAtOnce(), 1);
-  assert.deepEqual(seen["p7_10"], ["CHECKING", "MISSING", "WAITING", "DOWNLOADING", "READY"]);
-  assert.deepEqual([word("p7_10"), word("p4_6"), word("p11_17")], ["READY", "READY", "MISSING"]);
-});
-
-test("an atlas whose download the server reports the start of and nothing more is downloading until it is there", async () => {
-  const { controller, seen, word, until } = await setup();
-
-  controller.atlasAction("p4_6", "download");
-  await until(() => word("p4_6") === "READY", "the atlas");
-
-  assert.deepEqual(seen["p4_6"], ["CHECKING", "MISSING", "WAITING", "DOWNLOADING", "READY"]);
-});
-
-test("the files of the banner are fetched before the atlases that wait, and its action waits meanwhile", async () => {
-  const { made, controller, seen, word, until } = await setup({ FAKE_SERVER_MISSING: "averaged_nissl_10", FAKE_SERVER_ATLAS_PROGRESS: "1" });
-  const banner = (): ReturnType<typeof viewOf>["banner"] => viewOf(controller.state()).banner;
-  assert.equal(word("adult"), "MISSING");
-
-  controller.atlasAction("p4_6", "download");
-  controller.atlasAction("p7_10", "download");
-  controller.setUp();
-  controller.setUp();
-
-  const waiting = banner();
-  assert.ok(waiting?.kind === "action" && waiting.waiting, "the banner keeps its action, which waits");
-  assert.equal(word("adult"), "WAITING");
-  await until(() => banner()?.kind === "progress", "the fetch of the files");
-  assert.equal(word("p7_10"), "WAITING");
-  await until(() => word("p7_10") === "READY", "the last atlas");
-
-  assert.deepEqual(made.fetches, ["atlas.fetch:p4_6", "atlas.fetch", "atlas.fetch:p7_10"]);
-  assert.equal(made.mostAtOnce(), 1);
-  assert.equal(banner(), null);
-  assert.deepEqual(seen["adult"], ["CHECKING", "MISSING", "WAITING", "DOWNLOADING", "READY"]);
-});
-
-test("a download that is cancelled goes back to missing, one that waits is withdrawn, and the next one runs", async () => {
-  const { made, controller, word, until } = await setup({ FAKE_SERVER_FETCH_STEP_MS: "50", FAKE_SERVER_ATLAS_PROGRESS: "1" });
-
-  controller.atlasAction("p4_6", "download");
-  controller.atlasAction("p7_10", "download");
-  controller.atlasAction("p11_17", "download");
-  await until(() => word("p4_6") === "DOWNLOADING", "the first download");
-  controller.atlasAction("p7_10", "cancel");
-  assert.equal(word("p7_10"), "MISSING");
-  controller.atlasAction("p4_6", "cancel");
-  await until(() => word("p11_17") === "READY", "the last atlas");
-
-  assert.deepEqual(made.fetches, ["atlas.fetch:p4_6", "atlas.fetch:p11_17"]);
-  assert.deepEqual([word("p4_6"), word("p7_10")], ["MISSING", "MISSING"]);
-  assert.deepEqual(controller.atlases().failed, []);
-});
-
-test("a server that ends during a download fails that row, and the one that waits is fetched from the next server", async () => {
-  const { made, controller, word, until } = await setup({ FAKE_SERVER_FETCH_STEP_MS: "200", FAKE_SERVER_ATLAS_PROGRESS: "1" });
-
-  controller.atlasAction("p4_6", "download");
-  controller.atlasAction("p7_10", "download");
-  await until(() => word("p4_6") === "DOWNLOADING", "the first download");
-  made.client.call("test.crash").catch(() => undefined);
-  await until(() => word("p4_6") === "FAILED", "the end of the first download");
-  assert.equal(word("p7_10"), "WAITING");
-  await until(() => word("p7_10") === "READY", "the atlas that waited");
-
-  assert.deepEqual(made.fetches, ["atlas.fetch:p4_6", "atlas.fetch:p7_10"]);
-  assert.equal(controller.state().server, "ready");
-  assert.equal(controller.rows().find((row) => row.range === "p4_6")?.action?.kind, "retry");
-});
-
-test("a setup fetches what is missing a part at a time, the atlas first, and stops at the part that fails", async () => {
-  const lacking = { FAKE_SERVER_MISSING: "averaged_nissl_10,chaosdruid,ankou" };
-  const { made, controller, until } = await setup(lacking);
-  assert.equal(viewOf(controller.state()).needed, true);
-
-  controller.setUp();
-  assert.deepEqual(controller.state().run, ["atlas", "models"]);
-  await until(() => controller.state().run === null, "the end of the setup");
-
-  assert.deepEqual(made.fetches, ["atlas.fetch", "models.fetch"]);
-  assert.equal(made.mostAtOnce(), 1);
-  assert.deepEqual([viewOf(controller.state()).banner, viewOf(controller.state()).needed], [null, false]);
-
-  const failing = await setup({ ...lacking, FAKE_SERVER_FETCH_FAILS: "1" });
-  failing.controller.setUp();
-  await failing.until(() => failing.controller.state().run === null, "the end of the setup that fails");
-
-  assert.deepEqual(failing.made.fetches, ["atlas.fetch"]);
-  const banner = viewOf(failing.controller.state()).banner;
-  assert.deepEqual(banner, { kind: "action", text: "3 files did not download", action: "setup", label: "Retry", waiting: false });
+    assert.equal(controller.state().server, "ready");
+    assert.deepEqual(controller.rows().map((row) => [row.range, row.mark.word]), AGE_RANGES.map((range) => [range, "MISSING"]));
+    assert.equal(viewOf(controller.state()).needed, true);
+    assert.equal(viewOf(controller.state()).banner?.kind, "action");
+  } finally {
+    await served.close();
+  }
 });
 
 /** A shell without a server behind it, whose fetches end as the test says. */

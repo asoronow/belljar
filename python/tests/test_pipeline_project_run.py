@@ -11,6 +11,7 @@ import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import cv2
 import pytest
 
 from belljar.atlas import files as atlas_files
@@ -18,6 +19,7 @@ from belljar.config import BelljarConfig
 from belljar.io.positions import SectionPosition, set_positions
 from belljar.io.project import STEPS, Project
 from belljar.io.verified_files import FileUnavailableError
+from belljar.pipeline import detect as detect_module
 from belljar.pipeline.estimate import _alignments_as_first_version
 from belljar.pipeline.not_ready import cannot_run
 from belljar.pipeline.progress import NoProgress, StepCancelled, stage
@@ -25,6 +27,7 @@ from belljar.pipeline.project_run import plan, run_in_project, settings_text
 from belljar.pipeline.shared_models import HeldModel
 from belljar.pipeline.steps import STEP_NAMES, params_model, step_class, step_spec
 from belljar.server import BelljarServer, _step_result_to_dict
+from belljar.types import DetectionResult
 from tests import count_synthetic
 from tests.progress_recording import RecordingProgress
 from tests.project_images import write_tiff
@@ -176,7 +179,7 @@ SETTINGS_DIGESTS = {
     "estimate": "ff73580625239ba6",
     "align": "396f10865b4a0600",
     "detect": "30ef693b9112d655",
-    "count": "aee339c62e84215b",
+    "count": "f65d49c258190c68",
 }
 """The first digits of the SHA-256 of what the digest of each step takes of the settings.
 
@@ -206,7 +209,7 @@ PROJECT_DIGESTS = {
     "estimate": ["01aa3b4f18b5f19c", "01aa3b4f18b5f19c", "01aa3b4f18b5f19c"],
     "align": ["0d3503f0f8ef6d73", "8394bf15a5f39acb", "3254c6e6781593f4"],
     "detect": ["5ba37a9b4b495a67", "d451d649803cee34", "06375b55c8efc57b"],
-    "count": ["b44f73e2892df56f", "b44f73e2892df56f", "b44f73e2892df56f"],
+    "count": ["16797c66f9e1ee31", "16797c66f9e1ee31", "16797c66f9e1ee31"],
 }
 """The digest of each section for each step, as projects at hand hold them.
 
@@ -429,6 +432,53 @@ class TestServer:
     def client(self, tmp_path: Path) -> Any:
         with Client(BelljarServer(BelljarConfig(home_dir=tmp_path / "home"))) as client:
             yield client
+
+    def test_detected_cells_are_drawn_in_a_picture_and_given_with_their_boxes(
+        self, client: Client, stacks: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        box = [1.0, 1.0, 6.0, 4.0]
+
+        def detect_neurons(
+            image: Any, model: Any, config: Any, channel_index: int = 0
+        ) -> DetectionResult:
+            height, width = image.shape[:2]
+            return DetectionResult([box], [0.9], width, height, channel_index, "cells.pt", 0.5)
+
+        monkeypatch.setattr(detect_module, "create_detection_model", lambda path, config: None)
+        monkeypatch.setattr(detect_module, "detect_neurons", detect_neurons)
+        weights = stacks.parent / "cells.pt"
+        weights.write_bytes(b"weights")
+        _run("max_projection", stacks)
+        of_another_layout = stacks / "detections" / "BBoxes_s1_0.png"
+        of_another_layout.parent.mkdir(exist_ok=True)
+        of_another_layout.write_bytes(b"earlier")
+
+        result = _run("detect", stacks, model_path=weights)
+        told = client.call("review.detections.get", {"project": str(stacks), "section": "s1"})
+
+        assert result.success
+        picture = stacks / "detections" / "BBoxes_s1.png"
+        drawn = cv2.imread(str(picture))
+        assert drawn.shape == (6, 8, 3)
+        assert not of_another_layout.exists()
+        assert drawn[1, 1].tolist() == [0, 0, 255]
+        assert told["result"] == {
+            "section": "s1",
+            "count": 1,
+            "channels": [
+                {
+                    "channel": 0,
+                    "width": 8,
+                    "height": 6,
+                    "count": 1,
+                    "boxes": [box],
+                    "scores": [0.9],
+                    "confidence": 0.5,
+                    "model": "cells.pt",
+                    "picture": str(picture),
+                }
+            ],
+        }
 
     def test_step_asked_for_by_project_reports_sections_and_lists_their_outcomes(
         self, client: Client, stacks: Path

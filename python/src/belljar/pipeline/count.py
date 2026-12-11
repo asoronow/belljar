@@ -99,6 +99,7 @@ from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import CountParams
 from belljar.pipeline.progress import StepError
 from belljar.pipeline.project_run import detection_pixel_size
+from belljar.pipeline.step_settings import count_options
 from belljar.registration.preprocessing import nearest_index
 
 if TYPE_CHECKING:
@@ -587,7 +588,8 @@ class CountStep(PipelineStep[CountParams]):
                 "The project states no pixel size, and cells cannot be counted without.",
                 "pixel_size_missing",
             )
-        hierarchy = RegionHierarchy(self.atlas_provider.structure_map, params.include_layers)
+        options = count_options(run.project, params)
+        hierarchy = RegionHierarchy(self.atlas_provider.structure_map, options.include_layers)
         warnings: list[str] = []
         failures: dict[str, str] = {}
         counted: dict[str, SectionCounts] = {}
@@ -611,8 +613,8 @@ class CountStep(PipelineStep[CountParams]):
                     annotation,
                     hierarchy,
                     pixel_sizes[planned.stem],
-                    params.colocalization_method,
-                    params.colocalization_threshold_in_use,
+                    options.colocalization_method,
+                    options.colocalization_threshold_in_use,
                     sides,
                 )
             except Exception as e:

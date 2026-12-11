@@ -365,8 +365,12 @@ class TestAlign:
         assert result.warnings == ["No image file found for absent"]
         assert sorted(path.name for path in out.iterdir()) == [
             "Annotation_intact.tif",
+            "Atlas_intact.png",
+            "Composite_intact.png",
+            "Label_intact.png",
             "Report_intact.json",
         ]
+        assert (out / "Composite_intact.png").read_bytes() != b"earlier"
         metrics = result.metrics
         assert (metrics["sections_processed"], metrics["sections_total"]) == (1, 2)
         assert (metrics["method"], metrics["fallback_reason"]) == ("dense", None)
@@ -491,7 +495,7 @@ class TestDetect:
             input_dir=images, output_dir=tmp_path / "detections", model_path=weights, **more
         )
 
-    def test_each_image_gets_a_file_of_its_cells_and_a_picture_of_each_channel_that_has_one(
+    def test_each_image_gets_a_file_of_its_cells_and_a_picture_of_each_channel(
         self, found: list[int], images: Path, tmp_path: Path
     ) -> None:
         models = SharedModels()
@@ -504,10 +508,11 @@ class TestDetect:
         assert result.metrics == {"files_processed": 2, "files_total": 2, "total_detections": 4}
         assert found == [0, 1, 0]
         assert sorted(path.name for path in (tmp_path / "detections").iterdir()) == [
+            "BBoxes_s1_0.png",
+            "BBoxes_s1_1.png",
+            "BBoxes_s2.png",
             "s1.json",
-            "s1_ch0_detections.png",
             "s2.json",
-            "s2_ch0_detections.png",
         ]
         first, second = read_detections(tmp_path / "detections" / "s1.json")
         assert (first.count, second.count) == (2, 0)
@@ -528,6 +533,27 @@ class TestDetect:
             "s1.json",
             "s2.json",
         ]
+
+    def test_options_given_take_the_place_of_the_application_settings(
+        self,
+        found: list[int],
+        images: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        made: list[Any] = []
+        monkeypatch.setattr(
+            detect_module, "create_detection_model", lambda path, config: made.append(config)
+        )
+        params = self._params(
+            images, tmp_path, confidence=0.3, min_area=50.0, save_visualizations=False
+        )
+
+        detect_folder(BelljarConfig(home_dir=tmp_path / "home"), NoProgress(), params)
+
+        settings = made[0]
+        assert (settings.confidence_threshold, settings.area_threshold) == (0.3, 50.0)
+        assert (settings.tile_size, settings.eccentricity_threshold) == (640, 0.95)
 
     def test_folder_without_images_fails_and_lets_the_model_go(
         self, found: list[int], tmp_path: Path

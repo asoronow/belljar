@@ -61,7 +61,7 @@ for (const dropped of [
   "/.github/workflows/ci.yml",
   "/.claude",
   "/.gitignore",
-  "/shell/__tests__/fake-server.mjs",
+  "/shell/__tests__/real-shell.mjs",
   "/shell/tools/generate.mjs",
   "/docs/guide/align.md",
   "/forge.config.js",

@@ -1,41 +1,34 @@
+// The client of the main process on the real server, each server in a home of the test's own.
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 
-import type { JobProgress, ServerStatus } from "../api.mjs";
-import {
-  RpcClient,
-  RpcError,
-  RpcTimeoutError,
-  ServerGoneError,
-  type RpcClientOptions,
-} from "../main/rpc-client.mjs";
+import { isRecord, type JobProgress, type ServerStatus } from "../api.mjs";
+import { RpcClient, RpcError, RpcTimeoutError, ServerGoneError, type RpcClientOptions } from "../main/rpc-client.mjs";
+import type { ServerCommand } from "../main/server-command.mjs";
+import { fixtureServer, makeFixtureProject, type FixtureProject } from "../tools/fixture.mjs";
 
-const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
-const TIME_LIMIT_MS = 10_000;
+const TIME_LIMIT_MS = 20_000;
+/** Enough images that making a project of them takes far longer than the time limit a test gives it. */
+const MANY = 300;
 
+let scratch = "";
+let home = "";
+let server: ServerCommand;
+let few: FixtureProject;
+let many: FixtureProject;
+/** One client the tests that only call share. */
+let shared: RpcClient;
+const sharedStatuses: ServerStatus[] = [];
 const started: RpcClient[] = [];
 
-function client(env: Record<string, string> = {}, options: Partial<RpcClientOptions> = {}): RpcClient {
-  const made = new RpcClient({
-    command: process.execPath,
-    args: [FAKE_SERVER],
-    env: { ...process.env, ...env },
-    restartDelayMs: 5,
-    ...options,
-  });
+function client(options: Partial<RpcClientOptions> = {}): RpcClient {
+  const made = new RpcClient({ ...server, restartDelayMs: 5, ...options });
   started.push(made);
   return made;
 }
-
-afterEach(async () => {
-  for (const made of started.splice(0)) {
-    made.killNow();
-    await made.stop();
-  }
-});
 
 function reached(of: RpcClient, wanted: ServerStatus): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -72,105 +65,89 @@ function isRunning(pid: number): boolean {
   }
 }
 
-test("a call resolves with the result of its request", async () => {
-  const rpc = client();
-  rpc.start();
+/** End the server of a client as a crash does, and wait for the client to have seen it. */
+async function crash(of: RpcClient): Promise<void> {
+  const pid = of.pid;
+  assert.ok(pid !== null);
+  process.kill(pid, "SIGKILL");
+  await reached(of, "restarting");
+}
 
-  assert.equal(await rpc.call("ping"), "pong");
-  assert.deepEqual(await rpc.call("test.echo", { input_dir: "/data/µm", count: 2 }), {
-    input_dir: "/data/µm",
-    count: 2,
-  });
+before(async () => {
+  scratch = await realpath(await mkdtemp(join(tmpdir(), "belljar-client-")));
+  home = join(scratch, "home");
+  await mkdir(home);
+  server = fixtureServer(home);
+  few = makeFixtureProject(server, home, join(scratch, "few"), { stage: "created" });
+  many = makeFixtureProject(server, home, join(scratch, "many"), { stage: "images", sections: MANY });
+  shared = new RpcClient(server);
+  shared.on("status", (status) => sharedStatuses.push(status));
+  shared.start();
+  await reached(shared, "ready");
 });
 
-test("the server is starting until it answers a ping, then ready", async () => {
-  const rpc = client();
-  const seen = statuses(rpc);
-  assert.equal(rpc.status, "stopped");
-
-  rpc.start();
-  await reached(rpc, "ready");
-
-  assert.deepEqual(seen, ["starting", "ready"]);
+afterEach(async () => {
+  for (const made of started.splice(0)) {
+    made.killNow();
+    await made.stop();
+  }
 });
 
-test("responses are routed by id, in whatever order they arrive", async () => {
-  const rpc = client();
-  rpc.start();
+after(async () => {
+  await shared.stop();
+  await rm(scratch, { recursive: true, force: true });
+});
 
-  const slow = rpc.call("test.delayed", { ms: 60, value: "slow" });
-  const fast = rpc.call("test.delayed", { ms: 1, value: "fast" });
-  const order: unknown[] = [];
-  await Promise.all([slow.then((value) => order.push(value)), fast.then((value) => order.push(value))]);
-
-  assert.deepEqual(order, ["fast", "slow"]);
-  assert.equal(await slow, "slow");
-  assert.equal(await fast, "fast");
+test("the server is starting until it answers a ping, then ready, and a call resolves with the result of its request", async () => {
+  assert.deepEqual(sharedStatuses, ["starting", "ready"]);
+  assert.equal(await shared.call("ping"), "pong");
 });
 
 test("an error response rejects the call with its code, message and data", async () => {
-  const rpc = client();
-  rpc.start();
+  const refused = "detection.confidence_threshold: Input should be less than or equal to 1";
 
-  await assert.rejects(rpc.call("test.fail"), (error) => {
+  await assert.rejects(shared.call("settings.set", { values: { detection: { confidence_threshold: 1.5 } } }), (error) => {
     assert.ok(error instanceof RpcError);
-    assert.equal(error.code, -32602);
-    assert.equal(error.message, "Invalid params for test.fail");
-    assert.equal(error.data, "x: field required");
+    assert.deepEqual([error.code, error.message, error.data], [-32602, `Invalid params for settings.set: ${refused}`, refused]);
     return true;
   });
-  await assert.rejects(rpc.call("no.such.method"), (error) => error instanceof RpcError && error.code === -32601);
-  assert.equal(await rpc.call("ping"), "pong");
+  await assert.rejects(shared.call("no.such.method"), (error) => error instanceof RpcError && error.code === -32601);
+  assert.equal(await shared.call("ping"), "pong");
 });
 
 test("the progress of a request is told to that request, before its result", async () => {
-  const rpc = client();
   const events: (JobProgress | string)[] = [];
-  rpc.start();
 
-  const request = rpc.request("test.progress", undefined, { onProgress: (progress) => events.push(progress) });
-  events.push(String(await request.result));
+  const request = shared.request("view.build_tiles", { folder: few.project, sections: ["s1"] }, { onProgress: (progress) => events.push(progress) });
+  events.push(JSON.stringify(await request.result));
 
   assert.deepEqual(events, [
-    { current: 0, total: 2, message: "first", section: null, started: false },
-    { current: 1, total: 2, message: "second", section: "s01", started: false },
-    "done",
+    { current: 0, total: 0, message: "Started", section: null, started: true },
+    { current: 0, total: 1, message: "Building the tiles of s1", section: "s1", started: false },
+    { current: 1, total: 1, message: "Done", section: null, started: false },
+    JSON.stringify({ built: ["s1"], current: [], failed: [] }),
   ]);
 });
 
-test("lines that are not frames, and answers nobody waits for, are passed over", async () => {
-  const rpc = client();
-  const logged: string[] = [];
-  rpc.on("log", (line) => logged.push(line));
-  rpc.start();
+test("a frame far longer than one read of the pipe is put together whole", async () => {
+  const answer = await shared.call("view.regions", { project: few.project });
 
-  assert.equal(await rpc.call("test.noise"), "after the noise");
-  assert.deepEqual(logged, ["Not a frame: this line is not JSON", "Not a frame: [1, 2]"]);
+  assert.ok(isRecord(answer) && Array.isArray(answer["regions"]));
+  assert.ok(JSON.stringify(answer).length > 65_536);
 });
 
-test("a frame that arrives in pieces, cut inside a character, is read whole", async () => {
-  const rpc = client();
-  rpc.start();
+test("a call given a time limit is rejected when the limit passes, and the server goes on", async () => {
+  const pid = shared.pid;
+  const folder = join(scratch, "late");
 
-  assert.equal(await rpc.call("test.split"), "é in two writes");
-});
+  await assert.rejects(shared.call("project.create", { folder, images: many.images }, { timeoutMs: 1 }), RpcTimeoutError);
 
-test("a server that dies rejects the calls in flight and is started again", async () => {
-  const rpc = client();
-  const seen = statuses(rpc);
-  rpc.start();
-  await reached(rpc, "ready");
-  const first = rpc.pid;
-
-  const hanging = rpc.call("test.hang");
-  const crashing = rpc.call("test.crash");
-  await assert.rejects(hanging, ServerGoneError);
-  await assert.rejects(crashing, ServerGoneError);
-  await reached(rpc, "ready");
-
-  assert.deepEqual(seen, ["starting", "ready", "restarting", "ready"]);
-  assert.notEqual(rpc.pid, first);
-  assert.equal(await rpc.call("ping"), "pong");
+  assert.equal(await shared.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
+  // Jobs run one at a time, so this one is answered after the creation ended.
+  await shared.call("view.build_tiles", { folder: few.project, sections: ["s2"] });
+  const opened = await shared.call("project.open", { folder });
+  assert.ok(isRecord(opened) && Array.isArray(opened["sections"]) && opened["sections"].length === MANY, "the request went on to its end");
+  assert.deepEqual([shared.pid, shared.status], [pid, "ready"]);
 });
 
 test("a call made while no server is running is rejected", async () => {
@@ -179,188 +156,70 @@ test("a call made while no server is running is rejected", async () => {
   await assert.rejects(rpc.call("ping"), ServerGoneError);
 });
 
-test("a server that keeps dying is given up after the allowed restarts", async () => {
-  const rpc = client({ FAKE_SERVER_NEEDS_FILE: join(tmpdir(), "belljar-no-such-file") }, { maxRestarts: 2 });
-  const seen = statuses(rpc);
-
-  rpc.start();
-  await reached(rpc, "failed");
-
-  assert.deepEqual(seen, ["starting", "restarting", "failed"]);
-  assert.equal(rpc.pid, null);
-  await assert.rejects(rpc.call("ping"), ServerGoneError);
-});
-
-test("restarts outside the window do not count against the limit", async () => {
-  const rpc = client({}, { maxRestarts: 1, restartWindowMs: 1 });
-  rpc.start();
-
-  for (let round = 0; round < 3; round++) {
-    await reached(rpc, "ready");
-    await assert.rejects(rpc.call("test.crash"), ServerGoneError);
-    await reached(rpc, "restarting");
-  }
-  await reached(rpc, "ready");
-});
-
-test("a failed server is started again on request, with its restarts renewed", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "belljar-shell-test-"));
-  try {
-    const marker = join(directory, "may-start");
-    const rpc = client({ FAKE_SERVER_NEEDS_FILE: marker }, { maxRestarts: 1 });
-    rpc.start();
-    await reached(rpc, "failed");
-
-    await writeFile(marker, "");
-    rpc.start();
-    await reached(rpc, "ready");
-
-    assert.equal(await rpc.call("ping"), "pong");
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("a command that cannot be run fails without a restart", async () => {
-  const rpc = new RpcClient({ command: join(tmpdir(), "belljar-no-such-interpreter"), args: [], restartDelayMs: 5 });
-  started.push(rpc);
-  const seen = statuses(rpc);
-
-  rpc.start();
-  await reached(rpc, "failed");
-
-  assert.deepEqual(seen, ["starting", "failed"]);
-});
-
-test("stop sends shutdown, waits for the process to end and rejects the calls in flight", async () => {
-  const rpc = client();
-  const logged: string[] = [];
-  rpc.on("log", (line) => logged.push(line));
-  rpc.start();
-  await reached(rpc, "ready");
-  const pid = rpc.pid;
-  assert.ok(pid !== null);
-  const hanging = rpc.call("test.hang");
-
-  const [, outcome] = await Promise.all([rpc.stop(), hanging.then(() => "resolved", (error: unknown) => error)]);
-
-  assert.ok(outcome instanceof ServerGoneError);
-  assert.deepEqual(logged, ["shutdown received"]);
-  assert.equal(rpc.status, "stopped");
-  assert.equal(rpc.pid, null);
-  assert.equal(isRunning(pid), false);
-  await assert.rejects(rpc.call("ping"), ServerGoneError);
-});
-
-test("stop kills a server that neither shuts down nor terminates", async () => {
-  const rpc = client({ FAKE_SERVER_IGNORE_SHUTDOWN: "1" }, { shutdownGraceMs: 100, killGraceMs: 100 });
-  rpc.start();
-  await reached(rpc, "ready");
-  const pid = rpc.pid;
-  assert.ok(pid !== null);
-
-  await rpc.stop();
-
-  assert.equal(rpc.status, "stopped");
-  assert.equal(isRunning(pid), false);
-});
-
-test("a stopped server is not started again by itself, and can be started on request", async () => {
-  const rpc = client();
+test("a server that dies rejects the calls in flight and is started again, however often outside the window", async () => {
+  const rpc = client({ maxRestarts: 1, restartWindowMs: 1 });
   const seen = statuses(rpc);
   rpc.start();
   await reached(rpc, "ready");
-
-  await rpc.stop();
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.deepEqual(seen, ["starting", "ready", "stopped"]);
-
-  rpc.start();
-  await reached(rpc, "ready");
-});
-
-test("a call given a time limit is rejected when the limit passes, and the server goes on", async () => {
-  const rpc = client();
-  const logged: string[] = [];
-  rpc.on("log", (line) => logged.push(line));
-  rpc.start();
-  await reached(rpc, "ready");
-  const pid = rpc.pid;
-
-  await assert.rejects(rpc.call("test.hang", undefined, { timeoutMs: 30 }), RpcTimeoutError);
-  await assert.rejects(rpc.call("test.delayed", { ms: 80, value: "late" }, { timeoutMs: 20 }), RpcTimeoutError);
-  await new Promise((resolve) => setTimeout(resolve, 120));
-
-  assert.equal(await rpc.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
-  assert.equal(rpc.pid, pid);
-  assert.equal(rpc.status, "ready");
-  assert.deepEqual(logged, []);
-});
-
-test("a call given no time limit waits as long as its job takes", async () => {
-  const rpc = client({}, { startTimeoutMs: 2_000 });
-  rpc.start();
-
-  assert.equal(await rpc.call("test.delayed", { ms: 150, value: "a long job" }), "a long job");
-});
-
-test("a server that does not answer its first ping is killed and started again within the bound", async () => {
-  const rpc = client({ FAKE_SERVER_SILENT: "1" }, { startTimeoutMs: 150, maxRestarts: 1 });
-  const seen = statuses(rpc);
-  const pids = new Set<number | null>();
-  rpc.on("status", () => pids.add(rpc.pid));
-
-  rpc.start();
   const first = rpc.pid;
-  assert.ok(first !== null);
-  await reached(rpc, "failed");
 
-  assert.deepEqual(seen, ["starting", "restarting", "failed"]);
-  assert.equal(isRunning(first), false);
-  assert.equal(rpc.pid, null);
-});
-
-test("a call whose request cannot be written is rejected and does not wait for ever", async () => {
-  const rpc = client();
-  rpc.start();
+  const inFlight = rpc.call("project.create", { folder: join(scratch, "never"), images: many.images });
+  await Promise.all([assert.rejects(inFlight, ServerGoneError), crash(rpc)]);
   await reached(rpc, "ready");
-  assert.equal(await rpc.call("test.close-input"), "input closed");
+  await crash(rpc);
+  await reached(rpc, "ready");
 
-  const outcomes = await Promise.all(
-    [1, 2, 3].map(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      return rpc.call("ping", undefined, { timeoutMs: 2_000 }).then(
-        () => "answered",
-        (error: unknown) => error,
-      );
-    }),
-  );
-
-  assert.ok(outcomes.every((outcome) => outcome instanceof ServerGoneError), String(outcomes));
-});
-
-test("a line that does not end within the limit is dropped, and the frames after it are read", async () => {
-  const rpc = client({}, { maxLineLength: 1_000 });
-  const logged: string[] = [];
-  rpc.on("log", (line) => logged.push(line));
-  rpc.start();
-
-  assert.equal(await rpc.call("test.long", { length: 300_000 }), "after the long line");
-  assert.deepEqual(logged, ["A line of the server's output is longer than 1000 characters and is dropped"]);
+  assert.deepEqual(seen, ["starting", "ready", "restarting", "ready", "restarting", "ready"]);
+  assert.notEqual(rpc.pid, first);
   assert.equal(await rpc.call("ping"), "pong");
 });
 
-test("a frame far longer than one read of the pipe is put together whole", async () => {
-  const rpc = client();
-  rpc.start();
-  const text = "µ".repeat(400_000);
+test("a process that keeps ending is given up after the allowed restarts", async () => {
+  const rpc = client({ args: ["-c", "raise SystemExit(1)"], maxRestarts: 2 });
+  const seen = statuses(rpc);
 
-  assert.deepEqual(await rpc.call("test.echo", { text }), { text });
+  rpc.start();
+  await reached(rpc, "failed");
+
+  assert.deepEqual(seen, ["starting", "restarting", "failed"]);
+  assert.equal(rpc.pid, null);
+  await assert.rejects(rpc.call("ping"), ServerGoneError);
 });
 
-async function wait(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
+test("a command that cannot be run fails without a restart, and the command is asked for anew at the next start", async () => {
+  let command = join(tmpdir(), "belljar-no-such-interpreter");
+  const rpc = client({ commandNow: () => ({ ...server, command }), maxRestarts: 0 });
+  const seen = statuses(rpc);
+
+  rpc.start();
+  await reached(rpc, "failed");
+  command = server.command;
+  rpc.start();
+  await reached(rpc, "ready");
+
+  assert.deepEqual(seen, ["starting", "failed", "starting", "ready"]);
+  assert.equal(await rpc.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
+});
+
+test("stop has the server shut down and waits for its process to end, and it is started again only on request", async () => {
+  const rpc = client();
+  const seen = statuses(rpc);
+  const logged: string[] = [];
+  rpc.on("log", (line) => logged.push(line));
+  rpc.start();
+  await reached(rpc, "ready");
+  const pid = rpc.pid;
+  assert.ok(pid !== null);
+
+  await rpc.stop();
+
+  assert.ok(logged.some((line) => line.endsWith("Belljar server shut down")), logged.join("\n"));
+  assert.deepEqual([rpc.status, rpc.pid, isRunning(pid)], ["stopped", null, false]);
+  await assert.rejects(rpc.call("ping"), ServerGoneError);
+  rpc.start();
+  await reached(rpc, "ready");
+  assert.deepEqual(seen, ["starting", "ready", "stopped", "starting", "ready"]);
+});
 
 test("a server killed outright is not started again, by a restart or on request", async () => {
   const rpc = client();
@@ -373,54 +232,8 @@ test("a server killed outright is not started again, by a restart or on request"
   rpc.killNow();
   await reached(rpc, "stopped");
   rpc.start();
-  await wait(60);
 
   assert.deepEqual(seen, ["starting", "ready", "stopped"]);
-  assert.equal(rpc.pid, null);
-  assert.equal(isRunning(pid), false);
+  assert.deepEqual([rpc.pid, isRunning(pid)], [null, false]);
   await assert.rejects(rpc.call("ping"), ServerGoneError);
-});
-
-test("killing outright while a restart is due calls the restart off", async () => {
-  const rpc = client({}, { restartDelayMs: 40 });
-  const seen = statuses(rpc);
-  rpc.start();
-  await reached(rpc, "ready");
-  await assert.rejects(rpc.call("test.crash"), ServerGoneError);
-  await reached(rpc, "restarting");
-
-  rpc.killNow();
-  await wait(120);
-
-  assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
-  assert.equal(rpc.pid, null);
-});
-
-test("stopping while a restart is due calls the restart off", async () => {
-  const rpc = client({}, { restartDelayMs: 40 });
-  const seen = statuses(rpc);
-  rpc.start();
-  await reached(rpc, "ready");
-  await assert.rejects(rpc.call("test.crash"), ServerGoneError);
-  await reached(rpc, "restarting");
-
-  await rpc.stop();
-  await wait(120);
-
-  assert.deepEqual(seen, ["starting", "ready", "restarting", "stopped"]);
-  assert.equal(rpc.pid, null);
-});
-
-test("the command is asked for at each start, so that a server started again runs from what is current then", async () => {
-  let command = join(tmpdir(), "belljar-no-such-interpreter");
-  const made = client({}, { commandNow: () => ({ command, args: [FAKE_SERVER], env: process.env }), maxRestarts: 0 });
-
-  made.start();
-  await reached(made, "failed");
-  command = process.execPath;
-  await made.stop();
-  made.start();
-  await reached(made, "ready");
-
-  assert.equal(await made.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
 });

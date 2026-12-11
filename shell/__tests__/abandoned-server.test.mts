@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -34,7 +36,8 @@ for (const [how, argument] of [
   ["is killed", "stay"],
 ] as const) {
   test(`a server whose parent ${how} without stopping it does not outlive the parent`, async () => {
-    const parent = spawn(process.execPath, [PARENT, argument], { stdio: ["ignore", "pipe", "inherit"] });
+    const home = await mkdtemp(join(tmpdir(), "belljar-abandoned-"));
+    const parent = spawn(process.execPath, [PARENT, argument, home], { stdio: ["ignore", "pipe", "inherit"] });
     try {
       const [line] = await once(parent.stdout, "data");
       const serverPid = Number(String(line).trim());
@@ -51,6 +54,7 @@ for (const [how, argument] of [
       assert.equal(await ended(serverPid), true, "the server is still running");
     } finally {
       parent.kill("SIGKILL");
+      await rm(home, { recursive: true, force: true });
     }
   });
 }

@@ -75,15 +75,6 @@ test("a step the app has no label for is shown by its name", () => {
   assert.equal(parsed?.steps[0]?.label, "tilt check");
 });
 
-test("a status that tells of collating is read without it, so a project is done after its count", () => {
-  const counts = { pending: 0, done: 2, failed: 0 };
-  const parsed = parseStatus({ name: "x", section_count: 2, steps: { align: counts, count: counts, collate: { pending: 2, done: 0, failed: 0 } } });
-
-  assert.ok(parsed !== null);
-  assert.deepEqual(parsed.steps.map((step) => step.step), ["align", "count"]);
-  assert.equal(markOf(parsed).word, "DONE");
-});
-
 for (const result of [
   null,
   { name: "x", section_count: 1 },
