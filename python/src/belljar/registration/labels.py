@@ -174,7 +174,7 @@ def sample_labels(
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
     """
-    _require_map(positions)
+    require_map(positions)
     x = np.rint(positions[..., 0]).astype(np.int64)
     y = np.rint(positions[..., 1]).astype(np.int64)
     height, width = atlas_labels.shape
@@ -233,7 +233,7 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
             at least two pixels a side, or ``mask`` is given and does not
             have the shape of the image or is empty.
     """
-    _require_map(positions)
+    require_map(positions)
     if min(positions.shape[:2]) < 2:
         raise ValueError(
             f"folding needs a dense map of at least two pixels a side, got {positions.shape[:2]}"
@@ -261,7 +261,7 @@ def _folded_share(determinant: NDArray[np.floating], mask: BoolImage | None) -> 
     return float(folded[mask].mean())
 
 
-def _require_map(positions: NDArray) -> None:
+def require_map(positions: NDArray) -> None:
     if positions.ndim != 3 or positions.shape[2] != 2:
         raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
 

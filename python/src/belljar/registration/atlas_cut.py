@@ -43,6 +43,7 @@ from scipy import ndimage as ndi
 from skimage.graph import route_through_array
 from skimage.morphology import skeletonize
 
+from belljar.registration._images import disc
 from belljar.registration.labels import displacement_field
 
 if TYPE_CHECKING:
@@ -181,7 +182,7 @@ def near_ventricles(
         ventricle label.
     """
     ventricles = np.isin(labels, ventricle_ids).astype(np.uint8)
-    return cv2.dilate(ventricles, _disc(margin)).astype(bool)
+    return cv2.dilate(ventricles, disc(margin)).astype(bool)
 
 
 def torn_tissue(
@@ -321,7 +322,7 @@ def thin_cut(band: BoolImage, atlas: GreyImage, lengths: CutLengths) -> BoolImag
         path, _ = route_through_array(cost, tuple(start), tuple(end), fully_connected=True)
         line = np.zeros(band.shape, np.uint8)
         line[tuple(np.transpose(path))] = 1
-        cut |= cv2.dilate(line, _disc(lengths.width)).astype(bool) & piece
+        cut |= cv2.dilate(line, disc(lengths.width)).astype(bool) & piece
     return cut
 
 
@@ -454,8 +455,3 @@ def _without(labels: NDArray[_LabelT], mask: BoolImage) -> NDArray[_LabelT]:
     cleared = labels.copy()
     cleared[mask] = 0
     return cleared
-
-
-def _disc(size: int) -> NDArray[np.uint8]:
-    """Elliptical structuring element ``size`` pixels across."""
-    return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), dtype=np.uint8)

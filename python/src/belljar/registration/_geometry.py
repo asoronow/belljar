@@ -19,12 +19,6 @@ if TYPE_CHECKING:
 _NEIGHBOURHOOD = np.ones((3, 3), np.uint8)
 
 
-def disc(radius: int) -> NDArray[np.uint8]:
-    """Elliptical structuring element of the given radius."""
-    size = 2 * radius + 1
-    return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), dtype=np.uint8)
-
-
 def dilate(mask: BoolImage) -> BoolImage:
     """Grow a mask by one pixel in all eight directions."""
     return cv2.dilate(mask.astype(np.uint8), _NEIGHBOURHOOD).astype(bool)

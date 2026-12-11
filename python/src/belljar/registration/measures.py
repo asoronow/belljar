@@ -49,9 +49,9 @@ from belljar.registration._geometry import (
     LabelMasks,
     cortical_borders,
     dilate,
-    disc,
     distance_to,
 )
+from belljar.registration._images import disc
 from belljar.registration._plain import plain_fields
 from belljar.registration.atlas_cut import tissue_fit
 
@@ -109,7 +109,7 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
     blurred = cv2.GaussianBlur(tissue, (0, 0), 3)
     otsu_level, _ = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     foreground = (blurred > 0.5 * otsu_level).astype(np.uint8)
-    closed = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, disc(7))
+    closed = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, disc(15))
     count, components, stats, _ = cv2.connectedComponentsWithStats(closed)
     if count <= 1:
         return closed.astype(bool)
@@ -224,10 +224,11 @@ def _boundary_step(section: _Section, groups: StructureGroups, radius: int) -> f
     layer_2_3 = section.masks.of(groups.layer_2_3)
     boundary = (dilate(layer_1) & layer_2_3) | (dilate(layer_2_3) & layer_1)
     # A boundary on the tissue edge compares tissue with slide, not layer with layer.
-    boundary &= cv2.erode(section.tissue_mask.astype(np.uint8), disc(radius)).astype(bool)
+    boundary &= cv2.erode(section.tissue_mask.astype(np.uint8), disc(2 * radius + 1)).astype(bool)
     if boundary.sum() < 100:
         return None
-    near = cv2.dilate(boundary.astype(np.uint8), disc(radius)).astype(bool) & section.tissue_mask
+    reach = disc(2 * radius + 1)
+    near = cv2.dilate(boundary.astype(np.uint8), reach).astype(bool) & section.tissue_mask
     above = near & layer_1
     below = near & layer_2_3
     if above.sum() < 200 or below.sum() < 200:
@@ -331,7 +332,7 @@ def _edge_alignment(section: _Section) -> float | None:
     )
     # The tissue outline is the strongest edge in the image; starting the interior
     # 15 px inside it keeps that edge out of both means.
-    interior = cv2.erode(section.tissue_mask.astype(np.uint8), disc(15)).astype(bool)
+    interior = cv2.erode(section.tissue_mask.astype(np.uint8), disc(31)).astype(bool)
     edges = _label_edges(section.labels) & interior & section.labelled
     if not edges.any():
         return None

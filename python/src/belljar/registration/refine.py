@@ -28,8 +28,7 @@ import cv2
 import numpy as np
 
 from belljar.config import RefinementConfig
-from belljar.registration._section_grid import require_grey
-from belljar.registration.labels import dense_map, sample_labels, smooth_labels
+from belljar.registration.labels import dense_map, require_map, sample_labels, smooth_labels
 from belljar.registration.refine_laminar import laminar_residual
 from belljar.registration.refine_tiles import magnified_pair_features, tile_residual
 from belljar.registration.section import Refinement
@@ -67,7 +66,7 @@ def shift_map(positions: NDArray[np.float32], residual: NDArray[np.float32]) -> 
         ValueError: If ``positions`` is not of shape (height, width, 2) or
             ``residual`` is of another shape.
     """
-    _require_map(positions)
+    require_map(positions)
     if residual.shape != positions.shape:
         raise ValueError(
             f"the residual has shape {residual.shape} but the dense map has shape {positions.shape}"
@@ -98,7 +97,7 @@ def sample_image(atlas: GreyImage, positions: NDArray[np.float32]) -> GreyImage:
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
     """
-    _require_map(positions)
+    require_map(positions)
     sampled = cv2.remap(atlas, positions[..., 0], positions[..., 1], cv2.INTER_LINEAR)
     return np.asarray(sampled, dtype=np.uint8)
 
@@ -167,7 +166,6 @@ class SectionRefiner:
         Raises:
             ValueError: As :meth:`refine_map` raises.
         """
-        require_grey(tissue, "section")
         positions = dense_map(transform, (tissue.shape[0], tissue.shape[1]))
         refined = self.refine_map(tissue, atlas, atlas_labels, positions, tissue_mask)
         return Refinement(
@@ -204,8 +202,6 @@ class SectionRefiner:
                 of the section, or ``tissue_mask`` is not a boolean image of
                 the section's shape.
         """
-        require_grey(tissue, "section")
-        require_grey(atlas, "atlas slice")
         if atlas_labels.shape != atlas.shape:
             raise ValueError(
                 f"the atlas labels have shape {atlas_labels.shape} but the atlas slice has "
@@ -266,8 +262,3 @@ def label_refiner(
     if not settings.enabled:
         return None
     return SectionRefiner(extractor, groups, settings)
-
-
-def _require_map(positions: NDArray) -> None:
-    if positions.ndim != 3 or positions.shape[2] != 2:
-        raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")

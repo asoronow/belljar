@@ -33,6 +33,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage as ndi
 
+from belljar.registration._images import contrast_enhanced, disc
+
 __all__ = [
     "PointPromptPredictor",
     "SectionMasks",
@@ -74,8 +76,6 @@ SOLID_OPENING_PX = 15
 SPECK_SHARE = 0.02
 MIN_TISSUE_SHARE_OF_OUTLINE = 0.85
 
-_CONTRAST_CLIP_LIMIT = 2.0
-_CONTRAST_TILES = (8, 8)
 _SHAPE_SIDE = 64
 _BRIGHTNESS_FLOOR = 1e-6
 _SLIDE_MARGIN = 25
@@ -88,7 +88,6 @@ _TEXTURE_CALM_WINDOW = 11
 _GAP_EDGE_MARGIN = 9
 _GAP_OPENING = 5
 
-_PREDICT = "PointPromptPredictor.predict"
 
 
 class PointPromptPredictor(Protocol):
@@ -291,7 +290,7 @@ def section_hull(outline: BoolImage) -> BoolImage:
     # OpenCV's erosion treats everything beyond the image as foreground, so an unpadded closing
     # leaves the hull stuck to any image edge the dilation reached.
     padded = np.pad(outline.astype(np.uint8), size)
-    closed = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, _disc(size))[size:-size, size:-size]
+    closed = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, disc(size))[size:-size, size:-size]
     return _fill_holes(closed.astype(bool) | outline)
 
 
@@ -319,8 +318,8 @@ def dark_smooth_gaps(image: GreyImage, hull: BoolImage) -> BoolImage:
     hull = np.asarray(hull, dtype=bool)
     brightness, texture = _brightness_and_texture(image)
     hull_pixels = hull.astype(np.uint8)
-    slide = ~cv2.dilate(hull_pixels, _disc(_SLIDE_MARGIN)).astype(bool)
-    core = cv2.erode(hull_pixels, _disc(_CORE_MARGIN)).astype(bool)
+    slide = ~cv2.dilate(hull_pixels, disc(_SLIDE_MARGIN)).astype(bool)
+    core = cv2.erode(hull_pixels, disc(_CORE_MARGIN)).astype(bool)
     if slide.sum() < _MIN_SLIDE_SHARE_OF_IMAGE * slide.size:
         slide = brightness <= np.percentile(brightness, DARKEST_PERCENT)
     if not core.any():
@@ -349,7 +348,7 @@ def solid_tissue(mask: BoolImage) -> BoolImage:
     Returns:
         The mask without thin rims and specks.
     """
-    opened = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, _disc(SOLID_OPENING_PX))
+    opened = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, disc(SOLID_OPENING_PX))
     return drop_specks(opened.astype(bool))
 
 
@@ -407,7 +406,7 @@ def _candidates(
 ) -> tuple[list[tuple[BoolImage, float]], _Rejections]:
     """Click the model over the image and keep the masks that could be tissue, with their scores."""
     height, width = image.shape
-    enhanced = cv2.createCLAHE(_CONTRAST_CLIP_LIMIT, _CONTRAST_TILES).apply(image)
+    enhanced = contrast_enhanced(image)
     predictor.set_image(np.asarray(cv2.cvtColor(enhanced, cv2.COLOR_GRAY2RGB), dtype=np.uint8))
 
     smallest, largest = PROPOSAL_SHARE_OF_IMAGE
@@ -422,7 +421,7 @@ def _candidates(
                 point_labels=np.array([1]),
                 multimask_output=True,
             )
-            masks, scores = _checked_prediction(prediction, image.shape)
+            masks, scores = np.asarray(prediction[0], dtype=bool), np.asarray(prediction[1])
             for mask, score in zip(masks, scores, strict=True):
                 rejections.seen += 1
                 if not smallest < mask.mean() < largest:
@@ -437,37 +436,6 @@ def _candidates(
                     continue
                 candidates.append((piece, float(score)))
     return candidates, rejections
-
-
-def _checked_prediction(
-    prediction: object, image_shape: tuple[int, ...]
-) -> tuple[NDArray[np.bool_], NDArray]:
-    """Check what a predictor returned against its contract; return boolean masks and scores."""
-    if not isinstance(prediction, tuple) or len(prediction) != 3:
-        raise ValueError(
-            f"{_PREDICT} must return (masks, scores, logits), got {type(prediction).__name__}"
-        )
-    masks, scores = np.asarray(prediction[0]), np.asarray(prediction[1])
-    if len(masks) == 0 and scores.size == 0:
-        return np.zeros((0, *image_shape), bool), scores.reshape(0)
-    if masks.ndim != 3 or masks.shape[1:] != image_shape:
-        raise ValueError(
-            f"{_PREDICT} must return masks of shape (candidates, height, width) matching the "
-            f"{image_shape} image it was given, got {masks.shape}"
-        )
-    if scores.shape != (len(masks),):
-        raise ValueError(
-            f"{_PREDICT} must return one score per mask, got {len(masks)} masks and scores of "
-            f"shape {scores.shape}"
-        )
-    if masks.dtype == np.bool_:
-        return masks, scores
-    if not ((masks == 0) | (masks == 1)).all():
-        raise ValueError(
-            f"{_PREDICT} must return boolean or 0/1 masks, got {masks.dtype} masks with other "
-            "values"
-        )
-    return masks.astype(bool), scores
 
 
 def _largest_piece(mask: BoolImage) -> BoolImage:
@@ -517,7 +485,7 @@ def _merge_pieces(
             if (
                 union_agreement > first_agreement - MAX_DETACHED_SHAPE_LOSS
                 and added.sum() >= MIN_DETACHED_SHARE_OF_IMAGE * section.size
-                and (cv2.dilate(section.astype(np.uint8), _disc(reach)).astype(bool) & added).any()
+                and (cv2.dilate(section.astype(np.uint8), disc(reach)).astype(bool) & added).any()
                 and dimmest
                 < image[added].mean() / max(image[section].mean(), _BRIGHTNESS_FLOOR)
                 < brightest
@@ -535,15 +503,15 @@ def _brightness_and_texture(image: GreyImage) -> tuple[FloatImage, FloatImage]:
     texture = np.sqrt(cv2.GaussianBlur(detail * detail, (0, 0), _TEXTURE_SIGMA))
     # Each pixel takes the calmest texture nearby, so that the sharp edge of the tissue does not
     # make a narrow gap look textured.
-    calmest = cv2.erode(texture, _disc(_TEXTURE_CALM_WINDOW))
+    calmest = cv2.erode(texture, disc(_TEXTURE_CALM_WINDOW))
     return brightness, np.asarray(calmest, dtype=np.float32)
 
 
 def _substantial_gaps(gaps: BoolImage, hull: BoolImage) -> BoolImage:
     """Keep the gaps that lie clear of the hull's edge and are large enough to matter."""
-    interior = cv2.erode(hull.astype(np.uint8), _disc(_GAP_EDGE_MARGIN)).astype(bool)
+    interior = cv2.erode(hull.astype(np.uint8), disc(_GAP_EDGE_MARGIN)).astype(bool)
     opened = cv2.morphologyEx(
-        (gaps & interior).astype(np.uint8), cv2.MORPH_OPEN, _disc(_GAP_OPENING)
+        (gaps & interior).astype(np.uint8), cv2.MORPH_OPEN, disc(_GAP_OPENING)
     )
     _, pieces, stats, _ = cv2.connectedComponentsWithStats(opened)
     areas = stats[1:, cv2.CC_STAT_AREA]
@@ -552,8 +520,3 @@ def _substantial_gaps(gaps: BoolImage, hull: BoolImage) -> BoolImage:
 
 def _fill_holes(mask: BoolImage) -> BoolImage:
     return np.asarray(ndi.binary_fill_holes(mask), dtype=bool)
-
-
-def _disc(size: int) -> NDArray[np.uint8]:
-    """Elliptical structuring element ``size`` pixels across."""
-    return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), dtype=np.uint8)

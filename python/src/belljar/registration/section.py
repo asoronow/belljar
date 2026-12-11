@@ -93,7 +93,6 @@ __all__ = [
     "align_section",
 ]
 
-_LARGEST_LABEL = int(np.iinfo(np.uint32).max)
 
 
 @dataclass(frozen=True, eq=False)
@@ -412,17 +411,15 @@ def align_section(
         positions = dense_map(chosen.transform, (tissue.shape[0], tissue.shape[1]))
     else:
         stage("Refining")
-        labels, positions = _checked_refinement(
-            refine(
-                tissue,
-                chosen.atlas,
-                chosen.atlas_labels,
-                chosen.transform,
-                masks.tissue,
-                settings.label_vote_sigma,
-            ),
+        refinement = refine(
             tissue,
+            chosen.atlas,
+            chosen.atlas_labels,
+            chosen.transform,
+            masks.tissue,
+            settings.label_vote_sigma,
         )
+        labels, positions = refinement.labels.astype(np.uint32), refinement.positions
     labels = clear_gaps(labels, masks.gaps, ventricle_ids)
     final_folding = map_folding_share(positions, masks.tissue)
 
@@ -470,37 +467,3 @@ def _checked_cut(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> BoolImage
 
 def _leaves_labelled_atlas(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> bool:
     return bool(((atlas_labels > 0) & ~cut).any())
-
-
-def _checked_refinement(
-    refinement: object, tissue: GreyImage
-) -> tuple[NDArray[np.uint32], NDArray[np.float32]]:
-    """Hold what a refiner returned to the refiner's contract."""
-    if not isinstance(refinement, Refinement):
-        raise ValueError(
-            f"the label refiner must return a Refinement; it returned {type(refinement).__name__}"
-        )
-    labels, positions = refinement.labels, refinement.positions
-    if not isinstance(labels, np.ndarray):
-        returned = type(labels).__name__
-    elif labels.shape != tissue.shape or not np.issubdtype(labels.dtype, np.integer):
-        returned = f"{labels.dtype} with shape {labels.shape}"
-    elif labels.min() < 0 or labels.max() > _LARGEST_LABEL:
-        returned = f"{labels.dtype} labels from {labels.min()} to {labels.max()}"
-    else:
-        returned = None
-    if returned is not None:
-        raise ValueError(
-            f"the label refiner must return its labels as an integer image of the section's "
-            f"shape {tissue.shape} with labels from 0 to {_LARGEST_LABEL}; it returned {returned}"
-        )
-    if not isinstance(positions, np.ndarray):
-        returned = type(positions).__name__
-    elif positions.shape != (*tissue.shape, 2) or positions.dtype != np.float32:
-        returned = f"{positions.dtype} with shape {positions.shape}"
-    if returned is not None:
-        raise ValueError(
-            f"the label refiner must return its dense map as float32 of shape "
-            f"{(*tissue.shape, 2)}; it returned {returned}"
-        )
-    return labels.astype(np.uint32), positions

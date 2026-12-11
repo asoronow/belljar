@@ -28,20 +28,19 @@ refined by a residual ``r`` sends the section pixel ``p`` to where it sent
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple
 
 import cv2
 import numpy as np
 from torch.nn import functional
 
 from belljar.config import RefinementConfig
-from belljar.registration._section_grid import require_section_grid
-from belljar.registration.dense import CONTRAST_CLIP_LIMIT, CONTRAST_TILES
+from belljar.registration._images import contrast_enhanced, disc
 from belljar.registration.features import reduce_pair
 from belljar.registration.field import covers_feature_grid, optimise_field
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     import torch
     from numpy.typing import NDArray
@@ -50,10 +49,10 @@ if TYPE_CHECKING:
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
+    TilePairFeatures = Callable[[GreyImage, GreyImage], tuple[torch.Tensor, torch.Tensor]]
 
 __all__ = [
     "TileBox",
-    "TilePairFeatures",
     "blend_tiles",
     "fit_tile",
     "magnified_pair_features",
@@ -84,26 +83,6 @@ class TileBox(NamedTuple):
     def shape(self) -> tuple[int, int]:
         """Height and width of the tile."""
         return self.bottom - self.top, self.right - self.left
-
-
-class TilePairFeatures(Protocol):
-    """Describes a section tile and the atlas tile under it by comparable features."""
-
-    def __call__(
-        self, tissue_tile: GreyImage, atlas_tile: GreyImage
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Take the features of both tiles and reduce them together.
-
-        Args:
-            tissue_tile: Tile of the contrast-enhanced section image.
-            atlas_tile: The same tile of the atlas image on the section grid.
-
-        Returns:
-            The feature maps of the section tile and of the atlas tile, each
-            of shape (1, channels, rows, columns) with unit vectors, as
-            :func:`belljar.registration.features.reduce_pair` returns them.
-        """
-        ...
 
 
 def magnified_pair_features(
@@ -297,8 +276,7 @@ def spare_cortex(
         it.
     """
     cortex = np.isin(labels_on_section, isocortex_ids).astype(np.uint8)
-    reach = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (growth_px, growth_px))
-    grown = cv2.dilate(cortex, reach).astype(np.float32)
+    grown = cv2.dilate(cortex, disc(growth_px)).astype(np.float32)
     return residual * (1 - cv2.GaussianBlur(grown, (0, 0), fade_sigma)[..., None])
 
 
@@ -342,11 +320,8 @@ def tile_residual(
     """
     if settings is None:
         settings = RefinementConfig()
-    require_section_grid(tissue, atlas_on_section, labels_on_section, tissue_mask)
     shape = (tissue.shape[0], tissue.shape[1])
-    contrast_tissue = np.asarray(
-        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
-    )
+    contrast_tissue = contrast_enhanced(tissue)
     atlas_mask = labels_on_section > 0
     side = max(int(round(settings.tile_side_share * max(shape))), 1)
 
