@@ -915,6 +915,7 @@
       }
     ],
     "edits_limit": 200,
-    "vertices_limit": 500
+    "vertices_limit": 500,
+    "warning": null
   }
 }

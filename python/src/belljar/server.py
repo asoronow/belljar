@@ -967,7 +967,10 @@ class BelljarServer:
         ``Composite`` picture of the section are written again to show
         them.
 
-        Answers as ``review.labels.get``.
+        Answers as ``review.labels.get``, and with ``"warning": str |
+        null``: a sentence fit to show when the edits were kept and the two
+        pictures could not be written, so that they still show the labels
+        as they were; null when the pictures show the edits.
 
         Errors: those of ``review.labels.get``, and -32602 for too many
         edits or corners, a corner outside the label map, or a region the
@@ -1024,15 +1027,18 @@ class BelljarServer:
                 )
         except ValueError as error:
             raise InvalidParams(str(error)) from error
-        self._write_label_pictures(request)
-        return self._label_edits(request)
+        warning = self._write_label_pictures(request)
+        return {**self._label_edits(request), "warning": warning}
 
-    def _write_label_pictures(self, request: _LabelParams) -> None:
+    def _write_label_pictures(self, request: _LabelParams) -> str | None:
         """Write the pictures that show the labels of a section as they are counted.
 
-        The edits are kept whether or not the pictures can be written: an
-        image that is not there, or a folder that cannot be written, is
-        logged and the pictures stay as they were.
+        The edits are kept whether or not the pictures can be written.
+
+        Returns:
+            None, or a sentence fit to show when the pictures stay as they
+            were: the image is not there or cannot be read, or the folder
+            cannot be written.
         """
         from belljar.imaging.polarity import load_image, to_grey_uint8
         from belljar.io.atomic import write_whole
@@ -1054,6 +1060,11 @@ class BelljarServer:
                 type(error).__name__,
                 error,
             )
+            return (
+                "The edits are saved, but the Label and Composite pictures of this section "
+                "could not be written and still show the labels as they were."
+            )
+        return None
 
     def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
         """Return the labels of a section as they are counted, read again only when a file changes.

@@ -472,7 +472,9 @@ def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(
 
     assert (before["width"], before["height"], before["edits"]) == (300, 100, [])
     assert saved["edits"] == [ERASE_B, LAYER_1_TO_B]
-    assert _result(client, "review.labels.get", section) == saved
+    assert _result(client, "review.labels.get", section) == {
+        name: value for name, value in saved.items() if name != "warning"
+    }
     kept = json.loads(label_edits_path(Project.open(aligned), "s1").read_text(encoding="utf-8"))
     assert kept == {"version": 1, "edits": [ERASE_B, LAYER_1_TO_B]}
     assert _result(client, "view.label_at", {**section, "x": 225, "y": 10})["id"] == 0
@@ -491,16 +493,28 @@ def test_saved_edits_are_shown_in_the_pictures_of_the_section(
     _result(client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": []})
     before = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
 
-    _result(
+    saved = _result(
         client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": [ERASE_B]}
     )
 
     after = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
+    assert saved["warning"] is None
     composite = Image.open(aligned / "annotations" / "Composite_s1.png")
     assert before.shape == after.shape == (6, 8, 3) and composite.size == (8, 6)
     assert before[0, 5].tolist() == [128, 128, 128]
     assert not after[:, 5:].any()
     assert (after[:, :5] == before[:, :5]).all()
+
+
+def test_saved_edits_whose_pictures_cannot_be_written_say_so(client: Client, aligned: Path) -> None:
+    (aligned.parent / "raw" / "s1.png").unlink()
+
+    saved = _result(
+        client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": [ERASE_B]}
+    )
+
+    assert saved["edits"] == [ERASE_B]
+    assert "could not be written" in saved["warning"]
 
 
 @pytest.mark.parametrize(
