@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { NO_MARKS, type ReviewMarks } from "../renderer/projects-model.mjs";
 import {
+  IMAGE_MARKS,
   hasDetectionImage,
   buildFailure,
   buildFraction,
@@ -15,7 +17,7 @@ import {
   sectionHash,
   sectionMeta,
   sectionOfHash,
-  sectionState,
+  sectionStanding,
   tilesAnswer,
   type SectionEntry,
 } from "../renderer/section-model.mjs";
@@ -45,13 +47,14 @@ test("the sections of a project are listed with the size of their images", () =>
     ],
   };
 
-  assert.deepEqual(parseSections(opened, 6), [
-    { stem: "s1", meta: "3000 × 2200", state: "empty" },
-    { stem: "s2", meta: "3000 × 2200", state: "empty" },
-    { stem: "s3", meta: "", state: "empty" },
+  const none = { detection: null, state: "empty", failure: null };
+  assert.deepEqual(parseSections(opened), [
+    { stem: "s1", alignment: { name: "", size: "3000 × 2200" }, ...none },
+    { stem: "s2", alignment: { name: "", size: "3000 × 2200" }, ...none },
+    { stem: "s3", alignment: { name: "", size: "" }, ...none },
   ]);
-  assert.deepEqual(parseSections({ name: "Brain 6" }, 6), []);
-  assert.deepEqual(parseSections(null, 6), []);
+  assert.deepEqual(parseSections({ name: "Brain 6" }), []);
+  assert.deepEqual(parseSections(null), []);
   assert.equal(sectionMeta({ width: 10, height: 0, channels: 2 }), "2 channels");
 });
 
@@ -95,14 +98,52 @@ test("the share of a build and the place of the pointer are told plainly", () =>
 const DONE = { status: "done", summary: {} };
 const FAILED = { status: "failed", summary: {} };
 
-test("a section stands by the steps run for it", () => {
-  assert.equal(sectionState({}, 3), "empty");
-  assert.equal(sectionState(undefined, 3), "empty");
-  assert.equal(sectionState({ a: DONE }, 3), "partial");
-  assert.equal(sectionState({ a: DONE, b: DONE, c: DONE }, 3), "done");
-  assert.equal(sectionState({ a: DONE, b: FAILED, c: DONE }, 3), "failed");
-  assert.equal(sectionState({ a: { status: "pending" }, b: "done" }, 3), "empty");
-  assert.equal(parseSections({ sections: [{ stem: "s1", steps: { a: DONE, b: DONE } }] }, 2)[0]?.state, "done");
+test("a section stands by its steps, by what the reviews said of it, and by whether a step is at it", () => {
+  const marks = (accepted: boolean, verdict: "accepted" | "flagged" | null): ReviewMarks => ({
+    accepted: new Set(accepted ? ["s1"] : []),
+    verdicts: new Map(verdict === null ? [] : [["s1", verdict]]),
+  });
+  const ALL = { estimate: DONE, align: DONE, detect: DONE, count: DONE };
+  const cases: readonly (readonly [string, Record<string, unknown>, ReviewMarks, boolean, string])[] = [
+    ["nothing run", {}, NO_MARKS, false, "empty"],
+    ["sharpen failed, nothing else run", { sharpen: FAILED }, NO_MARKS, false, "empty"],
+    ["sharpen failed then align done", { sharpen: FAILED, estimate: DONE, align: DONE }, marks(true, "accepted"), false, "partial"],
+    ["estimated, position not looked at", { estimate: DONE }, NO_MARKS, false, "review"],
+    ["align done, not looked at", { estimate: DONE, align: DONE }, marks(true, null), false, "review"],
+    ["align done then flagged", { estimate: DONE, align: DONE }, marks(true, "flagged"), false, "flagged"],
+    ["align done and accepted", { estimate: DONE, align: DONE }, marks(true, "accepted"), false, "partial"],
+    ["every step done and accepted", ALL, marks(true, "accepted"), false, "done"],
+    ["align failed", { estimate: DONE, align: FAILED }, marks(true, null), false, "failed"],
+    ["align failed, then done again", { estimate: FAILED, align: DONE }, marks(true, "accepted"), false, "partial"],
+    ["a step running", { estimate: DONE, align: FAILED }, marks(true, null), true, "running"],
+  ];
+
+  for (const [what, steps, said, running, state] of cases) {
+    assert.equal(sectionStanding({ stem: "s1", steps }, said, running).state, state, what);
+  }
+  assert.equal(sectionStanding({ stem: "s1", planes: 3, steps: ALL }, marks(true, "accepted")).state, "partial", "a stack has a projection to make");
+  assert.equal(
+    sectionStanding({ stem: "s1", steps: { align: { status: "failed", summary: { reason: "section_not_found", error: "No section was found in the image." } } } }).failure,
+    "Align: No section was found in the image.",
+  );
+  assert.equal(
+    sectionStanding({ stem: "s1", steps: { align: { status: "failed", summary: { reason: "failed", error: "not a TIFF file: header=b'\\x89PNG'." } } } }).failure,
+    "Align: The step failed for this section",
+  );
+});
+
+test("the list of the sections marks the image a section is aligned by and the one its cells are detected in", () => {
+  const [both, one] = parseSections({
+    sections: [
+      { stem: "s1", source: "/raw/dapi/s1.png", width: 1215, height: 1266, detection: { source: "/raw/cells/c1.tif", width: 4860, height: 5064 } },
+      { stem: "s2", source: "C:\\raw\\s2.png", width: 1215, height: 1266, detection: null },
+    ],
+  });
+
+  assert.deepEqual(both?.alignment, { name: "s1.png", size: "1215 × 1266" });
+  assert.deepEqual(both?.detection, { name: "c1.tif", size: "4860 × 5064" });
+  assert.deepEqual([one?.alignment.name, one?.detection], ["s2.png", null]);
+  assert.deepEqual(IMAGE_MARKS, { alignment: "ALIGN", detection: "DETECT", none: "NONE" });
 });
 
 test("the arrow keys move through the cells of a map by one and by a row, and stay at its edges", () => {
@@ -135,17 +176,17 @@ test("the cells of a map are drawn smaller the more it has", () => {
 });
 
 test("a cell tells the name of its section, how it stands and its image", () => {
-  assert.equal(cellText({ stem: "s12", meta: "3000 × 2200 · 3 channels", state: "partial" }), "s12 · IN PROGRESS · 3000 × 2200 · 3 channels");
-  assert.equal(cellText({ stem: "s12", meta: "", state: "failed" }), "s12 · FAILED");
+  const image = { name: "s12.tif", size: "3000 × 2200" };
+  assert.equal(cellText({ stem: "s12", alignment: image, detection: null, state: "partial", failure: null }), "s12 · STEPS LEFT");
+  assert.equal(
+    cellText({ stem: "s12", alignment: image, detection: null, state: "failed", failure: "Align: The image could not be read." }),
+    "s12 · FAILED · Align: The image could not be read.",
+  );
 });
 
 test("a map is named by the count of its sections of each state", () => {
-  const sections: SectionEntry[] = [
-    { stem: "a", meta: "", state: "done" },
-    { stem: "b", meta: "", state: "done" },
-    { stem: "c", meta: "", state: "failed" },
-    { stem: "d", meta: "", state: "empty" },
-  ];
+  const entry = (stem: string, state: SectionEntry["state"]): SectionEntry => ({ stem, alignment: { name: "", size: "" }, detection: null, state, failure: null });
+  const sections = [entry("a", "done"), entry("b", "done"), entry("c", "failed"), entry("d", "empty")];
 
   assert.equal(mapSummary(sections), "Sections: 2 done, 1 failed, 1 pending");
   assert.equal(mapSummary([]), "Sections: none");
@@ -163,12 +204,12 @@ test("ten thousand sections are read in well under a tenth of a second", () => {
   };
 
   const before = performance.now();
-  const read = parseSections(opened, 6);
+  const read = parseSections(opened);
   const summary = mapSummary(read);
   const took = performance.now() - before;
 
   assert.equal(read.length, 10_000);
-  assert.equal(summary, "Sections: 8571 in progress, 1429 failed");
+  assert.equal(summary, "Sections: 8571 needs review, 1429 failed");
   assert.ok(took < 100, `took ${String(took)} ms`);
 });
 

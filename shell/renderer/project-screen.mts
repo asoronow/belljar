@@ -2,10 +2,11 @@ import type { ShellApi } from "../api.mjs";
 import { actionBanner, noteBanner, panel, setupNeededBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
-import { parseSettings, parseStatus, projectMeta } from "./projects-model.mjs";
+import { NO_MARKS, parseSettings, parseStatus, projectMeta, type ReviewMarks } from "./projects-model.mjs";
 import { createRunControls } from "./run-controls.mjs";
 import { createSectionMap } from "./section-map.mjs";
-import { parseSections } from "./section-model.mjs";
+import { createImageList } from "./image-list.mjs";
+import { parseSections, sectionHash } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import { preparingText, type TileKeeper } from "./tile-keeper.mjs";
 
@@ -27,6 +28,9 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
   let current: string | null = null;
   let loaded = false;
   let lacking = false;
+  /** The section a running step is at. */
+  let runningStem: string | null = null;
+  let read: { readonly folder: string; readonly opened: unknown; readonly marks: ReviewMarks } | null = null;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Project");
   const meta = el("p", { class: "screen__meta" });
@@ -35,7 +39,8 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
   const controls = createRunControls(shell, {
     bannerSlot,
     onSection: (stem) => {
-      sectionMap.markRunning(stem);
+      runningStem = stem;
+      list();
     },
     reload: (folder) => {
       if (current === folder) {
@@ -44,7 +49,8 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
     },
   });
   const preparing = el("p", { class: "panel__note", hidden: "" });
-  const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, preparing, sectionMap.element);
+  const images = createImageList();
+  const sections = panel({ heading: "SECTIONS", headingId: "project-sections" }, preparing, sectionMap.element, images.element);
   sections.hidden = true;
   const element = el(
     "div",
@@ -74,6 +80,18 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
   });
 
   /** Read the project and show it; `again` keeps what is on screen until the answer is there. */
+  /** Show the sections as they were last read, with the one a step is at now. */
+  function list(): void {
+    if (read === null) {
+      return;
+    }
+    const listed = parseSections(read.opened, read.marks, runningStem);
+    const { folder } = read;
+    sectionMap.setSections(folder, listed);
+    images.show(listed, { detection: true, href: (stem) => sectionHash(folder, stem) });
+    sections.hidden = listed.length === 0;
+  }
+
   async function load(folder: string, again = false): Promise<void> {
     const asking = ++asked;
     current = folder;
@@ -82,8 +100,8 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
       heading.textContent = "Project";
       meta.textContent = "";
       controls.clear();
-      sectionMap.setSections(folder, []);
-      sections.hidden = true;
+      read = { folder, opened: null, marks: NO_MARKS };
+      list();
       bannerSlot.replaceChildren();
       showPreparing();
     }
@@ -127,9 +145,8 @@ export function createProjectScreen(shell: ShellApi, keeper: TileKeeper): Projec
     document.title = `${status.name} · Belljar`;
     meta.textContent = projectMeta(status, opened.ok ? parseSettings(opened.result) : null);
     controls.show(folder, status);
-    const listed = opened.ok ? parseSections(opened.result, status.steps.length) : [];
-    sectionMap.setSections(folder, listed);
-    sections.hidden = listed.length === 0;
+    read = { folder, opened: opened.ok ? opened.result : null, marks: status.marks };
+    list();
     void keeper.keep(folder);
   }
 

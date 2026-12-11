@@ -1,22 +1,41 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
+import { NO_MARKS, stepLabelOf, type ReviewMarks } from "./projects-model.mjs";
 import { parsePyramid, type Pyramid } from "./pyramid.mjs";
 
-export type SectionState = "done" | "failed" | "partial" | "empty";
+export type SectionState = "running" | "failed" | "flagged" | "review" | "done" | "partial" | "empty";
 
-/** One section of a project as the map of the project shows it. */
-export interface SectionEntry {
-  readonly stem: string;
-  /** What was read of its image; empty where the project does not tell. */
-  readonly meta: string;
-  /** How far the steps are for it: all done, one failed, some done, or none run. */
-  readonly state: SectionState;
+/** An image of a section as the list of the sections shows it. */
+export interface ImageTold {
+  /** The name of its file. */
+  readonly name: string;
+  /** Its size in pixels; empty where the project does not tell. */
+  readonly size: string;
 }
 
+/** One section of a project as the map and the list of the project show it. */
+export interface SectionEntry {
+  readonly stem: string;
+  /** The image it is aligned by. */
+  readonly alignment: ImageTold;
+  /** The image its cells are detected in; null when it has none of its own. */
+  readonly detection: ImageTold | null;
+  /** How it stands, as `sectionStanding` tells it. */
+  readonly state: SectionState;
+  /** The step that failed for it and why, in plain words; null when none did. */
+  readonly failure: string | null;
+}
+
+/** The fixed marks of the two images of a section. */
+export const IMAGE_MARKS = { alignment: "ALIGN", detection: "DETECT", none: "NONE" } as const;
+
 export const SECTION_STATE_WORDS: Readonly<Record<SectionState, string>> = {
-  done: "Done",
+  running: "Running",
   failed: "Failed",
-  partial: "In progress",
+  flagged: "Flagged",
+  review: "Needs review",
+  done: "Done",
+  partial: "Steps left",
   empty: "Pending",
 };
 
@@ -96,24 +115,6 @@ export function sectionMeta(section: Record<string, unknown>): string {
   return parts.filter((part) => part !== null).join(" · ");
 }
 
-/** How a section stands, from the steps run for it and the count of steps a project has. */
-export function sectionState(steps: unknown, stepCount: number): SectionState {
-  let done = 0;
-  for (const step of isRecord(steps) ? Object.values(steps) : []) {
-    const status = isRecord(step) ? step["status"] : null;
-    if (status === "failed") {
-      return "failed";
-    }
-    if (status === "done") {
-      done += 1;
-    }
-  }
-  if (done === 0) {
-    return "empty";
-  }
-  return done >= stepCount ? "done" : "partial";
-}
-
 /**
  * What a project tells of the image of a section: its size. The channels a
  * project counts are the samples of a pixel, which is one for an image that
@@ -123,8 +124,90 @@ export function sectionSize(section: Record<string, unknown>): string {
   return sectionMeta({ width: section["width"], height: section["height"] });
 }
 
-/** The sections of a project from the answer to opening it, in its order; empty when it lists none. */
-export function parseSections(opened: unknown, stepCount: number): SectionEntry[] {
+function imageTold(image: Record<string, unknown>): ImageTold {
+  const source = typeof image["source"] === "string" ? image["source"] : "";
+  return { name: source.split(/[\\/]/).pop() ?? "", size: sectionSize(image) };
+}
+
+/** The steps the state of a section is told by, in their order. Sharpening is run when asked and tells nothing of it. */
+const SECTION_STEPS = ["max_projection", "estimate", "align", "detect", "count"] as const;
+
+const NO_REASON = "The step failed for this section";
+
+/**
+ * Why a step failed, in plain words. A failure without a known cause is told
+ * as that and no more: what is kept of one from an earlier version can be
+ * the words of an exception.
+ */
+export function failureReason(summary: unknown): string {
+  const reason = isRecord(summary) ? summary["reason"] : null;
+  const error = isRecord(summary) ? summary["error"] : null;
+  return typeof reason === "string" && reason !== "failed" && typeof error === "string" && error !== "" ? error : NO_REASON;
+}
+
+/**
+ * How a section stands, from the state of its steps, what the reviews said
+ * of it and whether a step is at it now. In this order: a step is running on
+ * it; the last step that failed for it has no step done after it; its
+ * alignment was flagged; a review has yet to look at it, its alignment once
+ * made and its position until then; every step is done; some are; none
+ * is. Of the steps, a max projection applies only where an image of the
+ * section is a stack.
+ */
+export function sectionStanding(
+  section: Record<string, unknown>,
+  marks: ReviewMarks = NO_MARKS,
+  running = false,
+): Pick<SectionEntry, "state" | "failure"> {
+  const steps = isRecord(section["steps"]) ? section["steps"] : {};
+  const detection = isRecord(section["detection"]) ? section["detection"] : {};
+  const stem = typeof section["stem"] === "string" ? section["stem"] : "";
+  const stacked = [section["planes"], detection["planes"]].some((planes) => typeof planes === "number" && planes > 1);
+  const done = new Set<string>();
+  let due = 0;
+  let failure: string | null = null;
+  for (const step of SECTION_STEPS) {
+    if (step === "max_projection" && !stacked) {
+      continue;
+    }
+    const told = steps[step];
+    const status = isRecord(told) ? told["status"] : null;
+    due += 1;
+    if (status === "done") {
+      done.add(step);
+      failure = null;
+    } else if (status === "failed") {
+      failure = `${stepLabelOf(step)}: ${failureReason(isRecord(told) ? told["summary"] : null)}`;
+    }
+  }
+  const state = (): SectionState => {
+    if (running) {
+      return "running";
+    }
+    if (failure !== null) {
+      return "failed";
+    }
+    if (marks.verdicts.get(stem) === "flagged") {
+      return "flagged";
+    }
+    const unseen = done.has("align") ? !marks.verdicts.has(stem) : done.has("estimate") && !marks.accepted.has(stem);
+    if (unseen) {
+      return "review";
+    }
+    if (done.size === 0) {
+      return "empty";
+    }
+    return done.size >= due ? "done" : "partial";
+  };
+  return { state: state(), failure: running ? null : failure };
+}
+
+/**
+ * The sections of a project from the answer to opening it, or of a project
+ * that is yet to be made from the answer to previewing it, in its order;
+ * empty when it lists none.
+ */
+export function parseSections(opened: unknown, marks: ReviewMarks = NO_MARKS, running: string | null = null): SectionEntry[] {
   const sections = isRecord(opened) ? opened["sections"] : null;
   if (!Array.isArray(sections)) {
     return [];
@@ -132,7 +215,12 @@ export function parseSections(opened: unknown, stepCount: number): SectionEntry[
   const read: SectionEntry[] = [];
   for (const section of sections) {
     if (isRecord(section) && typeof section["stem"] === "string" && section["stem"] !== "") {
-      read.push({ stem: section["stem"], meta: sectionSize(section), state: sectionState(section["steps"], stepCount) });
+      read.push({
+        stem: section["stem"],
+        alignment: imageTold(section),
+        detection: isRecord(section["detection"]) ? imageTold(section["detection"]) : null,
+        ...sectionStanding(section, marks, section["stem"] === running),
+      });
     }
   }
   return read;
@@ -173,18 +261,18 @@ export function movedCell(index: number, key: string, count: number, columns: nu
   return target === undefined || target < 0 || target >= count ? index : target;
 }
 
-/** What is said of a section when its cell is pointed at or focused: its name, how it stands, and its image. */
+/** What is said of a section when its cell is pointed at or focused: its name, how it stands, and why a step failed for it. */
 export function cellText(section: SectionEntry): string {
-  return [section.stem, SECTION_STATE_WORDS[section.state].toUpperCase(), section.meta].filter((part) => part !== "").join(" · ");
+  return [section.stem, SECTION_STATE_WORDS[section.state].toUpperCase(), section.failure ?? ""].filter((part) => part !== "").join(" · ");
 }
 
 /** The count of the sections of each state that a map has any of, in a fixed order, as its name tells them. */
 export function mapSummary(sections: readonly SectionEntry[]): string {
-  const counts: Record<SectionState, number> = { done: 0, partial: 0, failed: 0, empty: 0 };
+  const counts: Record<SectionState, number> = { running: 0, failed: 0, flagged: 0, review: 0, done: 0, partial: 0, empty: 0 };
   for (const section of sections) {
     counts[section.state] += 1;
   }
-  const order: readonly SectionState[] = ["done", "partial", "failed", "empty"];
+  const order: readonly SectionState[] = ["done", "running", "review", "flagged", "failed", "partial", "empty"];
   const parts = order.flatMap((state) => (counts[state] > 0 ? [`${String(counts[state])} ${SECTION_STATE_WORDS[state].toLowerCase()}`] : []));
   return `Sections: ${parts.length === 0 ? "none" : parts.join(", ")}`;
 }

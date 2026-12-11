@@ -23,7 +23,6 @@ import { parseAtlasFiles, parseModelFiles, parseSystem } from "../renderer/setup
 
 const wanted = process.env["BELLJAR_REAL_SERVER"] === "1";
 const APP_ROOT = join(import.meta.dirname, "..", "..");
-const STEP_COUNT = 6;
 
 // A multi-channel 16-bit image for each name, written by the interpreter the server runs on.
 const WRITE_IMAGES = `
@@ -140,7 +139,7 @@ test("a project is made of generated images, opened, and listed among the recent
 
   const created = resultOf(await ask("project.create", { folder, images, name: "Real" }), "project.create");
 
-  assert.deepEqual(parseSections(created, STEP_COUNT).map((section) => section.stem), ["section_001", "section_002", "section_003"]);
+  assert.deepEqual(parseSections(created).map((section) => section.stem), ["section_001", "section_002", "section_003"]);
   assert.deepEqual(
     progress.map((told) => [told.method, told.current, told.total, told.section]),
     [
@@ -152,7 +151,7 @@ test("a project is made of generated images, opened, and listed among the recent
     ],
   );
   const opened = resultOf(await ask("project.open", { folder }), "project.open");
-  assert.equal(parseSections(opened, STEP_COUNT).length, 3);
+  assert.equal(parseSections(opened).length, 3);
   assert.equal(parseStatus(resultOf(await ask("project.status", { folder }), "project.status"))?.sectionCount, 3);
   const recent = parseRecent(resultOf(await ask("projects.recent"), "projects.recent"));
   assert.deepEqual(recent?.map((project) => [project.folder, project.name]), [[folder, "Real"]]);

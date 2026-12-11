@@ -6,15 +6,19 @@ import { afterEach, test } from "node:test";
 import type { Progress } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
-import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
+import { acceptParams, parsePositions } from "../renderer/positions-model.mjs";
+import { markOf, parseStatus, stripOf, type ProjectStatus } from "../renderer/projects-model.mjs";
 import {
   STEP_METHODS,
   failedSections,
   failedText,
-  nextStep,
+  lastRun,
+  nextRow,
   positionsHash,
+  queued,
   rowsOf,
   runAfter,
+  runDetail,
   runError,
   runFraction,
   runText,
@@ -77,7 +81,7 @@ test("a new project has its first steps ready and the ones that read from others
 
   assert.deepEqual(states(read), [
     "max_projection:ready",
-    "sharpen:ready",
+    "sharpen:optional",
     "estimate:ready",
     "positions:locked",
     "align:locked",
@@ -89,16 +93,49 @@ test("a new project has its first steps ready and the ones that read from others
   assert.equal(rows[0]?.count, "0 / 12");
   assert.deepEqual(rows[0]?.action, { kind: "run", step: "max_projection" });
   assert.equal(rows[3]?.action, null);
-  assert.equal(nextStep(rows, NONE), "max_projection");
-  assert.equal(nextStep(rows, new Set<RunStep>(["max_projection", "sharpen"])), "estimate");
+  assert.equal(nextRow(rows, NONE)?.key, "max_projection");
+  assert.equal(nextRow(rows, new Set<RunStep>(["max_projection"]))?.key, "estimate", "sharpening is never the next step");
+});
+
+test("with no stack in the project a max projection has no row, and nothing waits on it or on sharpening", async () => {
+  const { bridge } = await shell({ FAKE_SERVER_STACKS: "0" });
+
+  const read = await status(bridge);
+  const rows = rowsOf(FOLDER, read, null);
+
+  assert.deepEqual(states(read).slice(0, 2), ["sharpen:optional", "estimate:ready"]);
+  assert.equal(nextRow(rows, NONE)?.key, "estimate");
+  assert.equal(markOf(read).word, "READY");
+  assert.deepEqual(stripOf(read).map((step) => step.label), ["Estimate", "Align", "Detect", "Count"]);
+});
+
+test("a review needs the user from the first section it has to show until every one is accepted", async () => {
+  const { bridge } = await shell();
+  await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  const before = await status(bridge);
+  const row = (read: ProjectStatus): unknown[] => {
+    const found = rowsOf(FOLDER, read, null).find((candidate) => candidate.key === "positions");
+    return [found?.state, found?.mark.word, found?.count];
+  };
+  const got = await bridge("review.positions.get", { folder: FOLDER });
+  const positions = got.ok ? parsePositions(got.result) : null;
+  assert.ok(positions !== null);
+
+  await bridge("review.positions.set", acceptParams(FOLDER, positions, positions, null));
+  const after = await status(bridge);
+
+  assert.deepEqual(row(before), ["needs", "NEEDS YOU", "0 / 12 accepted"]);
+  assert.equal(nextRow(rowsOf(FOLDER, before, null), new Set<RunStep>(["max_projection", "estimate"]))?.key, "positions");
+  assert.deepEqual(row(after), ["done", "DONE", "12 / 12 accepted"]);
+  assert.equal(nextRow(rowsOf(FOLDER, after, null), new Set<RunStep>(["max_projection", "estimate"]))?.key, "align");
 });
 
 test("a step runs for every section, is told queued until the server takes it up, and is done after", async () => {
   const { bridge, client } = await shell();
-  let running: Running = { step: "estimate", started: false, current: 0, total: 0, section: null };
+  let running: Running = queued("estimate", 0);
   const told: string[] = [runText(running)];
   client.on("progress", (progress: Progress) => {
-    running = runAfter(running, progress);
+    running = runAfter(running, progress, 1_000);
     told.push(runText(running));
   });
   assert.ok(states(await status(bridge), running).includes("estimate:queued"));
@@ -107,11 +144,11 @@ test("a step runs for every section, is told queued until the server takes it up
 
   assert.ok(outcome.ok);
   assert.deepEqual([failedSections(outcome.result), runError(outcome.result)], [[], null]);
-  assert.deepEqual(told.slice(0, 4), ["Estimate · Queued", "Estimate", "Estimate · s1", "Estimate · s2"]);
+  assert.deepEqual(told.slice(0, 4), ["Estimate · Queued", "Estimating", "Estimating 1 / 12 · s1", "Estimating 2 / 12 · s2"]);
   assert.equal(runFraction(running), 1);
   const after = await status(bridge);
   const rows = rowsOf(FOLDER, after, null);
-  assert.deepEqual(states(after).slice(2, 5), ["estimate:done", "positions:ready", "align:ready"]);
+  assert.deepEqual(states(after).slice(2, 5), ["estimate:done", "positions:needs", "align:ready"]);
   assert.deepEqual(rows[3]?.action, { kind: "link", href: positionsHash(FOLDER) });
   assert.equal(rows[2]?.count, "12 / 12");
   assert.ok(rowsOf(FOLDER, after, running).every((row) => row.action === null));
@@ -135,7 +172,7 @@ test("the sections a run failed for are named with their reason, and running aga
   assert.equal(failedText(failed.length), "2 sections failed");
   const row = rowsOf(FOLDER, after, null)[1];
   assert.deepEqual([row?.state, row?.count, row?.action], ["failed", "2 failed", { kind: "run", step: "sharpen" }]);
-  assert.equal(nextStep(rowsOf(FOLDER, after, null), NONE), "max_projection");
+  assert.equal(nextRow(rowsOf(FOLDER, after, null), NONE)?.key, "max_projection");
   assert.ok(again.ok);
   assert.deepEqual(reported, [null], "nothing but the failed sections remained, and those do not start");
   assert.equal(failedSections(again.result).length, 2);
@@ -177,6 +214,39 @@ test("a step is run only in a project the window was shown, with the params the 
   assert.equal(await refused({ project: FOLDER, sections: ["../s1"] }), "refused: sections must be a list of the names of sections");
   assert.equal(await refused({ project: FOLDER, force: "yes" }), "refused: force must be true or false");
   assert.equal(await refused({ project: FOLDER, sections: ["s1"], force: true }), null);
+});
+
+test("the stage of the section under way is told beside how long it has been worked on", () => {
+  const frame = (current: number, section: string, message: string): Progress => ({
+    id: 1,
+    method: "pipeline.align",
+    current,
+    total: 17,
+    message,
+    section,
+    etaSeconds: null,
+    started: false,
+  });
+  const taken: Running = { ...queued("align", 0), started: true };
+
+  const begun = runAfter(taken, frame(2, "R309_s003", "Registering R309_s003"), 10_000);
+  const staged = runAfter(begun, frame(2, "R309_s003", "Refining"), 52_000);
+  const next = runAfter(staged, frame(3, "R309_s004", "Registering R309_s004"), 58_000);
+
+  assert.equal(runText(staged), "Aligning 3 / 17 · R309_s003");
+  assert.deepEqual([runDetail(begun, 13_000), runDetail(staged, 52_000)], ["0:03", "Refining · 0:42"]);
+  assert.deepEqual([runText(next), runDetail(next, 58_000)], ["Aligning 4 / 17 · R309_s004", "0:00"]);
+});
+
+test("a run that found every section done already says so on the row of its step", async () => {
+  const { bridge } = await shell();
+  await bridge(STEP_METHODS.estimate, { project: FOLDER });
+
+  const again = await bridge(STEP_METHODS.estimate, { project: FOLDER });
+  assert.ok(again.ok);
+  const row = rowsOf(FOLDER, await status(bridge), null, lastRun("estimate", again.result)).find((found) => found.key === "estimate");
+
+  assert.equal(row?.count, "12 / 12 · already done");
 });
 
 test("a run that could do nothing tells the sentence of the server", () => {

@@ -655,8 +655,10 @@
 
 /* The sections of a review, in a strip */
 
-/* The strip wraps, and shows two rows of sections before it scrolls. */
+/* The strip wraps, and shows two rows of sections before it scrolls: one in a window too
+   short for the viewer under two. */
 .review-strip {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -665,6 +667,12 @@
   padding: 0 0 6px;
   overflow-y: auto;
   list-style: none;
+}
+
+@media (max-height: 960px) {
+  .review-strip {
+    max-height: 176px;
+  }
 }
 
 .review-strip__thumb {
@@ -1051,6 +1059,16 @@
   background: linear-gradient(90deg, var(--cream) 50%, var(--well) 50%);
 }
 
+.cell-map__cell[data-state="review"] {
+  border-color: var(--amber);
+  background: linear-gradient(135deg, var(--amber) 50%, var(--well) 50%);
+}
+
+.cell-map__cell[data-state="flagged"] {
+  border-color: var(--amber);
+  background: repeating-linear-gradient(90deg, var(--amber) 0 3px, var(--well) 3px 6px);
+}
+
 .cell-map__cell[data-state="failed"] {
   border-color: var(--coral);
   background: repeating-linear-gradient(135deg, var(--coral) 0 3px, var(--well) 3px 6px);
@@ -1118,16 +1136,22 @@ a.cell-map__cell:focus-visible {
 
 /* Section and its viewer */
 
+/* A screen with a viewer is as high as the window and never scrolls: what is above the
+   viewer keeps its height, and the viewer takes what is left. */
 .screen--stage {
   max-width: none;
-  min-height: calc(100vh - 56px);
+  height: calc(100vh - 56px);
+}
+
+.screen--stage > * {
+  flex: none;
 }
 
 .stage {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
-  min-height: 360px;
+  min-height: 0;
   border: 1px solid var(--panel-line);
   border-radius: var(--corner);
   background: var(--panel);
@@ -1623,11 +1647,12 @@ a.cell-map__cell:focus-visible {
 }
 
 .positions {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
-  min-height: 420px;
+  min-height: 0;
 }
 
 .positions[hidden] {
@@ -1639,7 +1664,7 @@ a.cell-map__cell:focus-visible {
   padding: 4px;
   list-style: none;
   overflow-y: auto;
-  max-height: calc(100vh - 200px);
+  min-height: 0;
   border: 1px solid var(--panel-line);
   border-radius: var(--corner);
   background: var(--panel);
@@ -1681,14 +1706,16 @@ a.cell-map__cell:focus-visible {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  min-height: 0;
 }
 
 .positions__panes {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
-  min-height: 280px;
+  min-height: 0;
 }
 
 .position-pane {
@@ -1792,4 +1819,150 @@ a.cell-map__cell:focus-visible {
   width: 18px;
   height: 18px;
   accent-color: var(--amber);
+}
+
+/* The keys a screen answers to */
+
+.key-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  color: var(--band-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.key-legend li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.key-legend kbd {
+  min-width: 22px;
+  padding: 2px 6px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--quiet);
+  color: var(--cream);
+  font: inherit;
+  text-align: center;
+  text-transform: none;
+}
+
+/* The images of the sections of a project */
+
+.image-list {
+  max-height: 320px;
+  margin: 0;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.field-panel .image-list {
+  padding: 0;
+}
+
+.image-list .cell-map__cell {
+  flex: none;
+  --cell: 12px;
+}
+
+.image-list__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--panel-line);
+  color: var(--cream);
+  text-decoration: none;
+}
+
+a.image-list__row:hover {
+  background: var(--quiet);
+}
+
+.image-list__stem {
+  flex: 0 0 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.image-list__image {
+  flex: 1 1 260px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.image-list__mark {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.image-list__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.image-list__size {
+  flex: none;
+  color: var(--muted);
+}
+
+.image-list__image[data-empty] {
+  color: var(--dim);
+}
+
+.image-list__image[data-empty] .image-list__mark {
+  border-style: dashed;
+  color: var(--dim);
+}
+
+.image-list__failure {
+  flex: 1 1 100%;
+  color: var(--coral);
+}
+
+.image-list__failure:empty {
+  display: none;
+}
+
+/* The way back to the project: a link before the title, apart from the actions. */
+
+.way-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--control);
+  padding: 0 14px;
+  border: 1px solid var(--blue);
+  border-radius: var(--corner);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.way-back:hover {
+  background: var(--blue-surface);
+  color: var(--cream);
 }

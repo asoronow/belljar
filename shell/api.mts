@@ -53,6 +53,7 @@ export const SERVER_METHODS = [
   "projects.forget",
   "project.open",
   "project.status",
+  "project.preview",
   "project.create",
   "project.import_legacy",
   "view.build_tiles",

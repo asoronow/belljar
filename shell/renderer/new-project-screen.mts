@@ -21,7 +21,10 @@ import {
   type NewProjectForm,
   type NotImported,
 } from "./new-project-model.mjs";
+import { createImageList } from "./image-list.mjs";
 import { isRecord } from "./json.mjs";
+import { sectionsText } from "./projects-model.mjs";
+import { parseSections, type SectionEntry } from "./section-model.mjs";
 import { fractionOf } from "./setup-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
@@ -55,6 +58,11 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   let stopping = false;
   let failure: string | null = null;
   let told: string | null = null;
+  /** The sections the server would make of the folders named, as it would pair their images. */
+  let pairing: { readonly images: string; readonly detectionImages: string | null; readonly sections: readonly SectionEntry[] } | null = null;
+  /** Why the folders chosen make no project; null while they do or are being read. */
+  let refusal: string | null = null;
+  let previews = 0;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "New project");
   const create = el("button", { type: "button", class: "button", "aria-describedby": "new-project-banner" });
@@ -106,7 +114,16 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
 
   const images = folderField("01 ALIGNMENT IMAGES", "Alignment images folder", "images", "images");
   const detectionImages = folderField("02 DETECTION IMAGES", "Detection images folder", "images", "detectionImages", true);
-  const saveTo = folderField("04 SAVE TO", "Project folder", "project", "folder");
+  const saveTo = folderField("05 SAVE TO", "Project folder", "project", "folder");
+  const pairs = createImageList();
+  const pairsCount = el("p", { class: "panel__note" });
+  const pairsPanel = el(
+    "fieldset",
+    { class: "field-panel", hidden: "" },
+    el("legend", { class: "field-panel__legend" }, "03 SECTIONS"),
+    pairsCount,
+    pairs.element,
+  );
 
   const ages = choiceGroup("new-project-age", AGE_CHOICES, (age) => {
     set({ age });
@@ -162,7 +179,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   const settings = el(
     "fieldset",
     { class: "field-panel" },
-    el("legend", { class: "field-panel__legend" }, "03 ANIMAL AND IMAGING"),
+    el("legend", { class: "field-panel__legend" }, "04 ANIMAL AND IMAGING"),
     el("div", { class: "field" }, el("span", { class: "field__label", id: "new-project-age" }, "Age"), ages.element),
     el(
       "div",
@@ -214,7 +231,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   const legacyFolders = el(
     "fieldset",
     { class: "field-panel" },
-    el("legend", { class: "field-panel__legend" }, "05 OLDER VERSION FOLDERS"),
+    el("legend", { class: "field-panel__legend" }, "06 OLDER VERSION FOLDERS"),
     ...legacyPaths.map((made) => made.row),
   );
   const mode = el("button", { type: "button", class: "button button--quiet" });
@@ -225,7 +242,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       render();
     }
   });
-  const fields = el("form", { class: "form" }, images.fieldset, detectionImages.fieldset, settings, saveTo.fieldset, legacyFolders, el("div", {}, mode));
+  const fields = el("form", { class: "form" }, images.fieldset, detectionImages.fieldset, pairsPanel, settings, saveTo.fieldset, legacyFolders, el("div", {}, mode));
   fields.addEventListener("submit", (event) => {
     event.preventDefault();
   });
@@ -256,7 +273,13 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   function render(): void {
     const need = needOf(form);
     const busy = creating !== null || imported !== null;
-    const locked = need !== null || busy || lacking;
+    const shown = pairing !== null && pairing.images === form.images && pairing.detectionImages === form.detectionImages ? pairing : null;
+    const locked = need !== null || shown === null || busy || lacking;
+    pairsPanel.hidden = shown === null;
+    if (shown !== null) {
+      pairsCount.textContent = sectionsText(shown.sections.length);
+      pairs.show(shown.sections, { detection: shown.detectionImages !== null });
+    }
     const hadFocus = bannerSlot.contains(document.activeElement);
     const importing = legacy !== null;
 
@@ -310,6 +333,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     } else if (failure !== null) {
       const message = failure;
       tell(`failure:${message}`, () => noteBanner("fail", message));
+    } else if (refusal !== null) {
+      const message = refusal;
+      tell(`refusal:${message}`, () => noteBanner("fail", message));
     } else if (need !== null) {
       tell(`need:${need}`, () => noteBanner("warn", needText(need)));
     } else {
@@ -341,6 +367,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     form = EMPTY_FORM;
     legacy = null;
     imported = null;
+    pairing = null;
     render();
     onCreated(folder);
   }
@@ -358,8 +385,33 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     if (creating !== null || imported !== null) {
       return;
     }
+    const before = form;
     form = { ...form, ...change };
     failure = null;
+    if (form.images !== before.images || form.detectionImages !== before.detectionImages) {
+      void preview();
+    }
+    render();
+  }
+
+  /** Ask how the images of the folders chosen would be paired; the project is made only of a pairing that is shown. */
+  async function preview(): Promise<void> {
+    const asking = ++previews;
+    const { images: of, detectionImages: cells } = form;
+    pairing = null;
+    refusal = null;
+    if (of === null) {
+      return;
+    }
+    const outcome = await shell.invoke("project.preview", { images: of, ...(cells === null ? {} : { detection_images: cells }) });
+    if (asking !== previews) {
+      return;
+    }
+    if (outcome.ok) {
+      pairing = { images: of, detectionImages: cells, sections: parseSections(outcome.result) };
+    } else {
+      refusal = failureSentence(outcome.error, "The images could not be read");
+    }
     render();
   }
 

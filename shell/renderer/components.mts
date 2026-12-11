@@ -163,6 +163,38 @@ export function choiceGroup<Value extends string>(
   };
 }
 
+export interface KeyHint {
+  /** The keys as their caps read. */
+  readonly keys: readonly string[];
+  /** What they do, in one word. */
+  readonly label: string;
+}
+
+/**
+ * The way back from a screen of a project to the project. It names where it
+ * leads and stands before the title, apart from the actions of the screen.
+ * While `held` answers true it leads nowhere, and `onHeld` is told of the try.
+ */
+export function wayBack(held: () => boolean = () => false, onHeld: () => void = () => undefined): HTMLAnchorElement {
+  const link = el("a", { class: "way-back", href: "#projects" }, el("span", { "aria-hidden": "true" }, "←"), "Project");
+  link.addEventListener("click", (event) => {
+    if (held()) {
+      event.preventDefault();
+      onHeld();
+    }
+  });
+  return link;
+}
+
+/** The keys a screen answers to, as a row of key caps each with one word. */
+export function keyLegend(hints: readonly KeyHint[]): HTMLElement {
+  return el(
+    "ul",
+    { class: "key-legend", "aria-label": "Keys" },
+    ...hints.map((hint) => el("li", {}, ...hint.keys.map((key) => el("kbd", {}, key)), hint.label)),
+  );
+}
+
 export interface ProgressBanner {
   readonly element: HTMLElement;
   /** Show a share of the work from 0 to 1, or null for work whose share cannot be told. */

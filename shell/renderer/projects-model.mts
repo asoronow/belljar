@@ -16,13 +16,40 @@ export interface StepCount {
   readonly label: string;
   readonly done: number;
   readonly failed: number;
+  /** The sections the step applies to: a max projection applies to those that have a stack. */
+  readonly total: number;
 }
+
+/** How far a review by the user is: the sections it accepted, of those it has to look at. */
+export interface ReviewCount {
+  readonly accepted: number;
+  readonly flagged: number;
+  readonly total: number;
+}
+
+/** What the two reviews said of the sections: whose position was accepted, and the verdict on each alignment. */
+export interface ReviewMarks {
+  readonly accepted: ReadonlySet<string>;
+  readonly verdicts: ReadonlyMap<string, "accepted" | "flagged">;
+}
+
+export const NO_MARKS: ReviewMarks = { accepted: new Set(), verdicts: new Map() };
 
 export interface ProjectStatus {
   readonly name: string;
   readonly sectionCount: number;
   /** The steps the project tracks, in the order they are run. */
   readonly steps: readonly StepCount[];
+  readonly reviews: { readonly positions: ReviewCount; readonly alignment: ReviewCount };
+  readonly marks: ReviewMarks;
+}
+
+/** The steps a project is never held up by: they are run when the user asks, and nothing waits on them. */
+export const OPTIONAL_STEPS: readonly string[] = ["sharpen"];
+
+/** The steps the state of a project is told by: those that apply to a section of it and are not optional. */
+export function countedSteps(status: ProjectStatus): readonly StepCount[] {
+  return status.steps.filter((step) => step.total > 0 && !OPTIONAL_STEPS.includes(step.step));
 }
 
 /**
@@ -109,7 +136,7 @@ function count(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
-function labelOf(step: string): string {
+export function stepLabelOf(step: string): string {
   return STEP_LABELS[step] ?? step.replaceAll("_", " ");
 }
 
@@ -138,12 +165,33 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   for (const [step, counts] of Object.entries(result["steps"])) {
     const done = isRecord(counts) ? count(counts["done"]) : null;
     const failed = isRecord(counts) ? count(counts["failed"]) : null;
-    if (done === null || failed === null) {
+    const pending = isRecord(counts) ? count(counts["pending"]) : null;
+    if (done === null || failed === null || pending === null) {
       return null;
     }
-    steps.push({ step, label: labelOf(step), done, failed });
+    steps.push({ step, label: stepLabelOf(step), done, failed, total: pending + done + failed });
   }
-  return { name: result["name"], sectionCount, steps };
+  const reviews = isRecord(result["reviews"]) ? result["reviews"] : {};
+  const positions = isRecord(reviews["positions"]) ? reviews["positions"] : {};
+  const alignment = isRecord(reviews["alignment"]) ? reviews["alignment"] : {};
+  const accepted = new Set((Array.isArray(positions["accepted"]) ? positions["accepted"] : []).filter((stem) => typeof stem === "string"));
+  const verdicts = new Map<string, "accepted" | "flagged">();
+  for (const [stem, verdict] of Object.entries(isRecord(alignment["sections"]) ? alignment["sections"] : {})) {
+    if (verdict === "accepted" || verdict === "flagged") {
+      verdicts.set(stem, verdict);
+    }
+  }
+  const said = (verdict: string): number => [...verdicts.values()].filter((held) => held === verdict).length;
+  return {
+    name: result["name"],
+    sectionCount,
+    steps,
+    reviews: {
+      positions: { accepted: accepted.size, flagged: 0, total: count(positions["total"]) ?? 0 },
+      alignment: { accepted: said("accepted"), flagged: said("flagged"), total: count(alignment["total"]) ?? 0 },
+    },
+    marks: { accepted, verdicts },
+  };
 }
 
 export function parseSettings(result: unknown): ProjectSettings | null {
@@ -174,23 +222,23 @@ export function parseSettings(result: unknown): ProjectSettings | null {
   };
 }
 
-function cellOf(step: StepCount, sectionCount: number): CellState {
+function cellOf(step: StepCount): CellState {
   if (step.failed > 0) {
     return "failed";
   }
-  if (sectionCount > 0 && step.done >= sectionCount) {
+  if (step.total > 0 && step.done >= step.total) {
     return "done";
   }
   return step.done > 0 ? "partial" : "empty";
 }
 
 function firstUnfinished(status: ProjectStatus): StepCount | null {
-  return status.steps.find((step) => cellOf(step, status.sectionCount) !== "done") ?? null;
+  return countedSteps(status).find((step) => cellOf(step) !== "done") ?? null;
 }
 
 /** The one word of a project: FAILED before all else, DONE when nothing is left, READY while nothing is done. */
 export function markOf(status: ProjectStatus): Mark {
-  const cells = status.steps.map((step) => cellOf(step, status.sectionCount));
+  const cells = countedSteps(status).map(cellOf);
   if (cells.includes("failed")) {
     return MARKS.failed;
   }
@@ -224,7 +272,7 @@ export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
   if (standing === "unknown") {
     return { ...row, meta: "", mark: MARKS.unknown, action: "open" };
   }
-  const track = standing.steps.map((step) => cellOf(step, standing.sectionCount));
+  const track = countedSteps(standing).map(cellOf);
   const done = track.filter((cell) => cell === "done").length;
   return {
     ...row,
@@ -298,11 +346,11 @@ const STRIP_MARKS: Readonly<Record<CellState, Mark>> = {
 };
 
 export function stripOf(status: ProjectStatus): readonly StripStep[] {
-  return status.steps.map((step) => {
-    const state = cellOf(step, status.sectionCount);
+  return countedSteps(status).map((step) => {
+    const state = cellOf(step);
     return {
       label: step.label,
-      count: `${String(step.done)} / ${String(status.sectionCount)}`,
+      count: `${String(step.done)} / ${String(step.total)}`,
       state,
       mark: STRIP_MARKS[state],
     };

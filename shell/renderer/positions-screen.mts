@@ -1,15 +1,19 @@
 import type { ShellApi } from "../api.mjs";
-import { button, noteBanner, statusMark } from "./components.mjs";
+import { actionBanner, button, keyLegend, noteBanner, statusMark, wayBack } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { isRecord } from "./json.mjs";
 import {
+  acceptParams,
+  acceptedText,
+  allAccepted,
   angleText,
   isDirty,
+  isUnaccepted,
   keyMove,
+  nextUnaccepted,
   parsePositions,
   positionMark,
-  saveParams,
   sliceParams,
   withAngle,
   withAp,
@@ -121,10 +125,19 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Positions");
   const meta = el("p", { class: "screen__meta" });
-  const back = el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  /** Whether the way back was tried with changes that are not saved. */
+  let leaving = false;
+  const unsaved = (): boolean => saved !== null && now !== null && isDirty(saved, now);
+  const back = wayBack(unsaved, () => {
+    leaving = true;
+    renderBanner();
+  });
   const previous = button({ label: "Previous", variant: "quiet", onPress: () => select(selected - 1) });
   const next = button({ label: "Next", variant: "quiet", onPress: () => select(selected + 1) });
-  const save = button({ label: "Save", variant: "primary", onPress: () => void saveNow() });
+  const accept = button({ label: "Accept", variant: "primary", onPress: () => void acceptNow(selected, true) });
+  const all = button({ label: "Accept all", variant: "quiet", onPress: () => void acceptNow(null, false) });
+  /** What the banner tells; it is built again only when that changes. */
+  let bannerKey = "";
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const list = el("ol", { class: "position-list", "aria-label": "Sections" });
   const viewer = createViewer({ label: "Section" });
@@ -162,25 +175,75 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
         ap.element,
         tiltY.element,
         tiltX.element,
-        el("div", { class: "dial dial--check" }, linked, el("label", { for: "positions-linked" }, "Same angles for all sections")),
+        el(
+          "div",
+          { class: "dial dial--check" },
+          linked,
+          el("label", { for: "positions-linked" }, "Same angles for all sections"),
+          keyLegend([
+            { keys: ["Space"], label: "Accept" },
+            { keys: ["←", "→"], label: "Section" },
+            { keys: ["↑", "↓"], label: "Position" },
+          ]),
+        ),
       ),
     ),
   );
   const element = el(
     "div",
     { class: "screen screen--stage" },
-    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), previous, next, back, save),
+    el("div", { class: "screen__top" }, back, el("div", { class: "screen__title" }, heading, meta), previous, next, all, accept),
     bannerSlot,
     body,
   );
 
   function renderBanner(): void {
-    const text = failure ?? (saved !== null && now !== null && isDirty(saved, now) ? "Unsaved changes" : null);
-    const shown = bannerSlot.textContent;
-    if (text === null) {
+    const dirty = unsaved();
+    leaving &&= dirty;
+    const done = !dirty && now !== null && allAccepted(now);
+    const key = failure ?? (dirty ? (leaving ? "leaving" : "unsaved") : done ? "done" : "");
+    if (key === bannerKey) {
+      return;
+    }
+    bannerKey = key;
+    if (failure !== null) {
+      bannerSlot.replaceChildren(noteBanner("fail", failure));
+    } else if (dirty) {
+      const of = folder;
+      bannerSlot.replaceChildren(
+        leaving && of !== null
+          ? actionBanner({
+              tone: "warn",
+              text: "Unsaved changes",
+              action: {
+                label: "Leave without saving",
+                variant: "quiet",
+                onPress: () => {
+                  window.location.hash = projectHash(of);
+                },
+              },
+            })
+          : noteBanner("warn", "Unsaved changes"),
+      );
+    } else if (done) {
+      const of = folder;
+      bannerSlot.replaceChildren(
+        actionBanner({
+          tone: "good",
+          text: "All positions accepted",
+          action: {
+            label: "Back to project",
+            variant: "primary",
+            onPress: () => {
+              if (of !== null) {
+                window.location.hash = projectHash(of);
+              }
+            },
+          },
+        }),
+      );
+    } else {
       bannerSlot.replaceChildren();
-    } else if (shown !== text) {
-      bannerSlot.replaceChildren(noteBanner(failure === null ? "warn" : "fail", text));
     }
   }
 
@@ -188,7 +251,8 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
     renderBanner();
     if (saved === null || now === null) {
       body.hidden = true;
-      save.disabled = true;
+      accept.disabled = true;
+      all.disabled = true;
       previous.disabled = true;
       next.disabled = true;
       return;
@@ -200,8 +264,9 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
     const held = saved;
     const positions = now;
     body.hidden = false;
-    meta.textContent = `${position.section} · ${String(selected + 1)}/${String(positions.sections.length)}`;
-    save.disabled = saving || !isDirty(held, positions);
+    meta.textContent = `${position.section} · ${String(selected + 1)}/${String(positions.sections.length)} · ${acceptedText(held)}`;
+    accept.disabled = saving || !isUnaccepted(held, positions, selected);
+    all.disabled = saving || !positions.sections.some((_row, index) => isUnaccepted(held, positions, index));
     previous.disabled = selected === 0;
     next.disabled = selected === positions.sections.length - 1;
     list.replaceChildren(
@@ -343,14 +408,19 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
     slice(SLICE_DELAY_MS);
   }
 
-  async function saveNow(): Promise<void> {
-    if (folder === null || now === null || saving) {
+  /**
+   * Accept one section as it stands, or every section when none is named,
+   * which saves whatever was changed with it. `moveOn` then shows the next
+   * section that is not accepted.
+   */
+  async function acceptNow(index: number | null, moveOn: boolean): Promise<void> {
+    if (folder === null || saved === null || now === null || saving) {
       return;
     }
     const asking = asked;
     saving = true;
     render();
-    const outcome = await shell.invoke("review.positions.set", saveParams(folder, now));
+    const outcome = await shell.invoke("review.positions.set", acceptParams(folder, saved, now, index));
     if (asking !== asked) {
       return;
     }
@@ -358,13 +428,18 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
     const answered = outcome.ok ? parsePositions(outcome.result) : null;
     if (answered === null) {
       failure = outcome.ok ? NOT_SAVED : failureSentence(outcome.error, NOT_SAVED);
-    } else {
-      failure = null;
-      saved = answered;
-      now = answered;
+      render();
+      return;
     }
-    render();
-    heading.focus();
+    failure = null;
+    saved = answered;
+    now = answered;
+    const next = moveOn ? nextUnaccepted(answered, selected) : selected;
+    if (next === selected) {
+      render();
+    } else {
+      select(next);
+    }
   }
 
   async function load(of: string): Promise<void> {
@@ -412,7 +487,13 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
       return;
     }
     event.preventDefault();
-    if ("section" in move) {
+    if ("accept" in move) {
+      if (saved !== null && isUnaccepted(saved, now, selected)) {
+        void acceptNow(selected, true);
+      } else {
+        select(nextUnaccepted(now, selected));
+      }
+    } else if ("section" in move) {
       select(selected + move.section);
     } else {
       const position = now.sections[selected];

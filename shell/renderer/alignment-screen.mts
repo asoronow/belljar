@@ -2,12 +2,14 @@ import type { InvokeOutcome, Params, ShellApi } from "../api.mjs";
 import {
   acceptAll,
   labelPixel,
+  neighbour,
   nextToReview,
   opacityOf,
   parseOutlines,
   parseReview,
   regionId,
   regionText,
+  reviewDone,
   reviewMark,
   reviewState,
   reviewSummary,
@@ -15,7 +17,7 @@ import {
   type ReviewSection,
   type Verdict,
 } from "./alignment-model.mjs";
-import { actionBanner, button, noteBanner, statusMark } from "./components.mjs";
+import { actionBanner, button, keyLegend, noteBanner, statusMark, wayBack } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { createLabelEditor } from "./label-editor.mjs";
@@ -63,7 +65,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Review alignment");
   const meta = el("p", { class: "screen__meta" });
-  const back = el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  const back = wayBack(() => editor.isDirty());
   const bannerSlot = el("div", { class: "banner-slot", role: "status", "aria-live": "polite" });
   const strip = el("ol", { class: "review-strip", "aria-label": "Sections" });
   const opacity = el("input", { type: "range", min: "0", max: "100", value: "70", id: "alignment-opacity", class: "review-opacity" });
@@ -102,6 +104,11 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       el("label", { class: "review-opacity__label", for: "alignment-opacity" }, "Outlines"),
       opacity,
       el("div", { class: "viewer-status" }, region),
+      keyLegend([
+        { keys: ["Space"], label: "Accept" },
+        { keys: ["F"], label: "Flag" },
+        { keys: ["←", "→"], label: "Section" },
+      ]),
       all,
     ),
     editor.bar,
@@ -110,7 +117,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   const element = el(
     "div",
     { class: "screen screen--stage" },
-    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta), back, editor.save),
+    el("div", { class: "screen__top" }, back, el("div", { class: "screen__title" }, heading, meta), editor.save),
     bannerSlot,
     strip,
     stage,
@@ -260,7 +267,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       );
       return;
     }
-    bannerSlot.replaceChildren();
+    tellDone();
     const { pyramid } = answer;
     shownSize = { width: pyramid.width, height: pyramid.height };
     stage.hidden = false;
@@ -328,6 +335,57 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       void select(next);
     } else {
       render();
+      if (reviewDone(sections)) {
+        tellDone();
+      }
+    }
+  }
+
+  /** With nothing else to tell, say that every aligned section was reviewed and lead back to the project. */
+  function tellDone(): void {
+    const at = folder;
+    if (noticed !== null) {
+      return;
+    }
+    if (at === null || !reviewDone(sections)) {
+      bannerSlot.replaceChildren();
+      return;
+    }
+    bannerSlot.replaceChildren(
+      actionBanner({
+        tone: "good",
+        text: "All sections reviewed",
+        action: {
+          label: "Back to project",
+          variant: "primary",
+          onPress: () => {
+            window.location.hash = projectHash(at);
+          },
+        },
+      }),
+    );
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    const target = event.target;
+    const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+    // The viewer moves its image with the arrow keys while it has the focus.
+    const viewing = target instanceof Node && viewer.element.contains(target);
+    if (selected === null || stage.hidden || typing || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.key === " ") {
+      event.preventDefault();
+      void say("accepted");
+    } else if (event.key === "f" || event.key === "F") {
+      event.preventDefault();
+      void say("flagged");
+    } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !viewing) {
+      event.preventDefault();
+      const to = neighbour(sections, selected, event.key === "ArrowLeft" ? -1 : 1);
+      if (to !== null && to !== selected) {
+        void select(to);
+      }
     }
   }
 
@@ -427,7 +485,11 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     open: (at) => {
       void load(at);
     },
+    shown: () => {
+      window.addEventListener("keydown", onKey);
+    },
     hidden: () => {
+      window.removeEventListener("keydown", onKey);
       asked += 1;
       folder = null;
       outlines = null;

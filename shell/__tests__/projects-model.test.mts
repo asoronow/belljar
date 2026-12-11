@@ -67,7 +67,7 @@ test("a status keeps the steps in the order the server gives them, with a label 
     parsed.steps.map((step) => step.label),
     ["Max projection", "Sharpen", "Estimate", "Align", "Detect", "Count"],
   );
-  assert.deepEqual(parsed.steps[0], { step: "max_projection", label: "Max projection", done: 10, failed: 0 });
+  assert.deepEqual(parsed.steps[0], { step: "max_projection", label: "Max projection", done: 10, failed: 0, total: 10 });
 });
 
 test("a step the app has no label for is shown by its name", () => {
@@ -93,8 +93,25 @@ test("a project is DONE when every step is done for every section", () => {
 });
 
 test("a project is FAILED when any section failed, whatever else is done", () => {
-  assert.equal(markOf(status([[10, 0], [9, 1]])).word, "FAILED");
+  assert.equal(markOf(status([[10, 0], [10, 0], [9, 1]])).word, "FAILED");
   assert.equal(markOf(status([...ALL_DONE.slice(0, 5), [9, 1]])).word, "FAILED");
+});
+
+test("a step that applies to no section, and sharpening, tell nothing of the state of a project", () => {
+  const flat = parseStatus({
+    name: "Brain 6",
+    section_count: 10,
+    steps: {
+      max_projection: { pending: 0, done: 0, failed: 0 },
+      sharpen: { pending: 0, done: 0, failed: 10 },
+      ...Object.fromEntries(["estimate", "align", "detect", "count"].map((step) => [step, { pending: 0, done: 10, failed: 0 }])),
+    },
+  });
+  assert.ok(flat !== null);
+
+  assert.equal(markOf(flat).word, "DONE");
+  assert.deepEqual(rowOf(RECENT, flat).track, ["done", "done", "done", "done"]);
+  assert.equal(markOf(status([[10, 0], [0, 0], [10, 0], [10, 0], [10, 0], [10, 0]])).word, "DONE");
 });
 
 test("a project is READY while nothing is done", () => {
@@ -115,8 +132,8 @@ test("a row shows the sections, a cell for each step and the step that comes nex
 
   assert.equal(row.name, "Brain 6");
   assert.equal(row.meta, "10 sections · Estimate next");
-  assert.deepEqual(row.track, ["done", "done", "partial", "empty", "empty", "empty"]);
-  assert.equal(row.trackLabel, "2 of 6 steps done");
+  assert.deepEqual(row.track, ["done", "partial", "empty", "empty", "empty"]);
+  assert.equal(row.trackLabel, "1 of 5 steps done");
   assert.equal(row.action, "open");
 });
 
@@ -127,7 +144,7 @@ test("a row names no next step for a project that is done, failed or not started
 });
 
 test("a step with a failed section shows as failed in the track", () => {
-  assert.deepEqual(rowOf(RECENT, status([[10, 0], [7, 3]])).track.slice(0, 3), ["done", "failed", "empty"]);
+  assert.deepEqual(rowOf(RECENT, status([[10, 0], [0, 0], [7, 3]])).track.slice(0, 3), ["done", "failed", "empty"]);
 });
 
 test("a project that is missing can be removed and not opened", () => {
@@ -235,7 +252,6 @@ test("the strip gives each step its done count and a mark", () => {
     strip.map((step) => [step.label, step.count, step.mark.word]),
     [
       ["Max projection", "10 / 10", "DONE"],
-      ["Sharpen", "4 / 10", "IN PROGRESS"],
       ["Estimate", "7 / 10", "FAILED"],
       ["Align", "0 / 10", "PENDING"],
       ["Detect", "0 / 10", "PENDING"],
