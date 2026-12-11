@@ -85,6 +85,9 @@ A section added to the configuration is kept only once it is named here.
 NOT_KEPT = (("estimation", "data_generation"),)
 """What lies inside a section that is kept and is not kept itself."""
 
+IGNORED = (("atlas", "use_legacy"),)
+"""Names a settings file may hold that are no settings: read as absent, and no problem."""
+
 Status = Literal["ok", "missing", "unreadable", "malformed", "newer_version", "invalid"]
 """What was found when the settings file was read."""
 
@@ -247,6 +250,8 @@ class UserSettings:
                 f"and this version reads schema {SCHEMA_VERSION})",
             )
             return
+        for fields in IGNORED:
+            _remove(values, list(fields))
         self.values, dropped = _valid(self._base, values)
         if dropped:
             self._found(

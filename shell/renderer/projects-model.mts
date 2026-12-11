@@ -1,6 +1,5 @@
-import { type InvokeOutcome, isRecord } from "../api.mjs";
+import { INVALID_PARAMS, type InvokeOutcome, isRecord } from "../api.mjs";
 import { isAgeRange, type AgeRange } from "../shared/ages.mjs";
-import { REFUSED_BY_SERVER } from "./failure.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
@@ -332,7 +331,7 @@ export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
  */
 export function standingAfter(outcome: InvokeOutcome): Exclude<Standing, null> {
   if (!outcome.ok) {
-    return outcome.error.kind === "failed" && outcome.error.code === REFUSED_BY_SERVER ? "unreadable" : "unknown";
+    return outcome.error.kind === "failed" && outcome.error.code === INVALID_PARAMS ? "unreadable" : "unknown";
   }
   return parseStatus(outcome.result) ?? "unknown";
 }

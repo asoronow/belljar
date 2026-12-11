@@ -1,4 +1,4 @@
-import { type InvokeOutcome, isRecord } from "../api.mjs";
+import { REQUEST_CANCELLED, type InvokeOutcome, isRecord } from "../api.mjs";
 import type { Region } from "./positions-model.mjs";
 import { NO_MARKS, NOTHING_DUE, stepLabelOf, type Due, type ReviewMarks } from "./projects-model.mjs";
 import { parsePyramid, type Pyramid } from "../shared/pyramid.mjs";
@@ -72,15 +72,12 @@ export interface SectionRoute {
 
 const SECTION_HASH = "#section/";
 
-/** The code a request is answered with when it is cancelled or a newer one takes its place. */
-export const CANCELLED_CODE = -32800;
-
 /**
  * Whether the server set a request aside, for a cancel or for a newer request
  * of the same query, which is no failure to tell the user of.
  */
 export function isSuperseded(outcome: InvokeOutcome): boolean {
-  return !outcome.ok && outcome.error.code === CANCELLED_CODE;
+  return !outcome.ok && outcome.error.code === REQUEST_CANCELLED;
 }
 
 /** How the tiles of a section stand, with their pyramid when they are ready. */

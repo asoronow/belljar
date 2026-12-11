@@ -1,8 +1,7 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 
-import type { InvokeOutcome, JobHandle, Params, RunMethod, ShellApi } from "../../api.mjs";
+import { REQUEST_CANCELLED, type InvokeOutcome, type JobHandle, type Params, type RunMethod, type ShellApi } from "../../api.mjs";
 import { runAfter, type Reported } from "../run-model.mjs";
-import { CANCELLED_CODE } from "../section-model.mjs";
 
 /** How many runs that ended are kept beside the ones under way. */
 const RECENT_LIMIT = 50;
@@ -43,7 +42,7 @@ export function isActive(job: Job): boolean {
 
 /** Whether a run ended because it was stopped. */
 export function wasCancelled(job: Job): boolean {
-  return job.outcome !== null && !job.outcome.ok && job.outcome.error.code === CANCELLED_CODE;
+  return job.outcome !== null && !job.outcome.ok && job.outcome.error.code === REQUEST_CANCELLED;
 }
 
 /** The runs under way, oldest first. */

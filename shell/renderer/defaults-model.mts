@@ -1,4 +1,4 @@
-import { type Failure, isRecord } from "../api.mjs";
+import { INVALID_PARAMS, type Failure, isRecord } from "../api.mjs";
 import { DEFAULTS_FIELDS, type DefaultsField, type FieldValue, type NumberField } from "../shared/defaults-fields.mjs";
 
 /** How the server found the file of the settings; anything but these two is a problem with it. */
@@ -174,7 +174,6 @@ export function readRefusal(message: string, keys: readonly string[]): Refusal {
 export const NOT_TAKEN = "Not a value this setting takes";
 /** Said beside a field whose change failed for a reason that is not of the field. */
 export const NOT_SAVED = "Not saved";
-const INVALID_PARAMS = -32602;
 
 function sentence(text: string): string {
   const trimmed = text.trim();

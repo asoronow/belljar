@@ -209,6 +209,15 @@ export interface Failure {
   readonly message: string;
 }
 
+/**
+ * The JSON-RPC code of params that do not fit the method: what the server and the main
+ * process refuse a request with, in a sentence written for the user.
+ */
+export const INVALID_PARAMS = -32602;
+
+/** The JSON-RPC code a request is answered with when it is cancelled or a newer one takes its place. */
+export const REQUEST_CANCELLED = -32800;
+
 /** How a request ended: its result, or the failure. */
 export type InvokeOutcome =
   | { readonly ok: true; readonly result: unknown }
