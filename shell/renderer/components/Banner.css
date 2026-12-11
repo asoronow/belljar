@@ -1,45 +1,73 @@
 /* Banner */
 
+/* A strip of one line: as high as its slot, whatever it tells. */
 .banner {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  min-height: 66px;
-  padding: 10px 12px 10px 16px;
+  gap: 10px;
+  height: var(--banner);
+  min-width: 0;
+  padding: 0 4px 0 12px;
   border: 1px solid var(--tone-line);
   border-left-width: 4px;
   border-radius: var(--corner);
   background: linear-gradient(90deg, var(--tone-tint) 0%, var(--tone-surface) 100%), var(--ground);
+  overflow: hidden;
 }
 
 .banner > .icon {
+  flex: none;
   color: var(--tone);
   stroke-width: 1.6;
 }
 
 .banner__text {
-  flex: 1 1 240px;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.banner > .mark {
+  flex: none;
+}
+
+/* The actions stand last, after the bar of a run. */
+.banner > .button {
+  flex: none;
+  order: 1;
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 .banner__detail {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .banner__percent {
+  flex: none;
   min-width: 4ch;
   color: var(--tone);
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
   text-align: right;
 }
 
 .banner__bar {
-  flex: 1 1 100%;
+  flex: 0 1 180px;
+  min-width: 48px;
   appearance: none;
   height: 8px;
   border: 1px solid var(--quiet-line);
@@ -71,6 +99,34 @@
   .banner__bar:indeterminate {
     animation: banner-bar-crossing 1.6s linear infinite;
   }
+}
+
+/* The slot keeps the height of a banner with or without one in it. */
+.banner-slot {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  height: var(--banner);
+}
+
+.banner-slot[data-collapses] {
+  height: auto;
+}
+
+/* What Details opens: the whole of what a banner tells, beside it and over the page. */
+.banner-details {
+  max-width: min(480px, calc(100vw - 32px));
+  max-height: min(360px, var(--radix-popover-content-available-height));
+  padding: 10px 12px;
+  overflow-y: auto;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--well);
+  box-shadow: var(--raised);
+  color: var(--cream);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .banner-slot__note {

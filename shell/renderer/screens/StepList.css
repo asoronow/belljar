@@ -96,7 +96,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  padding: 10px 16px;
+  padding: 8px 0;
+}
+
+.failures__row + .failures__row {
   border-top: 1px solid var(--row-line);
 }
 

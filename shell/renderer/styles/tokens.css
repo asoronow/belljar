@@ -46,6 +46,7 @@
 
   --corner: 2px;
   --control: 44px;
+  --banner: 40px;
   --raised: inset 0 1px 0 rgba(236, 226, 204, 0.06), 0 10px 24px rgba(0, 0, 0, 0.32);
   --recessed: inset 0 2px 4px rgba(0, 0, 0, 0.45);
   --focus: 0 0 0 2px var(--ground), 0 0 0 4px var(--cream);

@@ -27,8 +27,7 @@
     flex: none;
   }
 
-  .screen--project > .panel > .image-list,
-  .screen--project > .panel > .failures {
+  .screen--project > .panel > .image-list {
     flex: 0 1 auto;
     min-height: 64px;
     max-height: none;
