@@ -139,11 +139,9 @@ export interface EnvironmentStatus {
 
 /**
  * The stages of a build of the environment, in their order. A build names
- * the stage it is at in the message of each report of its progress, followed
- * where the stage counts something by how much of it is done and how much
- * there is: `download 1048576 21924000` in bytes, `install 37 92` in packages.
+ * the stage it is at in the message of each report of its progress.
  */
-export const BUILD_STAGES = ["download", "unpack", "create", "install", "verify", "switch"] as const;
+export const BUILD_STAGES = ["create", "install", "verify"] as const;
 export type BuildStage = (typeof BUILD_STAGES)[number];
 
 /**

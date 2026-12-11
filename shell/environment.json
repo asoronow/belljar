@@ -6,7 +6,6 @@
     "darwin-arm64": {
       "interpreter": {
         "file": "cpython-3.12.16+20261208-aarch64-apple-darwin-install_only.tar.gz",
-        "size": 22448773,
         "sha256": "2489be68bae32f9537f3eea1942f975db9dde5d7b75da35e94adca97657e3c90"
       },
       "locks": {
@@ -20,7 +19,6 @@
     "linux-x64": {
       "interpreter": {
         "file": "cpython-3.12.16+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz",
-        "size": 59022858,
         "sha256": "806a07aa04d11dc3d630be26c1b17b282a87b306044dd5c21adaea0a43f05998"
       },
       "locks": {
@@ -34,7 +32,6 @@
     "linux-arm64": {
       "interpreter": {
         "file": "cpython-3.12.16+20261208-aarch64-unknown-linux-gnu-install_only.tar.gz",
-        "size": 46656057,
         "sha256": "6726c9862595a65f3747d0fee00c94a4be6c2279a594cd164805bca3b8d25dea"
       },
       "locks": {
@@ -48,7 +45,6 @@
     "win32-x64": {
       "interpreter": {
         "file": "cpython-3.12.16+20261208-x86_64-pc-windows-msvc-install_only.tar.gz",
-        "size": 47501196,
         "sha256": "a5cba4b190026e24b39c7c86393158f3efb13650ae082620470fdc8cdab7bd74"
       },
       "locks": {

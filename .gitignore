@@ -146,3 +146,6 @@ shell/**/*.mjs
 shell/**/*.cjs
 shell/renderer/generated/
 shell/renderer/app.js
+
+# Fetched by scripts/vendor-uv.mjs when the app is packaged
+/vendor/

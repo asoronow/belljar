@@ -56,6 +56,7 @@ for (const dropped of [
   "/csv/structure_map.pkl",
   "/legacy_atlas.nrrd",
   "/scripts/vendor-fonts.mjs",
+  "/vendor/uv/darwin-arm64/uv",
   "/docs/belljar_guide.pdf",
   "/.github/workflows/ci.yml",
   "/.claude",

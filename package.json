@@ -17,6 +17,7 @@
     "lock:environment": "npm run compile && node shell/tools/lock-environment.mjs",
     "test:real": "npm run compile && BELLJAR_REAL_SERVER=1 node --test --test-timeout=300000 shell/__tests__/real-server.test.mjs",
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
+    "vendor:uv": "node scripts/vendor-uv.mjs",
     "start": "electron-forge start",
     "package": "electron-forge package",
     "make": "electron-forge make",

@@ -296,7 +296,7 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
       const build = parseBuild(progress);
       if (state.environment?.state === "building" && build !== null) {
         const at = now();
-        const moved = build.stage !== state.build?.stage || (build.counted === null) !== (state.build.counted === null);
+        const moved = build.stage !== state.build?.stage;
         set({ build, heard: at, now: at, ...(moved ? { since: at } : {}) });
       }
     } else if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {

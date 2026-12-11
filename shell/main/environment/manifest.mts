@@ -7,12 +7,9 @@ import { isRecord } from "../../api.mjs";
 export const BUCKET_URL = "https://storage.googleapis.com/belljar_updates";
 export const ENVIRONMENT_URL = `${BUCKET_URL}/environment`;
 
-/** The largest interpreter archive that is downloaded. */
-export const ARCHIVE_SIZE_LIMIT = 512 * 1024 * 1024;
-
+/** An archive of an interpreter, named as the standalone builds of Python name theirs. */
 export interface Archive {
   readonly file: string;
-  readonly size: number;
   readonly sha256: string;
 }
 
@@ -42,6 +39,8 @@ const VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
+const ARCHIVE_NAME = /^cpython-(\d+)\.(\d+)\.(\d+)\+(\d+)-(aarch64|x86_64)-[a-z]+-(darwin|linux|windows)(?:-[a-z]+)?-install_only\.tar\.gz$/;
+
 export function isVersion(value: unknown): value is string {
   return typeof value === "string" && VERSION.test(value) && !value.includes("..");
 }
@@ -60,11 +59,7 @@ function archive(raw: unknown): Archive | null {
   }
   const file = fileName(raw["file"]);
   const hash = sha256(raw["sha256"]);
-  const size = raw["size"];
-  if (file === null || hash === null || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > ARCHIVE_SIZE_LIMIT) {
-    return null;
-  }
-  return { file, size, sha256: hash };
+  return file === null || hash === null || !ARCHIVE_NAME.test(file) ? null : { file, sha256: hash };
 }
 
 function wheelIndex(value: unknown): string | null | undefined {
@@ -145,4 +140,38 @@ export function planOf(manifest: Manifest, platform: string, arch: string, nvidi
 /** The address of an archive under a base address, its name written as one segment. */
 export function archiveUrl(baseUrl: string, file: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(file)}`;
+}
+
+/**
+ * An archive as `uv` is told of an interpreter it may download: the version
+ * to ask it for, and the list that holds this one download at its address.
+ *
+ * @throws When the file is not named as a standalone build is.
+ */
+export function interpreterListing(archive: Archive, url: string): { readonly version: string; readonly listing: Readonly<Record<string, unknown>> } {
+  const [, major, minor, patch, build, family, os] = ARCHIVE_NAME.exec(archive.file) ?? [];
+  if (major === undefined || family === undefined || os === undefined) {
+    throw new Error(`${archive.file} is not named as an interpreter archive is`);
+  }
+  const version = `${major}.${String(minor)}.${String(patch)}`;
+  const libc = os === "linux" ? "gnu" : "none";
+  return {
+    version,
+    listing: {
+      [`cpython-${version}-${os}-${family}-${libc}`]: {
+        name: "cpython",
+        arch: { family, variant: null },
+        os,
+        libc,
+        major: Number(major),
+        minor: Number(minor),
+        patch: Number(patch),
+        prerelease: "",
+        url,
+        sha256: archive.sha256,
+        variant: null,
+        build,
+      },
+    },
+  };
 }
