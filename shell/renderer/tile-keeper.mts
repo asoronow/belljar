@@ -202,6 +202,7 @@ export function createTileKeeper(base: ShellApi): TileKeeper {
         return job;
       },
       onServerState: (listener) => base.onServerState(listener),
+      onLog: (listener) => base.onLog(listener),
     },
     keep,
     waiting: (folder, stem) => kept.get(folder)?.wanting.includes(stem) === true,

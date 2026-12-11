@@ -16,6 +16,7 @@ export const CHANNELS = {
   cancel: "belljar:cancel",
   progress: "belljar:progress",
   serverState: "belljar:server-state",
+  log: "belljar:log",
 } as const;
 
 /**
@@ -86,6 +87,8 @@ export const SERVER_METHODS = [
   "view.regions",
   "review.detections.get",
   "log.get",
+  "log.follow",
+  "log.unfollow",
 ] as const;
 
 /** The methods of the server that run as jobs, which the window may cancel once it started them. */
@@ -218,6 +221,11 @@ export interface ShellApi {
   run(method: RunMethod, params?: Params): JobHandle;
   /** The listener is first called with the state at the time of subscribing. */
   onServerState(listener: (status: ServerStatus) => void): Unsubscribe;
+  /**
+   * The listener is called with the lines the server logs while it is
+   * followed (`log.follow`), a burst at a time, each time as `log.get` answers.
+   */
+  onLog(listener: (answer: unknown) => void): Unsubscribe;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

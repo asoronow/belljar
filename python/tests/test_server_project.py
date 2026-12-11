@@ -609,6 +609,29 @@ def test_log_gives_the_lines_of_the_session_that_follow_a_cursor(
     assert _result(client, "log.get", {"after": second["cursor"]})["lines"] == []
 
 
+def test_log_lines_are_sent_while_the_log_is_followed_and_not_after(
+    client: Client, aligned: Path
+) -> None:
+    (aligned.parent / "raw" / "s1.png").unlink()
+    section = {"project": str(aligned), "section": "s1"}
+    cursor = _result(client, "log.get", {})["cursor"]
+
+    _result(client, "log.follow", {"after": cursor})
+    _result(client, "review.labels.set", {**section, "edits": [ERASE_B]})
+    early = [sent for sent in client.notifications if sent["method"] == "log"]
+    told = early[0] if early else client.read()
+    _result(client, "log.unfollow", {})
+    _result(client, "review.labels.set", {**section, "edits": []})
+    client.end_input()
+    client.wait_until_stopped()
+
+    assert told["method"] == "log" and told["params"]["cursor"] == cursor + 1
+    [line] = told["params"]["lines"]
+    assert line["level"] == "WARNING"
+    assert "The pictures of the labels of s1 cannot be written" in line["message"]
+    client.assert_nothing_more_was_written()
+
+
 @pytest.mark.parametrize(
     "edit",
     [
