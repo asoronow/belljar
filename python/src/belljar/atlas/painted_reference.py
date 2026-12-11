@@ -39,7 +39,7 @@ _INTENSITIES = "data/allen_ccfv3_2022_nissl_by_structure.json"
 
 @lru_cache(maxsize=1)
 def structure_intensities() -> Mapping[int, float]:
-    """The mean adult Nissl intensity of every structure that has one, by structure id."""
+    """Return the mean adult Nissl intensity of every structure that has one, by structure id."""
     text = resources.files("belljar.atlas").joinpath(_INTENSITIES).read_text(encoding="utf-8")
     return MappingProxyType(
         {int(structure_id): float(mean) for structure_id, mean in json.loads(text).items()}

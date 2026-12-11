@@ -1,16 +1,17 @@
 """Slices of a 3D atlas volume, by the two tilt models an alignment can be stated in.
 
-    rotation  The slice is a plane through the stated position at the centre
-              of the image, turned by a 3D rotation built from the three
-              angles. The reference is interpolated between voxels.
-    linear    The plane is ``z = position + column * tan(x_angle) +
-              row * tan(y_angle)``, with the stated position at the corner of
-              the image, and every pixel is taken from the nearest plane.
-              Alignments made in the desktop app are stated in this model.
+- **rotation**: The slice is a plane through the stated position at the
+  centre of the image, turned by a 3D rotation built from the three angles.
+  The reference is interpolated between voxels.
+- **linear**: The plane is
+  ``z = position + column * tan(x_angle) + row * tan(y_angle)``, with the
+  stated position at the corner of the image, and every pixel is taken from
+  the nearest plane. Alignments made in the desktop app are stated in this
+  model.
 
 The same position and angles give another plane under each model, so an
 alignment says which one its numbers are in:
-:attr:`belljar.types.SliceAlignment.tilt_model`.
+`belljar.types.SliceAlignment.tilt_model`.
 """
 
 from __future__ import annotations
@@ -36,22 +37,21 @@ def slice_3d_volume(
     """Extract an oblique 2D slice from a 3D volume using full 3D rotation.
 
     Args:
-        volume: 3D numpy array with shape (Z, Y, X).
+        volume: Volume with the axes (Z, Y, X).
         z_position: Position along the z-axis (AP position) for the slice center.
         x_angle: Tilt around the X axis in degrees.
         y_angle: Tilt around the Y axis in degrees.
         z_angle: In-plane rotation in degrees.
-        order: Interpolation order. Use 0 for annotation volumes (nearest-neighbor
-               preserves label integrity) and 1 for atlas images (linear interpolation
-               eliminates aliasing).
+        order: Interpolation order. Use 0 for annotation volumes
+            (nearest-neighbor preserves label integrity) and 1 for atlas
+            images (linear interpolation eliminates aliasing).
 
     Returns:
-        2D numpy array of the extracted slice.
+        The extracted slice, of shape (Y, X).
     """
     z_dim, y_dim, x_dim = volume.shape
     center = np.array([z_position, y_dim / 2.0, x_dim / 2.0])
 
-    # Create 2D coordinate grid centered at origin
     y_coords, x_coords = np.meshgrid(
         np.arange(y_dim, dtype=np.float64) - y_dim / 2.0,
         np.arange(x_dim, dtype=np.float64) - x_dim / 2.0,
@@ -59,17 +59,15 @@ def slice_3d_volume(
     )
     z_coords = np.zeros_like(y_coords)
 
-    # Stack into (N, 3) array of [z, y, x] points
+    # Points are rows of [z, y, x].
     points = np.stack(
         [z_coords.ravel(), y_coords.ravel(), x_coords.ravel()],
         axis=1,
     )
 
-    # Apply 3D rotation
     rot = Rotation.from_euler("xyz", [x_angle, y_angle, z_angle], degrees=True)
     rotated_points = rot.apply(points)
 
-    # Translate to volume coordinates
     sampling_coords = rotated_points + center
 
     # Clamp to volume bounds to avoid edge artifacts
@@ -78,7 +76,6 @@ def slice_3d_volume(
             sampling_coords[:, dim_idx], 0, dim_size - 1
         )
 
-    # Sample from volume
     slice_2d = map_coordinates(
         volume,
         sampling_coords.T,

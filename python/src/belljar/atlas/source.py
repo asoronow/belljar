@@ -221,7 +221,7 @@ class AtlasSource(ABC):
                 the left of a slice as it is shown, "R" for the half on its right.
 
         Returns:
-            Tuple of (reference, annotation) volumes.
+            The reference volume and the annotation volume.
 
         Raises:
             ValueError: If the reference is painted.

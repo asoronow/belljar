@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 
 def nearest_index(size: int, source_size: int) -> NDArray[np.intp]:
-    """The pixel of a row or column each pixel of a resized one reads.
+    """Return the pixel of a row or column each pixel of a resized one reads.
 
     A pixel ``i`` reaches from ``i`` to ``i + 1`` and has its centre at
     ``i + 0.5``; the centre of pixel ``i`` of ``size`` falls in the pixel

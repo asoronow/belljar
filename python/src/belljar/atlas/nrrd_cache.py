@@ -4,20 +4,19 @@ A gzip stream cannot be memory-mapped, and decoding a whole atlas volume on
 every start costs its full size in memory. So a volume is decoded once into
 an uncompressed ``.npy`` file in a cache directory and mapped from there.
 
-    layout     An NRRD stream runs with its first axis fastest. The cache is
-               written with the first axis slowest, so that ``volume[i]``, a
-               coronal plane of an atlas, is one contiguous run of the file
-               and slicing it reads that plane and nothing else.
-    decoding   Turning the stream's order into the cache's takes the whole
-               volume, which is not held: the stream is decoded once per
-               block of planes, each pass keeping the planes of its block and
-               writing them out in order.
-    key        A cache file carries the SHA-256 of its source in its name, so
-               a source with another content never finds the cache of the
-               old one, and the layout of its voxels, so a file written in
-               another layout is never read as this one.
-    writing    A cache is written under a name ending in ``.part`` and takes
-               its name only when it is complete and on disk.
+- **layout**: An NRRD stream runs with its first axis fastest. The cache is
+  written with the first axis slowest, so that ``volume[i]``, a coronal plane
+  of an atlas, is one contiguous run of the file and slicing it reads that
+  plane and nothing else.
+- **decoding**: Turning the stream's order into the cache's takes the whole
+  volume, which is not held: the stream is decoded once per block of planes,
+  each pass keeping the planes of its block and writing them out in order.
+- **key**: A cache file carries the SHA-256 of its source in its name, so a
+  source with another content never finds the cache of the old one, and the
+  layout of its voxels, so a file written in another layout is never read as
+  this one.
+- **writing**: A cache is written under a name ending in ``.part`` and takes
+  its name only when it is complete and on disk.
 """
 
 from __future__ import annotations
@@ -136,12 +135,12 @@ def read_volume_header(path: Path) -> VolumeHeader:
 
 
 def cache_path(source: Path, sha256: str, cache_dir: Path) -> Path:
-    """Where the decoded volume of a source file with this SHA-256 is cached."""
+    """Return where the decoded volume of a source file with this SHA-256 is cached."""
     return cache_dir / f"{source.stem}.{sha256}.{_LAYOUT}.npy"
 
 
 def is_cached(source: Path, sha256: str, cache_dir: Path) -> bool:
-    """Whether the decoded volume of a source file with this SHA-256 is in the cache.
+    """Tell whether the decoded volume of a source file with this SHA-256 is in the cache.
 
     Only the cache file is looked at, so the answer does not need the source
     to be there. Nothing is decoded or written.

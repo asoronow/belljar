@@ -48,7 +48,7 @@ _STRUCTURES = "data/allen_ccfv3_2022_structures.json"
 
 
 def load_structure_map() -> dict[int, dict[str, Any]]:
-    """The structures of the 2022 Allen CCFv3 annotation, by id.
+    """Return the structures of the 2022 Allen CCFv3 annotation, by id.
 
     Returns:
         Structure id -> ``name``, ``acronym``, ``color`` as an RGB tuple and

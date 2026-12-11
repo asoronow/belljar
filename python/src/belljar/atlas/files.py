@@ -5,7 +5,7 @@ Nissl reference images on the same grid, or with the reference painted from
 the annotation, which has no file. Each file is registered with its
 name, the file it is stored as, the URL it is downloaded from, its SHA-256,
 its size and its licence. Checking a file against its registration and
-fetching a missing one are done by :mod:`belljar.io.verified_files`.
+fetching a missing one are done by `belljar.io.verified_files`.
 
 The files are kept where the desktop app keeps them, in ``nrrd`` under the
 Belljar home directory, so a file the desktop app has already downloaded is
@@ -99,12 +99,12 @@ REFERENCE_FILES: dict[str, AtlasFile] = {
 ATLAS_FILES = (ANNOTATION_2022, AVERAGED_NISSL, SINGLE_BRAIN_NISSL)
 
 def is_file_atlas(atlas: AtlasConfig) -> bool:
-    """Whether the configured atlas is the one kept as files, and not one of BrainGlobe's."""
+    """Tell whether the configured atlas is the one kept as files, not one of BrainGlobe's."""
     return atlas.selected_atlas_name == ALLEN_CCFV3_2022_ATLAS
 
 
 def reference_name(atlas: AtlasConfig) -> str:
-    """The name of the reference image the configuration selects, with the default resolved.
+    """Return the name of the reference image the configuration selects, the default resolved.
 
     Raises:
         ValueError: If the configured atlas is one of BrainGlobe's, which
@@ -125,16 +125,16 @@ def reference_name(atlas: AtlasConfig) -> str:
 
 
 def reference_file(atlas: AtlasConfig) -> AtlasFile | None:
-    """The reference image file the configuration selects; None for the painted reference.
+    """Return the reference image file the configuration selects; None for the painted one.
 
     Raises:
-        ValueError: As :func:`reference_name` raises it.
+        ValueError: As `reference_name` raises it.
     """
     return REFERENCE_FILES.get(reference_name(atlas))
 
 
 def required_atlas_files(atlas: AtlasConfig) -> tuple[AtlasFile, ...]:
-    """The files the configured atlas is read from: the annotation, then the reference chosen.
+    """Return the files the configured atlas is read from: the annotation, then the reference.
 
     The annotation alone with the painted reference. None for a BrainGlobe
     atlas, which fetches and keeps its own files.

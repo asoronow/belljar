@@ -20,7 +20,7 @@ __all__ = ["Region", "RegionHierarchy", "is_layer", "layer_parents"]
 
 
 def is_layer(name: str) -> bool:
-    """Whether a region is a layer of the area above it, going by its name."""
+    """Tell whether a region is a layer of the area above it, going by its name."""
     return "layer" in name.lower()
 
 
@@ -142,7 +142,7 @@ class RegionHierarchy:
         }
 
     def region_of_label(self, label: int) -> Region | None:
-        """The region a pixel or a cell with this label counts under first.
+        """Return the region a pixel or a cell with this label counts under first.
 
         Returns:
             The region of the label, or the one a layer is reported under;
@@ -152,6 +152,6 @@ class RegionHierarchy:
         return None if reported_as is None else self.regions[reported_as]
 
     def region_of_acronym(self, acronym: str) -> Region | None:
-        """The region the structure with this acronym counts under first; None without one."""
+        """Return the region the structure with this acronym counts under; None without one."""
         structure_id = self._id_of_acronym.get(acronym)
         return None if structure_id is None else self.region_of_label(structure_id)
