@@ -45,6 +45,7 @@ export interface DetectionsState {
   select(stem: string): Promise<void>;
   /** Show the detected section before or after the chosen one. */
   step(by: -1 | 1): void;
+  /** Show the cells of another of the channels with detections. */
   showChannel(channel: number): void;
   /** Build the tiles of the chosen section and show it once they are there. */
   buildTiles(): void;

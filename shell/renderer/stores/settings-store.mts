@@ -59,7 +59,7 @@ export function createSettingsStore(shell: Pick<ShellApi, "invoke">): SettingsSt
             if (defaults === null) {
               return { kind: "failed", problem: NOT_SAVED };
             }
-            // Whether this is a set, a reset or nothing is decided now, and not when it was asked for.
+            // Whether this is a set, a reset or nothing is decided when its turn in the queue comes, not when it is asked for.
             const wanted = value === "default" ? defaults.defaults[key] : value;
             const change = wanted === undefined ? null : changeOf(defaults, key, wanted);
             if (change === null) {
