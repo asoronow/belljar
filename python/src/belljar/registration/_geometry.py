@@ -1,4 +1,4 @@
-"""Input checks, masks and distances shared by the evaluation measures."""
+"""Masks and distances shared by the measures of a registered section."""
 
 from __future__ import annotations
 
@@ -17,37 +17,6 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 _NEIGHBOURHOOD = np.ones((3, 3), np.uint8)
-
-
-def require_images(*, tissue: NDArray | None = None, **images: NDArray | None) -> None:
-    """Check the image arguments of a measure before any work is done.
-
-    Args:
-        tissue: The section image, when the measure takes one.
-        **images: Every other image argument by its parameter name; None for
-            an optional one that was not given.
-
-    Raises:
-        ValueError: If an argument is not a numpy array or not 2-D, if two
-            arguments differ in shape, or if the section is not uint8.
-    """
-    first_name = ""
-    first_shape: tuple[int, ...] = ()
-    for name, image in {"tissue": tissue, **images}.items():
-        if image is None:
-            continue
-        if not isinstance(image, np.ndarray):
-            raise ValueError(f"{name} must be a numpy array, got {type(image).__name__}")
-        if image.ndim != 2:
-            raise ValueError(f"{name} must be a 2-D image, got shape {image.shape}")
-        if not first_name:
-            first_name, first_shape = name, image.shape
-        elif image.shape != first_shape:
-            raise ValueError(
-                f"{name} has shape {image.shape} but {first_name} has shape {first_shape}"
-            )
-    if tissue is not None and tissue.dtype != np.uint8:
-        raise ValueError(f"tissue must be a uint8 image, got {tissue.dtype}")
 
 
 def disc(radius: int) -> NDArray[np.uint8]:
