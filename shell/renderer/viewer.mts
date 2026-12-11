@@ -1,6 +1,5 @@
 import OpenSeadragon from "openseadragon";
 
-import { el } from "./dom.mjs";
 import {
   MAX_SCALE,
   MIN_SHARE,
@@ -105,6 +104,15 @@ export interface Viewer {
 }
 
 let made = 0;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Readonly<Record<string, string>> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    element.setAttribute(name, value);
+  }
+  element.append(...children);
+  return element;
+}
 
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;

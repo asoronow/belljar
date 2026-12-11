@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 
 import type { ShellApi } from "../api.mjs";
 import { App } from "./frame/App.js";
-import { createLegacyScreens } from "./frame/legacy.mjs";
 import { createAppStore } from "./stores/app-store.mjs";
 import { StoresProvider, type Stores } from "./stores/context.js";
 import { createJobsStore } from "./stores/jobs-store.mjs";
@@ -62,11 +61,10 @@ if (root !== null) {
     ),
     positions: createPositionsStore(shell),
   };
-  const legacy = createLegacyScreens(keeper);
   createRoot(root).render(
     <StrictMode>
       <StoresProvider stores={stores}>
-        <App legacy={legacy} keeper={keeper} />
+        <App keeper={keeper} />
       </StoresProvider>
     </StrictMode>,
   );

@@ -24,13 +24,6 @@
   position: relative;
 }
 
-/* The host of a hand-written screen takes no box of its own, so the screen is laid
-   out as the view itself. */
-
-.legacy-screen {
-  display: contents;
-}
-
 @media (max-width: 760px) {
   .frame {
     flex-direction: column;

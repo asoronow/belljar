@@ -110,3 +110,7 @@
 .image-list__failure:empty {
   display: none;
 }
+
+a.image-list__row:hover {
+  background: var(--quiet);
+}
