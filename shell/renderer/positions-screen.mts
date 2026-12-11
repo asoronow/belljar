@@ -1,5 +1,5 @@
 import type { ShellApi } from "../api.mjs";
-import { actionBanner, button, keyLegend, noteBanner, statusMark, wayBack } from "./components.mjs";
+import { actionBanner, button, choiceGroup, keyLegend, noteBanner, regionTagOf, statusMark, wayBack } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { isRecord } from "./json.mjs";
@@ -14,10 +14,12 @@ import {
   nextUnaccepted,
   parsePositions,
   positionMark,
+  REGION_CHOICES,
   sliceParams,
   withAngle,
   withAp,
   withLinked,
+  withRegion,
   type Axis,
   type Positions,
   type Range,
@@ -157,6 +159,10 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
   linked.addEventListener("change", () => {
     edit((positions) => withLinked(positions, selected, linked.checked));
   });
+  const region = choiceGroup("positions-region", REGION_CHOICES, (chosen) => {
+    edit((positions) => withRegion(positions, selected, chosen));
+  });
+  region.element.classList.add("positions__region");
   const body = el(
     "div",
     { class: "positions", hidden: "" },
@@ -174,6 +180,8 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
           { class: "dial dial--check" },
           linked,
           el("label", { for: "positions-linked" }, "Same angles for all sections"),
+          el("span", { id: "positions-region", class: "visually-hidden" }, "Part of the brain in the section"),
+          region.element,
           keyLegend([
             { keys: ["Space"], label: "Accept" },
             { keys: ["←", "→"], label: "Section" },
@@ -278,6 +286,7 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
           { type: "button", class: "position-row", ...(index === selected ? { "aria-current": "true" } : {}) },
           statusMark(positionMark(held, positions, index), "bare"),
           el("span", { class: "position-row__name" }, row.section),
+          regionTagOf(row.region),
         );
         item.addEventListener("click", () => {
           select(index);
@@ -290,6 +299,7 @@ export function createPositionsScreen(shell: ShellApi, keeper: TileKeeper): Posi
     tiltY.set(position.angleY, positions.angleRange);
     tiltX.set(position.angleX, positions.angleRange);
     linked.checked = position.linked;
+    region.select(position.region);
   }
 
   function drawAtlas(reference: ImageBitmap, outlines: ImageBitmap | null): void {

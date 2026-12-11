@@ -148,8 +148,17 @@ def write_estimates(folder: Path, stems: list[str]) -> Path:
     return path
 
 
-def _position(section: str, ap: float, x: float = 2.0, y: float = -1.5) -> dict[str, Any]:
-    return {"section": section, "ap": ap, "angle_x": x, "angle_y": y, "angles_linked": True}
+def _position(
+    section: str, ap: float, x: float = 2.0, y: float = -1.5, region: str = "A"
+) -> dict[str, Any]:
+    return {
+        "section": section,
+        "ap": ap,
+        "angle_x": x,
+        "angle_y": y,
+        "angles_linked": True,
+        "region": region,
+    }
 
 
 class TestProject:
@@ -381,11 +390,34 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
     }
 
 
+def test_set_writes_the_region_of_a_section_and_get_returns_it(
+    client: Client, folder: Path
+) -> None:
+    write_estimates(folder, ["s1", "s2"])
+    untouched = (folder / "estimates" / "s2.json").read_bytes()
+
+    answered = _result(
+        client,
+        "review.positions.set",
+        {"folder": str(folder), "sections": [_position("s1", 400.0, region="NC")]},
+    )
+
+    assert [(row["region"], row["source"]) for row in answered["sections"]] == [
+        ("NC", "estimated"),
+        ("A", "estimated"),
+    ]
+    assert answered == _result(client, "review.positions.get", {"folder": str(folder)})
+    placed = json.loads(estimate_file(Project.open(folder), "s1").read_text())["alignment"]
+    assert (placed["region"], placed["anchoring_vectors"]) == ("NC", {"ox": 1.0})
+    assert (folder / "estimates" / "s2.json").read_bytes() == untouched
+
+
 @pytest.mark.parametrize(
     ("sections", "said"),
     [
         ([_position("s1", 1e9)], "outside the brain"),
         ([_position("s1", 400.0, 31.0)], "beyond 30"),
+        ([_position("s1", 400.0, region="cortex")], "region"),
     ],
 )
 def test_set_refuses_what_does_not_fit_and_writes_nothing(

@@ -17,7 +17,7 @@ import {
   type ReviewSection,
   type Verdict,
 } from "./alignment-model.mjs";
-import { actionBanner, button, keyLegend, noteBanner, statusMark, wayBack } from "./components.mjs";
+import { actionBanner, button, keyLegend, noteBanner, regionTagOf, statusMark, wayBack } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { createLabelEditor } from "./label-editor.mjs";
@@ -189,7 +189,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
           },
           thumbnails.of(section.stem, section.aligned),
           statusMark(reviewMark(section), "bare"),
-          el("span", { class: "review-strip__name" }, section.stem),
+          el("span", { class: "review-strip__name" }, section.stem, regionTagOf(section.region)),
         );
         if (section.aligned) {
           cell.addEventListener("click", () => {

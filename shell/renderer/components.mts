@@ -1,4 +1,5 @@
 import { el, icon, type Child } from "./dom.mjs";
+import { regionTag } from "./positions-model.mjs";
 import type { IconName, Mark, Tile, Tone } from "./setup-model.mjs";
 
 /** A fixed status: an icon and one word, coloured by its tone. */
@@ -123,6 +124,12 @@ export function noteBanner(tone: Extract<Tone, "fail" | "warn">, text: string): 
     icon(tone === "fail" ? "cross" : "alert", 18),
     el("span", { class: "banner__text" }, text),
   );
+}
+
+/** The fixed tag of a section that shows only part of its atlas slice; nothing for one that shows all of it. */
+export function regionTagOf(region: unknown): HTMLElement | null {
+  const word = regionTag(region);
+  return word === null ? null : el("span", { class: "region-tag" }, word);
 }
 
 export interface ChoiceOption<Value extends string> {

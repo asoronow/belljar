@@ -21,10 +21,12 @@ import {
   positionMark,
   positionsFolderOfHash,
   positionsHash,
+  regionTag,
   sliceParams,
   withAngle,
   withAp,
   withLinked,
+  withRegion,
   type Positions,
 } from "../renderer/positions-model.mjs";
 import { parseStatus } from "../renderer/projects-model.mjs";
@@ -35,7 +37,7 @@ const FAKE_SERVER = join(import.meta.dirname, "fake-server.mjs");
 const FIXTURE = join(import.meta.dirname, "fixtures", "project-contract.json");
 
 function row(section: string, ap: number, more: Record<string, unknown> = {}): Record<string, unknown> {
-  return { section, ap, angle_x: 2, angle_y: -1.5, angles_linked: true, hemisphere: "W", tilt_model: "rotation", source: "estimated", ...more };
+  return { section, ap, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "A", hemisphere: "W", tilt_model: "rotation", source: "estimated", ...more };
 }
 
 function three(): Positions {
@@ -57,7 +59,7 @@ test("the answers of the real server are read as positions", async () => {
     ["s3", 500, true, false],
   ]);
   assert.deepEqual([got?.apRange, got?.angleRange], [[1, 1319], [-30, 30]]);
-  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true });
+  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, region: "C", hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true });
   const status = parseStatus(answers["project.status"]);
   assert.ok(status !== null);
   assert.equal(hasEstimates(status), false);
@@ -97,6 +99,22 @@ test("an angle is that of every section that shares it, and of one section that 
   assert.deepEqual(back.sections[1], { ...others.sections[0], section: "s2", ap: 450 });
 });
 
+test("the region of a section is an edit to save, sent with its position and with the slice asked for", () => {
+  const saved = three();
+  const now = withRegion(saved, 1, "NC");
+
+  assert.equal(isDirty(saved, now), true);
+  assert.equal(positionMark(saved, now, 1).word, "UNSAVED");
+  assert.deepEqual(acceptParams("/data/brain", saved, now, 0)["sections"], [
+    { section: "s1", ap: 400, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "A" },
+    { section: "s2", ap: 450, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "NC" },
+  ]);
+  const second = now.sections[1];
+  assert.ok(second !== undefined);
+  assert.equal(sliceParams(second)["region"], "NC");
+  assert.deepEqual(["A", "C", "NC"].map(regionTag), [null, "CORTEX", "NO CORTEX"]);
+});
+
 test("a section that was changed is marked until it is saved, and an edited one after", () => {
   const saved = three();
   const now = withAp(saved, 1, 470);
@@ -123,7 +141,7 @@ test("Space on a section that is not accepted accepts it as estimated and shows 
   };
 
   assert.deepEqual(keyMove(" "), { accept: true });
-  assert.deepEqual(acceptParams("/data/brain", saved, saved, 0)["sections"], [{ section: "s1", ap: 400, angle_x: 2, angle_y: -1.5, angles_linked: true }]);
+  assert.deepEqual(acceptParams("/data/brain", saved, saved, 0)["sections"], [{ section: "s1", ap: 400, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "A" }]);
   const after = accepted(["s1", "s2"]);
   assert.equal(nextUnaccepted(after, 0), 2);
   assert.equal(positionMark(after, after, 0).word, "ACCEPTED");
@@ -142,20 +160,21 @@ test("the params of an accept and of a slice are those the server takes, and the
   assert.ok(first !== undefined);
 
   assert.deepEqual(save["sections"], [
-    { section: "s1", ap: 410.5, angle_x: 2, angle_y: -1.5, angles_linked: true },
-    { section: "s2", ap: 450, angle_x: 2, angle_y: -1.5, angles_linked: true },
-    { section: "s3", ap: 500, angle_x: 2, angle_y: -1.5, angles_linked: false },
+    { section: "s1", ap: 410.5, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "A" },
+    { section: "s2", ap: 450, angle_x: 2, angle_y: -1.5, angles_linked: true, region: "A" },
+    { section: "s3", ap: 500, angle_x: 2, angle_y: -1.5, angles_linked: false, region: "A" },
   ]);
   assert.deepEqual(acceptParams(folder, saved, now, 1)["sections"], save["sections"], "what was changed is saved with the section that is accepted");
-  assert.deepEqual(sliceParams(first), { ap: 410.5, angle_x: 2, angle_y: -1.5, max_size: 512, hemisphere: "W", tilt_model: "rotation" });
+  assert.deepEqual(sliceParams(first), { ap: 410.5, angle_x: 2, angle_y: -1.5, max_size: 512, region: "A", hemisphere: "W", tilt_model: "rotation" });
   assert.equal((await invoke(server, "view.atlas_slice", sliceParams(first))).ok, true);
   assert.deepEqual((await invoke(server, "review.positions.set", save)).ok, false, "a folder the window was not given");
   for (const bad of [
     { folder, sections: "all" },
-    { folder, sections: [{ section: "../s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true }] },
-    { folder, sections: [{ section: "s1", ap: "1", angle_x: 0, angle_y: 0, angles_linked: true }] },
-    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "A" }] },
-    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0 }] },
+    { folder, sections: [{ section: "../s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "A" }] },
+    { folder, sections: [{ section: "s1", ap: "1", angle_x: 0, angle_y: 0, angles_linked: true, region: "A" }] },
+    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "A", source: "edited" }] },
+    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, angles_linked: true, region: "cortex" }] },
+    { folder, sections: [{ section: "s1", ap: 1, angle_x: 0, angle_y: 0, region: "A" }] },
     { folder: "relative", sections: [] },
   ]) {
     const outcome = await invoke(server, "review.positions.set", bad);

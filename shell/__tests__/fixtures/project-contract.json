@@ -51,7 +51,8 @@
     "reviews": {
       "positions": {
         "accepted": [],
-        "total": 0
+        "total": 0,
+        "regions": {}
       },
       "alignment": {
         "sections": {},
@@ -83,6 +84,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": true,
+        "region": "A",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "estimated",
@@ -94,6 +96,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": true,
+        "region": "A",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "estimated",
@@ -105,6 +108,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": true,
+        "region": "A",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "estimated",
@@ -129,6 +133,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": true,
+        "region": "A",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "estimated",
@@ -140,6 +145,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": false,
+        "region": "C",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "edited",
@@ -151,6 +157,7 @@
         "angle_x": 2.0,
         "angle_y": -1.5,
         "angles_linked": true,
+        "region": "A",
         "hemisphere": "W",
         "tilt_model": "rotation",
         "source": "estimated",
@@ -471,17 +478,20 @@
       {
         "section": "s1",
         "aligned": true,
-        "review": null
+        "review": null,
+        "region": "A"
       },
       {
         "section": "s2",
         "aligned": false,
-        "review": null
+        "review": null,
+        "region": "A"
       },
       {
         "section": "s3",
         "aligned": false,
-        "review": null
+        "review": null,
+        "region": "A"
       }
     ]
   },
@@ -490,17 +500,20 @@
       {
         "section": "s1",
         "aligned": true,
-        "review": "accepted"
+        "review": "accepted",
+        "region": "A"
       },
       {
         "section": "s2",
         "aligned": false,
-        "review": null
+        "review": null,
+        "region": "A"
       },
       {
         "section": "s3",
         "aligned": false,
-        "review": "flagged"
+        "review": "flagged",
+        "region": "A"
       }
     ]
   },
