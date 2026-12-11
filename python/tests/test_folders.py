@@ -365,8 +365,12 @@ class TestAlign:
         assert result.warnings == ["No image file found for absent"]
         assert sorted(path.name for path in out.iterdir()) == [
             "Annotation_intact.tif",
+            "Atlas_intact.png",
+            "Composite_intact.png",
+            "Label_intact.png",
             "Report_intact.json",
         ]
+        assert (out / "Composite_intact.png").read_bytes() != b"earlier"
         metrics = result.metrics
         assert (metrics["sections_processed"], metrics["sections_total"]) == (1, 2)
         assert (metrics["method"], metrics["fallback_reason"]) == ("dense", None)

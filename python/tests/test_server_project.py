@@ -8,7 +8,9 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from belljar.atlas import factory
 from belljar.config import BelljarConfig
@@ -481,6 +483,24 @@ def test_edits_are_kept_per_section_and_the_screen_is_shown_the_edited_labels(
     assert json.loads(history[-1])["of"] == "labels"
     regions = _result(client, "view.regions", {"project": str(aligned)})["regions"]
     assert {"id": synthetic.AREA_B, "acronym": "B", "name": "Area B"} in regions
+
+
+def test_saved_edits_are_shown_in_the_pictures_of_the_section(
+    client: Client, aligned: Path
+) -> None:
+    _result(client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": []})
+    before = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
+
+    _result(
+        client, "review.labels.set", {"project": str(aligned), "section": "s1", "edits": [ERASE_B]}
+    )
+
+    after = np.asarray(Image.open(aligned / "annotations" / "Label_s1.png"))
+    composite = Image.open(aligned / "annotations" / "Composite_s1.png")
+    assert before.shape == after.shape == (6, 8, 3) and composite.size == (8, 6)
+    assert before[0, 5].tolist() == [128, 128, 128]
+    assert not after[:, 5:].any()
+    assert (after[:, :5] == before[:, :5]).all()
 
 
 @pytest.mark.parametrize(

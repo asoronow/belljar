@@ -126,7 +126,13 @@ class TestRunOnAFolder:
         assert sorted(path.name for path in (output_dir / "aligned").iterdir()) == sorted(
             f"{kind}_{stem}.{extension}"
             for stem in STEMS
-            for kind, extension in (("Annotation", "tif"), ("Report", "json"))
+            for kind, extension in (
+                ("Annotation", "tif"),
+                ("Report", "json"),
+                ("Atlas", "png"),
+                ("Label", "png"),
+                ("Composite", "png"),
+            )
         )
         for stem in STEMS:
             report = json.loads((output_dir / "aligned" / f"Report_{stem}.json").read_text())
@@ -363,6 +369,9 @@ class TestFolderCommands:
         assert code == 0
         assert sorted(path.name for path in (tmp_path / "aligned").iterdir()) == [
             "Annotation_intact.tif",
+            "Atlas_intact.png",
+            "Composite_intact.png",
+            "Label_intact.png",
             "Report_intact.json",
         ]
         report = json.loads((tmp_path / "aligned" / "Report_intact.json").read_text())

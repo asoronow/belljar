@@ -963,7 +963,9 @@ class BelljarServer:
         whole list that takes the place of the one kept, each edit as
         ``review.labels.get`` gives it. ``view.label_outlines`` and
         ``view.label_at`` then answer of the labels with these edits
-        applied, as the count step reads them.
+        applied, as the count step reads them, and the ``Label`` and the
+        ``Composite`` picture of the section are written again to show
+        them.
 
         Answers as ``review.labels.get``.
 
@@ -1022,7 +1024,36 @@ class BelljarServer:
                 )
         except ValueError as error:
             raise InvalidParams(str(error)) from error
+        self._write_label_pictures(request)
         return self._label_edits(request)
+
+    def _write_label_pictures(self, request: _LabelParams) -> None:
+        """Write the pictures that show the labels of a section as they are counted.
+
+        The edits are kept whether or not the pictures can be written: an
+        image that is not there, or a folder that cannot be written, is
+        logged and the pictures stay as they were.
+        """
+        from belljar.imaging.polarity import load_image, to_grey_uint8
+        from belljar.io.atomic import write_whole
+        from belljar.pipeline.alignment_pictures import label_pictures, picture_path
+        from belljar.viewer.tile_status import best_image
+
+        project, labels = self._labels(request)
+        try:
+            section = project.sections_named([request.section])[0]
+            image = to_grey_uint8(load_image(best_image(project, section).path))
+            pictures = label_pictures(image, labels, self._structures(project))
+            for kind, picture in pictures.items():
+                path = picture_path(project.folder / "annotations", kind, request.section)
+                write_whole(path, picture)
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "The pictures of the labels of %s cannot be written (%s: %s)",
+                request.section,
+                type(error).__name__,
+                error,
+            )
 
     def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
         """Return the labels of a section as they are counted, read again only when a file changes.
