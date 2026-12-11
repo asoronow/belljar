@@ -47,6 +47,16 @@
         "done": 0,
         "failed": 0
       }
+    },
+    "reviews": {
+      "positions": {
+        "accepted": [],
+        "total": 0
+      },
+      "alignment": {
+        "sections": {},
+        "total": 0
+      }
     }
   },
   "projects.recent": {
@@ -75,7 +85,8 @@
         "angles_linked": true,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "estimated"
+        "source": "estimated",
+        "accepted": false
       },
       {
         "section": "s2",
@@ -85,7 +96,8 @@
         "angles_linked": true,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "estimated"
+        "source": "estimated",
+        "accepted": false
       },
       {
         "section": "s3",
@@ -95,7 +107,8 @@
         "angles_linked": true,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "estimated"
+        "source": "estimated",
+        "accepted": false
       }
     ],
     "ap_range": [
@@ -118,7 +131,8 @@
         "angles_linked": true,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "estimated"
+        "source": "estimated",
+        "accepted": false
       },
       {
         "section": "s2",
@@ -128,7 +142,8 @@
         "angles_linked": false,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "edited"
+        "source": "edited",
+        "accepted": true
       },
       {
         "section": "s3",
@@ -138,7 +153,8 @@
         "angles_linked": true,
         "hemisphere": "W",
         "tilt_model": "rotation",
-        "source": "estimated"
+        "source": "estimated",
+        "accepted": false
       }
     ],
     "ap_range": [
@@ -150,6 +166,70 @@
       30.0
     ],
     "reviewed": true
+  },
+  "project.preview": {
+    "sections": [
+      {
+        "stem": "s1",
+        "source": "/fixture/raw/s1.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "detection": {
+          "source": "/fixture/cells/c1.tif",
+          "width": 64,
+          "height": 48,
+          "channels": 1,
+          "bit_depth": 16,
+          "planes": 2,
+          "size_bytes": 12710
+        },
+        "steps": {}
+      },
+      {
+        "stem": "s2",
+        "source": "/fixture/raw/s2.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "detection": {
+          "source": "/fixture/cells/c2.tif",
+          "width": 64,
+          "height": 48,
+          "channels": 1,
+          "bit_depth": 16,
+          "planes": 2,
+          "size_bytes": 12710
+        },
+        "steps": {}
+      },
+      {
+        "stem": "s3",
+        "source": "/fixture/raw/s3.png",
+        "width": 8,
+        "height": 6,
+        "channels": 1,
+        "bit_depth": 8,
+        "planes": 1,
+        "size_bytes": 69,
+        "detection": {
+          "source": "/fixture/cells/c3.tif",
+          "width": 64,
+          "height": 48,
+          "channels": 1,
+          "bit_depth": 16,
+          "planes": 2,
+          "size_bytes": 12710
+        },
+        "steps": {}
+      }
+    ]
   },
   "project.create": {
     "folder": "/fixture/made",

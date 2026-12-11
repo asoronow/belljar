@@ -21,11 +21,11 @@ def write_png(path: Path, width: int = 8, height: int = 6) -> Path:
 def write_tiff(
     path: Path, width: int = 8, height: int = 6, *, planes: int = 1, channels: int = 1
 ) -> Path:
-    """Write a 16-bit TIFF of one page per plane."""
+    """Write a 16-bit TIFF; more planes than one make it a stack."""
     shape = (height, width) if channels == 1 else (height, width, channels)
-    with tifffile.TiffWriter(path) as writer:
-        for _ in range(planes):
-            writer.write(np.zeros(shape, dtype=np.uint16), contiguous=False)
+    stack = shape if planes == 1 else (planes, *shape)
+    photometric = "minisblack" if channels == 1 else "rgb"
+    tifffile.imwrite(path, np.zeros(stack, dtype=np.uint16), photometric=photometric)
     return path
 
 

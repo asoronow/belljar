@@ -113,9 +113,21 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     touches nothing in it: ``{"forgotten": bool}``, false when it was not on
     the list. A list that cannot be read or written is answered with -32603
     and a message fit to show.
+``project.preview``
+    Params ``{"images": str | [str], "detection_images": str | [str]}``, the
+    last optional; ``{"sections": [...]}``, the sections ``project.create``
+    would make of the same images, in its order and paired as it pairs
+    them, each as ``project.open`` gives one. Nothing is made. What
+    ``project.create`` refuses of the images is answered with -32602.
 ``project.status``
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
-    step, the sections it is pending, done and failed for. With ``sections``
+    step, the sections it is pending, done and failed for. A max projection
+    is pending only for a section that has a stack. ``reviews`` tells what
+    the two reviews said: ``{"positions": {"accepted": [str], "total": int},
+    "alignment": {"sections": {<stem>: "accepted" | "flagged"}, "total":
+    int}}``, the sections whose position was accepted and what was said of
+    each aligned section, the totals being the sections that have a
+    position and those that are aligned. With ``sections``
     true, ``sections`` gives the status and summary of every step section by
     section. Both tell what ``project.json`` says, without looking for the
     outputs.
@@ -137,7 +149,7 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     the estimates the align step reads: ``{"sections": [{"section": str,
     "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
     bool, "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" | "linear",
-    "source": "estimated" | "edited"}], "ap_range": [number, number],
+    "source": "estimated" | "edited", "accepted": bool}], "ap_range": [number, number],
     "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
     and the angles are degrees, as ``view.atlas_slice`` takes them;
     ``ap_range`` is the first and last plane that hold the brain. A project
@@ -146,7 +158,7 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     Params ``{"folder": str, "sections": [{"section": str, "ap": number,
     "angle_x": number, "angle_y": number, "angles_linked": bool}]}``; writes
     the positions named into the estimates, whole or not at all, marks them
-    reviewed, adds one line to the history and answers as
+    accepted, adds one line to the history and answers as
     ``review.positions.get``. A section without an estimate or named twice,
     or a value out of its range, is answered with -32602.
 ``review.labels.get``, ``review.labels.set``
@@ -218,9 +230,12 @@ Its result has, beside the fields of every step result, ``"sections"``: one
 ``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
 "reason": str | null, "error": str | null}`` per section asked for, in the
 order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``,
-``failed``, or one of those of an atlas or a model that is not ready) and
-``error`` a sentence fit to show. A run in a project that was cancelled
-carries the same list as ``error.data.sections``. A step that could do
+``section_not_found``, ``image_unreadable``, ``out_of_memory``, ``failed``,
+or one of those of an atlas or a model that is not ready) and ``error`` a
+sentence fit to show, never the words of an exception. While a section is
+worked on, a step may send further progress notifications that name it,
+with the same ``current`` and the stage of the work as ``message``. A run in
+a project that was cancelled carries the same list as ``error.data.sections``. A step that could do
 nothing because an atlas or a model is not ready has ``"reason"`` in its
 result, and that sentence as its ``errors``, in a project or not.
 
@@ -405,7 +420,12 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 from belljar.config import BelljarConfig
 from belljar.io import recent_projects
 from belljar.io.label_edits import LabelEdit
-from belljar.io.positions import SectionPosition, get_positions, set_positions
+from belljar.io.positions import (
+    SectionPosition,
+    accepted_positions,
+    get_positions,
+    set_positions,
+)
 from belljar.io.project import (
     STEPS,
     Project,
@@ -753,6 +773,7 @@ class BelljarServer:
         self.register_control("project.open", self._project_open)
         self.register_control("projects.recent", self._projects_recent)
         self.register_control("projects.forget", self._projects_forget)
+        self.register_control("project.preview", _project_preview)
         self.register_control("project.status", _project_status)
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
@@ -1660,6 +1681,13 @@ class _ProjectParams(BaseModel):
     folder: _AbsolutePath
 
 
+class _ProjectPreviewParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    images: _AbsolutePath | list[_AbsolutePath]
+    detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
+
+
 class _ProjectCreateParams(_ProjectParams):
     images: _AbsolutePath | list[_AbsolutePath]
     detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
@@ -1830,6 +1858,13 @@ def _project_create(params: Any) -> JobRun:
     return run
 
 
+def _project_preview(params: Any) -> dict[str, Any]:
+    request = _project_request(_ProjectPreviewParams, "project.preview", params)
+    with _project_errors():
+        sections = Project.preview(request.images, request.detection_images)
+    return {"sections": [section.model_dump(mode="json") for section in sections]}
+
+
 def _view_build_tiles(params: Any) -> JobRun:
     request = _project_request(_BuildTilesParams, "view.build_tiles", params)
 
@@ -1876,6 +1911,22 @@ def _project_status(params: Any) -> dict[str, Any]:
         "name": project.state.name,
         "section_count": len(project.state.sections),
         "steps": project.step_counts(),
+    }
+    verdicts = read_alignment_review(project)
+    counts = project.step_counts()
+    said = {
+        section.stem: verdicts[section.stem]
+        for section in project.state.sections
+        if section.stem in verdicts
+        and (state := section.steps.get("align")) is not None
+        and state.status == "done"
+    }
+    status["reviews"] = {
+        "positions": {
+            "accepted": accepted_positions(project),
+            "total": counts["estimate"]["done"],
+        },
+        "alignment": {"sections": said, "total": counts["align"]["done"]},
     }
     if request.sections:
         pending = {"status": "pending", "summary": {}}

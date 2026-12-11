@@ -100,6 +100,13 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
             ],
         },
     )
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    for name in ("c1.tif", "c2.tif", "c3.tif"):
+        write_tiff(cells / name, 64, 48, planes=2)
+    answers["project.preview"] = result(
+        "project.preview", {"images": str(images), "detection_images": str(cells)}
+    )
     creating = client.request(
         "project.create", {"folder": str(tmp_path / "made"), "images": str(images)}
     )

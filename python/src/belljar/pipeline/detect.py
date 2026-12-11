@@ -21,7 +21,7 @@ from belljar.io.detection_files import DETECTIONS_EXTENSION, encode_detections
 from belljar.io.formats import list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import DetectParams, DetectProjectParams, expect
-from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.progress import StepCancelled, stage
 from belljar.pipeline.project_run import detection_model
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
 from belljar.types import DetectionResult, StepResult
@@ -177,10 +177,12 @@ class DetectStep(PipelineStep[DetectParams]):
         model = self._model(model_path)
 
         def detect(planned: Planned) -> dict[str, Any]:
-            results = [
-                detect_neurons(channel, model, config, channel_index=index)
-                for index, channel in enumerate(_channels(planned.inputs["image"]))
-            ]
+            channels = _channels(planned.inputs["image"])
+            results = []
+            for index, channel in enumerate(channels):
+                if len(channels) > 1:
+                    stage(f"Channel {index + 1} of {len(channels)}")
+                results.append(detect_neurons(channel, model, config, channel_index=index))
             with written_whole(planned.output) as part:
                 part.write_bytes(encode_detections(results))
             return {"detections": sum(result.count for result in results)}

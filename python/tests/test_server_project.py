@@ -357,12 +357,14 @@ def test_set_writes_the_positions_the_align_step_reads_and_marks_them_reviewed(
         ("s1", 410.5, "edited"),
         ("s2", 450.0, "estimated"),
     ]
+    assert [row["accepted"] for row in answered["sections"]] == [True, True]
     assert answered["reviewed"] is True
     assert answered == _result(client, "review.positions.get", {"folder": str(folder)})
     written = json.loads(path.read_text())
     assert written["metadata"] == {"total_sections": 2}
     assert [row["ap_position"] for row in written["alignments"]] == [410.5, 450.0]
-    assert json.loads((folder / "estimates" / "review.json").read_text())["edited"] == ["s1"]
+    review = json.loads((folder / "estimates" / "review.json").read_text())
+    assert (review["edited"], review["accepted"]) == (["s1"], ["s1", "s2"])
     assert (folder / "estimates" / "s2.json").read_bytes() == untouched
     placed = json.loads(estimate_file(Project.open(folder), "s1").read_text())
     assert placed["positions_atlas"] == asdict(ADULT_POSITION_ATLAS)

@@ -6,8 +6,9 @@ holding its ``alignment`` and the ``positions_atlas`` its plane counts. A
 correction is written into the file of its section, so that the next
 alignment of that section uses it, and ``estimates/estimates.json``, the
 table of all of them, is written again from the same positions.
-``estimates/review.json`` says which sections were corrected and when the
-positions were last saved from a review.
+``estimates/review.json`` says which sections were corrected, which were
+accepted, corrected or as estimated, and when the positions were last saved
+from a review.
 """
 
 from __future__ import annotations
@@ -114,15 +115,16 @@ def _review(project: Project) -> dict[str, Any] | None:
     return review if isinstance(review, dict) else None
 
 
-def _edited(review: dict[str, Any] | None) -> set[str]:
-    edited = review.get("edited") if review is not None else None
-    return {stem for stem in edited if isinstance(stem, str)} if isinstance(edited, list) else set()
+def _named(review: dict[str, Any] | None, mark: str) -> set[str]:
+    stems = review.get(mark) if review is not None else None
+    return {stem for stem in stems if isinstance(stem, str)} if isinstance(stems, list) else set()
 
 
 def _answer(
     alignments: list[SliceAlignment], atlas: PositionAtlas, review: dict[str, Any] | None
 ) -> dict[str, Any]:
-    edited = _edited(review)
+    edited = _named(review, "edited")
+    accepted = _named(review, "accepted") | edited
     return {
         "sections": [
             {
@@ -134,6 +136,7 @@ def _answer(
                 "hemisphere": alignment.hemisphere,
                 "tilt_model": alignment.tilt_model,
                 "source": "edited" if alignment.section_name in edited else "estimated",
+                "accepted": alignment.section_name in accepted,
             }
             for alignment in alignments
         ],
@@ -143,6 +146,19 @@ def _answer(
     }
 
 
+def accepted_positions(project: Project) -> list[str]:
+    """The sections whose position a review accepted, by the marks alone."""
+    review = _review(project)
+    accepted = _named(review, "accepted") | _named(review, "edited")
+    return [
+        section.stem
+        for section in project.state.sections
+        if section.stem in accepted
+        and (state := section.steps.get("estimate")) is not None
+        and state.status == "done"
+    ]
+
+
 def get_positions(project: Project) -> dict[str, Any]:
     """The position of every section that has one, in the order of the project.
 
@@ -150,7 +166,8 @@ def get_positions(project: Project) -> dict[str, Any]:
         ``sections``, each with its plane ``ap``, its angles in degrees,
         whether its angles are those of all sections, the hemisphere and
         tilt model its position is stated in, and whether it was
-        ``"estimated"`` or ``"edited"``; ``ap_range``, the first and last
+        ``"estimated"`` or ``"edited"`` and whether a review ``accepted``
+        it; ``ap_range``, the first and last
         plane of the atlas the positions count that hold the brain;
         ``angle_range``; and ``reviewed``, whether positions were ever saved
         from a review.
@@ -165,7 +182,8 @@ def get_positions(project: Project) -> dict[str, Any]:
 def set_positions(project: Project, positions: list[SectionPosition]) -> dict[str, Any]:
     """Write corrected positions and mark the estimates as reviewed.
 
-    Sections not named keep their position. A section whose position or
+    Sections not named keep their position. Every section named is marked
+    as accepted, moved or not. A section whose position or
     angles change is marked as edited and loses what the estimator said of
     its own prediction, which no longer describes it. Only the files of the
     sections that change are written, each replaced whole, then the table
@@ -195,7 +213,9 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
                     f"{position.section}: an angle of {angle:g} degrees is beyond "
                     f"{ANGLE_LIMIT_DEGREES:g}"
                 )
-    edited = _edited(_review(project))
+    held_review = _review(project)
+    edited = _named(held_review, "edited")
+    accepted = _named(held_review, "accepted") | {position.section for position in positions}
     changed: list[SliceAlignment] = []
     for position in positions:
         alignment = by_stem[position.section]
@@ -223,7 +243,11 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
         _table_file(project),
         {**table, "alignments": [asdict(alignment) for alignment in alignments]},
     )
-    review = {"edited": sorted(edited), "time": datetime.now(timezone.utc).isoformat()}
+    review = {
+        "edited": sorted(edited),
+        "accepted": sorted(accepted),
+        "time": datetime.now(timezone.utc).isoformat(),
+    }
     _write(_review_file(project), review)
     project.note("positions", sections=len(positions), edited=len(edited))
     return _answer(alignments, atlas, review)

@@ -52,6 +52,7 @@ import numpy as np
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import variance_explained
 from belljar.io.strict_json import strict
+from belljar.pipeline.progress import stage
 from belljar.registration.atlas_cut import (
     Candidate,
     CutLengths,
@@ -336,9 +337,12 @@ def align_section(
     if cut is not None:
         cut = _checked_cut(cut, atlas_labels)
 
+    stage("Finding the section")
     masks = isolate_section(tissue, atlas_labels > 0, predictor)
+    stage("Reading features")
     section = prepare_section(tissue, masks.outline, extractor, settings)
     whole = prepare(section, atlas, atlas_labels, extractor, settings)
+    stage("Registering")
     first = register_dense(whole, settings)
     fit_first = tissue_fit(first.labels, masks.tissue)
     torn = torn_tissue(first.labels, masks, ventricle_ids)
@@ -364,6 +368,7 @@ def align_section(
     explained_cut = explained_cut_refit = None
     polished_before_choice = None
     if cut is not None:
+        stage("Registering around damage")
         polish_after_choice = settings.polish and not cut_settings.polish_both_candidates
         polished_before_choice = settings.polish and cut_settings.polish_both_candidates
         compared_settings = settings
@@ -405,6 +410,7 @@ def align_section(
         labels = chosen.labels
         positions = dense_map(chosen.transform, (tissue.shape[0], tissue.shape[1]))
     else:
+        stage("Refining")
         labels, positions = _checked_refinement(
             refine(
                 tissue,
