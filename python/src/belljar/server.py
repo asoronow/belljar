@@ -118,7 +118,12 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     last optional; ``{"sections": [...]}``, the sections ``project.create``
     would make of the same images, in its order and paired as it pairs
     them, each as ``project.open`` gives one. Nothing is made. What
-    ``project.create`` refuses of the images is answered with -32602.
+    ``project.create`` refuses of the images is answered with -32602. Each
+    section, and its ``detection`` image when it has one, also carries
+    ``size``: ``{"level": "ok" | "large", "reason": str | null}``, where the
+    reason of a large image says what to expect of it on this machine
+    (:mod:`belljar.io.image_size`). It is a warning: no image is refused
+    for its size.
 ``project.status``
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
     step, the sections it is pending, done and failed for. A max projection
@@ -419,6 +424,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 
 from belljar.config import BelljarConfig
 from belljar.io import recent_projects
+from belljar.io.image_size import ImageSize, Role, check_image_size
 from belljar.io.label_edits import LabelEdit
 from belljar.io.positions import (
     SectionPosition,
@@ -1862,7 +1868,23 @@ def _project_preview(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectPreviewParams, "project.preview", params)
     with _project_errors():
         sections = Project.preview(request.images, request.detection_images)
-    return {"sections": [section.model_dump(mode="json") for section in sections]}
+    rows = [section.model_dump(mode="json") for section in sections]
+    for row in rows:
+        row["size"] = _size_of(row, "alignment")
+        if row["detection"] is not None:
+            row["detection"]["size"] = _size_of(row["detection"], "detection")
+    return {"sections": rows}
+
+
+def _size_of(image: dict[str, Any], role: Role) -> ImageSize:
+    return check_image_size(
+        image["width"],
+        image["height"],
+        image["channels"],
+        image["planes"],
+        image["bit_depth"],
+        role,
+    )
 
 
 def _view_build_tiles(params: Any) -> JobRun:
