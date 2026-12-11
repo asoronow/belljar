@@ -157,6 +157,7 @@ class TestSectionBySection:
                 run.each(progress, "Sharpening", work)
                 return run.result()
 
+        _run("max_projection", stacks)
         with pytest.raises(StepCancelled) as stopped:
             _run("sharpen", stacks, RecordingProgress(cancel_at="s2"), make=lambda _: Staged())
 
@@ -326,6 +327,7 @@ class TestNotReady:
         alignments = [
             {"section_name": stem, "ap_position": 300, "x_angle": 0, "y_angle": 0} for stem in STEMS
         ]
+        _run("max_projection", stacks)
 
         result = _run("align", stacks, alignments=alignments)
 
@@ -339,6 +341,8 @@ class TestNotReady:
     def test_detection_without_its_model_tells_that_the_weights_are_missing(
         self, stacks: Path
     ) -> None:
+        _run("max_projection", stacks)
+
         result = _run("detect", stacks)
 
         told = _step_result_to_dict(result)

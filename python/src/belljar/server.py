@@ -257,7 +257,7 @@ Its result has, beside the fields of every step result, ``"sections"``: one
 ``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
 "reason": str | null, "error": str | null}`` per section asked for, in the
 order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``, ``no_detection_image``,
-``section_not_found``, ``image_unreadable``, ``out_of_memory``, ``failed``,
+``not_projected``, ``section_not_found``, ``image_unreadable``, ``out_of_memory``, ``failed``,
 or one of those of an atlas or a model that is not ready) and ``error`` a
 sentence fit to show, never the words of an exception. While a section is
 worked on, a step may send further progress notifications that name it,
