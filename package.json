@@ -35,11 +35,19 @@
     "@fontsource/space-grotesk": "^5.3.1",
     "@types/markdown-it": "14.1.2",
     "@types/node": "^24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
     "electron": "45.3.0",
     "esbuild": "0.28.2",
     "markdown-it": "14.1.0",
+    "get-nonce": "1.0.1",
+    "motion": "14.14.0",
     "openseadragon": "6.1.1",
-    "typescript": "^7.0.2"
+    "radix-ui": "1.8.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "^7.0.2",
+    "zustand": "5.1.0"
   },
   "overrides": {
     "@electron/asar@^4": {
