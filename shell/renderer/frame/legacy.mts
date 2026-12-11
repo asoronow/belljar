@@ -1,5 +1,4 @@
 import { createAlignmentScreen } from "../alignment-screen.mjs";
-import { createPositionsScreen } from "../positions-screen.mjs";
 import { createSectionScreen } from "../section-screen.mjs";
 import type { Screen } from "../setup-screen.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
@@ -39,13 +38,13 @@ export interface LegacyScreens {
 export function createLegacyScreens(keeper: TileKeeper): LegacyScreens {
   const jobs = keeper.shell;
   const section = createSectionScreen(jobs, keeper);
-  const positions = createPositionsScreen(jobs, keeper);
   const alignment = createAlignmentScreen(jobs, keeper);
   return {
     of(view) {
       switch (view.route) {
         case "projects":
         case "project":
+        case "positions":
         case "new-project":
         case "edit-project":
         case "setup":
@@ -54,8 +53,6 @@ export function createLegacyScreens(keeper: TileKeeper): LegacyScreens {
           return null;
         case "section":
           return { screen: section, open: () => section.open(view.folder, view.stem) };
-        case "positions":
-          return { screen: positions, open: () => positions.open(view.folder) };
         case "alignment":
           return { screen: alignment, open: () => alignment.open(view.folder) };
       }

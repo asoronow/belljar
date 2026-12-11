@@ -100,6 +100,8 @@ export interface Viewer {
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
+  /** Let go of what the viewer holds on the graphics card and in the page; it shows nothing after. */
+  destroy(): void;
 }
 
 let made = 0;
@@ -769,6 +771,13 @@ export function createViewer(options: ViewerOptions): Viewer {
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
+    destroy() {
+      api.setSource(null);
+      stopRatioWatch?.();
+      drawn?.destroy();
+      drawn = null;
+      element.remove();
+    },
   };
 
   element.append(

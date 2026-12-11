@@ -18,6 +18,7 @@ import { createAppStore } from "../stores/app-store.mjs";
 import { StoresProvider, type Stores } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
 import { createProjectFormStore } from "../stores/project-form-store.mjs";
+import { createPositionsStore } from "../stores/positions-store.mjs";
 import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
 import { createSetupStore } from "../stores/setup-store.mjs";
@@ -68,6 +69,7 @@ function recorded(server: ServerStatus = "starting"): { readonly stores: Stores;
       setup: current(createSetupStore(shell, { loadSettings: () => settings.getState().load(), now: () => 0 })),
       newProject: current(createProjectFormStore(shell, () => undefined)),
       editProject: current(createProjectFormStore(shell, () => undefined, true)),
+      positions: current(createPositionsStore(shell)),
     },
   };
 }

@@ -10,6 +10,7 @@ import { createJobsStore } from "./stores/jobs-store.mjs";
 import { viewOf } from "./frame/routes.mjs";
 import { projectHash } from "./projects-model.mjs";
 import { createProjectFormStore } from "./stores/project-form-store.mjs";
+import { createPositionsStore } from "./stores/positions-store.mjs";
 import { createProjectsStore } from "./stores/projects-store.mjs";
 import { createSettingsStore } from "./stores/settings-store.mjs";
 import { createSetupStore, followSetup } from "./stores/setup-store.mjs";
@@ -59,6 +60,7 @@ if (root !== null) {
       },
       true,
     ),
+    positions: createPositionsStore(shell),
   };
   const legacy = createLegacyScreens(keeper);
   createRoot(root).render(

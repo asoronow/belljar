@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactElement } from "react";
 import { CreditsScreen } from "../screens/CreditsScreen.js";
 import { GuideScreen } from "../screens/GuideScreen.js";
 import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
+import { PositionsScreen } from "../screens/PositionsScreen.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
 import { SetupScreen } from "../screens/SetupScreen.js";
@@ -45,6 +46,8 @@ function ViewOf({ view, hash, legacy, keeper, navigated }: AppProps & { readonly
       return <GuideScreen />;
     case "credits":
       return <CreditsScreen />;
+    case "positions":
+      return <PositionsScreen folder={view.folder} keeper={keeper} />;
     case "project":
       return <ProjectScreen folder={view.folder} keeper={keeper} />;
     default:
