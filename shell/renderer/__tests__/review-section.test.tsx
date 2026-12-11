@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { StoreApi } from "zustand/vanilla";
+
+import contract from "../../__tests__/fixtures/project-contract.json";
+import tiles from "../../__tests__/fixtures/tiles-contract.json";
+import { answeringShell } from "../../__tests__/scripted-shell.mjs";
+import type { InvokeOutcome, Params } from "../../api.mjs";
+import { AlignmentReview, createReviewStores } from "../screens/AlignmentScreen.js";
+import { ReviewProvider } from "../screens/review-context.js";
+import { SectionView } from "../screens/SectionScreen.js";
+import { createAppStore } from "../stores/app-store.mjs";
+import { StoresProvider, type Stores } from "../stores/context.js";
+import { createJobsStore } from "../stores/jobs-store.mjs";
+import { createProjectsStore } from "../stores/projects-store.mjs";
+import { createSectionViewStore } from "../stores/section-view-store.mjs";
+import { createSettingsStore } from "../stores/settings-store.mjs";
+
+const FOLDER = "/fixture/brain";
+/** The tiles of a section of two channels, as the main process tells them. */
+const TWO_CHANNELS = { tiles: "ready", meta: tiles.metas.find((meta) => meta.channels === 2) };
+
+/** A store that is drawn from as it stands, and not as it was made. */
+function current<State>(store: StoreApi<State>): StoreApi<State> {
+  return { ...store, getInitialState: store.getState };
+}
+
+/** The stores of the window over a shell that answers by method, with a keeper that has nothing to build. */
+function windowOver(answers: Readonly<Record<string, (params: Params | undefined) => unknown>>) {
+  const shell = answeringShell((method, params): Promise<InvokeOutcome> => Promise.resolve({ ok: true, result: answers[method]?.(params) ?? null }));
+  const jobs = createJobsStore(shell, () => 0);
+  const stores: Stores = {
+    app: current(createAppStore(shell)),
+    projects: current(createProjectsStore(shell)),
+    settings: current(createSettingsStore(shell)),
+    jobs: current(jobs),
+  };
+  const keeper = {
+    shell: { invoke: shell.invoke, run: jobs.getState().start },
+    keep: () => Promise.resolve(),
+    waiting: () => false,
+    onChange: () => () => undefined,
+    onSettled: () => () => undefined,
+  };
+  return { stores, keeper, jobs };
+}
+
+function drawn(stores: Stores, screen: ReactElement): string {
+  return renderToStaticMarkup(<StoresProvider stores={stores}>{screen}</StoresProvider>);
+}
+
+test("the review shows the first aligned section with its tools and the row of sections, and a flag is told on both", async () => {
+  const said: Record<string, unknown> = {};
+  const review = (): unknown => ({
+    sections: contract["review.alignment.get"].sections.map((section) => ({ ...section, review: said[section.section] ?? null })),
+  });
+  const { stores, keeper } = windowOver({
+    "review.alignment.get": review,
+    "review.alignment.set": (params) => {
+      Object.assign(said, params?.["sections"]);
+      return review();
+    },
+    "project.status": () => ({ ...contract["project.status"], due: { align: ["s1"] } }),
+    "shell.tileMeta": () => TWO_CHANNELS,
+  });
+  const made = createReviewStores(keeper);
+  const held = { ...made, review: current(made.review), edits: current(made.edits) };
+  const draw = (): string =>
+    drawn(
+      stores,
+      <ReviewProvider stores={held}>
+        <AlignmentReview folder={FOLDER} />
+      </ReviewProvider>,
+    );
+  await made.review.getState().open(FOLDER);
+
+  const first = draw();
+
+  assert.match(first, /<h1[^>]*>Review alignment<\/h1>/);
+  assert.match(first, /href="#project\/%2Ffixture%2Fbrain"[^>]*>.*Project/);
+  assert.match(first, /0 \/ 1 accepted/);
+  assert.match(first, /<div class="stage">/);
+  assert.match(first, /aria-pressed="false"[^>]*><span>Accept<\/span>/);
+  assert.match(first, /Align again/);
+  assert.match(first, /<kbd>Space<\/kbd>Accept/);
+  assert.match(first, /data-state="stale"[^>]*aria-pressed="true"[^>]*>.*OUT OF DATE.*s1/);
+  assert.match(first, /data-state="waiting"[^>]*aria-disabled="true"[^>]*>.*NOT ALIGNED.*s2/);
+
+  await made.review.getState().say("flagged");
+  const flagged = draw();
+
+  assert.match(flagged, /aria-pressed="true"[^>]*><span>Flag<\/span>/);
+  assert.match(flagged, /href="#positions\/%2Ffixture%2Fbrain"[^>]*>.*Review positions/);
+  assert.match(flagged, /0 \/ 1 accepted · 1 flagged/);
+  assert.match(flagged, /All sections reviewed/);
+});
+
+test("the Section screen shows the section with its channels, and offers its detection image where it has one", async () => {
+  const { stores, keeper, jobs } = windowOver({
+    "shell.tileMeta": () => TWO_CHANNELS,
+    "view.tiles_status": () => ({ sections: [{ section: "s1", tiles: "current", detection_tiles: "current" }] }),
+  });
+  const store = createSectionViewStore(keeper.shell, keeper, jobs);
+  await store.getState().open(FOLDER, "s1");
+
+  const page = drawn(stores, <SectionView folder={FOLDER} stem="s1" store={current(store)} />);
+
+  assert.match(page, /<h1[^>]*>s1<\/h1>/);
+  assert.match(page, /513 × 513 · 2 channels/);
+  assert.match(page, /href="#project\/%2Ffixture%2Fbrain"/);
+  assert.match(page, /aria-labelledby="section-image"[^>]*>.*Alignment.*Detection/);
+  assert.match(page, /aria-label="Channel 2"[^>]*aria-pressed="true"/);
+  assert.match(page, /aria-label="Tint of channel 1"/);
+  assert.match(page, /<div class="stage">/);
+});
