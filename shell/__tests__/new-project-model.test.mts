@@ -16,6 +16,7 @@ import {
   pixelSizeOf,
   type NewProjectForm,
 } from "../renderer/new-project-model.mjs";
+import { imageNotes } from "../renderer/section-model.mjs";
 
 const CHOSEN: NewProjectForm = { ...EMPTY_FORM, images: "/data/raw", folder: "/data/brain" };
 
@@ -23,6 +24,7 @@ test("a form starts with the settings a project has when none are given", () => 
   assert.deepEqual(EMPTY_FORM, {
     images: null,
     detectionImages: null,
+    multichannel: false,
     folder: null,
     age: "adult",
     pixelSize: "",
@@ -88,14 +90,14 @@ test("the params carry the folders and every setting, the pixel size null when n
   assert.deepEqual(createParams(CHOSEN), {
     folder: "/data/brain",
     images: "/data/raw",
-    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
+    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole", detection_multichannel: false },
   });
   assert.deepEqual(
     createParams({ ...CHOSEN, age: "p7_10", pixelSize: "0,65", hemispheres: "left", imageType: "brightfield" }),
     {
       folder: "/data/brain",
       images: "/data/raw",
-      settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "brightfield", hemispheres: "left" },
+      settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "brightfield", hemispheres: "left", detection_multichannel: false },
     },
   );
 });
@@ -112,7 +114,7 @@ test("the params of an import carry the folders that were chosen and the setting
   assert.deepEqual(importParams({ ...CHOSEN, hemispheres: "left" }, { alignment: "/old/align", counts: "/old/counts" }), {
     folder: "/data/brain",
     sources: { images: "/data/raw", alignment: "/old/align", counts: "/old/counts" },
-    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left" },
+    settings: { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left", detection_multichannel: false },
   });
 });
 
@@ -152,7 +154,7 @@ test("a second folder of images is passed on as the detection images, with their
     folder: "/data/brain",
     images: "/data/raw",
     detection_images: "/data/cells",
-    settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" },
+    settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole", detection_multichannel: false },
   });
   assert.equal(createParams({ ...paired, detectionPixelSize: "0.325" })?.settings.detection_pixel_size_um, 0.325);
   assert.equal(needOf({ ...paired, detectionPixelSize: "0" }), "detectionPixelSize");
@@ -162,4 +164,14 @@ test("a second folder of images is passed on as the detection images, with their
     images: "/data/raw",
     detection_images: "/data/cells",
   });
+});
+
+test("multichannel is sent with detection images and never without them", () => {
+  assert.equal(createParams({ ...CHOSEN, detectionImages: "/data/cells", multichannel: true })?.settings.detection_multichannel, true);
+  assert.equal(createParams({ ...CHOSEN, multichannel: true })?.settings.detection_multichannel, false);
+});
+
+test("an image tells its channels and the planes of each", () => {
+  assert.equal(imageNotes({ channels: 3, planes: 12 }), "3 channels · 12 planes");
+  assert.equal(imageNotes({ channels: 1, planes: 1 }), "");
 });

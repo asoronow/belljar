@@ -28,7 +28,7 @@ test("the form of a project is read from the server, and an edit sends only what
 
   assert.deepEqual([before.images, before.detectionImages, before.folder], ["/fixture/raw", "/fixture/cells", "/fixture/brain"]);
   assert.equal(settings !== null && "detection_images" in settings, false);
-  assert.deepEqual(settings?.settings, { pixel_size_um: 0.5, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left" });
+  assert.deepEqual(settings?.settings, { pixel_size_um: 0.5, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "left", detection_multichannel: false });
   assert.equal(removed?.detection_images, null);
   assert.equal(editParams(before, { ...before, pixelSize: "none" }), null);
 });
@@ -39,9 +39,9 @@ test("the preview of an edit gives the pairing and the steps to run again, told 
   assert.deepEqual(
     parseSections(previewed).map((section) => [section.stem, section.detection?.name, section.detection?.notes]),
     [
-      ["s1", "c1.tif", "stack"],
-      ["s2", "c2.tif", "stack"],
-      ["s3", "c3.tif", "stack"],
+      ["s1", "c1.tif", "2 planes"],
+      ["s2", "c2.tif", "2 planes"],
+      ["s3", "c3.tif", "2 planes"],
     ],
   );
   assert.deepEqual(redoOf(previewed), []);

@@ -917,10 +917,6 @@
   flex: none;
 }
 
-.image-list__image:has(.image-list__refused, .image-list__large) {
-  flex-wrap: wrap;
-}
-
 .image-list__refused,
 .image-list__large {
   flex: 1 1 100%;
@@ -2029,8 +2025,9 @@ a.image-list__row:hover {
 .image-list__image {
   flex: 1 1 260px;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
   min-width: 0;
 }
 

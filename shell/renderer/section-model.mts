@@ -12,7 +12,7 @@ export interface ImageTold {
   readonly name: string;
   /** Its size in pixels; empty where the project does not tell. */
   readonly size: string;
-  /** What else is worth telling of it before it is used, in a word each: a stack, its channels. */
+  /** What else is worth telling of it before it is used: its channels and its planes, where it has several. */
   readonly notes: string;
   /** Why the server tells it is large for this computer, empty when it gives no reason; null when it does not say so. */
   readonly large: string | null;
@@ -148,10 +148,10 @@ export function sectionSize(section: Record<string, unknown>): string {
   return sectionMeta({ width: section["width"], height: section["height"] });
 }
 
-/** The notes of an image: that it is a stack, and how many channels it has when more than one. */
+/** The notes of an image: how many channels it has, and how many planes each, when more than one. */
 export function imageNotes(image: Record<string, unknown>): string {
   const [channels, planes] = ["channels", "planes"].map((name) => whole(image[name]));
-  const notes = [planes != null && planes > 1 ? "stack" : null, channels != null && channels > 1 ? `${String(channels)} channels` : null];
+  const notes = [channels != null && channels > 1 ? `${String(channels)} channels` : null, planes != null && planes > 1 ? `${String(planes)} planes` : null];
   return notes.filter((note) => note !== null).join(" · ");
 }
 

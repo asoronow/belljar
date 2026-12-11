@@ -76,7 +76,12 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   let failure: string | null = null;
   let told: string | null = null;
   /** The sections the server would make of the folders named, as it would pair their images. */
-  let pairing: { readonly images: string; readonly detectionImages: string | null; readonly sections: readonly SectionEntry[] } | null = null;
+  let pairing: {
+    readonly images: string;
+    readonly detectionImages: string | null;
+    readonly multichannel: boolean;
+    readonly sections: readonly SectionEntry[];
+  } | null = null;
   /** Why the folders chosen make no project; null while they do or are being read. */
   let refusal: string | null = null;
   let previews = 0;
@@ -98,9 +103,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     label: string,
     purpose: FolderPurpose,
     key: FolderKey,
-    options: { readonly optional?: boolean; readonly fixed?: boolean; readonly hint?: string } = {},
+    options: { readonly optional?: boolean; readonly fixed?: boolean; readonly hint?: string; readonly extra?: HTMLElement } = {},
   ): FolderField {
-    const { optional = false, fixed = false, hint } = options;
+    const { optional = false, fixed = false, hint, extra = null } = options;
     const path = el("span", { class: "path", role: "group", "aria-label": label });
     const remove = button({
       label: "Remove",
@@ -123,6 +128,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       { class: "field-panel" },
       el("legend", { class: "field-panel__legend" }, legend),
       el("div", { class: "field-panel__row" }, path, optional ? remove : null, fixed ? null : choose),
+      extra,
       hint === undefined ? null : el("p", { class: "field-panel__hint" }, hint),
       hint === undefined || IMAGE_SIZE_HINT === null ? null : el("p", { class: "field-panel__hint" }, IMAGE_SIZE_HINT),
     );
@@ -143,9 +149,20 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     fixed: editing,
     hint: IMAGE_HINTS.alignment,
   });
+  const multichannel = el("input", { type: "checkbox", class: "setting__check", id: `${id}-multichannel` });
+  multichannel.addEventListener("change", () => {
+    set({ multichannel: multichannel.checked });
+  });
+  const multichannelField = el(
+    "div",
+    { class: "field__inline" },
+    multichannel,
+    el("label", { class: "field__label", for: `${id}-multichannel` }, "Multichannel"),
+  );
   const detectionImages = folderField("02 DETECTION IMAGES", "Detection images folder", "images", "detectionImages", {
     optional: true,
     hint: IMAGE_HINTS.detection,
+    extra: multichannelField,
   });
   const saveTo = folderField(editing ? "05 SAVED IN" : "05 SAVE TO", "Project folder", "project", "folder", { fixed: editing });
   const pairs = createImageList();
@@ -306,7 +323,10 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   function render(): void {
     const need = needOf(form);
     const busy = creating !== null || imported !== null || saving;
-    const shown = pairing !== null && pairing.images === form.images && pairing.detectionImages === form.detectionImages ? pairing : null;
+    const shown =
+      pairing !== null && pairing.images === form.images && pairing.detectionImages === form.detectionImages && pairing.multichannel === form.multichannel
+        ? pairing
+        : null;
     const changed = original !== null && JSON.stringify(editParams(original, form)) !== JSON.stringify(editParams(original, original));
     // An edit is saved only once what it leads to is shown.
     const led = redo !== null && redo.of === form ? redo.steps : null;
@@ -393,6 +413,8 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     images.show(form.images, !busy && need === "images");
     detectionImages.show(form.detectionImages, false);
     detectionPixelField.hidden = form.detectionImages === null;
+    multichannelField.hidden = form.detectionImages === null;
+    multichannel.checked = form.multichannel;
     if (detectionPixelSize.value !== form.detectionPixelSize) {
       detectionPixelSize.value = form.detectionPixelSize;
     }
@@ -434,8 +456,8 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     form = { ...form, ...change };
     failure = null;
     if (editing) {
-      void previewEdit(form.detectionImages !== before.detectionImages);
-    } else if (form.images !== before.images || form.detectionImages !== before.detectionImages) {
+      void previewEdit(form.detectionImages !== before.detectionImages || form.multichannel !== before.multichannel);
+    } else if (form.images !== before.images || form.detectionImages !== before.detectionImages || form.multichannel !== before.multichannel) {
       void preview();
     }
     render();
@@ -463,7 +485,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     }
     if (outcome.ok) {
       refusal = null;
-      pairing = { images: of.images ?? "", detectionImages: of.detectionImages, sections: parseSections(outcome.result) };
+      pairing = { images: of.images ?? "", detectionImages: of.detectionImages, multichannel: of.multichannel, sections: parseSections(outcome.result) };
       redo = { of, steps: redoOf(outcome.result) };
     } else {
       refusal = failureSentence(outcome.error, "The images could not be read");
@@ -494,7 +516,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     }
     form = read;
     original = read;
-    pairing = { images: read.images ?? "", detectionImages: read.detectionImages, sections: parseSections(outcome.result) };
+    pairing = { images: read.images ?? "", detectionImages: read.detectionImages, multichannel: read.multichannel, sections: parseSections(outcome.result) };
     render();
   }
 
@@ -507,8 +529,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     saving = true;
     failure = null;
     render();
-    const paired = detection === undefined ? null : await shell.invoke("project.set_detection_images", { folder, detection_images: detection });
-    const outcome = paired === null || paired.ok ? await shell.invoke("project.set_settings", { folder, settings }) : paired;
+    // The settings go first: the detection images are judged by the multichannel setting.
+    const set = await shell.invoke("project.set_settings", { folder, settings });
+    const outcome = set.ok && detection !== undefined ? await shell.invoke("project.set_detection_images", { folder, detection_images: detection }) : set;
     saving = false;
     if (outcome.ok) {
       onCreated(folder);
@@ -521,18 +544,21 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   /** Ask how the images of the folders chosen would be paired; the project is made only of a pairing that is shown. */
   async function preview(): Promise<void> {
     const asking = ++previews;
-    const { images: of, detectionImages: cells } = form;
+    const { images: of, detectionImages: cells, multichannel: several } = form;
     pairing = null;
     refusal = null;
     if (of === null) {
       return;
     }
-    const outcome = await shell.invoke("project.preview", { images: of, ...(cells === null ? {} : { detection_images: cells }) });
+    const outcome = await shell.invoke("project.preview", {
+      images: of,
+      ...(cells === null ? {} : { detection_images: cells, detection_multichannel: several }),
+    });
     if (asking !== previews) {
       return;
     }
     if (outcome.ok) {
-      pairing = { images: of, detectionImages: cells, sections: parseSections(outcome.result) };
+      pairing = { images: of, detectionImages: cells, multichannel: several, sections: parseSections(outcome.result) };
     } else {
       refusal = failureSentence(outcome.error, "The images could not be read");
     }

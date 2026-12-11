@@ -164,7 +164,7 @@ const folderAndSections: ParamsCheck = (params) => {
 };
 
 function settingsProblem(settings: Record<string, unknown>): string | null {
-  const extra = unknownField(settings, ["pixel_size_um", "detection_pixel_size_um", "age", "image_type", "hemispheres"]);
+  const extra = unknownField(settings, ["pixel_size_um", "detection_pixel_size_um", "age", "image_type", "hemispheres", "detection_multichannel"]);
   if (extra !== null) {
     return `${extra} is not a setting of a project`;
   }
@@ -173,6 +173,10 @@ function settingsProblem(settings: Record<string, unknown>): string | null {
     if (pixel !== undefined && pixel !== null && !(typeof pixel === "number" && Number.isFinite(pixel) && pixel > 0)) {
       return `${name} must be a number above 0, or null`;
     }
+  }
+  const several = settings["detection_multichannel"];
+  if (several !== undefined && typeof several !== "boolean") {
+    return "detection_multichannel must be true or false";
   }
   const choices: readonly [string, readonly string[]][] = [
     ["age", AGES],
@@ -235,11 +239,23 @@ const projectCreate: ParamsCheck = (params) => {
 };
 
 const projectPreview: ParamsCheck = (params) => {
-  const { images, detection_images: detection } = params;
-  if (unknownField(params, ["images", "detection_images"]) !== null || !isAbsolutePath(images) || !(detection === undefined || isAbsolutePath(detection))) {
-    return refuse("images and detection_images must each be the absolute path of a folder, and the only params");
+  const { images, detection_images: detection, detection_multichannel: several } = params;
+  if (
+    unknownField(params, ["images", "detection_images", "detection_multichannel"]) !== null ||
+    !isAbsolutePath(images) ||
+    !(detection === undefined || isAbsolutePath(detection)) ||
+    !(several === undefined || typeof several === "boolean")
+  ) {
+    return refuse("images and detection_images must each be the absolute path of a folder, and detection_multichannel true or false");
   }
-  return { ok: true, params: { images, ...(detection === undefined ? {} : { detection_images: detection }) } };
+  return {
+    ok: true,
+    params: {
+      images,
+      ...(detection === undefined ? {} : { detection_images: detection }),
+      ...(several === undefined ? {} : { detection_multichannel: several }),
+    },
+  };
 };
 
 /**

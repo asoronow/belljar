@@ -84,9 +84,9 @@ test("the pairing the server previews lists each section with both of its images
   assert.deepEqual(
     parseSections(previewed).map((section) => [section.stem, section.alignment.name, section.detection]),
     [
-      ["s1", "s1.png", { name: "c1.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
-      ["s2", "s2.png", { name: "c2.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
-      ["s3", "s3.png", { name: "c3.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
+      ["s1", "s1.png", { name: "c1.tif", size: "64 × 48", notes: "2 planes", large: null, refused: null }],
+      ["s2", "s2.png", { name: "c2.tif", size: "64 × 48", notes: "2 planes", large: null, refused: null }],
+      ["s3", "s3.png", { name: "c3.tif", size: "64 × 48", notes: "2 planes", large: null, refused: null }],
     ],
   );
 });
