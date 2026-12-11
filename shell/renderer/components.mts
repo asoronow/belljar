@@ -59,21 +59,6 @@ export function button(options: ButtonOptions): HTMLButtonElement {
   return made;
 }
 
-/**
- * An action that cannot be taken: dashed, with a lock. It stays in the tab
- * order, so that a keyboard finds it and hears that it is locked, and a press
- * does nothing.
- */
-export function lockedButton(label: string): HTMLButtonElement {
-  return el(
-    "button",
-    { type: "button", class: "button button--locked", "aria-disabled": "true" },
-    icon("lock"),
-    el("span", {}, label),
-    el("span", { class: "visually-hidden" }, " (locked)"),
-  );
-}
-
 const BANNER_ICONS = { fail: "cross", warn: "alert", good: "check" } as const satisfies Partial<Record<Tone, IconName>>;
 
 export interface ActionBannerOptions {

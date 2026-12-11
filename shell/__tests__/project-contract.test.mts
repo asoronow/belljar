@@ -9,7 +9,7 @@ import { afterEach, test } from "node:test";
 import { isRecord, type Progress } from "../api.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { creatingText, notImportedOf } from "../renderer/new-project-model.mjs";
-import { parseRecent, parseSettings, parseStatus, projectMeta, rowOf, stripOf } from "../renderer/projects-model.mjs";
+import { parseRecent, parseSettings, parseStatus, projectMeta, rowOf } from "../renderer/projects-model.mjs";
 import { parseSections } from "../renderer/section-model.mjs";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "shell", "__tests__", "fixtures", "project-contract.json");
@@ -43,15 +43,6 @@ test("the status of the server gives a row and a strip of the steps a project is
   assert.equal(row.mark.word, "READY");
   assert.equal(row.meta, "3 sections");
   assert.deepEqual(row.track, ["empty", "empty", "empty", "empty"]);
-  assert.deepEqual(
-    stripOf(status).map((step) => [step.label, step.count]),
-    [
-      ["Estimate", "0 / 3"],
-      ["Align", "0 / 3"],
-      ["Detect", "0 / 3"],
-      ["Count", "0 / 3"],
-    ],
-  );
   assert.equal(rowOf(gone, null).mark.word, "MISSING");
 });
 

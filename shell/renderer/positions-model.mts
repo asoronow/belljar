@@ -1,5 +1,4 @@
 import { isRecord } from "./json.mjs";
-import type { ProjectStatus } from "./projects-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
 /** What of its atlas slice a section shows: all of it, the cerebrum alone, or all but the cerebrum. */
@@ -49,10 +48,6 @@ export interface Positions {
 export type Axis = "angleX" | "angleY";
 
 const POSITIONS_HASH = "#positions/";
-
-export function positionsHash(folder: string): string {
-  return `${POSITIONS_HASH}${encodeURIComponent(folder)}`;
-}
 
 /** The folder of the project whose positions a hash names, or null when it names none. */
 export function positionsFolderOfHash(hash: string): string | null {
@@ -278,9 +273,4 @@ export function keyMove(key: string): { readonly accept: true } | { readonly sec
 
 export function angleText(degrees: number): string {
   return `${degrees.toFixed(1)}°`;
-}
-
-/** Whether a project has positions to review: its estimate step is done for a section. */
-export function hasEstimates(status: ProjectStatus): boolean {
-  return status.steps.some((count) => count.step === "estimate" && count.done > 0);
 }
