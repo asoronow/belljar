@@ -1,6 +1,6 @@
 import { createStore, type StoreApi } from "zustand/vanilla";
 
-import { isRecord, type FolderPurpose, type LegacySource, type ShellApi } from "../../api.mjs";
+import { REQUEST_CANCELLED, isRecord, type FolderPurpose, type LegacySource, type ShellApi } from "../../api.mjs";
 import { failureSentence } from "../failure.mjs";
 import {
   EMPTY_FORM,
@@ -16,7 +16,7 @@ import {
   type NewProjectForm,
   type NotImported,
 } from "../new-project-model.mjs";
-import { CANCELLED_CODE, parseSections, type SectionEntry } from "../section-model.mjs";
+import { parseSections, type SectionEntry } from "../section-model.mjs";
 import { fractionOf } from "../setup-model.mjs";
 
 const NOT_READ = "The project could not be read";
@@ -200,7 +200,7 @@ export function createProjectFormStore(shell: Pick<ShellApi, "invoke" | "run">, 
         }
         return;
       }
-      if (outcome.error.code !== CANCELLED_CODE) {
+      if (outcome.error.code !== REQUEST_CANCELLED) {
         set({ failure: failureSentence(outcome.error, `The project could not be ${method === "project.create" ? "created" : "imported"}`) });
       }
     }

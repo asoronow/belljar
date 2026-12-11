@@ -231,9 +231,6 @@ export function creatingText(current: number, total: number): string {
   return total > 0 ? `Reading image ${String(Math.min(current + 1, total))} of ${String(total)}` : "Reading the images";
 }
 
-/** The code of the error a request answers with when the user cancelled it. */
-export const CANCELLED_CODE = -32800;
-
 /** What each set of images is for and the kinds of file it is read from, shown under its folder. */
 export const IMAGE_HINTS = {
   alignment: "DAPI or Nissl · TIFF, PNG, JPEG · one channel or RGB · 8 or 16-bit · one-channel stacks are max projected",

@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import {
   BUILD_ENVIRONMENT,
   FOLDER_PURPOSES,
+  INVALID_PARAMS,
   JOB_METHODS,
   SERVER_METHODS,
   SHELL_METHODS,
@@ -254,7 +255,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
       case "shell.chooseFolder": {
         const purpose = params["purpose"];
         if (!isFolderPurpose(purpose)) {
-          return refused(-32602, `purpose must be one of ${FOLDER_PURPOSES.join(", ")}`);
+          return refused(INVALID_PARAMS, `purpose must be one of ${FOLDER_PURPOSES.join(", ")}`);
         }
         const answer = await targets.chooseFolder(purpose);
         // A dialog answers with absolute paths; anything else is not passed on as a folder.
@@ -269,10 +270,10 @@ export function createBridge(targets: BridgeTargets): Bridge {
       case "shell.tileMeta": {
         const { folder, stem } = params;
         if (typeof folder !== "string" || !isStem(stem)) {
-          return refused(-32602, "folder and stem name the section");
+          return refused(INVALID_PARAMS, "folder and stem name the section");
         }
         if (!known.has(folder)) {
-          return refused(-32602, UNKNOWN_FOLDER);
+          return refused(INVALID_PARAMS, UNKNOWN_FOLDER);
         }
         return { ok: true, result: await targets.readTileMeta(folder, stem, params["detection"] === true ? "detection" : "alignment") };
       }
@@ -281,7 +282,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
 
   const invoke = async (method: unknown, params: unknown): Promise<InvokeOutcome> => {
     if (params !== undefined && !isRecord(params)) {
-      return refused(-32602, "params must be an object of named values");
+      return refused(INVALID_PARAMS, "params must be an object of named values");
     }
     if (isShellMethod(method)) {
       return answerShell(method, params ?? {});
@@ -290,15 +291,15 @@ export function createBridge(targets: BridgeTargets): Bridge {
       return refused(-32601, "This method is not one the window may call");
     }
     const problem = await foldersProblem(method, params ?? {});
-    return problem === null ? askServer(method, params) : refused(-32602, problem);
+    return problem === null ? askServer(method, params) : refused(INVALID_PARAMS, problem);
   };
 
   async function run(token: unknown, method: unknown, params: unknown): Promise<InvokeOutcome> {
     if (typeof token !== "string" || token === "" || running.has(token)) {
-      return refused(-32602, "A run is started under a token of its own");
+      return refused(INVALID_PARAMS, "A run is started under a token of its own");
     }
     if (params !== undefined && !isRecord(params)) {
-      return refused(-32602, "params must be an object of named values");
+      return refused(INVALID_PARAMS, "params must be an object of named values");
     }
     const report = (progress: JobProgress): void => {
       targets.report({ ...progress, token });
@@ -318,7 +319,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
     try {
       const problem = await foldersProblem(method, params ?? {});
       if (problem !== null) {
-        return refused(-32602, problem);
+        return refused(INVALID_PARAMS, problem);
       }
       return await askServer(method, params, report, (request) => {
         running.set(token, { request });
