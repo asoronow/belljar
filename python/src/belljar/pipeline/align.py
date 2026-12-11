@@ -44,8 +44,6 @@ from belljar.config import ADULT
 from belljar.io import model_files
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import (
-    FileMismatchError,
-    FileUnavailableError,
     RegisteredFileError,
     ensure_file,
 )
@@ -54,7 +52,6 @@ from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import AlignParams, AlignProjectParams, expect
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
 from belljar.pipeline.section_alignment import (
-    ClassicalRegistrar,
     DenseRegistrar,
     SectionAligner,
     SectionFiles,
@@ -73,7 +70,6 @@ if TYPE_CHECKING:
     from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
-    from belljar.pipeline.section_alignment import Registrar
     from belljar.types import PositionAtlas
 
 logger = logging.getLogger(__name__)
@@ -204,8 +200,6 @@ class AlignStep(PipelineStep[AlignParams]):
             metrics={
                 "sections_processed": len(summaries),
                 "sections_total": total,
-                "method": registrar.method.value,
-                "fallback_reason": registrar.fallback_reason,
                 "per_section": summaries,
             },
             warnings=warnings,
@@ -213,7 +207,7 @@ class AlignStep(PipelineStep[AlignParams]):
 
     def _prepared(
         self, progress: Progress, positions_atlas: PositionAtlas | None
-    ) -> tuple[SectionAligner, Registrar, list[str]]:
+    ) -> tuple[SectionAligner, DenseRegistrar, list[str]]:
         """Make the aligner of a run, with its registration and the warnings the run starts with.
 
         Raises:
@@ -231,11 +225,6 @@ class AlignStep(PipelineStep[AlignParams]):
         aligner = SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
 
         warnings: list[str] = []
-        if registrar.fallback_reason is not None:
-            warnings.append(
-                "The dense registration could not run and the classical registration ran in "
-                f"its place: {registrar.fallback_reason}"
-            )
         missing_groups = groups.missing()
         if missing_groups:
             logger.warning(
@@ -274,8 +263,6 @@ class AlignStep(PipelineStep[AlignParams]):
         return run.result(
             output_path=output_dir,
             metrics={
-                "method": registrar.method.value,
-                "fallback_reason": registrar.fallback_reason,
             },
             warnings=warnings,
         )
@@ -323,7 +310,7 @@ class AlignStep(PipelineStep[AlignParams]):
 
     def _registrar(
         self, atlas: AtlasSource, groups: StructureGroups, progress: Progress
-    ) -> Registrar:
+    ) -> DenseRegistrar:
         """The registration of the run: the dense one, or the classical one without the weights.
 
         Raises:
@@ -342,19 +329,7 @@ class AlignStep(PipelineStep[AlignParams]):
                 )
                 for file in (model_files.SAM_VIT_B, model_files.DINOV2_VIT_S14)
             )
-        except FileUnavailableError as error:
-            if not self.config.align.classical_fallback:
-                raise _CannotRun(
-                    "The weights of the dense registration are unavailable, and the settings "
-                    f"leave no other registration to run: {error}"
-                ) from error
-            logger.warning(
-                "The weights of the dense registration are unavailable, so the classical "
-                "registration runs in its place: %s",
-                error,
-            )
-            return ClassicalRegistrar(atlas.structure_map, self.config.registration, str(error))
-        except FileMismatchError as error:
+        except RegisteredFileError as error:
             raise _CannotRun(str(error)) from error
         settings = self.config.dense_registration
         models = self.models

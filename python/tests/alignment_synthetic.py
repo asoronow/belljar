@@ -24,7 +24,6 @@ from belljar.config import (
     BelljarConfig,
     DenseRegistrationConfig,
     RefinementConfig,
-    RegistrationConfig,
 )
 from belljar.io import model_files
 from belljar.io.model_files import WeightFile
@@ -90,13 +89,6 @@ def config(home: Path, **changes: Any) -> BelljarConfig:
         ),
         "refinement": RefinementConfig(
             tile_iterations=30, tile_long_side=160, tile_feature_components=6, laminar_iterations=5
-        ),
-        "registration": RegistrationConfig(
-            processing_resolution=128,
-            rigid_iterations=5,
-            affine_iterations=5,
-            bspline_iterations=5,
-            bspline_grid_size=3,
         ),
         "align": AlignConfig(fetch_weights=False),
         **changes,

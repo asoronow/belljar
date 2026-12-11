@@ -143,13 +143,13 @@ class TestProtocol:
 
 class TestConfig:
     def test_set_partial_update(self, server: BelljarServer, client: Client) -> None:
-        response = client.call("config.set", {"registration": {"rigid_iterations": 7}})
-        assert response["result"]["registration"]["rigid_iterations"] == 7
-        assert server.config.registration.rigid_iterations == 7
-        assert server.config.registration.affine_iterations == 100
+        response = client.call("config.set", {"dense_registration": {"field_iterations": 7}})
+        assert response["result"]["dense_registration"]["field_iterations"] == 7
+        assert server.config.dense_registration.field_iterations == 7
+        assert server.config.dense_registration.polish_iterations == 40
 
     def test_set_unknown_key_is_invalid_params(self, client: Client) -> None:
-        response = client.call("config.set", {"registration": {"rigid_learning_rate": 1.0}})
+        response = client.call("config.set", {"dense_registration": {"rigid_learning_rate": 1.0}})
         assert response["error"]["code"] == -32602
         assert "rigid_learning_rate" in response["error"]["message"]
 

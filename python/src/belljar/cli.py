@@ -7,7 +7,7 @@ the JSON-RPC server builds, so the two entry points validate identically.
 Usage:
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
-        [--polarity brightfield] [--age-range p11_17] [--no-fetch] [--no-fallback]
+        [--polarity brightfield] [--age-range p11_17] [--no-fetch]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
         --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
@@ -557,17 +557,8 @@ def _add_align_options(parser: argparse.ArgumentParser) -> None:
         "--no-fetch",
         action="store_true",
         help=(
-            "Do not download the registration's weights when they are missing; the sections "
-            "are then registered by the classical registration. A BrainGlobe atlas that is "
-            "missing is not downloaded either, and the step fails."
-        ),
-    )
-    parser.add_argument(
-        "--no-fallback",
-        action="store_true",
-        help=(
-            "Fail when the registration's weights are unavailable, where the sections would "
-            "otherwise be registered by the classical registration."
+            "Do not download the registration's weights or a BrainGlobe atlas when they are "
+            "missing; the step then fails and says what is not ready."
         ),
     )
 
@@ -798,8 +789,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "no_fetch", False):
         config.align.fetch_weights = False
-    if getattr(args, "no_fallback", False):
-        config.align.classical_fallback = False
 
     if args.command == "run":
         return _run_full_pipeline(args, config)

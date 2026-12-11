@@ -46,8 +46,8 @@ defaults of the package, nested as the configuration nests them::
     {"atlas_cut": {"polish_both_candidates": true}}
 
 A setting there is none of is refused, and so is a value a setting cannot
-take. The home directory, the exact switch, the fetching of weights and the
-classical fallback are set by the run itself and may not be named.
+take. The home directory, the exact switch and the fetching of weights are
+set by the run itself and may not be named.
 
 A run is identified by the exact switch, the version of the package, its
 settings (the configuration of the registration without the home directory,
@@ -1001,10 +1001,9 @@ def read_overrides(path: Path) -> dict[str, Any]:
 def run_config(
     home: Path, exact: bool, overrides: Mapping[str, Any] | None = None
 ) -> BelljarConfig:
-    """The settings of a run: the defaults of the package, with nothing fetched and no fallback.
+    """The settings of a run: the defaults of the package, with nothing fetched.
 
-    A run that cannot find its weights fails; it neither downloads them nor
-    registers by the classical registration in their place.
+    A run that cannot find its weights fails.
 
     Args:
         home: The Belljar home directory the run reads its files from.
@@ -1016,13 +1015,13 @@ def run_config(
     Raises:
         ValueError: If the overrides name a setting there is none of, give
             one a value it cannot take, or name one of those the run sets
-            itself: the home directory, the exact switch, and the two that
-            keep it from fetching weights and from falling back.
+            itself: the home directory, the exact switch, and the one that
+            keeps it from fetching weights.
     """
     own = {
         "home_dir": home,
         "dense_registration": {"exact": exact},
-        "align": {"fetch_weights": False, "classical_fallback": False},
+        "align": {"fetch_weights": False},
     }
     overrides = overrides or {}
     taken = _named_in_both(overrides, own)
@@ -1359,7 +1358,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
             "JSON file of settings that take the place of the defaults of the package, nested "
             'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": true}}. '
             "A setting there is none of is refused, and so are the home directory, the exact "
-            "switch, and the fetching of weights and the classical fallback, which the run "
+            "switch and the fetching of weights, which the run "
             "sets itself. The settings are part of what identifies a run, so a resume under "
             "other settings is refused."
         ),

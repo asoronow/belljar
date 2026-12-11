@@ -72,7 +72,7 @@ Summary
     The number of sections with ``check_folding``, with ``check_position``,
     and with either, as ``any``; and ``check_folding_unknown``, the number
     whose folding nothing states, which are not among the unflagged: a
-    section without a report, and one the classical registration aligned.
+    section without a report.
 ``methods``
     The number of sections per registration method; a section without a
     report counts under ``"unknown"``.

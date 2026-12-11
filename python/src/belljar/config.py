@@ -75,35 +75,6 @@ def _strictly_increasing(name: str, grids: tuple[int, ...]) -> tuple[int, ...]:
     return grids
 
 
-class RegistrationConfig(StrictModel):
-    """Configuration for atlas-to-tissue registration."""
-
-    processing_resolution: int = Field(
-        default=512,
-        description="Internal processing resolution (pixels). Previous default was 360.",
-    )
-    rigid_iterations: int = Field(default=200, description="Max iterations for rigid registration")
-    rigid_step_length: float = Field(
-        default=2.0, description="Initial optimizer step (physical units) for rigid registration"
-    )
-    affine_iterations: int = Field(
-        default=100, description="Max iterations for affine registration"
-    )
-    affine_step_length: float = Field(
-        default=1.0, description="Initial optimizer step (physical units) for affine registration"
-    )
-    bspline_iterations: int = Field(
-        default=200, description="Max iterations for B-spline registration"
-    )
-    bspline_learning_rate: float = 0.0001
-    bspline_grid_size: int = Field(
-        default=10,
-        description="B-spline control point grid size per dimension. Previous default was 5.",
-    )
-    histogram_levels: int = 1024
-    histogram_match_points: int = 10
-
-
 class ItkExecution(NamedTuple):
     """How the ITK fits of a dense registration are run.
 
@@ -456,18 +427,9 @@ class AlignConfig(StrictModel):
     fetch_weights: bool = Field(
         default=True,
         description=(
-            "Download the weight files of the registration when they are missing. When off, "
-            "or when a download fails, the weights are unavailable, and 'classical_fallback' "
-            "decides what the step does. When off, a BrainGlobe atlas that is not on this "
-            "machine is not downloaded either, and the step fails."
-        ),
-    )
-    classical_fallback: bool = Field(
-        default=True,
-        description=(
-            "Register the sections by the classical registration, which needs no weights, "
-            "when the weight files of the registration are unavailable. When off, the step "
-            "fails with the reason they are."
+            "Download the weight files of the registration, and a BrainGlobe atlas, when "
+            "they are missing. When off, or when a download fails, the step fails and says "
+            "what is not ready."
         ),
     )
     torch_threads: int = Field(
@@ -739,7 +701,6 @@ class EstimationConfig(StrictModel):
 class BelljarConfig(StrictModel):
     """Top-level application configuration."""
 
-    registration: RegistrationConfig = Field(default_factory=RegistrationConfig)
     dense_registration: DenseRegistrationConfig = Field(default_factory=DenseRegistrationConfig)
     atlas_cut: AtlasCutConfig = Field(default_factory=AtlasCutConfig)
     refinement: RefinementConfig = Field(default_factory=RefinementConfig)

@@ -680,8 +680,7 @@ def _settings(
         return {
             **{
                 name: getattr(config, name).model_dump(mode="json")
-                for name in ("atlas", "registration", "dense_registration", "atlas_cut", "align")
-                if hasattr(config, name)
+                for name in ("atlas", "dense_registration", "atlas_cut", "align")
             },
             "polarity": params.polarity or of_the_project.image_type,
             "positions_atlas": params.positions_atlas,

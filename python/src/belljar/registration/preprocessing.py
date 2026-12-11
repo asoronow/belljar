@@ -1,72 +1,13 @@
-"""Image preprocessing for registration.
-
-Extracted from demons.py — provides feature extraction and histogram
-matching utilities used before running registration.
-"""
+"""Nearest-neighbour resizing of label images, by the pixel-centre convention of OpenCV."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
-import SimpleITK as sitk
-from skimage.filters import sobel
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
-
-
-def preprocess_for_registration(image: sitk.Image) -> sitk.Image:
-    """Preprocess an image for registration by extracting edge features.
-
-    Applies Gaussian blur followed by Sobel edge detection to create
-    a feature representation that is robust across different staining
-    intensities.
-
-    Args:
-        image: Input SimpleITK image.
-
-    Returns:
-        Edge-enhanced SimpleITK image (float32, normalized to [0, 1]).
-    """
-    image_array = sitk.GetArrayFromImage(sitk.Cast(image, sitk.sitkUInt8))
-    blurred = cv2.GaussianBlur(image_array, (5, 5), 0)
-    edges = sobel(blurred)
-
-    # Normalize to [0, 1]
-    edge_min, edge_max = edges.min(), edges.max()
-    if edge_max > edge_min:
-        edges = (edges - edge_min) / (edge_max - edge_min)
-    else:
-        edges = np.zeros_like(edges)
-
-    edges = edges.astype(np.float32)
-    return sitk.GetImageFromArray(edges)
-
-
-def match_histograms(
-    to_match: sitk.Image,
-    match_to: sitk.Image,
-    num_levels: int = 1024,
-    num_match_points: int = 10,
-) -> sitk.Image:
-    """Match the histogram of one image to another using SimpleITK.
-
-    Args:
-        to_match: Image whose histogram will be adjusted.
-        match_to: Reference image to match to.
-        num_levels: Number of histogram levels.
-        num_match_points: Number of match points for the histogram.
-
-    Returns:
-        Histogram-matched image.
-    """
-    matcher = sitk.HistogramMatchingImageFilter()
-    matcher.SetNumberOfHistogramLevels(num_levels)
-    matcher.SetNumberOfMatchPoints(num_match_points)
-    matcher.ThresholdAtMeanIntensityOn()
-    return matcher.Execute(to_match, match_to)
 
 
 def nearest_index(size: int, source_size: int) -> NDArray[np.intp]:

@@ -153,14 +153,6 @@ class DetectionResult:
 
 
 @dataclass
-class RegistrationMetrics:
-    """Quality metrics for a registration result."""
-
-    mutual_information: float = 0.0
-    normalized_cross_correlation: float = 0.0
-
-
-@dataclass
 class StepResult:
     """Result returned by every pipeline step."""
 

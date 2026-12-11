@@ -63,7 +63,6 @@ SCHEMA_VERSION = 1
 
 SECTIONS = frozenset(
     {
-        "registration",
         "dense_registration",
         "atlas_cut",
         "refinement",

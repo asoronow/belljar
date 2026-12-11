@@ -1,174 +1,17 @@
 """Tests for the belljar command-line interface."""
 
-import csv
-import json
 from pathlib import Path
-from unittest.mock import patch
 
-import cv2
 import pytest
-import torch
 
 from belljar.atlas.files import AtlasFile
 from belljar.cli import main
 from belljar.config import AtlasConfig, BelljarConfig
-from belljar.io.detection_files import encode_detections
 from belljar.io.model_files import WeightFile
-from belljar.types import DetectionResult
 from tests.weights_source import LocalSource
 
 CONSTANT_OUTPUT = [0.5, 0.5, 0.05, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
 STEMS = ["sec_a", "sec_b"]
-
-
-@pytest.fixture
-def constant_model(tmp_path: Path) -> Path:
-    from belljar.estimation.predictor import SliceEstimator
-
-    model = SliceEstimator(num_outputs=9, dropout_rate=0.2, orthogonalize=True, pretrained=False)
-    with torch.no_grad():
-        model.fc.weight.zero_()
-        model.fc.bias.copy_(torch.tensor(CONSTANT_OUTPUT))
-    model_path = tmp_path / "constant_model.pt"
-    torch.save({"model_state_dict": model.state_dict()}, str(model_path))
-    return model_path
-
-
-@pytest.fixture
-def sections(tmp_path: Path, structured_tissue) -> Path:
-    img_dir = tmp_path / "sections"
-    img_dir.mkdir()
-    for stem in STEMS:
-        cv2.imwrite(str(img_dir / f"{stem}.png"), structured_tissue)
-    return img_dir
-
-
-@pytest.fixture
-def detections(tmp_path: Path) -> Path:
-    pred_dir = tmp_path / "detections"
-    pred_dir.mkdir()
-    for stem in STEMS:
-        result = DetectionResult(
-            boxes=[[10.0, 10.0, 20.0, 20.0], [100.0, 200.0, 110.0, 210.0]],
-            scores=[0.9, 0.9],
-            image_width=256,
-            image_height=256,
-        )
-        (pred_dir / f"{stem}.json").write_bytes(encode_detections([result]))
-    return pred_dir
-
-
-@pytest.fixture
-def fast_config(tmp_path: Path) -> Path:
-    config = BelljarConfig(home_dir=tmp_path / "home")
-    config.registration.processing_resolution = 128
-    config.registration.rigid_iterations = 5
-    config.registration.affine_iterations = 5
-    config.registration.bspline_iterations = 5
-    config.registration.bspline_grid_size = 3
-    path = tmp_path / "config.json"
-    config.save(path)
-    return path
-
-
-class TestRunPipeline:
-    def test_run_end_to_end_with_prepared_detections(
-        self, tmp_path, sections, detections, constant_model, fast_config, structured_provider
-    ) -> None:
-        output_dir = tmp_path / "run_out"
-        with patch(
-            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
-        ):
-            code = main(
-                [
-                    "--config", str(fast_config),
-                    "run",
-                    "--input-dir", str(sections),
-                    "--output-dir", str(output_dir),
-                    "--model-path", str(constant_model),
-                    "--detections-dir", str(detections),
-                    "--pixel-size-um", "0.65",
-                    "--no-fetch",
-                ]
-            )
-        assert code == 0
-
-        estimates = json.loads((output_dir / "estimates" / "estimates.json").read_text())
-        assert {a["section_name"] for a in estimates["alignments"]} == set(STEMS)
-        for stem in STEMS:
-            report = json.loads((output_dir / "aligned" / f"Report_{stem}.json").read_text())
-            assert report["method"]["name"] == "classical"
-            assert "no download was asked for" in report["method"]["fallback_reason"]
-        assert not (tmp_path / "home").exists()
-
-        with open(output_dir / "counts" / "count_results.csv", newline="") as file:
-            counts = list(csv.DictReader(file))
-        assert {row["section"] for row in counts} == set(STEMS)
-        assert (output_dir / "counts" / "colocalization.csv").is_file()
-
-        with open(output_dir / "results" / "collated_results.csv", newline="") as file:
-            collated = list(csv.DictReader(file))
-        assert {row["rollup"] for row in collated} == {"full"}
-        assert {row["sections"] for row in collated} == {str(len(STEMS))}
-        total = sum(int(row["count"]) for row in collated)
-        assert total == 2 * len(STEMS)
-
-
-class TestRefusals:
-    def test_run_without_a_pixel_size_exits_1_before_any_step_and_writes_nothing(
-        self, tmp_path: Path, sections, detections, caplog
-    ) -> None:
-        with patch("belljar.pipeline.estimate.EstimateStep.run") as estimate:
-            code = main(
-                [
-                    "run",
-                    "--input-dir",
-                    str(sections),
-                    "--output-dir",
-                    str(tmp_path / "run_out"),
-                    "--model-path",
-                    str(tmp_path / "model.pt"),
-                    "--detections-dir",
-                    str(detections),
-                ]
-            )
-
-        assert code == 1
-        estimate.assert_not_called()
-        assert any("pixel_size_um" in record.getMessage() for record in caplog.records)
-        assert not (tmp_path / "run_out").exists()
-
-    def test_align_that_may_not_fall_back_fails_and_says_why(
-        self, tmp_path: Path, sections: Path, structured_provider, caplog
-    ) -> None:
-        home = tmp_path / "home"
-        config = tmp_path / "config.json"
-        BelljarConfig(home_dir=home).save(config)
-        estimates = tmp_path / "estimates.json"
-        row = {"section_name": STEMS[0], "ap_position": 50, "x_angle": 0.0, "y_angle": 0.0}
-        estimates.write_text(json.dumps({"alignments": [row]}))
-
-        with patch(
-            "belljar.pipeline.base.create_atlas_provider", return_value=structured_provider
-        ):
-            code = main(
-                [
-                    "--config", str(config),
-                    "align",
-                    "--input-dir", str(sections),
-                    "--output-dir", str(tmp_path / "aligned"),
-                    "--estimates", str(estimates),
-                    "--no-fetch",
-                    "--no-fallback",
-                ]
-            )
-
-        assert code == 1
-        errors = [record.getMessage() for record in caplog.records if record.levelname == "ERROR"]
-        assert any("weights of the dense registration are unavailable" in e for e in errors)
-        assert any("no download was asked for" in error for error in errors)
-        assert list((tmp_path / "aligned").iterdir()) == []
-        assert not home.exists()
 
 
 class TestModels:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from typing import TYPE_CHECKING, Any
 
 import cv2
@@ -12,7 +11,6 @@ import pytest
 
 from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, read_label_description, read_labels
-from belljar.pipeline import section_alignment
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.params import AlignParams, CountParams
@@ -23,7 +21,6 @@ from belljar.pipeline.section_alignment import (
     section_summary,
 )
 from belljar.pipeline.shared_models import SharedModels
-from belljar.registration.classical import register_to_atlas
 from belljar.registration.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
 from belljar.types import DetectionResult
 from tests import alignment_synthetic as world
@@ -36,9 +33,6 @@ from tests.alignment_synthetic import (
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-
-FALLBACK = "The dense registration could not run and the classical registration ran in its place"
 
 
 def _report(output_dir: Path, name: str) -> dict[str, Any]:
@@ -70,8 +64,6 @@ class TestRun:
         assert result.output_path == str(run.output_dir)
         assert result.metrics["sections_processed"] == len(ALIGNED)
         assert result.metrics["sections_total"] == len(NAMES)
-        assert result.metrics["method"] == "dense"
-        assert result.metrics["fallback_reason"] is None
 
     def test_each_aligned_section_has_its_six_files_and_the_others_none(self, run: Run) -> None:
         assert sorted(path.name for path in run.output_dir.iterdir()) == sorted(
@@ -288,71 +280,6 @@ class TestSettings:
             hemisphere=world.SLICE["hemisphere"],
             pixel_size_um=0.65,
             schema=2,
-        )
-
-
-class TestWeights:
-    def test_without_the_weights_every_section_goes_through_the_classical_registration(
-        self,
-        stand_ins: world.StandInModels,
-        sections: Path,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        registered: list[tuple[int, ...]] = []
-
-        def recording(tissue: Any, *arguments: Any) -> Any:
-            registered.append(tissue.shape)
-            return register_to_atlas(tissue, *arguments)
-
-        def refuse(*_: Any, **__: Any) -> None:
-            raise AssertionError("the dense registration must not run without its weights")
-
-        monkeypatch.setattr(section_alignment, "register_to_atlas", recording)
-        monkeypatch.setattr(section_alignment, "align_section", refuse)
-        names = ["intact", "brightfield"]
-
-        with caplog.at_level(logging.WARNING, logger="belljar.pipeline.align"):
-            result = AlignStep(world.config(tmp_path / "home"), atlas_provider=world.atlas()).run(
-                NoProgress(), world.params(sections, tmp_path / "aligned", names)
-            )
-
-        assert result.success, result.warnings
-        assert len(registered) == len(names)
-        assert stand_ins.sam_paths == [] and stand_ins.dinov2_paths == []
-        reason = result.metrics["fallback_reason"]
-        assert result.metrics["method"] == "classical"
-        assert f"{world.SAM_FILE} is not in {tmp_path / 'home' / 'models'}" in reason
-        assert "no download was asked for" in reason
-        fallbacks = [warning for warning in result.warnings if warning.startswith(FALLBACK)]
-        assert fallbacks == [f"{FALLBACK}: {reason}"]
-        logged = [
-            record
-            for record in caplog.records
-            if "the classical registration runs in its place" in record.getMessage()
-        ]
-        assert len(logged) == 1 and logged[0].levelno == logging.WARNING
-        for name in names:
-            report = _report(tmp_path / "aligned", name)
-            assert report["method"] == {"name": "classical", "fallback_reason": reason}
-            assert report["alignment"] is None and report["weights"] == []
-            assert set(report["classical"]) == {
-                "mutual_information",
-                "normalized_cross_correlation",
-            }
-            assert report["check_folding"] is None
-        assert [row["method"] for row in result.metrics["per_section"]] == ["classical"] * 2
-        assert sorted(path.name for path in (tmp_path / "aligned").iterdir()) == sorted(
-            f"{kind}_{name}.{extension}"
-            for name in names
-            for kind, extension in [
-                ("Annotation", "tif"),
-                ("Atlas", "png"),
-                ("Label", "png"),
-                ("Composite", "png"),
-                ("Report", "json"),
-            ]
         )
 
 
