@@ -235,6 +235,27 @@ def _estimate_settings(
     }
 
 
+# Settings that are gone, at the one value each can have had in a project whose sections
+# stand: the digests of those sections hold them, and without them every section would read
+# as out of date.
+_CLASSICAL_REGISTRATION = {
+    "affine_iterations": 100,
+    "affine_step_length": 1.0,
+    "bspline_grid_size": 10,
+    "bspline_iterations": 200,
+    "bspline_learning_rate": 0.0001,
+    "histogram_levels": 1024,
+    "histogram_match_points": 10,
+    "processing_resolution": 512,
+    "rigid_iterations": 200,
+    "rigid_step_length": 2.0,
+}
+
+
+def _atlas_settings(config: BelljarConfig) -> dict[str, Any]:
+    return {**config.atlas.model_dump(mode="json"), "use_legacy": False}
+
+
 def _align_settings(
     config: BelljarConfig, project: Project, params: AlignParams
 ) -> dict[str, Any]:
@@ -244,10 +265,11 @@ def _align_settings(
 
     given = params.alignments or []
     return {
-        **{
-            name: getattr(config, name).model_dump(mode="json")
-            for name in ("atlas", "dense_registration", "atlas_cut", "align")
-        },
+        "atlas": _atlas_settings(config),
+        "registration": _CLASSICAL_REGISTRATION,
+        "dense_registration": config.dense_registration.model_dump(mode="json"),
+        "atlas_cut": config.atlas_cut.model_dump(mode="json"),
+        "align": {**config.align.model_dump(mode="json"), "classical_fallback": True},
         "polarity": params.polarity or project.state.settings.image_type,
         "positions_atlas": params.positions_atlas,
         "alignments": {alignment.section_name: alignment for alignment in given},
@@ -278,7 +300,7 @@ def _count_settings(
 ) -> dict[str, Any]:
     of_the_project = project.state.settings
     return {
-        "atlas": config.atlas.model_dump(mode="json"),
+        "atlas": _atlas_settings(config),
         "pixel_size_um": params.pixel_size_um or of_the_project.pixel_size_um,
         "detection_pixel_size_um": of_the_project.detection_pixel_size_um,
         "include_layers": params.include_layers,

@@ -174,9 +174,9 @@ SETTINGS_DIGESTS = {
     "max_projection": "888cd3bf4cca5446",
     "sharpen": "3e524ebab7e95597",
     "estimate": "ff73580625239ba6",
-    "align": "f9b1fb4a46b0f367",
+    "align": "396f10865b4a0600",
     "detect": "30ef693b9112d655",
-    "count": "b17c6e7f5b92ab47",
+    "count": "aee339c62e84215b",
 }
 """The first digits of the SHA-256 of what the digest of each step takes of the settings.
 
@@ -198,6 +198,55 @@ def test_what_a_digest_takes_of_the_settings_is_what_projects_at_hand_were_made_
     text = settings_text(spec, Project.open(stacks), config, spec.params(project=stacks))
 
     assert hashlib.sha256(text.encode()).hexdigest()[:16] == SETTINGS_DIGESTS[name]
+
+
+PROJECT_DIGESTS = {
+    "max_projection": ["4115219b018a4dd8", "1a82e5c2c849acf2", "e3d0bee2ac97f03f"],
+    "sharpen": ["20a0af370894732a", "bdc3abb5580db56b", "7d635ab00027dc79"],
+    "estimate": ["01aa3b4f18b5f19c", "01aa3b4f18b5f19c", "01aa3b4f18b5f19c"],
+    "align": ["0d3503f0f8ef6d73", "8394bf15a5f39acb", "3254c6e6781593f4"],
+    "detect": ["5ba37a9b4b495a67", "d451d649803cee34", "06375b55c8efc57b"],
+    "count": ["b44f73e2892df56f", "b44f73e2892df56f", "b44f73e2892df56f"],
+}
+"""The digest of each section for each step, as projects at hand hold them.
+
+The files are of fixed content and time of change, and the folder of the test
+is written as ``ROOT``. A digest that changes makes every project do the step
+again for all its sections.
+"""
+
+
+def test_digests_of_a_project_are_those_its_sections_were_marked_done_with(
+    stacks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = stacks.parent
+    project = Project.open(stacks)
+    written = [root / "raw" / f"{stem}.tif" for stem in STEMS]
+    for stem in STEMS:
+        written += [project.output_path(step, stem) for step in STEPS]
+        written += [project.detection_max_path(stem), stacks / "estimates" / f"{stem}.json"]
+    for path in written:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"made")
+        os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
+    for step in STEPS:
+        for stem in STEMS:
+            project.mark(step, stem, "done", {"digest": "x"})
+
+    def digest(settings: str, identities: Any) -> str:
+        content = settings + json.dumps(identities, sort_keys=True)
+        content = content.replace(json.dumps(str(root))[1:-1], "ROOT").replace("\\\\", "/")
+        return hashlib.sha256(content.encode()).hexdigest()[:16]
+
+    monkeypatch.setattr("belljar.pipeline.project_run._digest", digest)
+    config = BelljarConfig(home_dir="/nonexistent/belljar-home")
+    found = {}
+    for step in STEPS:
+        params = params_model(step)(project=stacks, force=True)
+        run = plan(step, Project.open(stacks), config, params)
+        found[step] = [planned.digest for planned in run.planned]
+
+    assert found == PROJECT_DIGESTS
 
 
 class TestWholeProject:
