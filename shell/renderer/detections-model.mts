@@ -28,7 +28,7 @@ export interface DetectedSection {
   readonly stem: string;
   /** Whether the detect step has run for it; a section without detections has nothing to show. */
   readonly detected: boolean;
-  /** Whether what it was detected by has changed since: the detections shown are of before. */
+  /** Whether the detect step has to run for it again: the detections shown are of before a change. */
   readonly stale: boolean;
 }
 

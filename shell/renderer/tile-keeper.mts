@@ -13,9 +13,11 @@ function wants(tiles: unknown): boolean {
 
 /**
  * The sections the server says have no tiles, or tiles of an image that has
- * changed since, in the order it tells them: a section with a detection
- * image wants tiles while either of its two lacks them. Tiles it cannot read
- * are left to the user, who is told of them where they would be shown.
+ * changed since, in the order it tells them.
+ *
+ * @remarks A section with a detection image wants tiles while either of its
+ * two lacks them. Tiles the server cannot read are left to the user, who is
+ * told of them where they would be shown.
  */
 export function wantingSections(result: unknown): readonly string[] {
   const told = isRecord(result) && Array.isArray(result["sections"]) ? result["sections"] : [];
@@ -34,8 +36,9 @@ function notBuilt(outcome: InvokeOutcome, asked: readonly string[]): readonly st
   return asked.filter((stem) => !done.includes(stem));
 }
 
+/** How far the building of the tiles of a project is. */
 export interface TilesStanding {
-  /** How many of the sections that wanted tiles have them by now. */
+  /** How many of the sections that wanted tiles have them. */
   readonly done: number;
   readonly total: number;
 }
@@ -45,26 +48,29 @@ export function preparingText(standing: TilesStanding): string {
   return `Preparing images · ${String(Math.min(standing.done + 1, standing.total))} of ${String(standing.total)}`;
 }
 
+/** Keeps the tiles of the sections of the open projects built, without being asked. */
 export interface TileKeeper {
   /**
-   * The shell as the screens are given it. It is the one handed in, watched
-   * for the steps of the pipeline: tiles are not built while one runs, and
-   * are looked at again once one that changes the images has ended.
+   * The shell as the screens are given it: the one handed in, watched for the
+   * steps of the pipeline.
+   *
+   * @remarks Tiles are not built while a step runs, and are looked at again
+   * once one that changes the images ends.
    */
   readonly shell: ShellApi;
   /**
-   * See that the sections of a project have tiles of the images they have
-   * now, building the ones that want them without being asked. Answered
-   * once it is known which sections wait.
+   * See that the sections of a project have tiles of their current images,
+   * building the ones that want them. Answered once it is known which
+   * sections wait.
    */
   keep(folder: string): Promise<void>;
   /** Whether the tiles of a section are about to be built or are being built. */
   waiting(folder: string, stem: string): boolean;
   /** How far the tiles of a project are, or null when none are wanted. */
   standing(folder: string): TilesStanding | null;
-  /** Called when how the tiles of a project stand has changed. */
+  /** Call a listener whenever how the tiles of a project stand changes. */
   onChange(listener: (folder: string) => void): Unsubscribe;
-  /** Called when the tiles of a section have been built, or will not be. */
+  /** Call a listener when the tiles of a section are built, or will not be. */
   onSettled(listener: (folder: string, stem: string) => void): Unsubscribe;
 }
 
@@ -72,12 +78,17 @@ interface Kept {
   wanting: string[];
   total: number;
   asking: Promise<void> | null;
-  /** Asked for again while its tiles were being built. */
+  /** Set when the project is asked for again during a build of its tiles. */
   again: boolean;
   /** The sections a build could not make tiles of; they are not tried again until their images change. */
   readonly failed: Set<string>;
 }
 
+/**
+ * Make the keeper of the tiles over a shell.
+ *
+ * @param base - The shell the builds are run through and the requests of the screens are passed to.
+ */
 export function createTileKeeper(base: ShellApi): TileKeeper {
   const kept = new Map<string, Kept>();
   const changeListeners = new Set<(folder: string) => void>();
@@ -181,7 +192,7 @@ export function createTileKeeper(base: ShellApi): TileKeeper {
     if (typeof folder === "string" && BETTER_IMAGE.includes(method)) {
       of(folder).failed.clear();
     }
-    // What was asked before the step ended can be told otherwise now.
+    // The step may have changed what the server tells of any project asked of before it ended.
     for (const known of kept.keys()) {
       void keep(known);
     }

@@ -1,6 +1,7 @@
 /** What is read of an element to tell whether it answers keys itself; a DOM `Element` is one. */
 export interface KeyTarget {
   readonly tagName: string;
+  /** The value of an attribute of the element, or null when it has none of that name. */
   getAttribute(name: string): string | null;
   readonly parentElement: KeyTarget | null;
 }

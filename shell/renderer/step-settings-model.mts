@@ -146,6 +146,7 @@ export interface NumberSpec<Key extends string = string> {
   readonly unit?: string;
   /** The values it takes, in words that end the sentence "<label> is ...". */
   readonly takes: string;
+  /** Whether the server takes a value for it. */
   fits(value: number): boolean;
 }
 
@@ -273,17 +274,17 @@ function changes(step: SettingsStep, before: StepForms, after: StepForms): Sent 
   return step === "detect" ? detectChanges(before.detect, after.detect) : countChanges(before.count, after.count);
 }
 
-/** What a dialog was opened or reset to, which its changes are told against. */
+/** The values a dialog opens with or is reset to, which its changes are told against. */
 export interface SettingsBase {
-  /** The values the dialog showed then. */
+  /** The values the dialog shows at that moment. */
   readonly forms: StepForms;
-  /** True once the step was put back to its defaults: saving then takes away what the project states of it. */
+  /** True once the step is put back to its defaults: saving then takes away what the project states of it. */
   readonly reset: boolean;
 }
 
 /**
  * The partial update of the settings of a project that saving a dialog
- * sends: only what was changed, or after a reset every setting of the step.
+ * sends: only the changed settings, or after a reset every setting of the step.
  * Null when there is nothing to save, or a value the server would not take.
  */
 export function settingsParams(step: SettingsStep, base: SettingsBase, forms: StepForms): Readonly<Record<string, unknown>> | null {

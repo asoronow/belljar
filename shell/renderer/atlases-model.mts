@@ -2,15 +2,9 @@ import { AGE_RANGES, isAgeRange, type AgeRange } from "../shared/ages.mjs";
 import { isRecord } from "../api.mjs";
 import type { Mark } from "./setup-model.mjs";
 
-/**
- * The atlases of the age ranges: which are on this machine, which were asked
- * for, and which is being downloaded. The server makes one atlas ready at a
- * time, so the ones asked for meanwhile wait here, in the order they were
- * asked for, and are sent one by one.
- */
-
 export { AGE_RANGES, isAgeRange, type AgeRange };
 
+/** What each age range is called on screen. */
 export const AGE_RANGE_LABELS: Readonly<Record<AgeRange, string>> = {
   adult: "Adult",
   p4_6: "P4 to P6",
@@ -20,8 +14,10 @@ export const AGE_RANGE_LABELS: Readonly<Record<AgeRange, string>> = {
   p28_55: "P28 to P55",
 };
 
+/** Whether the atlas of each age range is on this machine. */
 export type OnDisk = Readonly<Partial<Record<AgeRange, boolean>>>;
 
+/** The download of the atlas of one age range, under way. */
 export interface AtlasDownload {
   readonly range: AgeRange;
   /**
@@ -34,6 +30,13 @@ export interface AtlasDownload {
   readonly fraction: number | null;
 }
 
+/**
+ * The atlases of the age ranges: which are on this machine, which are asked
+ * for, and which is being downloaded.
+ *
+ * @remarks The server makes one atlas ready at a time, so the ones asked for
+ * meanwhile wait in `waiting`, in the order of asking, and are sent one by one.
+ */
 export interface AtlasesState {
   /** Whether the atlas of each age range is on this machine; null until the server said. */
   readonly onDisk: OnDisk | null;
@@ -44,11 +47,13 @@ export interface AtlasesState {
   readonly failed: readonly AgeRange[];
 }
 
+/** The atlases before the server said anything of them. */
 export const INITIAL_ATLASES: AtlasesState = { onDisk: null, waiting: [], running: null, failed: [] };
 
 /** How a download ended: with the atlas, without it, or stopped by the user. */
 export type DownloadEnd = "done" | "failed" | "stopped";
 
+/** Something that changes how the atlases stand. */
 export type AtlasEvent =
   | { readonly type: "status"; readonly onDisk: OnDisk }
   | { readonly type: "ask"; readonly range: AgeRange }
@@ -80,13 +85,14 @@ function without(ranges: readonly AgeRange[], range: AgeRange): readonly AgeRang
   return ranges.includes(range) ? ranges.filter((other) => other !== range) : ranges;
 }
 
+/** How the atlases stand after an event. */
 export function atlasesAfter(state: AtlasesState, event: AtlasEvent): AtlasesState {
   switch (event.type) {
     case "status":
       return {
         ...state,
         onDisk: event.onDisk,
-        // What is there now needs no download, and its earlier failure is of no account.
+        // An atlas on this machine needs no download, and an earlier failure of it is of no account.
         waiting: state.waiting.filter((range) => event.onDisk[range] !== true),
         failed: state.failed.filter((range) => event.onDisk[range] !== true),
       };
@@ -119,8 +125,10 @@ export function nextDownload(state: AtlasesState): AgeRange | null {
   return state.running === null ? (state.waiting[0] ?? null) : null;
 }
 
+/** What a row of an atlas offers. */
 export type RowAction = "download" | "retry" | "cancel";
 
+/** One age range as the Setup screen lists it. */
 export interface AtlasRow {
   readonly range: AgeRange;
   readonly label: string;
@@ -131,6 +139,7 @@ export interface AtlasRow {
   readonly progress?: number | null;
 }
 
+/** What the rows of the atlases depend on besides the atlases themselves. */
 export interface RowsContext {
   /** Whether the server answers: nothing is offered while it does not. */
   readonly serverReady: boolean;

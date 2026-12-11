@@ -1,5 +1,6 @@
 import { isRecord } from "../api.mjs";
 
+/** The words of the window for an update, and for the button that acts on it. */
 export interface UpdateNotice {
   readonly text: string;
   readonly action: string;
@@ -17,5 +18,5 @@ export function updateNotice(result: unknown): UpdateNotice | null {
   return null;
 }
 
-/** Said in place of the notice when an update was asked for while a job runs. */
+/** Said in place of the notice when an update is asked for while a job runs. */
 export const AFTER_THE_JOB = "The update waits for the running job";

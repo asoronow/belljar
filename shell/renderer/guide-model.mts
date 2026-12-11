@@ -1,16 +1,19 @@
 import { isRecord } from "../api.mjs";
 
+/** One page of the guide, as the contents list it. */
 export interface GuidePage {
   readonly slug: string;
   readonly title: string;
 }
 
+/** Where a hash of the guide leads. */
 export interface GuideTarget {
   readonly page: GuidePage;
   /** The heading of the page to go to, or null for its top. */
   readonly anchor: string | null;
 }
 
+/** The hash of the Guide view. */
 export const GUIDE_HASH = "#guide";
 
 /** The id a heading of a page carries in the window, for the anchor the guide names it by. */
@@ -18,10 +21,12 @@ export const ANCHOR_PREFIX = "guide-";
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/** Whether a hash is one of the Guide view, whatever page it names. */
 export function isGuideHash(hash: string): boolean {
   return hash === GUIDE_HASH || hash.startsWith(`${GUIDE_HASH}/`);
 }
 
+/** The hash of a page of the guide. */
 export function guideHash(slug: string): string {
   return `${GUIDE_HASH}/${slug}`;
 }

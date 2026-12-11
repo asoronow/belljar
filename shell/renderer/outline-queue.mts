@@ -5,7 +5,7 @@ export interface OutlineQueue {
   /**
    * Ask for the outlines of a section no larger than `maxSize` on their
    * longer side. A request for a thumbnail (`small`) waits behind those of
-   * the section in the viewer, and is answered null when it was given up.
+   * the section in the viewer, and is answered null when it is given up.
    */
   ask(folder: string, stem: string, maxSize: number, small: boolean): Promise<InvokeOutcome | null>;
   /** Give up the outlines of thumbnails that are not asked of the server yet. */

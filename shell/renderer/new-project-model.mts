@@ -1,11 +1,13 @@
 import { isRecord, type LegacySource } from "../api.mjs";
 import type { AgeRange } from "../shared/ages.mjs";
 
+/** One value a field is chosen among, with the words it is offered by. */
 export interface Choice<Value extends string> {
   readonly value: Value;
   readonly label: string;
 }
 
+/** The ages a project is chosen among, youngest first. */
 export const AGE_CHOICES = [
   { value: "p4_6", label: "P4-6" },
   { value: "p7_10", label: "P7-10" },
@@ -15,22 +17,28 @@ export const AGE_CHOICES = [
   { value: "adult", label: "ADULT" },
 ] as const satisfies readonly Choice<AgeRange>[];
 
+/** What of the brain the sections of a project hold. */
 export const HEMISPHERE_CHOICES = [
   { value: "whole", label: "Whole section" },
   { value: "left", label: "Left half" },
   { value: "right", label: "Right half" },
 ] as const satisfies readonly Choice<string>[];
 
+/** The kinds of image a project is chosen among. */
 export const IMAGE_TYPE_CHOICES = [
   { value: "auto", label: "Automatic" },
   { value: "fluorescence", label: "Fluorescence" },
   { value: "brightfield", label: "Brightfield" },
 ] as const satisfies readonly Choice<string>[];
 
+/** The age of the brain of a project. */
 export type Age = (typeof AGE_CHOICES)[number]["value"];
+/** What of the brain the sections of a project hold. */
 export type Hemispheres = (typeof HEMISPHERE_CHOICES)[number]["value"];
+/** The kind of image the sections of a project are. */
 export type ImageType = (typeof IMAGE_TYPE_CHOICES)[number]["value"];
 
+/** What the form of a project holds, as the user chose and typed it. */
 export interface NewProjectForm {
   /** The folder of the images the sections are aligned by. */
   readonly images: string | null;
@@ -40,14 +48,15 @@ export interface NewProjectForm {
   readonly multichannel: boolean;
   readonly folder: string | null;
   readonly age: Age;
-  /** The pixel size as it was typed. */
+  /** The pixel size as typed. */
   readonly pixelSize: string;
-  /** The pixel size of the detection images as it was typed; empty when it is worked out from the two sizes. */
+  /** The pixel size of the detection images as typed; empty when it is worked out from the two sizes. */
   readonly detectionPixelSize: string;
   readonly hemispheres: Hemispheres;
   readonly imageType: ImageType;
 }
 
+/** The form before anything is chosen. */
 export const EMPTY_FORM: NewProjectForm = {
   images: null,
   detectionImages: null,
@@ -60,6 +69,7 @@ export const EMPTY_FORM: NewProjectForm = {
   imageType: "auto",
 };
 
+/** What a typed pixel size comes to: none, a number of micrometres, or nothing the server takes. */
 export type PixelSize =
   | { readonly kind: "unset" }
   | { readonly kind: "value"; readonly micrometres: number }
@@ -78,6 +88,7 @@ export function pixelSizeOf(typed: string): PixelSize {
   return Number.isFinite(micrometres) && micrometres > 0 ? { kind: "value", micrometres } : { kind: "invalid" };
 }
 
+/** A field the form needs filled or corrected. */
 export type Need = "images" | "folder" | "pixelSize" | "detectionPixelSize";
 
 const NEED_TEXTS: Readonly<Record<Need, string>> = {
@@ -101,10 +112,12 @@ export function needOf(form: NewProjectForm): Need | null {
   return form.detectionImages !== null && pixelSizeOf(form.detectionPixelSize).kind === "invalid" ? "detectionPixelSize" : null;
 }
 
+/** The sentence that asks for what the form needs. */
 export function needText(need: Need): string {
   return NEED_TEXTS[need];
 }
 
+/** The params of `project.create`. */
 export interface CreateParams {
   readonly [name: string]: unknown;
   readonly folder: string;
@@ -142,6 +155,7 @@ export function createParams(form: NewProjectForm): CreateParams | null {
   };
 }
 
+/** The folders of a project of an older version that can be brought in, as the form names them. */
 export const LEGACY_FOLDERS = [
   { source: "max", label: "Max projections" },
   { source: "sharpened", label: "Sharpened images" },
@@ -150,9 +164,10 @@ export const LEGACY_FOLDERS = [
   { source: "counts", label: "Counts" },
 ] as const satisfies readonly { readonly source: LegacySource; readonly label: string }[];
 
-/** The folders of an older version that were chosen, by what they hold. */
+/** The folders of an older version the user chose, by what they hold. */
 export type LegacyFolders = Readonly<Partial<Record<LegacySource, string>>>;
 
+/** The params of `project.import_legacy`. */
 export interface ImportParams {
   readonly [name: string]: unknown;
   readonly folder: string;
@@ -170,6 +185,7 @@ export function importParams(form: NewProjectForm, folders: LegacyFolders): Impo
   return { folder, sources: { ...folders, images, ...(detection === undefined ? {} : { detection_images: detection }) }, settings };
 }
 
+/** What the form tells of an import under way. */
 export function importingText(current: number, total: number, message: string): string {
   if (total <= 0) {
     return "Reading the images";
@@ -178,8 +194,9 @@ export function importingText(current: number, total: number, message: string): 
   return `${verb} ${String(Math.min(current + 1, total))} of ${String(total)}`;
 }
 
+/** What an import left behind, as the form lists it. */
 export interface NotImported {
-  /** The first of what was not brought in, each as a line. */
+  /** The first of the items not brought in, each as a line. */
   readonly lines: readonly string[];
   /** How many more there are than the lines say. */
   readonly more: number;
@@ -204,14 +221,17 @@ export function notImportedOf(result: unknown): NotImported {
   return { lines: lines.slice(0, NOT_IMPORTED_SHOWN), more: Math.max(0, lines.length - NOT_IMPORTED_SHOWN) };
 }
 
+/** The banner of an import that left items behind. */
 export function notImportedText(count: number): string {
   return count === 1 ? "Imported. 1 item was not brought in" : `Imported. ${String(count)} items were not brought in`;
 }
 
+/** What the form tells of a creation under way. */
 export function creatingText(current: number, total: number): string {
   return total > 0 ? `Reading image ${String(Math.min(current + 1, total))} of ${String(total)}` : "Reading the images";
 }
 
+/** The code of the error a request answers with when the user cancelled it. */
 export const CANCELLED_CODE = -32800;
 
 /** What each set of images is for and the kinds of file it is read from, shown under its folder. */
@@ -222,6 +242,7 @@ export const IMAGE_HINTS = {
 
 const EDIT_HASH = "#edit-project/";
 
+/** The hash of the form that edits a project. */
 export function editHash(folder: string): string {
   return `${EDIT_HASH}${encodeURIComponent(folder)}`;
 }
@@ -247,7 +268,7 @@ function choiceOf<Value extends string>(choices: readonly Choice<Value>[], value
   return choices.find((choice) => choice.value === value)?.value ?? null;
 }
 
-/** The form of a project that is there, from the answer to opening it; null when it is no such answer. */
+/** The form of an existing project, from the answer to opening it; null when it is no such answer. */
 export function formOfProject(opened: unknown): NewProjectForm | null {
   const settings = isRecord(opened) ? opened["settings"] : null;
   const sections: unknown = isRecord(opened) ? opened["sections"] : null;
@@ -275,6 +296,7 @@ export function formOfProject(opened: unknown): NewProjectForm | null {
   };
 }
 
+/** The params of an edit of a project. */
 export interface EditParams {
   readonly [name: string]: unknown;
   readonly folder: string;

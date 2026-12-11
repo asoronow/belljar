@@ -4,13 +4,15 @@ import { REFUSED_BY_SERVER } from "./failure.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 
+/** A project the list of projects remembers. */
 export interface RecentProject {
   readonly folder: string;
   readonly name: string;
-  /** True when the folder holds no project any more. */
+  /** True when the folder holds no project. */
   readonly missing: boolean;
 }
 
+/** How many sections of a project a step is done for. */
 export interface StepCount {
   readonly step: string;
   readonly label: string;
@@ -28,7 +30,7 @@ export interface ReviewCount {
 }
 
 /**
- * What the two reviews said of the sections: whose position was accepted,
+ * The marks of the two reviews on the sections: whose position is accepted,
  * which show only part of their atlas slice, and the verdict on each alignment.
  */
 export interface ReviewMarks {
@@ -37,13 +39,16 @@ export interface ReviewMarks {
   readonly verdicts: ReadonlyMap<string, "accepted" | "flagged">;
 }
 
+/** The marks of a project no review has looked at. */
 export const NO_MARKS: ReviewMarks = { accepted: new Set(), regions: new Map(), verdicts: new Map() };
 
-/** The sections each step was done for and has to do again, by step: what it read has changed since. */
+/** The sections each step is done for and has to do again, by step: what it read has changed since. */
 export type Due = ReadonlyMap<string, ReadonlySet<string>>;
 
+/** A project in which no step has a section to do again. */
 export const NOTHING_DUE: Due = new Map();
 
+/** What `project.status` tells of a project. */
 export interface ProjectStatus {
   readonly name: string;
   readonly sectionCount: number;
@@ -68,10 +73,13 @@ export function countedSteps(status: ProjectStatus): readonly StepCount[] {
  */
 export type Standing = ProjectStatus | "missing" | "unreadable" | "unknown" | null;
 
+/** How one step of a project stands, as a cell of its track shows it. */
 export type CellState = "done" | "failed" | "partial" | "empty";
 
+/** What a row of the list of projects offers. */
 export type RowAction = "open" | "remove";
 
+/** One project as the list of projects shows it. */
 export interface ProjectRow {
   readonly folder: string;
   readonly name: string;
@@ -82,6 +90,7 @@ export interface ProjectRow {
   readonly action: RowAction | null;
 }
 
+/** The settings of a project its screen tells of. */
 export interface ProjectSettings {
   readonly pixelSizeUm: number | null;
   /** Whether the sections have a second image their cells are detected in. */
@@ -138,10 +147,12 @@ function count(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
+/** The name of a step as the screens read it. */
 export function stepLabelOf(step: string): string {
   return STEP_LABELS[step] ?? step.replaceAll("_", " ");
 }
 
+/** The projects `projects.recent` answered with; null when it is no such answer. */
 export function parseRecent(result: unknown): readonly RecentProject[] | null {
   if (!isRecord(result) || !Array.isArray(result["projects"])) {
     return null;
@@ -155,6 +166,7 @@ export function parseRecent(result: unknown): readonly RecentProject[] | null {
   return projects;
 }
 
+/** What `project.status` answered; null when it is no such answer. */
 export function parseStatus(result: unknown): ProjectStatus | null {
   if (!isRecord(result) || typeof result["name"] !== "string" || !isRecord(result["steps"])) {
     return null;
@@ -211,6 +223,7 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   };
 }
 
+/** The settings of a project from the answer to opening it; null when it tells none. */
 export function parseSettings(result: unknown): ProjectSettings | null {
   const settings = isRecord(result) ? result["settings"] : null;
   if (!isRecord(settings)) {
@@ -272,6 +285,7 @@ export function markOf(status: ProjectStatus): Mark {
   return cells.every((cell) => cell === "empty") ? MARKS.ready : MARKS.inProgress;
 }
 
+/** How many sections there are, in words. */
 export function sectionsText(sectionCount: number): string {
   return `${String(sectionCount)} ${sectionCount === 1 ? "section" : "sections"}`;
 }
@@ -282,6 +296,7 @@ function statusMeta(status: ProjectStatus): string {
   return markOf(status) === MARKS.inProgress && next !== null ? `${sections} · ${next.label} next` : sections;
 }
 
+/** The row of a remembered project, by what is known of it. */
 export function rowOf(recent: RecentProject, standing: Standing): ProjectRow {
   const row = { folder: recent.folder, name: recent.name, track: [], trackLabel: "" };
   if (recent.missing || standing === "missing") {
@@ -328,6 +343,7 @@ export const STATUS_CALLS_AT_ONCE = 4;
 /** How long an answer about a project is shown again without asking anew. */
 export const STATUS_FRESH_MS = 5_000;
 
+/** An answer about a project, with the time it came at. */
 export interface Remembered {
   readonly standing: Exclude<Standing, null>;
   readonly at: number;
@@ -362,6 +378,7 @@ export async function eachLimited<Item>(
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, work));
 }
 
+/** The line under the name of a project: its sections and, when they are known, its settings. */
 export function projectMeta(status: ProjectStatus, settings: ProjectSettings | null): string {
   const parts = [sectionsText(status.sectionCount)];
   if (settings !== null) {
@@ -378,6 +395,7 @@ export function projectMeta(status: ProjectStatus, settings: ProjectSettings | n
 
 const PROJECT_HASH = "#project/";
 
+/** The hash of the screen of a project. */
 export function projectHash(folder: string): string {
   return `${PROJECT_HASH}${encodeURIComponent(folder)}`;
 }

@@ -1,10 +1,12 @@
 import { isRecord } from "../api.mjs";
 
+/** Someone the app is credited to. */
 export interface Person {
   readonly name: string;
   readonly role: string;
 }
 
+/** The credit of an atlas or a model the app downloads. */
 export interface DataCredit {
   readonly id: string;
   readonly kind: string;
@@ -14,12 +16,14 @@ export interface DataCredit {
   readonly credit: string | null;
 }
 
+/** The credit of a font of the window. */
 export interface FontCredit {
   readonly name: string;
   readonly copyright: string;
   readonly licence: string;
 }
 
+/** The credit of a library that ships inside the window. */
 export interface LibraryCredit {
   readonly name: string;
   readonly version: string;
@@ -27,12 +31,14 @@ export interface LibraryCredit {
   readonly licence: string;
 }
 
+/** A package the app depends on, with the licence it declares. */
 export interface PackageCredit {
   readonly name: string;
   readonly version: string;
   readonly licence: string | null;
 }
 
+/** Everything the Credits screen lists. */
 export interface Credits {
   readonly people: readonly Person[];
   readonly data: readonly DataCredit[];
@@ -41,7 +47,9 @@ export interface Credits {
   readonly packages: readonly PackageCredit[];
 }
 
+/** Said in place of a source the credits do not hold. */
 export const SOURCE_NOT_RECORDED = "Source not recorded";
+/** Said in place of a licence the credits do not hold. */
 export const LICENCE_NOT_RECORDED = "Licence not recorded";
 
 const KIND_LABELS: ReadonlyMap<string, string> = new Map([
@@ -103,14 +111,17 @@ export function parseCredits(value: unknown): Credits | null {
   };
 }
 
+/** The tag a data credit carries for its kind. */
 export function kindLabel(kind: string): string {
   return KIND_LABELS.get(kind) ?? kind.toUpperCase();
 }
 
+/** The source of a credit, or the words that stand for one not recorded. */
 export function sourceText(source: string | null): string {
   return source ?? SOURCE_NOT_RECORDED;
 }
 
+/** The licence of a credit, or the words that stand for one not recorded. */
 export function licenceText(licence: string | null): string {
   return licence ?? LICENCE_NOT_RECORDED;
 }

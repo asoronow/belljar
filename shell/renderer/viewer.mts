@@ -40,7 +40,7 @@ export interface ViewerSource {
   readonly pyramid: Pyramid;
   /** From `tilesBase`. */
   readonly base: string;
-  /** Changed when the tiles are built again, so that none of the old ones is shown. */
+  /** Changes when the tiles are built again, so that none of the old ones is shown. */
   readonly revision: number;
 }
 
@@ -55,28 +55,33 @@ export interface Overlay {
   readonly smooth?: boolean;
 }
 
+/** What the pointer does over the section. */
 export interface PointerReport {
   readonly type: "move" | "down" | "up" | "leave";
   /** The place of the pointer in pixels of the section, which can be off it. */
   readonly x: number;
   readonly y: number;
-  /** The pixel of the section under the pointer; null off the section and once the pointer left. */
+  /** The pixel of the section under the pointer; null off the section and for a pointer that left. */
   readonly pixel: Point | null;
 }
 
+/** How the tiles of the section shown stand. */
 export interface TilesReport {
   readonly loading: number;
   /** How many tiles could not be had. */
   readonly missing: number;
 }
 
+/** Stops a listener from being called. */
 export type Unsubscribe = () => void;
 
+/** What a viewer is made with. */
 export interface ViewerOptions {
   /** The accessible name of the image until a section gives it its own. */
   readonly label: string;
 }
 
+/** An image viewer for one section at a time, with channels, overlays and a view that can be followed. */
 export interface Viewer {
   /** The viewer fills this element, which takes the size its container gives it. */
   readonly element: HTMLElement;
@@ -88,7 +93,9 @@ export interface Viewer {
   setChannels(channels: readonly ChannelSetting[]): void;
   /** Lay an image over the section under a name of the caller's, replace the one of that name, or take it away with null. */
   setOverlay(name: string, overlay: Overlay | null): void;
+  /** Show the whole section, centred. */
   fit(): void;
+  /** Show one pixel of the section on one pixel of the screen, about the same centre. */
   actualSize(): void;
   /** Zoom about the centre of the viewer. */
   zoomBy(factor: number): void;
@@ -96,8 +103,11 @@ export interface Viewer {
   panBy(dx: number, dy: number): void;
   /** Null until a section is shown and the viewer has a size. */
   view(): View | null;
+  /** Call a listener whenever the view changes. */
   onView(listener: (view: View) => void): Unsubscribe;
+  /** Call a listener with what the pointer does over the section. */
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
+  /** Call a listener whenever the count of tiles loading or missing changes. */
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
   /** Let go of the tiles, the overlays, the listeners and the drawing of the library; the viewer is not used after. */
   destroy(): void;
@@ -116,7 +126,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Readonly<
 
 const KEY_PAN = 64;
 const KEY_ZOOM = 1.25;
-/** How long what was shown stays under a new choice of channels that has not finished loading. */
+/** How long the image on screen stays under a new choice of channels that has not finished loading. */
 const SWAP_WAIT_MS = 8000;
 const TILES_AT_ONCE = 4;
 const LIBRARY_STYLE = "style[data-openseadragon-mobile-css]";
@@ -196,12 +206,12 @@ interface LaidOver {
 }
 
 /**
- * An image viewer for one section, drawn by OpenSeadragon: it loads the tiles
- * of the level that fits the scale, keeps and drops them, and draws them on
- * the graphics card. This module is all that knows of the library. It names
- * our pyramid to it, makes the picture of each tile out of the channels shown,
- * tinted and added together, once when the tile loads, and lays the images of
- * the caller over the section as elements of the page that follow the view.
+ * Make an image viewer for one section, drawn by OpenSeadragon.
+ *
+ * @remarks This module is all that knows of the library. The picture of each
+ * tile is made of the channels shown, tinted and added together, once when
+ * the tile loads; the images of the caller are laid over the section as
+ * elements of the page that follow the view.
  */
 export function createViewer(options: ViewerOptions): Viewer {
   const hint = el("span", { class: "visually-hidden", id: `viewer-hint-${String(++made)}` }, "Arrow keys move the image; plus and minus zoom.");
@@ -364,7 +374,7 @@ export function createViewer(options: ViewerOptions): Viewer {
           },
         )
         .finally(() => {
-          // The library keeps the job with the tile; what was loaded for it is not kept with it.
+          // The library keeps the job with the tile; the images loaded for it are not kept with it.
           delete hold.cancel;
         });
     };
@@ -687,7 +697,7 @@ export function createViewer(options: ViewerOptions): Viewer {
           fit(true);
           return;
         }
-        // What was shown goes once the new image has nothing left to load, a tile that could
+        // The images under the new one go once it has nothing left to load, a tile that could
         // not be had being done with too, or when it has taken too long.
         const settle = (): void => {
           if (image.getFullyLoaded()) {

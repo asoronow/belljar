@@ -4,6 +4,7 @@
  * here knows of the page.
  */
 
+/** A load under way that can be given up. */
 export interface Loading<Value> {
   readonly done: Promise<Value>;
   /** Give the load up; `done` is then refused and is not looked at. */
@@ -11,15 +12,18 @@ export interface Loading<Value> {
 }
 
 /**
- * A tile can be gone for the moment in which the tiles of its section are
- * being replaced, so one that does not load is tried again before it is
- * given up.
+ * How long to wait before each further try of a tile that does not load.
+ *
+ * @remarks A tile can be gone for the moment in which the tiles of its
+ * section are being replaced, so it is tried again before it is given up.
  */
 export const RETRY_DELAYS_MS: readonly number[] = [150, 400, 1000];
 
+/** What {@link loadTile} loads a tile with. */
 export interface TileLoadOptions<Image> {
   /** The addresses of the images of the tile, for a try counted from 0. */
   urls(attempt: number): readonly string[];
+  /** Start loading the image at an address. */
   load(url: string): Loading<Image>;
   /** A wait that can be given up, which ends it at once. */
   wait?(ms: number): Loading<void>;
@@ -108,9 +112,15 @@ export interface LayerLoads {
    * tile could not be had, and says whether the layer still wanted it.
    */
   begin(stop: () => void): (missing?: string) => boolean;
+  /** Stop every load of the layer and count none of them from then on. */
   drop(): void;
 }
 
+/**
+ * Make the count of the loads of one layer.
+ *
+ * @param changed - Called whenever what the layer counts changes.
+ */
 export function createLayerLoads(changed: () => void): LayerLoads {
   const running = new Set<() => void>();
   const missing = new Set<string>();
