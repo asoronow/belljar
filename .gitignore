@@ -147,5 +147,5 @@ shell/**/*.cjs
 shell/renderer/generated/
 shell/renderer/app.js
 
-# Fetched by scripts/vendor-uv.mjs when the app is started or packaged
+# Fetched by scripts/vendor-uv.mjs and scripts/vendor-python.mjs when the app is started or packaged
 /vendor/

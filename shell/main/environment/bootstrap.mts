@@ -22,6 +22,8 @@ export interface BootstrapOptions {
   readonly locksDir: string;
   /** The address the interpreter archives are under. */
   readonly baseUrl: string;
+  /** The folder the interpreter archive that came with the app is in. */
+  readonly bundledDir: string;
   readonly env: NodeJS.ProcessEnv;
   /** The `uv` command that fetches the interpreter and installs the packages. */
   readonly uv: string;
@@ -38,6 +40,24 @@ export interface BootstrapOptions {
 export function uvPath(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
   const binary = where.platform === "win32" ? "uv.exe" : "uv";
   return where.resourcesPath === null ? join(where.appRoot, "vendor", "uv", `${where.platform}-${where.arch}`, binary) : join(where.resourcesPath, binary);
+}
+
+/**
+ * The folder the interpreter archive ships in: the resources of a packaged
+ * app, or in a checkout where `scripts/vendor-python.mjs` put it.
+ */
+export function bundledDir(where: { readonly resourcesPath: string | null; readonly appRoot: string; readonly platform: string; readonly arch: string }): string {
+  return where.resourcesPath ?? join(where.appRoot, "vendor", "python", `${where.platform}-${where.arch}`);
+}
+
+/**
+ * Where `uv` is told the interpreter is: the archive that came with the app,
+ * or with none there its address under `baseUrl`. `uv` checks either against
+ * the hash of the manifest.
+ */
+export function interpreterSource(file: string, from: { readonly bundledDir: string; readonly baseUrl: string }): string {
+  const bundled = join(from.bundledDir, file);
+  return existsSync(bundled) ? pathToFileURL(bundled).href : archiveUrl(from.baseUrl, file);
 }
 
 /** How far a build is: the stage it is at, and the share of the whole build done. */
@@ -182,7 +202,7 @@ export function createBootstrap(options: BootstrapOptions): Bootstrap {
     const python = builtPython(folder, platform);
     const lockPath = join(options.locksDir, build.lock.file);
     const listing = join(folder, "python-downloads.json");
-    const interpreter = interpreterListing(build.interpreter, archiveUrl(options.baseUrl, build.interpreter.file));
+    const interpreter = interpreterListing(build.interpreter, interpreterSource(build.interpreter.file, options));
     const env: NodeJS.ProcessEnv = {
       ...cleanEnv(options.env),
       // On the volume of the environment, so that packages are linked into it and not copied.

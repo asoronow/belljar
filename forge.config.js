@@ -2,7 +2,10 @@ const { execFileSync, execSync } = require("child_process");
 const { join } = require("path");
 
 // The pinned uv of the platform the app is made on, which the app builds its Python environment with.
-const UV = join("vendor", "uv", `${process.platform}-${process.arch}`, process.platform === "win32" ? "uv.exe" : "uv");
+const TARGET = `${process.platform}-${process.arch}`;
+const UV = join("vendor", "uv", TARGET, process.platform === "win32" ? "uv.exe" : "uv");
+// The Python archive that uv builds the environment from, so that the first run fetches only packages.
+const PYTHON = join("vendor", "python", TARGET, require("./shell/environment.json").platforms[TARGET].interpreter.file);
 
 module.exports = {
 	// A build can be sent elsewhere than out/, as when the repository is not to be written to.
@@ -14,13 +17,15 @@ module.exports = {
 			execSync("npm run compile", { cwd: __dirname, stdio: "inherit" });
 		},
 		prePackage: async () => {
-			execFileSync(process.execPath, [join(__dirname, "scripts", "vendor-uv.mjs")], { cwd: __dirname, stdio: "inherit" });
+			for (const script of ["vendor-uv.mjs", "vendor-python.mjs"]) {
+				execFileSync(process.execPath, [join(__dirname, "scripts", script)], { cwd: __dirname, stdio: "inherit" });
+			}
 		},
 	},
 	packagerConfig: {
 		asar: false,
 		icon: "assets/icons/icon",
-		extraResource: [UV],
+		extraResource: [UV, PYTHON],
 		// Each pattern is tried against the path from the app's root, which starts with a
 		// slash. They are anchored there: a bare name would also drop every folder of that
 		// name further down, python/src among them.
