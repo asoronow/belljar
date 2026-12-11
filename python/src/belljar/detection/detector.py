@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import tifffile as tiff
 import torch
 from sahi import AutoDetectionModel
 from sahi.predict import get_sliced_prediction
@@ -19,6 +18,7 @@ from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
 from belljar.io.atomic import written_whole
+from belljar.io.tiff_files import read_tiff
 from belljar.pipeline.progress import may_stop
 from belljar.types import DetectionResult
 
@@ -61,7 +61,7 @@ def load_image(file_path: Path) -> tuple[NDArray, str]:
     """
     ext = file_path.suffix.lower()
     if ext in (".tif", ".tiff"):
-        img = tiff.imread(str(file_path))
+        img = read_tiff(file_path)
         if len(img.shape) == 3:
             return img, "C"
         return img, "F"

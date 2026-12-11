@@ -1226,14 +1226,13 @@ def image_format(
     tiff = is_tiff(source)
     readable, whole_numbers, colour = True, (image.bit_depth or 8) <= 16, image.channels > 1
     if tiff:
-        import tifffile
+        from belljar.io.tiff_files import tiff_header
 
-        with tifffile.TiffFile(source) as file:
-            series = file.series[0]
-            several = multichannel and role == "detection"
-            readable = tiff_layout(series.axes, series.shape, several) is not None
-            whole_numbers = whole_numbers and series.dtype.kind in "ui"
-            colour = "S" in series.axes
+        header = tiff_header(source)
+        several = multichannel and role == "detection"
+        readable = tiff_layout(header.axes, header.shape, several) is not None
+        whole_numbers = whole_numbers and header.dtype.kind in "ui"
+        colour = "S" in header.axes
     reason = None
     if not readable:
         reason = "Its pages are not one image or one stack"
@@ -1315,22 +1314,15 @@ _Header = tuple[int, int, int, "int | None", int]
 
 
 def _tiff_header(source: Path, multichannel: bool) -> _Header:
-    import tifffile
-
     from belljar.io.formats import tiff_layout
+    from belljar.io.tiff_files import tiff_header
 
-    with tifffile.TiffFile(source) as file:
-        page = file.pages[0]
-        if not isinstance(page, tifffile.TiffPage):
-            raise ValueError("the file holds no image")
-        series = file.series[0]
-        layout = (
-            None
-            if page.extrasamples
-            else tiff_layout(series.axes, series.shape, multichannel)
-        )
-        channels, planes = layout or (page.samplesperpixel, len(file.pages))
-        return (page.imagewidth, page.imagelength, channels, page.bitspersample, planes)
+    header = tiff_header(source)
+    layout = (
+        None if header.extra_samples else tiff_layout(header.axes, header.shape, multichannel)
+    )
+    channels, planes = layout or (header.samples_per_pixel, header.pages)
+    return (header.width, header.height, channels, header.bits_per_sample, planes)
 
 
 _PILLOW_FORMATS = ("PNG", "JPEG")

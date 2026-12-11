@@ -55,10 +55,10 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import tifffile
 
 from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
 from belljar.io.project import ProjectError
+from belljar.io.tiff_files import read_tiff, tiff_header
 from belljar.viewer.tile_status import (
     META_FILE,
     TILE_SIZE,
@@ -135,22 +135,19 @@ def read_channels(path: Path) -> list[NDArray[Any]]:
 
 def _read_tiff(path: Path) -> NDArray[Any]:
     """The channels of a TIFF, as an array with the channels along its first axis."""
-    with tifffile.TiffFile(path) as file:
-        series = file.series[0]
-        axes = series.axes
-        page = file.pages.first
-        if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
-            raise ValueError(
-                f"{path.name} has the axes {axes!r}; beside Y and X, only planes (Z), channels "
-                "(C) and the samples of a pixel (S) are read"
-            )
-        if getattr(page, "extrasamples", ()):
-            raise ValueError(
-                f"{path.name} has an alpha or another extra sample in its pixels, which is not "
-                "a channel of the image"
-            )
-        image = series.asarray()
-        min_is_white = getattr(getattr(page, "photometric", None), "name", "") == "MINISWHITE"
+    header = tiff_header(path)
+    axes = header.axes
+    if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
+        raise ValueError(
+            f"{path.name} has the axes {axes!r}; beside Y and X, only planes (Z), channels "
+            "(C) and the samples of a pixel (S) are read"
+        )
+    if header.extra_samples:
+        raise ValueError(
+            f"{path.name} has an alpha or another extra sample in its pixels, which is not "
+            "a channel of the image"
+        )
+    image = read_tiff(path)
 
     if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
         channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
@@ -176,7 +173,7 @@ def _read_tiff(path: Path) -> NDArray[Any]:
             "its first and smallest dimension"
         )
 
-    if min_is_white and np.issubdtype(image.dtype, np.unsignedinteger):
+    if header.min_is_white and np.issubdtype(image.dtype, np.unsignedinteger):
         image = np.iinfo(image.dtype).max - image
     return image
 

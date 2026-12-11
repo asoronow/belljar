@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-import tifffile as tiff
+
+from belljar.io.tiff_files import read_tiff
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -141,7 +142,7 @@ def read_image(path: Path, grayscale: bool = False) -> NDArray:
     ext = path.suffix.lower()
 
     if ext in (".tif", ".tiff"):
-        img = tiff.imread(str(path))
+        img = read_tiff(path)
         # Handle 16-bit
         if img.dtype == np.uint16:
             img = (img / 256).astype(np.uint8)

@@ -10,7 +10,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import tifffile as tiff
 
 from belljar.io.atomic import written_whole
 from belljar.io.formats import (
@@ -20,6 +19,7 @@ from belljar.io.formats import (
     list_tiffs,
     section_stem,
 )
+from belljar.io.tiff_files import read_tiff, tiff_header, write_tiff
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import MaxProjectionParams
 from belljar.types import StepResult
@@ -76,15 +76,14 @@ def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False
 
 def max_project_file(path: Path, *, per_channel: bool = False) -> NDArray:
     """Read a TIFF and collapse it as :func:`max_project` does, keeping its dtype."""
-    with tiff.TiffFile(str(path)) as handle:
-        series = handle.series[0]
-        return max_project(series.asarray(), series.axes, path.name, per_channel=per_channel)
+    axes = tiff_header(path).axes
+    return max_project(read_tiff(path), axes, path.name, per_channel=per_channel)
 
 
 def _holds(path: Path, image: NDArray) -> bool:
     """Whether the TIFF at ``path`` holds exactly ``image``."""
     try:
-        held = tiff.imread(path)
+        held = read_tiff(path)
     except Exception:
         return False
     return bool(held.dtype == image.dtype and np.array_equal(held, image))
@@ -123,7 +122,7 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
             try:
                 projected = max_project_file(file_path)
                 with written_whole(output_dir / f"{section}.tif") as part:
-                    tiff.imwrite(part, projected)
+                    write_tiff(part, projected)
                 processed += 1
             except Exception as e:
                 warnings.append(f"Failed to process {file_path.name}: {e}")
@@ -160,17 +159,7 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
                 # that read it do not find another and take the section up again.
                 if not (output.is_file() and _holds(output, projected)):
                     with written_whole(output) as part:
-                        if projected.ndim == 3:
-                            # Named, so that whatever reads the file by its axes finds channels
-                            # and not a stack of planes.
-                            tiff.imwrite(
-                                part,
-                                projected,
-                                photometric="minisblack",
-                                metadata={"axes": "CYX"},
-                            )
-                        else:
-                            tiff.imwrite(part, projected)
+                        write_tiff(part, projected, axes="CYX" if projected.ndim == 3 else None)
                 if what == "image" or "height" not in summary:
                     summary.update(height=projected.shape[-2], width=projected.shape[-1])
             return summary
