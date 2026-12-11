@@ -198,21 +198,29 @@ test("only a quick call is given a time limit: one that reads images, and a run,
   );
 });
 
-test("a section is named without a path, alone, in a list and as a key", async () => {
-  const server = targets();
-  const bridge = await bridgeWithChosen(server, ["/data/brain"]);
-  const project = "/data/brain";
-  const refusal = { ok: false, error: { kind: "refused", code: -32602, message: "A section is named without a path" } };
+const NOT_PLAIN_NAMES = ["../../etc/passwd", "a/b", "a\\b", "..", ".", ""];
+const NAMING: readonly (readonly [string, (name: string) => readonly [string, Record<string, unknown>]])[] = [
+  ["alone", (name) => ["view.label_outlines", { project: "/data/brain", section: name }]],
+  ["as the stem of its tiles", (name) => ["shell.tileMeta", { folder: "/data/brain", stem: name }]],
+  ["in a list", (name) => ["view.build_tiles", { folder: "/data/brain", sections: ["s1", name] }]],
+  ["in a list of what is said of each", (name) => ["review.positions.set", { folder: "/data/brain", sections: [{ section: name, ap: 1 }] }]],
+  ["as a key", (name) => ["review.alignment.set", { project: "/data/brain", sections: { [name]: "accepted" } }]],
+];
 
-  assert.deepEqual(await bridge("view.label_outlines", { project, section: "../../etc/passwd" }), refusal);
-  assert.deepEqual(await bridge("review.alignment.set", { project, sections: { "../s1": "accepted" } }), refusal);
-  assert.deepEqual(await bridge("review.positions.set", { folder: project, sections: [{ section: "a/b", ap: 1 }] }), refusal);
-  assert.deepEqual(await bridge("view.build_tiles", { folder: project, sections: ["s1", ".."] }), refusal);
-  assert.deepEqual(await bridge("pipeline.align", { project, sections: [""] }), refusal);
-  assert.deepEqual(server.calls, []);
-  assert.equal((await bridge("review.alignment.set", { project, sections: { s1: "accepted" } })).ok, true);
-  assert.equal((await bridge("project.status", { folder: project, sections: false })).ok, true);
-});
+for (const [where, request] of NAMING) {
+  test(`a section named ${where} is refused unless its name is a plain one`, async () => {
+    const server = targets();
+    const bridge = await bridgeWithChosen(server, ["/data/brain"]);
+
+    for (const name of NOT_PLAIN_NAMES) {
+      const outcome = await bridge(...request(name));
+      assert.deepEqual(outcome.ok ? null : [outcome.error.kind, outcome.error.code], ["refused", -32602], JSON.stringify(name));
+    }
+    assert.deepEqual(server.calls, []);
+    assert.deepEqual(server.metas, []);
+    assert.equal((await bridge(...request("s1"))).ok, true);
+  });
+}
 
 test("a call that ran out of time comes back as unavailable", async () => {
   const server = targets(() => Promise.reject(new RpcTimeoutError("models.status", 30_000)));
