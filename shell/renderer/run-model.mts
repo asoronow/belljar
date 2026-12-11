@@ -242,7 +242,10 @@ const DOING: Readonly<Record<RunStep, string>> = {
 };
 
 /** What the banner tells of a step under way: what is done, which section of how many, and its name. */
-export function runText(running: Running): string {
+export function runText(running: Running, cancelling = false): string {
+  if (cancelling) {
+    return `${stepLabel(running.step)} · Cancelling`;
+  }
   if (!running.started) {
     return `${stepLabel(running.step)} · Queued`;
   }

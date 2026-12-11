@@ -835,10 +835,11 @@ class SectionAligner:
     ) -> dict[str, Any]:
         """Take one section from its image file to its files in the output directory.
 
-        The files an earlier run left of the section are removed first, and
-        the section's own are written all or none, as
-        :meth:`SectionFiles.write` does it: when this raises, the output
-        directory holds no file of the section.
+        The files an earlier run left of the section are removed once the
+        section is aligned, or could not be, and the section's own are
+        written all or none, as :meth:`SectionFiles.write` does it: when
+        this raises, the output directory holds no file of the section. A
+        run that is cancelled on the way leaves the files as they were.
 
         Args:
             image_path: The section image.
@@ -863,10 +864,14 @@ class SectionAligner:
             OSError: If a file cannot be removed or written.
         """
         files = SectionFiles(output_dir, alignment.section_name)
-        files.remove()
         started = time.perf_counter()
-        aligned = self.align(prepare_tissue(image_path, polarity), alignment)
-        contents = self.contents(aligned, time.perf_counter() - started, pixel_size_um)
+        try:
+            aligned = self.align(prepare_tissue(image_path, polarity), alignment)
+            contents = self.contents(aligned, time.perf_counter() - started, pixel_size_um)
+        except Exception:
+            files.remove()
+            raise
+        files.remove()
         files.write(contents)
         return json.loads(contents["Report"])
 

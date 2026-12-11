@@ -176,9 +176,9 @@ class ProjectRun:
         """Do the planned sections one at a time, marking each in the project as it ends.
 
         A section whose work raises is marked failed and the next one is
-        done. Before each section the run is asked whether it was cancelled.
-        A stage the work tells of is reported for its section, with the
-        count of the sections done unchanged.
+        done. Before each section, and at each stage its work tells of, the
+        run is asked whether it was cancelled. A stage is reported for its
+        section, with the count of the sections done unchanged.
 
         Args:
             progress: Told the section about to be done.
@@ -187,7 +187,8 @@ class ProjectRun:
 
         Raises:
             StepCancelled: If the run was cancelled; the sections done keep
-                their state and the one that was next is untouched.
+                their state, and the one under way or next keeps the state
+                and the output it had.
         """
         total = len(self.planned)
         for index, planned in enumerate(self.planned):
@@ -196,8 +197,10 @@ class ProjectRun:
             started = time.monotonic()
             planned.output.parent.mkdir(parents=True, exist_ok=True)
 
-            def at_stage(name: str, index: int = index, stem: str = planned.stem) -> None:
-                progress.report(index, total, name, section=stem)
+            def at_stage(name: str | None, index: int = index, stem: str = planned.stem) -> None:
+                progress.raise_if_cancelled()
+                if name is not None:
+                    progress.report(index, total, name, section=stem)
 
             try:
                 with stages_told_to(at_stage):

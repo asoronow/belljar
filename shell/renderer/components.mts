@@ -199,6 +199,8 @@ export interface ProgressBanner {
   readonly element: HTMLElement;
   /** Show a share of the work from 0 to 1, or null for work whose share cannot be told. */
   update(text: string, fraction: number | null, detail?: string): void;
+  /** Tell that the action was taken: it cannot be pressed again. */
+  taken(): void;
 }
 
 export function progressBanner(action?: ButtonOptions): ProgressBanner {
@@ -207,6 +209,7 @@ export function progressBanner(action?: ButtonOptions): ProgressBanner {
   const detail = el("span", { class: "banner__detail" });
   const percent = el("span", { class: "banner__percent", "aria-hidden": "true" });
   const bar = el("progress", { class: "banner__bar", max: "1", "aria-label": "Progress" });
+  const pressed = action === undefined ? null : button(action);
   const element = el(
     "div",
     { class: "banner", "data-tone": "run" },
@@ -214,11 +217,16 @@ export function progressBanner(action?: ButtonOptions): ProgressBanner {
     text,
     detail,
     percent,
-    action === undefined ? null : button(action),
+    pressed,
     bar,
   );
   return {
     element,
+    taken() {
+      if (pressed !== null) {
+        pressed.disabled = true;
+      }
+    },
     update(label, fraction, said = "") {
       if (text.textContent !== label) {
         text.textContent = label;

@@ -52,7 +52,7 @@ import numpy as np
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import variance_explained
 from belljar.io.strict_json import strict
-from belljar.pipeline.progress import stage
+from belljar.pipeline.progress import may_stop, stage
 from belljar.registration.atlas_cut import (
     Candidate,
     CutLengths,
@@ -383,6 +383,7 @@ def align_section(
             solid, cut_atlas, cut_labels, extractor, settings, affine=whole.affine
         )
         kept = register_dense(kept_prepared, compared_settings)
+        may_stop()
         refit_prepared = prepare(solid, cut_atlas, cut_labels, extractor, settings)
         refit = register_dense(refit_prepared, compared_settings)
         fit_cut = tissue_fit(kept.labels, masks.tissue)

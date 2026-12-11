@@ -234,6 +234,7 @@ test("the stage of the section under way is told beside how long it has been wor
   const next = runAfter(staged, frame(3, "R309_s004", "Registering R309_s004"), 58_000);
 
   assert.equal(runText(staged), "Aligning 3 / 17 · R309_s003");
+  assert.equal(runText(staged, true), "Align · Cancelling", "a cancel that was asked for is told at once, whatever the step is at");
   assert.deepEqual([runDetail(begun, 13_000), runDetail(staged, 52_000)], ["0:03", "Refining · 0:42"]);
   assert.deepEqual([runText(next), runDetail(next, 58_000)], ["Aligning 4 / 17 · R309_s004", "0:00"]);
 });

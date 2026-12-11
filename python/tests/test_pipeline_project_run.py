@@ -23,7 +23,7 @@ from belljar.io.project import Project
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.estimate import _alignments_as_first_version
 from belljar.pipeline.params import CountParams
-from belljar.pipeline.progress import NoProgress, StepCancelled
+from belljar.pipeline.progress import NoProgress, StepCancelled, stage
 from belljar.pipeline.project_run import plan, run_in_project
 from belljar.pipeline.shared_models import HeldModel
 from belljar.pipeline.steps import project_params_model, step_class
@@ -143,6 +143,31 @@ class TestSectionBySection:
         assert _state(stacks, "max_projection", "s1").status == "done"
         assert _state(stacks, "max_projection", "s2") is None
         assert not (stacks / "max" / "s2.tif").exists()
+
+    def test_cancel_stops_at_the_next_stage_of_a_section_and_leaves_it_as_it_was(
+        self, stacks: Path
+    ) -> None:
+        class Staged:
+            def run_in_project(self, progress: Any, params: Any, run: Any) -> StepResult:
+                def work(planned: Any) -> dict[str, Any]:
+                    stage("Refining")
+                    planned.output.write_bytes(b"written")
+                    return {}
+
+                run.each(progress, "Sharpening", work)
+                return run.result()
+
+        with pytest.raises(StepCancelled) as stopped:
+            _run("sharpen", stacks, RecordingProgress(cancel_at="s2"), make=lambda _: Staged())
+
+        assert stopped.value.sections is not None
+        assert [told["outcome"] for told in stopped.value.sections] == [
+            "done",
+            "cancelled",
+            "cancelled",
+        ]
+        assert _state(stacks, "sharpen", "s2") is None
+        assert not (stacks / "sharpened_detection" / "s2.tif").exists()
 
 
 class TestWholeProject:
