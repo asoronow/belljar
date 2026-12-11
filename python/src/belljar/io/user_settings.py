@@ -1,9 +1,11 @@
 """The settings a user changed, kept in the Belljar home from one run to the next.
 
-The file is ``settings.json`` in the home, beside the recent projects::
+The file is ``settings.json`` in the home, beside the recent projects:
 
-    {"schema_version": 1,
-     "values": {"align": {"torch_threads": 2}, "detection": {"tile_size": 512}}}
+```
+{"schema_version": 1,
+ "values": {"align": {"torch_threads": 2}, "detection": {"tile_size": 512}}}
+```
 
 ``values`` holds only what the user set, nested as the configuration is, and
 is laid over the defaults when the server starts: a setting the user never
@@ -16,15 +18,16 @@ says where the file is. The settings of a project are in its ``project.json``.
 The file is written whole, flushed to the disk and moved into place, as
 ``project.json`` is. A problem in reading it never keeps the server from
 starting: the defaults are used and `UserSettings.status` says what
-was found.
+was found:
 
-    ok             The file was read and every value in it is in force.
-    missing        There is no file: nothing was ever set.
-    unreadable     The file is there and cannot be read.
-    malformed      The file is not JSON, or not a settings file.
-    newer_version  The file was written under a schema this version does not know.
-    invalid        The file was read, and some of its values are not settings of
-                   this version or not values they take; the others are in force.
+- ``ok``: the file was read and every value in it is in force.
+- ``missing``: there is no file, since nothing was ever set.
+- ``unreadable``: the file is there and cannot be read.
+- ``malformed``: the file is not JSON, or not a settings file.
+- ``newer_version``: the file was written under a schema this version does
+  not know.
+- ``invalid``: the file was read, and some of its values are not settings of
+  this version or not values they take; the others are in force.
 
 A file that could not be made sense of is written over by the next change;
 what it held is not kept. Each change reads the file again and is laid over
@@ -59,7 +62,9 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SETTINGS_FILE = "settings.json"
+"""Name of the settings file, in the Belljar home."""
 SCHEMA_VERSION = 1
+"""The version of the layout of the settings file that is written."""
 
 SECTIONS = frozenset(
     {
@@ -81,6 +86,7 @@ NOT_KEPT = (("estimation", "data_generation"),)
 """What lies inside a section that is kept and is not kept itself."""
 
 Status = Literal["ok", "missing", "unreadable", "malformed", "newer_version", "invalid"]
+"""What was found when the settings file was read."""
 
 
 class SettingsError(OSError):
@@ -103,11 +109,6 @@ class NotASetting(ValueError):
 class UserSettings:
     """The settings file of one home, read once and written on every change.
 
-    Args:
-        home_dir: The Belljar home.
-        base: The configuration without any setting of the user: its
-            defaults.
-
     Attributes:
         path: The file.
         values: What the user set, as the file nests it.
@@ -117,6 +118,13 @@ class UserSettings:
     """
 
     def __init__(self, home_dir: Path, base: BelljarConfig) -> None:
+        """Read the settings file of a home.
+
+        Args:
+            home_dir: The Belljar home.
+            base: The configuration without any setting of the user: its
+                defaults.
+        """
         self.path = home_dir / SETTINGS_FILE
         self._base = _dump(base)
         self.values: dict[str, Any] = {}
@@ -130,7 +138,7 @@ class UserSettings:
         return copy.deepcopy(self._base)
 
     def applied(self, config: BelljarConfig) -> BelljarConfig:
-        """``config`` with the values of the user laid over it."""
+        """Return ``config`` with the values of the user laid over it."""
         if not self.values:
             return config
         merged = merge(config.model_dump(mode="json"), self.values)
@@ -197,7 +205,7 @@ class UserSettings:
         return taken
 
     def default_of(self, key: str) -> Any:
-        """The default of a setting, or of every setting under a name."""
+        """Return the default of a setting, or of every setting under a name."""
         found: Any = self._base
         for field in key.split("."):
             found = found[field]
@@ -272,7 +280,7 @@ class UserSettings:
 
 
 def merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
-    """``base`` with ``updates`` laid over it, objects field by field; neither is changed."""
+    """Return ``base`` with ``updates`` laid over it, field by field; neither is changed."""
     merged = copy.deepcopy(base)
     for key, value in updates.items():
         current = merged.get(key)
@@ -345,7 +353,7 @@ def _lines(errors: list[tuple[list[str], str]]) -> list[str]:
 
 
 def validation_problems(error: ValidationError) -> list[str]:
-    """One line per problem of a configuration, each starting with the name of its setting."""
+    """Return one line per problem of a configuration, each starting with its setting's name."""
     return _lines(_located(error))
 
 

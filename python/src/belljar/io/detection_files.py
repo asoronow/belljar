@@ -1,15 +1,15 @@
 """The cells detected in a section as a file: JSON, one object per image.
 
-File
-----
-``<section>.json`` holds::
+``<section>.json`` holds:
 
-    {"format": "belljar-detections", "schema": 1,
-     "channels": [
-       {"channel_index": 0, "image_width": 12000, "image_height": 9000,
-        "model_name": "", "confidence_threshold": 0.25,
-        "eccentricity_filter_version": 1,
-        "boxes": [[x1, y1, x2, y2], ...], "scores": [0.91, ...]}]}
+```
+{"format": "belljar-detections", "schema": 1,
+ "channels": [
+   {"channel_index": 0, "image_width": 12000, "image_height": 9000,
+    "model_name": "", "confidence_threshold": 0.25,
+    "eccentricity_filter_version": 1,
+    "boxes": [[x1, y1, x2, y2], ...], "scores": [0.91, ...]}]}
+```
 
 There is one entry of ``channels`` for every channel of the image the
 detector ran on, in the order of the channels, also for a channel without a
@@ -19,9 +19,7 @@ image, and ``scores`` the confidence of each, in the same order. The other
 keys say what the detector was and how it was set. ``schema`` is raised when
 a key changes its meaning or goes away.
 
-What a file may hold
---------------------
-The width and the height of the image are whole numbers from 1 to
+**What a file may hold.** The width and the height of the image are whole numbers from 1 to
 1,000,000. A box has its right edge at or beyond its left one and its bottom
 edge at or beyond its top one: a box stated the other way round is refused,
 not turned over, since nothing the detector writes is one. A box may lie
@@ -69,8 +67,11 @@ __all__ = [
 ]
 
 DETECTIONS_FORMAT = "belljar-detections"
+"""What a detections file states under ``format``."""
 DETECTIONS_SCHEMA = 1
+"""The schema of the detections files that are written, and the only one read."""
 DETECTIONS_EXTENSION = "json"
+"""Extension of a detections file, without its dot."""
 
 _MAX_FILE_BYTES = 512 * 1024 * 1024
 _MAX_CHANNELS = 64
@@ -146,7 +147,7 @@ class _Channel(BaseModel):
 
 
 def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
-    """The bytes of the detections file of an image.
+    """Return the bytes of the detections file of an image.
 
     Raises:
         ValueError: If the channels are not what a detections file may hold.
@@ -162,7 +163,7 @@ def encode_detections(channels: Sequence[DetectionResult]) -> bytes:
 
 
 def read_detections(path: Path) -> list[DetectionResult]:
-    """The cells of each channel of an image, from its ``.json`` file.
+    """Read the cells of each channel of an image from its ``.json`` file.
 
     Raises:
         ValueError: If the file is not a detections file of a schema this
@@ -201,9 +202,9 @@ _DESKTOP_PICKLED_AS: dict[tuple[str, str], type] = {
 
 
 def read_desktop_detection_pickle(path: Path, image_size: tuple[int, int]) -> list[DetectionResult]:
-    """The cells of each channel of an image, from a ``Predictions_`` file of the desktop app.
+    """Read the cells of each channel of an image from a ``Predictions_`` file of the desktop app.
 
-    The desktop app kept the two sides of the image in either order, so the
+    Such a file states the two sides of the image in either order, so the
     image the file is of has to be known.
 
     Args:

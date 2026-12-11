@@ -41,6 +41,8 @@ module.exports = {
 			/^\/scripts($|\/)/,
 			/^\/vendor($|\/)/,
 			/^\/docs($|\/)/,
+			/^\/site($|\/)/,
+			/^\/mkdocs\.yml$/,
 			/^\/shell\/__tests__($|\/)/,
 			/^\/shell\/renderer\/__tests__($|\/)/,
 			/^\/shell\/tools($|\/)/,

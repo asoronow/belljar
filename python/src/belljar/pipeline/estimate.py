@@ -191,6 +191,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
     """Estimate slice positions and orientations for tissue sections."""
 
     def held_models(self) -> tuple[HeldModel[object], ...]:
+        """Return the holder of the estimator."""
         return (self.models.estimator,)
 
     def estimator(self, model_path: Path) -> nn.Module:
@@ -206,6 +207,16 @@ class EstimateStep(PipelineStep[EstimateParams]):
     def run_sections(
         self, progress: Progress, params: EstimateParams, run: ProjectRun
     ) -> StepResult:
+        """Predict where the planned sections lie and write their positions as one table.
+
+        A section that cannot be estimated is marked failed and the others
+        go on. A position a person accepted is kept in place of the one
+        predicted, and the result names the sections it is kept for.
+
+        Raises:
+            StepError: If the weight file of the estimator is not ready on
+                this machine.
+        """
         try:
             model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
         except (FileNotFoundError, RegisteredFileError) as error:

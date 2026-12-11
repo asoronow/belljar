@@ -1,8 +1,4 @@
-"""Brain region hierarchy, masking, and visualization utilities.
-
-Extracted from slice_atlas.py — handles structure maps, region masking,
-and annotation outline drawing.
-"""
+"""Masking of an atlas slice to the cerebrum or to everything outside it."""
 
 from __future__ import annotations
 
@@ -28,14 +24,15 @@ def mask_slice_by_region(
     """Mask a slice to include only cerebrum or non-cerebrum regions.
 
     Args:
-        atlas_slice: 2D atlas image (uint8).
-        annotation_slice: 2D annotation image (uint32 region IDs).
-        structure_map: Dict mapping region_id -> {name, acronym, color, id_path}.
+        atlas_slice: Reference slice.
+        annotation_slice: Structure id of every pixel of ``atlas_slice``.
+        structure_map: Structure id -> entry with ``id_path``.
         region: "C" for cerebrum only, "NC" for non-cerebrum.
         cerebrum_parent_ids: Ids of the structures whose descendants make up the cerebrum.
 
     Returns:
-        Tuple of (masked_atlas, masked_annotation).
+        The reference slice as uint8 and the annotation slice as uint32, both
+        zero outside the region kept.
 
     Raises:
         ValueError: If no structure of the map lies under a cerebrum parent.

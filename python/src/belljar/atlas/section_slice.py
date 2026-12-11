@@ -3,15 +3,15 @@
 An alignment names a plane through the atlas and what of it the section
 shows. The slice is cut in four steps, in this order:
 
-    hemisphere  The whole atlas, or the half on the left or on the right of a
-                slice as it is shown.
-    plane       The reference and the annotation along the plane the position
-                and the angles state, in the tilt model the alignment names.
-                A painted reference is painted from the labels of the plane.
-    stretch     The reference slice onto the full grey range by its own
-                brightest and darkest tissue.
-    region      Everything outside the cerebrum, or inside it, erased from
-                both when the alignment restricts the section to one of them.
+- **hemisphere**: The whole atlas, or the half on the left or on the right
+  of a slice as it is shown.
+- **plane**: The reference and the annotation along the plane the position
+  and the angles state, in the tilt model the alignment names. A painted
+  reference is painted from the labels of the plane.
+- **stretch**: The reference slice onto the full grey range by its own
+  brightest and darkest tissue.
+- **region**: Everything outside the cerebrum, or inside it, erased from
+  both when the alignment restricts the section to one of them.
 
 The slice also says on which side of the atlas each of its pixels lies, as
 `belljar.atlas.sides` tells the sides apart: the side of the column of

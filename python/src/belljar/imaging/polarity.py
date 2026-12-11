@@ -37,12 +37,14 @@ __all__ = [
 ]
 
 DecisionSource = Literal["user", "pixels"]
+"""What settled a polarity: a user setting, or the pixels of the image."""
 
 _BIGTIFF_SUFFIX = ".btf"
 
 _ANALYSIS_MAX_SIDE = 800
 _ANALYSIS_BLUR_SIGMA = 2.0
 RANGE_PERCENTILES = (0.5, 99.5)
+"""The percentiles of an image's own values that `to_grey_uint8` spreads over 0 to 255."""
 _BORDER_SHARE_OF_SHORT_SIDE = 0.03
 _BORDER_MIN_PX = 2
 

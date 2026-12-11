@@ -2,12 +2,14 @@
 
 The labels the align step writes are never rewritten. The changes are kept
 beside them, per section, at a fixed path of the project,
-``review/labels/<stem>.json``::
+``review/labels/<stem>.json``:
 
-    {"version": 1,
-     "edits": [{"kind": "erase", "polygon": [[x, y], ...]},
-               {"kind": "repaint", "region": 315, "polygon": [[x, y], ...]},
-               {"kind": "layers_to_parents"}]}
+```
+{"version": 1,
+ "edits": [{"kind": "erase", "polygon": [[x, y], ...]},
+           {"kind": "repaint", "region": 315, "polygon": [[x, y], ...]},
+           {"kind": "layers_to_parents"}]}
+```
 
 A polygon is given in pixels of the label map of the section, which are the
 pixels of the image it was aligned from. The edits are applied in the order
@@ -17,7 +19,7 @@ brain, those inside a repainted one as the region it names, and
 to the region directly above that layer in the atlas. A section with no file
 has no edits.
 
-:func:`effective_labels` is what the count step and the review screen read,
+`effective_labels` is what the count step and the review screen read,
 so that what is shown is what is counted.
 """
 
@@ -52,7 +54,9 @@ __all__ = [
 ]
 
 EDITS_LIMIT = 200
+"""The most edits a section may have."""
 VERTICES_LIMIT = 500
+"""The most corners a polygon may have."""
 _VERSION = 1
 
 _Point = Annotated[list[float], Field(min_length=2, max_length=2)]
@@ -100,12 +104,12 @@ class LabelEdit(BaseModel):
 
 
 def label_edits_path(project: Project, stem: str) -> Path:
-    """Where the edits of the labels of a section are kept."""
+    """Return where the edits of the labels of a section are kept."""
     return project.folder / "review" / "labels" / f"{stem}.json"
 
 
 def read_label_edits(project: Project, stem: str) -> list[LabelEdit]:
-    """The edits of the labels of a section, in the order they apply; none without a file.
+    """Read the edits of the labels of a section, in the order they apply; none without a file.
 
     Raises:
         ProjectError: If the file is there and cannot be read as edits.
@@ -177,7 +181,7 @@ def apply_label_edits(
     *,
     layer_parents: Callable[[], Mapping[int, int]],
 ) -> tuple[NDArray[Any], NDArray[Any] | None]:
-    """The labels, and their sides if any, with the edits applied in order.
+    """Return the labels, and their sides if any, with the edits applied in order.
 
     An erased pixel has no side; a repainted one, and one of a layer given
     to the region above it, keeps the side of where it is. The arrays given
@@ -223,8 +227,9 @@ def apply_label_edits(
 def effective_label_pages(
     project: Project, stem: str, *, layer_parents: Callable[[], Mapping[int, int]]
 ) -> tuple[NDArray[Any], NDArray[Any] | None]:
-    """The labels of a section and their sides as they are counted: those of the align step, edited.
+    """Read the labels of a section and their sides as they are counted.
 
+    They are those of the align step with the edits of the section applied.
     The sides are None for labels that state none.
 
     Args:
@@ -251,5 +256,5 @@ def effective_label_pages(
 def effective_labels(
     project: Project, stem: str, *, layer_parents: Callable[[], Mapping[int, int]]
 ) -> NDArray[Any]:
-    """The labels of a section as they are counted and shown; see :func:`effective_label_pages`."""
+    """Read the labels of a section as they are counted and shown; see `effective_label_pages`."""
     return effective_label_pages(project, stem, layer_parents=layer_parents)[0]

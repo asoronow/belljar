@@ -1,6 +1,6 @@
 """Whether the display tiles of a section are those of its image as it stands.
 
-The tiles are described in :mod:`belljar.viewer.tiles`, which builds them.
+The tiles are described in `belljar.viewer.tiles`, which builds them.
 What is here reads their ``meta.json`` and looks files up, and imports none
 of the libraries that read images, so that the state of the tiles of a whole
 project can be told at once.
@@ -33,10 +33,14 @@ __all__ = [
 ]
 
 VERSION = 1
+"""The version of the tile layout that ``meta.json`` records."""
 TILE_SIZE = 512
+"""Width and height of a tile, in pixels."""
 META_FILE = "meta.json"
+"""Name of the file, in the folder of the tiles of a section, that says what they are made of."""
 
 SourceKind = Literal["max", "source"]
+"""Which image of a section it is: its max projection, or the image as read."""
 
 TilesState = Literal["none", "current", "stale", "unreadable"]
 """How the tiles of a section stand: there are none, they are of its image as it stands, they
@@ -57,7 +61,7 @@ class TileSource:
 
 
 def best_image(project: Project, section: Section) -> TileSource:
-    """The image a section is aligned by and shown as: its max projection, else as read.
+    """Find the image a section is aligned by and shown as: its max projection, else as read.
 
     Each is looked for by its path.
 
@@ -75,7 +79,7 @@ def best_image(project: Project, section: Section) -> TileSource:
 
 
 def detection_image(project: Project, section: Section) -> TileSource | None:
-    """The image the cells of a section are detected in, when it is not the alignment image.
+    """Find the image the cells of a section are detected in, when not the alignment image.
 
     Its max projection, else the image as it was read; None for a section
     that has no detection image.
@@ -98,7 +102,7 @@ def detection_image(project: Project, section: Section) -> TileSource | None:
 
 
 def is_current(folder: Path, source: TileSource) -> bool:
-    """Whether the tiles in ``folder`` were made of ``source`` as its file stands now.
+    """Tell whether the tiles in ``folder`` were made of ``source`` as its file stands now.
 
     They were when ``meta.json`` says so and the first tile of every channel
     is there, each looked up by its path.
@@ -110,9 +114,9 @@ def is_current(folder: Path, source: TileSource) -> bool:
 def tiles_status(
     project: Project, stems: Sequence[str] | None
 ) -> dict[str, tuple[TilesState, TilesState | None]]:
-    """How the tiles of the sections of a project stand, by the rule a build passes a section over.
+    """Tell how the tiles of the sections of a project stand, as a build would judge them.
 
-    Tiles that are current are those :func:`belljar.viewer.tiles.build_tiles`
+    Tiles that are current are those `belljar.viewer.tiles.build_tiles`
     would leave as they are. Only ``meta.json`` is read; images and tiles
     are looked up by their paths and none is opened.
 
@@ -156,7 +160,12 @@ def _state(folder: Path, find_source: Callable[[], TileSource | None]) -> TilesS
 
 
 def recorded_path(path: Path, folder: Path) -> str:
-    """How the ``meta.json`` of the tiles in ``folder`` names the source at ``path``."""
+    """Return the name the ``meta.json`` of the tiles in ``folder`` gives the source at ``path``.
+
+    A path inside the project folder is written from that folder, with
+    forward slashes, so that the tiles of a project that is moved stay those
+    of its images; any other is written whole.
+    """
     project_folder = folder.parent.parent
     try:
         return path.relative_to(project_folder).as_posix()

@@ -3,7 +3,7 @@
 The pretrained weights of the registration, and the weights trained for
 Belljar: the position estimator and the two cell detectors. Each is registered
 with its name, the file it is stored as, the URL it is downloaded from, its
-SHA-256, its size and its licence; :mod:`belljar.io.verified_files` checks and
+SHA-256, its size and its licence; `belljar.io.verified_files` checks and
 fetches them.
 """
 
@@ -32,6 +32,7 @@ __all__ = [
 ]
 
 MODELS_URL = "https://storage.googleapis.com/belljar_updates/models"
+"""Where the weights trained for Belljar are downloaded from."""
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ DINOV2_VIT_S14 = WeightFile(
 )
 
 REGISTRATION_WEIGHTS = (SAM_VIT_B, DINOV2_VIT_S14)
+"""The pretrained weights the registration loads."""
 
 PREDICTOR = WeightFile(
     name="predictor",
@@ -99,15 +101,16 @@ ANKOU = WeightFile(
 )
 
 PIPELINE_WEIGHTS = (PREDICTOR, CHAOSDRUID, ANKOU)
+"""The weights trained for Belljar: the position estimator and the two cell detectors."""
 
 
 def model_files() -> tuple[WeightFile, ...]:
-    """The files of the models directory: the registration's weights, then the pipeline's."""
+    """Return the files of the models directory: the registration's weights, then the pipeline's."""
     return (*REGISTRATION_WEIGHTS, *PIPELINE_WEIGHTS)
 
 
 def model_file(file_name: str, models_dir: Path, given: Path | None = None) -> Path:
-    """The model file a step loads: the one given, else the named one of the models directory.
+    """Return the model file a step loads: the one given, else the named one of the models folder.
 
     A registered file is checked against its registration and never fetched
     here. A given file, and one of a name that is not registered, are taken

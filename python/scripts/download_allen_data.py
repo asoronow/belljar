@@ -29,6 +29,7 @@ logger = logging.getLogger("belljar.allen_download")
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the command line of the download."""
     parser = argparse.ArgumentParser(
         description="Download Allen Institute ISH section images with alignment labels.",
     )
@@ -82,9 +83,12 @@ def _download_experiment_images(
     rate_limit: float,
     resume: bool,
 ) -> dict:
-    """Download images for a single experiment and compute labels.
+    """Download the images of a single experiment and compute their labels.
 
-    Returns metadata dict for this experiment, or empty dict on failure.
+    Returns:
+        The metadata of the experiment: under ``sections``, per section id
+        that has an image and a label, its ``anchoring``, ``experiment_id``
+        and ``section_id``. Empty when the experiment has no section images.
     """
     from belljar.estimation.allen_data import (
         compose_alignment_transforms,
@@ -111,12 +115,10 @@ def _download_experiment_images(
 
         image_path = exp_dir / f"{sec_id}.png"
 
-        # Compute anchoring label
         anchoring = compose_alignment_transforms(section, experiment)
         if anchoring is None:
             continue
 
-        # Download image (or skip if resuming)
         if resume and image_path.exists():
             skipped += 1
         else:
@@ -144,6 +146,11 @@ def _download_experiment_images(
 
 
 def main() -> int:
+    """Download the experiments that pass the quality filter and write ``metadata.pkl``.
+
+    Returns:
+        The exit code, 0 also when no experiment passes the filter.
+    """
     args = parse_args()
 
     logging.basicConfig(
@@ -157,7 +164,6 @@ def main() -> int:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Query experiments
     from belljar.estimation.allen_data import (
         assess_experiment_quality,
         get_section_images,
@@ -172,7 +178,6 @@ def main() -> int:
     )
     logger.info("Fetched %d experiments", len(experiments))
 
-    # Filter by quality
     logger.info("Filtering experiments by quality (min_score=%.2f)...", args.min_quality)
     filtered = []
     for exp in experiments:
@@ -187,7 +192,6 @@ def main() -> int:
         logger.warning("No experiments passed quality filter")
         return 0
 
-    # Download images and compute labels
     all_metadata: dict = {}
 
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
@@ -215,7 +219,6 @@ def main() -> int:
             if i % 10 == 0 or i == len(futures):
                 logger.info("Progress: %d/%d experiments processed", i, len(futures))
 
-    # Save metadata
     metadata_path = args.output_dir / "metadata.pkl"
     with open(metadata_path, "wb") as f:
         pickle.dump(all_metadata, f)

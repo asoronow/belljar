@@ -118,6 +118,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
     def run_sections(
         self, progress: Progress, params: SharpenParams, run: ProjectRun
     ) -> StepResult:
+        """Sharpen the detection image of each planned section and write it as a TIFF."""
         options = sharpen_options(run.project, params)
 
         def sharpen(planned: Planned) -> dict[str, Any]:

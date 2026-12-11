@@ -88,6 +88,11 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
     def run_sections(
         self, progress: Progress, params: MaxProjectionParams, run: ProjectRun
     ) -> StepResult:
+        """Project the stacks of each planned section: its image, its detection image, or both.
+
+        The detection image keeps a plane per channel when the project
+        states that its detection images hold several channels.
+        """
         outputs = {
             "image": lambda stem: run.project.output_path("max_projection", stem),
             "detection": run.project.detection_max_path,

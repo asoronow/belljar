@@ -1,59 +1,7 @@
 """Cells counted per region by the count step, against the same regions counted by hand.
 
-Files
------
-Either side is a CSV file read by :func:`read_region_counts`, in one of three
-forms:
-
-a table of the count or the collate step
-    The first row names the columns, ``region_id``, ``acronym``, ``channel``
-    and ``count`` among them, as in ``count_results.csv`` and
-    ``collated_results.csv``. A region has a row per section and channel
-    there, and its rows are added up. The count of a region includes the
-    regions below it, and a region that a section shows without a cell in it
-    is listed with a count of 0. The row of the cells outside the tissue is
-    left out. A ``collated_results.csv`` whose ``rollup`` column holds two
-    values is refused: its rows count the regions in two ways and are not to
-    be added up.
-``count_results.csv`` in the layout of earlier versions
-    The file holds a row that says ``Totals`` and nothing else. The table
-    below that row is read, down to the next empty row: the cells of every
-    channel of every section, added up per region.
-a table of one row per region
-    The first row names the columns. One of them is ``Region Acronym`` or
-    ``Region ID``, the acronym or the id of the region in the atlas, and one
-    is ``Count`` or ``Total Count``, the number of cells in it. An id may be
-    written as a spreadsheet writes a whole number, ``315.0``. The names are
-    matched whatever their case, other columns are ignored, and so are empty
-    rows. With both region columns the acronym is read. The ``Totals`` table
-    and ``collated_results.csv`` of earlier versions are such tables, so
-    hand counts can be typed into a copy of either.
-
-A region named by its id is looked up in the structure map of the atlas, which
-is asked for only when a file names a region that way, and the two sides are
-matched by acronym: first as the acronyms are written, then
-whatever their case where that pairs one region of each file and no more, and
-a region matched the second way says so. A file without one of the columns, with
-a count that is not a number, or, in a table of one row per region, with a
-region in two rows, is refused with the name of the file and of what is wrong
-in it.
-
-Comparison
-----------
-A region in both files has its two counts, the absolute error
-``|count - hand count|`` and the relative error, the absolute error over the
-hand count, which is undefined for a hand count of zero. A region in one file
-alone is listed with the count it has and no error: the count step lists only
-the regions of the sections it counted, and a hand count seldom covers every
-region, so neither absence is a count of zero.
-
-The total adds up regions in both files and is compared the same way. Where
-the count of a region includes the regions below it, as in a table of the
-count step, a region compared that lies below another region compared is left
-out of the total, so that no cell is in it twice: the total is that of the
-outermost regions compared. Which region lies below which is read from the
-``parent_acronym`` column of the table. In the other forms a region holds its
-own cells alone, and every region compared is in the total.
+Either side is a CSV file in one of the forms `read_region_counts` reads, and
+`compare_counts` matches the regions of the two by acronym.
 """
 
 from __future__ import annotations
@@ -173,7 +121,7 @@ class CountComparison:
             those in one file alone by acronym.
         total: The regions in both files added up, under the acronym
             ``Total``; where counts include the regions below, the outermost
-            of those regions alone, as the module describes.
+            of those regions alone, as `compare_counts` describes.
     """
 
     regions: tuple[RegionCounts, ...]
@@ -244,7 +192,28 @@ class _Structures:
 def read_region_counts(
     path: Path, structure_map: StructureMap | Callable[[], StructureMap]
 ) -> dict[str, float]:
-    """Read the count of each region from a file of any form the module describes.
+    """Read the count of each region from a CSV file in one of three forms.
+
+    - A table of the count or the collate step. The first row names the
+      columns, ``region_id``, ``acronym``, ``channel`` and ``count`` among
+      them, as in ``count_results.csv`` and ``collated_results.csv``. A
+      region has a row per section and channel there, and its rows are added
+      up. The count of a region includes the regions below it, and a region
+      that a section shows without a cell in it is listed with a count of 0.
+      The row of the cells outside the tissue is left out. A
+      ``collated_results.csv`` whose ``rollup`` column holds two values is
+      refused: its rows count the regions in two ways and are not to be
+      added up.
+    - A file that holds a row that says ``Totals`` and nothing else. The
+      table below that row is read, down to the next empty row: the cells of
+      every channel of every section, added up per region.
+    - A table of one row per region. The first row names the columns. One of
+      them is ``Region Acronym`` or ``Region ID``, the acronym or the id of
+      the region in the atlas, and one is ``Count`` or ``Total Count``, the
+      number of cells in it. An id may be written as a spreadsheet writes a
+      whole number, ``315.0``. The names are matched whatever their case,
+      other columns are ignored, and so are empty rows. With both region
+      columns the acronym is read.
 
     Args:
         path: The CSV file.
@@ -317,7 +286,7 @@ def _read_table(path: Path, structures: _Structures) -> _Table:
 
 
 def _read_step_table(path: Path, table: list[tuple[int, list[str]]]) -> _Table:
-    """The rows of each region of a table of the count or the collate step, added up."""
+    """Add up the rows of each region of a table of the count or the collate step."""
     header = [cell.lower() for cell in table[0][1]]
     id_column, region_column, _, count_column = (header.index(name) for name in _STEP_TABLE_COLUMNS)
     name_column = _first_of(("name",), header)
@@ -365,6 +334,25 @@ def compare_counts(
 ) -> CountComparison:
     """Compare the counts of the count step with hand counts, region by region.
 
+    The two sides are matched by acronym: first as the acronyms are written,
+    then whatever their case where that pairs one region of each file and no
+    more, and a region matched the second way says so. A region in both files
+    has its two counts, the absolute error ``|count - hand count|`` and the
+    relative error, the absolute error over the hand count, which is
+    undefined for a hand count of zero. A region in one file alone is listed
+    with the count it has and no error: the count step lists only the regions
+    of the sections it counted, and a hand count seldom covers every region,
+    so neither absence is a count of zero.
+
+    The total adds up regions in both files and is compared the same way.
+    Where the count of a region includes the regions below it, as in a table
+    of the count step, a region compared that lies below another region
+    compared is left out of the total, so that no cell is in it twice: the
+    total is that of the outermost regions compared. Which region lies below
+    which is read from the ``parent_acronym`` column of the table. In the
+    other forms a region holds its own cells alone, and every region compared
+    is in the total.
+
     The name of a region is the one the atlas gives its acronym when the
     structure map is at hand, and otherwise the one a ``Region Name`` column
     of either file gives it, the file of the count step first.
@@ -372,19 +360,17 @@ def compare_counts(
     Args:
         counts_csv: ``count_results.csv`` of the count step, or a table of
             its counts.
-        hand_counts_csv: The hand counts, in any of the forms as well.
+        hand_counts_csv: The hand counts, in any of the forms
+            `read_region_counts` reads.
         structure_map: Structure id -> entry with ``acronym`` and ``name``,
             of the atlas the regions are named in, or a function that
             returns it. The function is called only when a file names its
             regions by id, so an atlas that has to be fetched is not fetched
             for files that name them by acronym.
 
-    Returns:
-        The comparison.
-
     Raises:
         OSError: If a file cannot be read.
-        CountTableError: If a file is refused, as :func:`read_region_counts`
+        CountTableError: If a file is refused, as `read_region_counts`
             tells.
     """
     structures = _Structures(structure_map)
@@ -445,7 +431,7 @@ def compare_counts(
 
 
 def _above(acronym: str, parents: Mapping[str, str]) -> list[str]:
-    """The regions above a region, the nearest first, as far as the parents are known."""
+    """Return the regions above a region, the nearest first, as far as the parents are known."""
     above: list[str] = []
     while acronym in parents and parents[acronym] not in above and parents[acronym] != acronym:
         acronym = parents[acronym]
@@ -460,7 +446,7 @@ def write_count_comparison(comparison: CountComparison, path: Path) -> None:
     total as the last row. A value a region does not have is an empty cell.
 
     Args:
-        comparison: The comparison.
+        comparison: The comparison to write.
         path: The file to write; its directory exists.
     """
     with path.open("w", newline="", encoding="utf-8") as file:
@@ -528,7 +514,7 @@ def _pairs_whatever_their_case(counted: list[str], by_hand: list[str]) -> dict[s
 
 
 def _first_of(names: tuple[str, ...], header: list[str]) -> int | None:
-    """Index of the first of the names that the header has, whatever its case."""
+    """Return the index of the first of the names that the header has, whatever its case."""
     for name in names:
         if name.lower() in header:
             return header.index(name.lower())
@@ -562,7 +548,7 @@ def _count(stated: str, path: Path, line: int) -> float:
 
 
 def _number(*values: float | None) -> str:
-    """The first of the values that is there, without a fraction when it has none."""
+    """Format the first of the values that is there, without a fraction when it has none."""
     for value in values:
         if value is not None:
             return str(int(value)) if value == int(value) else repr(value)
@@ -570,7 +556,7 @@ def _number(*values: float | None) -> str:
 
 
 def _cells(region: RegionCounts, relative: str) -> list[str]:
-    """The row of a region under ``COMPARISON_COLUMNS``; ``relative`` formats its relative error."""
+    """Build the row of a region under ``COMPARISON_COLUMNS``; ``relative`` formats its error."""
     relative_error = region.relative_error
     return [
         region.acronym,

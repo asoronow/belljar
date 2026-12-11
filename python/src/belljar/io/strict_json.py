@@ -1,7 +1,7 @@
 """Values as strict JSON can hold them.
 
 Results carry NumPy scalars, enumerations and numbers that are not finite,
-none of which a strict JSON document holds. :func:`strict` turns a value, or
+none of which a strict JSON document holds. `strict` turns a value, or
 a nesting of dictionaries and lists of them, into built-in types, with None
 for a number JSON has no form for.
 """

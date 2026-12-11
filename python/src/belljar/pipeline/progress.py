@@ -159,9 +159,11 @@ class NoProgress:
     def report(
         self, current: int, total: int, message: str, *, section: str | None = None
     ) -> None:
+        """Take a report and tell nobody."""
         return
 
     def raise_if_cancelled(self) -> None:
+        """Do nothing: the run is never cancelled."""
         return
 
 

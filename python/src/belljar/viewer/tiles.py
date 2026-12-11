@@ -1,47 +1,36 @@
 """Display tiles: what the window shows of a section, cut into small 8-bit images.
 
 The tiles of a section are a folder of its own, found by the stem of the
-section and by nothing else::
+section and by nothing else:
 
-    tiles/<stem>/meta.json
-    tiles/<stem>/<channel>/<level>/<column>_<row>.png
+```
+tiles/<stem>/meta.json
+tiles/<stem>/<channel>/<level>/<column>_<row>.png
+```
 
 Every channel of the image has its own tiles, in grey, so that the window
 can tint a channel and switch it off. Level 0 is the image at full size and
 each level after it is half the one before, rounded up, down to the first
 that fits one tile. A tile is 512 pixels wide and high, less at the right
 and bottom edges of its level, and ``<column>_<row>`` counts tiles from the
-top left corner.
+top left corner. The grey levels of a channel are its values between the two
+bounds of its display range, spread over 0 to 255.
 
-The grey levels of a channel are its values between two bounds, the display
-range, spread over 0 to 255: the 0.5 and the 99.8 percentile of the pixels
-that are not zero, taken on a thinned copy of the channel. In an image of
-floating point values, the pixels that are not numbers or are infinite count
-for nothing in the range and are shown as 0.
+``meta.json`` says what the tiles were made of:
 
-``meta.json`` says what the tiles were made of::
-
-    {"version": 1,
-     "source": {"kind": "max" | "source", "path": str,
-                "size_bytes": int, "mtime_ns": int},
-     "width": int, "height": int, "channels": int, "dtype": str,
-     "tile_size": 512,
-     "levels": [{"width": int, "height": int}, ...],
-     "display_range": [[low, high], ...]}
+```
+{"version": 1,
+ "source": {"kind": "max" | "source", "path": str,
+            "size_bytes": int, "mtime_ns": int},
+ "width": int, "height": int, "channels": int, "dtype": str,
+ "tile_size": 512,
+ "levels": [{"width": int, "height": int}, ...],
+ "display_range": [[low, high], ...]}
+```
 
 with one entry of ``levels`` per level, level 0 first, and one of
-``display_range`` per channel. The path of a source inside the project
-folder is written from that folder, with forward slashes, so that the tiles
-of a project that is moved stay those of its images; any other is written
-whole.
-
-The folder of a section appears whole: it is built beside it as
-``.<stem>.building`` and renamed when the last file is written, the tiles it
-replaces having been renamed to ``.<stem>.replaced`` and removed after. A
-build that is cancelled or fails removes what it wrote and leaves the tiles
-that were there before it. What a build that was killed left under those two
-names is removed by the next build of the section; no folder is listed for
-it.
+``display_range`` per channel. The path of the source is written as
+`belljar.viewer.tile_status.recorded_path` gives it.
 """
 
 from __future__ import annotations
@@ -238,6 +227,13 @@ def to_display(channel: NDArray[Any], low: float, high: float) -> NDArray[np.uin
 
 def build_section(folder: Path, source: TileSource, progress: Progress) -> dict[str, Any]:
     """Build the tiles of one section and put them in place whole.
+
+    The folder is built beside its place as ``.<stem>.building`` and renamed
+    when the last file is written, the tiles it replaces having been renamed
+    to ``.<stem>.replaced`` and removed after. A build that is cancelled or
+    fails removes what it wrote and leaves the tiles that were there before
+    it. What a build that was killed left under those two names is removed
+    by the next build of the section.
 
     Args:
         folder: Where the tiles of the section go, ``tiles/<stem>`` in the

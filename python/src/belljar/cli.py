@@ -6,26 +6,29 @@ the models of `belljar.pipeline.folders`, which check a request before
 anything is loaded.
 
 Usage:
-    belljar max_projection --input-dir STACKS --output-dir OUT
-    belljar sharpen --input-dir SECTIONS --output-dir OUT [--equalize] [--radius 3] [--amount 2]
-    belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
-    belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
-        [--polarity brightfield] [--age-range p11_17] [--no-fetch]
-    belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt \\
-        [--confidence 0.5] [--tile-size 640] [--min-area 200] [--max-eccentricity 0.95]
-    belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
-        --pixel-size-um UM [--no-include-layers] [--colocalization iou] \\
-        [--colocalization-threshold 0.5]
-    belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
-    belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
-        --detection-model yolo.pt --pixel-size-um UM
-    belljar run --project FOLDER [--model-path model.pt] [--detection-model yolo.pt]
-        [--polarity brightfield] [--age-range p11_17] [--no-fetch]
-    belljar server
-    belljar models status
-    belljar models fetch
-    belljar atlas status
-    belljar atlas fetch [--age-range p11_17]
+
+```
+belljar max_projection --input-dir STACKS --output-dir OUT
+belljar sharpen --input-dir SECTIONS --output-dir OUT [--equalize] [--radius 3] [--amount 2]
+belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
+belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
+    [--polarity brightfield] [--age-range p11_17] [--no-fetch]
+belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt \\
+    [--confidence 0.5] [--tile-size 640] [--min-area 200] [--max-eccentricity 0.95]
+belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
+    --pixel-size-um UM [--no-include-layers] [--colocalization iou] \\
+    [--colocalization-threshold 0.5]
+belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
+belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
+    --detection-model yolo.pt --pixel-size-um UM
+belljar run --project FOLDER [--model-path model.pt] [--detection-model yolo.pt]
+    [--polarity brightfield] [--age-range p11_17] [--no-fetch]
+belljar server
+belljar models status
+belljar models fetch
+belljar atlas status
+belljar atlas fetch [--age-range p11_17]
+```
 """
 
 from __future__ import annotations
@@ -870,6 +873,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Read a ``belljar`` command line into the command and the options it names.
+
+    A command line that names an unknown command or option, or leaves out a
+    required one, prints what is wrong and exits with status 2.
+
+    Args:
+        argv: The words after ``belljar``; those of the running process when
+            not given.
+    """
     return _build_parser().parse_args(argv)
 
 
@@ -880,6 +892,24 @@ def _load_config(path: Path | None) -> BelljarConfig:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run one ``belljar`` command and return its exit status.
+
+    The commands are ``max_projection``, ``sharpen``, ``estimate``, ``align``,
+    ``detect``, ``count`` and ``collate``, which each run one step on plain
+    folders; ``run``, which runs the steps one after another on a folder of
+    sections or in a project; ``server``, which serves the desktop app;
+    and ``models`` and ``atlas``, which show or download the files the steps
+    need. Without a command the help is printed. ``--config`` names a JSON
+    file of settings and ``--log-level`` sets how much is logged, to stderr.
+
+    Args:
+        argv: The words after ``belljar``; those of the running process when
+            not given.
+
+    Returns:
+        0 when the command succeeded, 1 when it failed or its options or
+        settings could not be used.
+    """
     parser = _build_parser()
     args = parser.parse_args(argv)
 

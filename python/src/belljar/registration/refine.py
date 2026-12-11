@@ -4,10 +4,10 @@ A registration is tabulated as a dense map, the atlas position of every
 section pixel, and the map is corrected in two steps, each fitted on the
 atlas as the map before it lays it on the section.
 
-    tiles    A residual fitted tile by tile on magnified features, everywhere
-             but over the cortex: `belljar.registration.refine_tiles`.
-    laminar  A shift along cortical depth fitted on brightness, inside the
-             cortex only: `belljar.registration.refine_laminar`.
+- **tiles**: A residual fitted tile by tile on magnified features,
+  everywhere but over the cortex: `belljar.registration.refine_tiles`.
+- **laminar**: A shift along cortical depth fitted on brightness, inside the
+  cortex only: `belljar.registration.refine_laminar`.
 
 A step yields a residual ``r`` in section pixels, and the corrected map sends
 the section pixel ``p`` to where the map before it sent ``p + r(p)``. The
@@ -196,11 +196,8 @@ class SectionRefiner:
             The corrected map, of the shape of ``positions``.
 
         Raises:
-            ValueError: If ``tissue`` or ``atlas`` is not an 8-bit grayscale
-                image, ``atlas_labels`` does not have the shape of ``atlas``
-                or is not an integer image, ``positions`` is not a dense map
-                of the section, or ``tissue_mask`` is not a boolean image of
-                the section's shape.
+            ValueError: If ``atlas_labels`` does not have the shape of
+                ``atlas`` or ``positions`` is not a dense map of the section.
         """
         if atlas_labels.shape != atlas.shape:
             raise ValueError(

@@ -187,7 +187,7 @@ def sample_labels(
 def folding_share(
     transform: sitk.Transform, shape: tuple[int, int], mask: BoolImage | None = None
 ) -> float:
-    """Share of section pixels at which a transform folds the section over itself.
+    """Return the share of section pixels at which a transform folds the section over itself.
 
     A transform folds where the determinant of its Jacobian is zero or
     negative: neighbouring section pixels are sent to atlas positions in
@@ -212,7 +212,7 @@ def folding_share(
 
 
 def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = None) -> float:
-    """Share of section pixels at which a dense map folds the section over itself.
+    """Return the share of section pixels at which a dense map folds the section over itself.
 
     The measure of `folding_share` for a map that no transform stands
     behind, such as one corrected pixel by pixel. The Jacobian is taken from
@@ -245,7 +245,7 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
 
 
 def _folded_share(determinant: NDArray[np.floating], mask: BoolImage | None) -> float:
-    """Share of the pixels, or of those in the mask, at which a Jacobian determinant folds."""
+    """Return the share of the pixels, or of the masked ones, at which a determinant folds."""
     # Written as a negation so that a determinant that is not a number counts as folded.
     folded = ~(determinant > 0)
     if mask is None:
@@ -262,10 +262,15 @@ def _folded_share(determinant: NDArray[np.floating], mask: BoolImage | None) -> 
 
 
 def require_map(positions: NDArray) -> None:
+    """Refuse an array that is not laid out as a dense map.
+
+    Raises:
+        ValueError: If ``positions`` is not of shape (height, width, 2).
+    """
     if positions.ndim != 3 or positions.shape[2] != 2:
         raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
 
 
 def _grid(shape: tuple[int, int]) -> sitk.Image:
-    """An image with the section's pixel grid, for filters that take their geometry from one."""
+    """Return an image with the section's pixel grid, for filters that take geometry from one."""
     return sitk.Image(int(shape[1]), int(shape[0]), sitk.sitkUInt8)

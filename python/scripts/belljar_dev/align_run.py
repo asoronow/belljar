@@ -6,96 +6,6 @@ directory the desktop app wrote, which holds ``Annotation_<section>.pkl`` and
 no report. `evaluate_align` scores every section the directory holds
 labels of and summarises the run, `write_evaluation` writes the result
 out, and `format_evaluation` lays it out for a terminal.
-
-Where the numbers of a section come from
-----------------------------------------
-The label-free measures are read from the report of the section when it has
-one of the current layout, whose measures were taken inside the tissue
-thresholded from the image. They are computed from the image and the labels
-otherwise: for a run of the desktop app, for a report of an earlier layout,
-when the caller asks for it, and whenever tissue masks are handed in, since
-the measures of a report were taken inside another mask. The method, the
-candidate, the seconds and whether the registration folds are known from a
-report alone and are empty without one. Whether the position wants checking
-follows from the measures of the row, wherever those came from.
-
-Labels the desktop app wrote on another grid than the image are resampled
-onto the image, as the count step resamples them, and the row says so under
-``labels_resampled``: resampling moves boundaries by up to a pixel of the
-coarser grid and empties the last rows and columns, which biases the measures
-taken on boundaries. Labels the align step wrote are on the grid of the
-image, and are refused when they are not.
-
-Against hand-drawn labels
--------------------------
-With a directory of hand-drawn labels, a section that has a file there is
-scored against it as well: Dice and the 95th-percentile Hausdorff distance of
-each structure in ``SCORED_STRUCTURES``, the distance between the layer
-boundaries, the layer accuracy, and the jaggedness and waviness of the
-registered boundaries. A section without a file there keeps its row with
-those values empty and is named in the summary.
-
-Files
------
-``sections.csv``
-    One row per section scored, in the order of the names, with the columns
-    of `AlignEvaluation.columns`. A value that could not be computed is
-    an empty cell, and a boolean is ``true`` or ``false``.
-``summary.json``
-    `AlignEvaluation.summary`, as strict JSON.
-``sections_compared.csv``
-    The rows of the run compared with, when there is one.
-
-Summary
--------
-``schema``
-    Version of this layout, ``SUMMARY_SCHEMA``.
-``belljar_version``
-    Version of the package that wrote the summary.
-``align_dir``
-    The directory scored.
-``scored_against``
-    ``images_dir``, ``ground_truth_dir`` and ``tissue_masks_dir`` as they
-    were given, ``pixel_size_um``, ``recompute``, and ``measures_mask``: the
-    mask the label-free measures of every row were taken inside,
-    ``"tissue_reference_mask"`` or ``"tissue_masks"``.
-``sections``
-    ``scored``, the number of rows; ``measures_from_report`` and
-    ``measures_from_pixels``, how many of them took their label-free
-    measures from each; ``labels_resampled``, the names of those whose
-    labels were resampled; ``with_ground_truth`` and ``without_ground_truth``,
-    the number scored against hand-drawn labels and the names of those that
-    had none, both null when no hand-drawn labels were given; and
-    ``skipped``, the name of every section that could not be scored with the
-    reason.
-``flagged``
-    The number of sections with ``check_folding``, with ``check_position``,
-    and with either, as ``any``; and ``check_folding_unknown``, the number
-    whose folding nothing states, which are not among the unflagged: a
-    section without a report.
-``methods``
-    The number of sections per registration method; a section without a
-    report counts under ``"unknown"``.
-``measures``
-    Per numeric column other than those of single structures: ``n``, the
-    number of sections that have the value, and their ``mean`` and
-    ``median``.
-``structures``
-    Per structure, the same three numbers for ``dice``, ``hausdorff95_px``
-    and ``hausdorff95_um``; null when no hand-drawn labels were given.
-``comparison``
-    Null unless the run was compared with another. Otherwise ``a``, the
-    directory scored, and ``b``, the one compared with; ``sections_in_both``
-    with their number ``n_in_both``; ``only_in_a`` and ``only_in_b``, the
-    sections scored in one run alone; ``skipped_in_b``, the sections of
-    ``b`` that could not be scored, with the reason; and ``measures``, per
-    measure the outcome of
-    `belljar_dev.metrics.compare_paired` over the sections in
-    both: ``n``, ``mean_a``, ``mean_b``, ``a_wins``, the sections on which
-    the directory scored is the better of the two, ``p_value``, and
-    ``difference_low`` and ``difference_high``, the bootstrap interval of
-    the mean of ``a`` less ``b``; with ``higher_is_better``. The layer 4
-    offset is compared by its distance from zero, as ``abs_l4_offset``.
 """
 
 from __future__ import annotations
@@ -192,7 +102,7 @@ _TISSUE_MASK_SUFFIXES = (".npy", ".png", ".tif", ".tiff")
 
 
 def structure_column(measure: str, structure: str) -> str:
-    """Name of the column that holds a measure of one structure.
+    """Return the name of the column that holds a measure of one structure.
 
     Args:
         measure: ``"dice"``, ``"hausdorff95_px"`` or ``"hausdorff95_um"``.
@@ -246,6 +156,49 @@ _LOWER_IS_BETTER = frozenset(
 class AlignEvaluation:
     """The scores of an align run.
 
+    The summary holds:
+
+    - ``schema``: version of this layout, ``SUMMARY_SCHEMA``.
+    - ``belljar_version``: version of the package that wrote the summary.
+    - ``align_dir``: the directory scored.
+    - ``scored_against``: ``images_dir``, ``ground_truth_dir`` and
+      ``tissue_masks_dir`` as they were given, ``pixel_size_um``,
+      ``recompute``, and ``measures_mask``: the mask the label-free measures
+      of every row were taken inside, ``"tissue_reference_mask"`` or
+      ``"tissue_masks"``.
+    - ``sections``: ``scored``, the number of rows; ``measures_from_report``
+      and ``measures_from_pixels``, how many of them took their label-free
+      measures from each; ``labels_resampled``, the names of those whose
+      labels were resampled; ``with_ground_truth`` and
+      ``without_ground_truth``, the number scored against hand-drawn labels
+      and the names of those that had none, both null when no hand-drawn
+      labels were given; and ``skipped``, the name of every section that
+      could not be scored with the reason.
+    - ``flagged``: the number of sections with ``check_folding``, with
+      ``check_position``, and with either, as ``any``; and
+      ``check_folding_unknown``, the number whose folding nothing states,
+      which are not among the unflagged: a section without a report.
+    - ``methods``: the number of sections per registration method; a section
+      without a report counts under ``"unknown"``.
+    - ``measures``: per numeric column other than those of single
+      structures, ``n``, the number of sections that have the value, and
+      their ``mean`` and ``median``.
+    - ``structures``: per structure, the same three numbers for ``dice``,
+      ``hausdorff95_px`` and ``hausdorff95_um``; null when no hand-drawn
+      labels were given.
+    - ``comparison``: null unless the run was compared with another.
+      Otherwise ``a``, the directory scored, and ``b``, the one compared
+      with; ``sections_in_both`` with their number ``n_in_both``;
+      ``only_in_a`` and ``only_in_b``, the sections scored in one run alone;
+      ``skipped_in_b``, the sections of ``b`` that could not be scored, with
+      the reason; and ``measures``, per measure the outcome of
+      `belljar_dev.metrics.compare_paired` over the sections in both: ``n``,
+      ``mean_a``, ``mean_b``, ``a_wins``, the sections on which the
+      directory scored is the better of the two, ``p_value``, and
+      ``difference_low`` and ``difference_high``, the bootstrap interval of
+      the mean of ``a`` less ``b``; with ``higher_is_better``. The layer 4
+      offset is compared by its distance from zero, as ``abs_l4_offset``.
+
     Attributes:
         align_dir: The directory scored.
         columns: Names of the values of a row, in the order ``sections.csv``
@@ -255,8 +208,8 @@ class AlignEvaluation:
             every column, with None for a value that could not be computed.
         skipped: Name of every section that could not be scored, with the
             reason.
-        summary: The run as a whole, as the module describes it, of values
-            strict JSON can hold.
+        summary: The run as a whole, laid out as above, of values strict
+            JSON can hold.
         compared: The scores of the run this one was compared with, whose
             own ``summary`` holds no comparison; None when there is none.
     """
@@ -312,13 +265,38 @@ def evaluate_align(
     A section that cannot be scored is left out of the rows and named among
     the skipped with the reason; the others are still scored.
 
+    The label-free measures are read from the report of the section when it
+    has one of the current layout, whose measures are taken inside the tissue
+    thresholded from the image. They are computed from the image and the
+    labels otherwise: for a run of the desktop app, for a report of another
+    layout, when the caller asks for it, and whenever tissue masks are handed
+    in, since the measures of a report are taken inside another mask. The
+    method, the candidate, the seconds and whether the registration folds
+    are known from a report alone and are empty without one. Whether the
+    position wants checking follows from the measures of the row, wherever
+    those came from.
+
+    Labels the desktop app wrote on another grid than the image are resampled
+    onto the image, as the count step resamples them, and the row says so
+    under ``labels_resampled``: resampling moves boundaries by up to a pixel
+    of the coarser grid and empties the last rows and columns, which biases
+    the measures taken on boundaries. Labels the align step wrote are on the
+    grid of the image, and are refused when they are not.
+
+    With a directory of hand-drawn labels, a section that has a file there is
+    scored against it as well: Dice and the 95th-percentile Hausdorff
+    distance of each structure in ``SCORED_STRUCTURES``, the distance between
+    the layer boundaries, the layer accuracy, and the jaggedness and waviness
+    of the registered boundaries. A section without a file there keeps its
+    row with those values empty and is named in the summary.
+
     Args:
         align_dir: Output directory of an align run, or of the desktop app.
         groups: Structure id groups of the atlas the sections were aligned
             to.
         images_dir: Directory of the section images the run was given. It is
-            read only for a section whose measures have to be computed, as
-            the module tells; such a section is skipped without it.
+            read only for a section whose measures have to be computed; such
+            a section is skipped without it.
         ground_truth_dir: Directory of hand-drawn labels, one file per
             section named ``<section>.npy``, ``.tif`` or ``.tiff``: integer
             structure ids on the grid of the section. A file of another
@@ -409,10 +387,15 @@ def evaluate_align(
 def write_evaluation(evaluation: AlignEvaluation, output_dir: Path) -> list[Path]:
     """Write the scores of a run into a directory, which is made when it is not there.
 
-    Args:
-        evaluation: The scores.
-        output_dir: Directory the files the module describes are written
-            into.
+    The files are:
+
+    - ``sections.csv``: one row per section scored, in the order of the
+      names, with the columns of `AlignEvaluation.columns`. A value that
+      could not be computed is an empty cell, and a boolean is ``true`` or
+      ``false``.
+    - ``summary.json``: `AlignEvaluation.summary`, as strict JSON.
+    - ``sections_compared.csv``: the rows of the run compared with, when
+      there is one.
 
     Returns:
         The files written: ``sections.csv``, ``summary.json`` and, for a run
@@ -610,7 +593,7 @@ def _score_section(
 def _against_hand_labels(
     labels: LabelImage, reference: LabelImage, against: _Against
 ) -> dict[str, Any]:
-    """The values of the ``GROUND_TRUTH_COLUMNS`` that can be computed for one section."""
+    """Return the values of the ``GROUND_TRUTH_COLUMNS`` that can be computed for one section."""
     groups, pixel_size_um = against.groups, against.pixel_size_um
     dice = dice_per_structure(labels, reference, groups)
     distances = hausdorff95_per_structure(labels, reference, groups)
@@ -752,7 +735,7 @@ def _stats(values: Sequence[float | None]) -> dict[str, float | int | None]:
 
 
 def _read_report(path: Path) -> dict[str, Any] | None:
-    """The report of a section, or None when it has none.
+    """Return the report of a section, or None when it has none.
 
     Raises:
         ValueError: If the file does not hold a JSON object.
@@ -766,12 +749,12 @@ def _read_report(path: Path) -> dict[str, Any] | None:
 
 
 def _is_current(report: dict[str, Any]) -> bool:
-    """Whether the measures of a report are the ones the align step takes now."""
+    """Return whether a report has the layout and the measures mask of the align step."""
     return report.get("schema") == REPORT_SCHEMA and report.get("measures_mask") == MEASURES_MASK
 
 
 def _images_by_section(directory: Path | None) -> dict[str, Path]:
-    """The image of each section as the align step finds it: by its stem, the first by name."""
+    """Map each section to its image as the align step finds it: by stem, the first by name."""
     images: dict[str, Path] = {}
     if directory is not None:
         for image in list_images(directory):
@@ -789,7 +772,7 @@ def _files_by_section(directory: Path | None, suffixes: tuple[str, ...]) -> dict
 
 
 def _preferred(annotations: list[Path]) -> list[Path]:
-    """The annotation files of a section of the extension listed first among them."""
+    """Return the annotation files of a section of the extension listed first among them."""
     first = min(_ANNOTATION_SUFFIXES.index(path.suffix.lower()) for path in annotations)
     return [
         path for path in annotations if _ANNOTATION_SUFFIXES.index(path.suffix.lower()) == first
@@ -797,7 +780,7 @@ def _preferred(annotations: list[Path]) -> list[Path]:
 
 
 def _only(paths: list[Path], what: str) -> Path:
-    """The one file of a section, or the reason there is not exactly one."""
+    """Return the one file of a section, or raise the reason there is not exactly one."""
     if not paths:
         raise ValueError(f"the section has no {what}")
     if len(paths) > 1:
@@ -829,7 +812,7 @@ def _label_image(array: Any, path: Path) -> LabelImage:
 
 
 def _labels_on(annotation: Path, shape: tuple[int, ...]) -> tuple[LabelImage, bool]:
-    """The labels of a section on the grid of its image, and whether they were resampled onto it."""
+    """Return the labels of a section on the grid of its image, and whether they were resampled."""
     labels = _label_image(load_annotation(annotation), annotation)
     if labels.shape == shape:
         return labels, False
@@ -891,7 +874,7 @@ def _text(path: Path | None) -> str | None:
 
 
 def _cell(value: Any) -> str:
-    """A value as a table of a terminal shows it."""
+    """Format a value as a table of a terminal shows it."""
     if value is None:
         return "-"
     if isinstance(value, bool | np.bool_):
@@ -902,7 +885,7 @@ def _cell(value: Any) -> str:
 
 
 def _aligned(table: list[list[str]]) -> list[str]:
-    """The rows of a table as lines, every column as wide as its widest cell."""
+    """Return the rows of a table as lines, every column as wide as its widest cell."""
     widths = [max(len(row[index]) for row in table) for index in range(len(table[0]))]
     return [
         "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip()

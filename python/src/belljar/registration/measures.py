@@ -2,30 +2,7 @@
 
 None of these needs hand-drawn labels: each compares the registered label
 image with the brightness of the section itself, inside a mask of the tissue.
-
-    outline             Dice between the labelled area and the tissue.
-    coverage            Share of the tissue that carries a label.
-    step                Brightness just below the layer 1 | layer 2/3 boundary
-                        minus just above it, in tissue standard deviations.
-                        Two-sided: it falls when the boundary is drawn too
-                        shallow as well as too deep.
-    l4_band             Layer 4 minus layer 5 brightness in sensory cortex, in
-                        tissue standard deviations.
-    l4_offset           Depth shift, in percent of cortical thickness, that
-                        would put the layer 4 label on the bright band. 0 is on
-                        the band; negative means the band is shallower than the
-                        label.
-    granule             Dentate granule layer brightness against the tissue
-                        mean, in tissue standard deviations.
-    l23_l1              Layer 2/3 minus layer 1 brightness, in tissue standard
-                        deviations, pooled over every layered structure of the
-                        section. One-sided: it falls when the boundary is drawn
-                        too deep and hardly moves when it is drawn too shallow.
-    variance_explained  Share of the tissue's brightness variance explained by
-                        giving every label its mean brightness.
-    edge_alignment      Mean brightness gradient on label boundaries over the
-                        mean gradient across the tissue interior. Above 1 when
-                        boundaries follow edges in the image.
+`SectionMeasures` lists them.
 
 Every measure except variance explained and edge alignment assumes that bright
 means more cell bodies, so brightfield images must be inverted before they are
@@ -74,7 +51,31 @@ _SPREAD_FLOOR = 1e-6
 
 @dataclass(frozen=True)
 class SectionMeasures:
-    """Every label-free measure for one section; None where one cannot be computed."""
+    """Every label-free measure for one section; None where one cannot be computed.
+
+    Attributes:
+        outline: Dice between the labelled area and the tissue.
+        coverage: Share of the tissue that carries a label.
+        step: Brightness just below the layer 1 | layer 2/3 boundary minus
+            just above it, in tissue standard deviations. Two-sided: it falls
+            when the boundary is drawn too shallow as well as too deep.
+        l4_band: Layer 4 minus layer 5 brightness in sensory cortex, in
+            tissue standard deviations.
+        l4_offset: Depth shift, in percent of cortical thickness, that would
+            put the layer 4 label on the bright band. 0 is on the band;
+            negative means the band is shallower than the label.
+        granule: Dentate granule layer brightness against the tissue mean, in
+            tissue standard deviations.
+        l23_l1: Layer 2/3 minus layer 1 brightness, in tissue standard
+            deviations, pooled over every layered structure of the section.
+            One-sided: it falls when the boundary is drawn too deep and
+            hardly moves when it is drawn too shallow.
+        variance_explained: Share of the tissue's brightness variance
+            explained by giving every label its mean brightness.
+        edge_alignment: Mean brightness gradient on label boundaries over the
+            mean gradient across the tissue interior. Above 1 when boundaries
+            follow edges in the image.
+    """
 
     outline: float
     coverage: float
@@ -122,7 +123,7 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
 def variance_explained(
     tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage
 ) -> float | None:
-    """Share of the tissue's brightness variance explained by the labels.
+    """Return the share of the tissue's brightness variance explained by the labels.
 
     Replaces every pixel with the mean brightness of its label and measures
     how much of the variance survives. Unlabelled tissue counts as one label.
@@ -171,8 +172,7 @@ def section_measures(
 
 
 class _Section:
-    """One section's images with the intermediates its measures share, each computed once.
-    """
+    """One section's images with the intermediates its measures share, each computed once."""
 
     def __init__(self, tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage) -> None:
         self.tissue = tissue
@@ -201,11 +201,11 @@ class _Section:
         return float(self.tissue_values.std()) + _SPREAD_FLOOR
 
     def contrast(self, first: BoolImage, second: BoolImage) -> float:
-        """Mean brightness of ``first`` minus that of ``second``, in tissue standard deviations."""
+        """Return the mean brightness of ``first`` minus that of ``second``, over ``spread``."""
         return _contrast(self.smooth, first, second, self.spread)
 
     def z_score(self, ids: NDArray[np.int64]) -> float | None:
-        """Mean brightness of the structures in ``ids`` against the whole tissue.
+        """Return the mean brightness of the structures in ``ids`` against the whole tissue.
 
         None when they cover 50 pixels or fewer of the tissue.
         """
@@ -246,7 +246,7 @@ def _layer4_band(section: _Section, groups: StructureGroups) -> float | None:
 
 
 def _layer4_offset(section: _Section, groups: StructureGroups) -> float | None:
-    """The shift of ``LAYER4_SHIFTS_PERCENT`` with the highest layer 4 minus layer 5 contrast."""
+    """Return the shift of ``LAYER4_SHIFTS_PERCENT`` with the highest layer 4 to 5 contrast."""
     borders = cortical_borders(section.masks, groups, min_cortex_px=3000)
     if borders is None:
         return None
@@ -347,7 +347,7 @@ def _contrast(smooth: FloatImage, first: BoolImage, second: BoolImage, spread: f
 
 
 def _bounding_window(mask: BoolImage) -> tuple[slice, slice]:
-    """Row and column slices of the smallest box holding every pixel of a non-empty mask."""
+    """Return the row and column slices of the smallest box around a non-empty mask."""
     rows = np.flatnonzero(mask.any(axis=1))
     cols = np.flatnonzero(mask.any(axis=0))
     return slice(int(rows[0]), int(rows[-1]) + 1), slice(int(cols[0]), int(cols[-1]) + 1)
@@ -367,7 +367,7 @@ def _smoothed(tissue: TissueImage, sigma: float) -> FloatImage:
 
 
 def _label_edges(labels: LabelImage) -> BoolImage:
-    """Pixels whose neighbour below or to the right carries a different label."""
+    """Mark the pixels whose neighbour below or to the right carries a different label."""
     ids = labels.astype(np.int64)
     edges = np.zeros(ids.shape, dtype=bool)
     edges[:-1] |= ids[:-1] != ids[1:]

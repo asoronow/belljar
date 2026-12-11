@@ -1,9 +1,4 @@
-"""Shared data types for Belljar.
-
-These replace the opaque pickle-based serialization with typed, inspectable dataclasses.
-Large arrays (annotation maps, images) are still stored as numpy files alongside the
-JSON project file.
-"""
+"""The data types the pipeline steps, the project files and the server share."""
 
 from __future__ import annotations
 
@@ -109,36 +104,72 @@ ADULT_POSITION_ATLAS = PositionAtlas(
 
 @dataclass
 class SliceAlignment:
-    """Alignment state for a single histological section."""
+    """Where a single histological section lies in the atlas.
+
+    Attributes:
+        section_name: Name of the section.
+        ap_position: Position from front to back, counted in coronal planes
+            of one atlas, whatever the size of its voxels: plane 300 of a 10
+            micrometre atlas and plane 300 of a 20 micrometre one are
+            different places.
+        x_angle: Tilt of the cut about the x axis, in degrees.
+        y_angle: Tilt of the cut about the y axis, in degrees.
+        z_angle: Rotation in the plane of the cut, in degrees. 0 unless given.
+        region: The part of the slice the section shows: ``"A"`` all of it,
+            ``"C"`` the cerebrum, ``"NC"`` all but the cerebrum. ``"A"``
+            unless given.
+        hemisphere: ``"W"`` for the whole section, ``"L"`` for the half on
+            the left of the image, ``"R"`` for the half on its right. ``"W"``
+            unless given.
+        tilt_model: Which tilt model of `belljar.atlas.slicer` the position
+            and the angles are stated in. The estimate step states its
+            estimates in ``"rotation"``, the default; the desktop app aligns
+            in ``"linear"``.
+        linked: Whether the angles of the section are those of all sections.
+            True unless given.
+        mask_path: Path of a mask of the section; None when it has none.
+        anchoring_vectors: The components the estimate step predicted, named
+            ``ox`` to ``vz``; None when there are none, as for a position
+            corrected by hand.
+        uncertainty: The spread of each predicted output over repeated
+            predictions, when the estimate step ran with uncertainty; None
+            otherwise.
+    """
 
     __pydantic_config__ = ConfigDict(extra="forbid")
 
     section_name: str
-    # Counted in coronal planes of one atlas, whatever the size of its voxels: plane 300 of a
-    # 10 micrometre atlas and plane 300 of a 20 micrometre one are different places.
     ap_position: float
     x_angle: float
     y_angle: float
     z_angle: float = 0.0
-    region: str = "A"  # "A"=All, "C"=Cerebrum, "NC"=NonCerebrum
-    # "W": the whole section; "L": the half on the left of the image; "R": the half on its right.
+    region: str = "A"
     hemisphere: str = "W"
-    # Which tilt model of belljar.atlas.slicer the position and the angles are stated in. The
-    # estimate step states its estimates in "rotation"; the desktop app aligns in "linear".
     tilt_model: TiltModel = "rotation"
     linked: bool = True
     mask_path: str | None = None
-    # Written by the estimate step: predicted (ox..vz) components and the
-    # per-output MC-dropout std when uncertainty estimation was on.
     anchoring_vectors: dict[str, float] | None = None
     uncertainty: list[float] | None = None
 
 
 @dataclass
 class DetectionResult:
-    """Detection results for a single image channel."""
+    """Detection results for a single image channel.
 
-    boxes: list[list[float]]  # [[x1, y1, x2, y2], ...]
+    Attributes:
+        boxes: One box per cell, as its left, top, right and bottom edge in
+            pixels of the image: ``[x1, y1, x2, y2]``.
+        scores: The confidence of each cell, in the order of ``boxes``.
+        image_width: Width in pixels of the image the detector ran on.
+        image_height: Height in pixels of that image.
+        channel_index: Position of the channel in the image, from 0.
+        model_name: File name of the detection model; empty when not known.
+        confidence_threshold: The confidence a cell had to reach to be kept.
+        eccentricity_filter_version: Version of the shape filter the cells
+            went through; 0 for none.
+    """
+
+    boxes: list[list[float]]
     scores: list[float]
     image_width: int
     image_height: int
@@ -149,20 +180,32 @@ class DetectionResult:
 
     @property
     def count(self) -> int:
+        """Number of cells detected in the channel."""
         return len(self.boxes)
 
 
 @dataclass
 class StepResult:
-    """Result returned by every pipeline step."""
+    """Result returned by every pipeline step.
+
+    Attributes:
+        success: Whether the step did what it was asked.
+        output_path: Where the step wrote its output; None when it names none.
+        metrics: Numbers and facts the step reports of its run.
+        errors: A sentence for each thing that went wrong.
+        warnings: A sentence for each thing the user should know of.
+        sections: Of a run in a project, what became of every section asked
+            for, each as ``section``, ``outcome`` (``"done"``, ``"skipped"``,
+            ``"failed"`` or ``"cancelled"``), ``reason`` and ``error``; None
+            for a run on plain folders.
+        reason: Why a run could do nothing, as a code; ``errors`` hold the
+            sentence.
+    """
 
     success: bool
     output_path: str | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    # Of a run in a project: what became of every section asked for, each as
-    # {"section", "outcome": "done" | "skipped" | "failed" | "cancelled", "reason", "error"}.
     sections: list[dict[str, Any]] | None = None
-    # Why a run could do nothing, as a code; ``errors`` hold the sentence.
     reason: str | None = None

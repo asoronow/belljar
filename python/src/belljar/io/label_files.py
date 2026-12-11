@@ -1,7 +1,5 @@
 """The label map of a section as a file: a tiled, compressed TIFF that states its own geometry.
 
-File
-----
 One image of unsigned 32-bit integers, one atlas structure id per pixel of
 the section image. Structure ids reach above 2**31, so no narrower or signed
 type holds them. The image is stored in tiles of 512 pixels, each compressed
@@ -11,13 +9,15 @@ without the rest.
 When the size of a pixel is known, the resolution tags state it, in pixels
 per centimetre.
 
-The image description tag holds a JSON object::
+The image description tag holds a JSON object:
 
-    {"format": "belljar-labels", "schema": 1,
-     "atlas": {"name": "allen_ccfv3_2022_10um", "version": null},
-     "source": {"width": 12000, "height": 9000},
-     "hemisphere": "W",
-     "pixel_size_um": 0.65}
+```
+{"format": "belljar-labels", "schema": 1,
+ "atlas": {"name": "allen_ccfv3_2022_10um", "version": null},
+ "source": {"width": 12000, "height": 9000},
+ "hemisphere": "W",
+ "pixel_size_um": 0.65}
+```
 
 ``atlas`` names the atlas the ids are of and the version its distributor
 gives it, null when it states none. ``source`` is the size of the section
@@ -35,9 +35,7 @@ and ``UNKNOWN_SIDE`` for a pixel that maps to no place in the atlas.
 them apart: the sides of the image, not of the animal. A file of schema 1
 holds the structure ids alone, and says nothing of sides.
 
-What is read
-------------
-A label file holds the image of the structure ids, of two dimensions and one
+**What is read.** A label file holds the image of the structure ids, of two dimensions and one
 unsigned 32-bit integer per pixel, the image of the sides or none after it,
 and nothing else. An image has at most 268,435,456 pixels. A file that holds
 anything else is refused with a ``ValueError`` that names it.
@@ -79,12 +77,16 @@ __all__ = [
 _PixelT = TypeVar("_PixelT", np.uint32, np.uint8)
 
 LABEL_FORMAT = "belljar-labels"
+"""What the description of a label file states under ``format``."""
 LABEL_SCHEMA = 1
+"""The schema of a label file that holds the structure ids alone."""
 LABEL_SCHEMA_WITH_SIDES = 2
+"""The schema of a label file that holds the sides as well."""
 
 UNKNOWN_SIDE, LEFT_SIDE, RIGHT_SIDE = 0, 1, 2
 """What a pixel of the image of the sides holds."""
 LABEL_FILE_EXTENSION = "tif"
+"""Extension of a label file, without its dot."""
 
 _TILE = 512
 _UM_PER_CM = 10_000.0
@@ -128,6 +130,7 @@ class LabelDescription:
     schema: int = Field(default=LABEL_SCHEMA, ge=LABEL_SCHEMA, le=LABEL_SCHEMA_WITH_SIDES)
 
     def to_json(self) -> str:
+        """Return the description as the JSON object the image description tag holds."""
         return json.dumps(
             {
                 "format": LABEL_FORMAT,
@@ -146,7 +149,7 @@ def encode_label_file(
     description: LabelDescription,
     sides: NDArray[np.uint8] | None = None,
 ) -> bytes:
-    """The bytes of the label file of a section.
+    """Return the bytes of the label file of a section.
 
     Args:
         labels: One structure id per pixel.
@@ -193,7 +196,7 @@ class _NotALabelFile(ValueError):
 
 
 def read_labels(path: Path) -> NDArray[np.uint32]:
-    """The structure ids of a label file.
+    """Read the structure ids of a label file.
 
     Raises:
         ValueError: If the file does not hold the images of a label file,
@@ -206,7 +209,7 @@ def read_labels(path: Path) -> NDArray[np.uint32]:
 
 
 def read_sides(path: Path) -> NDArray[np.uint8] | None:
-    """The side of the atlas each pixel of a label file maps to.
+    """Read the side of the atlas each pixel of a label file maps to.
 
     Returns:
         The sides, or None for a file that holds the structure ids alone.
@@ -268,7 +271,7 @@ def _is(found: np.dtype[Any], wanted: type[np.generic]) -> bool:
 
 
 def read_label_description(path: Path) -> LabelDescription | None:
-    """What a label file says of itself, without decoding its image.
+    """Read what a label file says of itself, without decoding its image.
 
     Returns:
         The description, or None for a TIFF that carries none of this

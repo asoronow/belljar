@@ -1,25 +1,9 @@
 """Find where a section came apart and cut the atlas slice there.
 
-An atlas slice is whole and a section may not be: it tears, its pieces drift
-apart, parts of it stay behind on the blade. Registered to a whole atlas
-slice, such a section gets atlas tissue laid over its empty slide, and the
-tissue next to the tear is stretched to make room for it. Erasing the atlas
-along the tear lets the atlas slice come apart where the section did.
-
-    damage      The atlas tissue a registration laid on empty slide, as a
-                share of the tissue. Ventricles do not count: a ventricle is
-                empty in the section and labelled in the atlas, and both are
-                right.
-    cut         The torn pixels carried into the atlas slice, closed into
-                bands, and each band thinned to a line along the darkest
-                atlas it covers, where fissures lie.
-    fit         How well the labelled area of a registration covers the
-                tissue: what a registration to the cut atlas is compared with
-                a registration to the whole one on.
-    choice      Which registration the labels are taken from. Two
-                registrations to the cut atlas are compared with each other
-                on how much of the tissue's brightness their labels explain,
-                which fit does not see.
+Registered to a whole atlas slice, a torn section gets atlas tissue laid over
+its empty slide, and the tissue next to the tear is stretched to make room
+for it. Erasing the atlas along the tear lets the atlas slice come apart
+where the section did.
 
 Masks are boolean images, section masks on the section grid and the cut on
 the atlas grid. Positions are (x, y) in pixels and shapes (height, width).
@@ -147,7 +131,7 @@ class CutLengths:
 
 
 def _odd_pixels(length_um: float, pixel_um: float) -> int:
-    """The odd number of pixels nearest to a length, the larger of two that are as near."""
+    """Return the odd number of pixels nearest to a length, the larger of two that are as near."""
     return max(2 * math.floor((length_um / pixel_um - 1) / 2 + 0.5) + 1, 1)
 
 
