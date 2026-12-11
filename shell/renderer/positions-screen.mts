@@ -1,8 +1,7 @@
-import type { ShellApi } from "../api.mjs";
+import { isRecord, type ShellApi } from "../api.mjs";
 import { actionBanner, button, choiceGroup, keyLegend, noteBanner, regionTagOf, statusMark, wayBack } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
-import { isRecord } from "./json.mjs";
 import {
   acceptParams,
   acceptedText,

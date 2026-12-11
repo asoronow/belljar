@@ -1,7 +1,6 @@
-import type { InvokeOutcome } from "../api.mjs";
-import { isAgeRange, type AgeRange } from "./ages.mjs";
+import { type InvokeOutcome, isRecord } from "../api.mjs";
+import { isAgeRange, type AgeRange } from "../shared/ages.mjs";
 import { REFUSED_BY_SERVER } from "./failure.mjs";
-import { isRecord } from "./json.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 

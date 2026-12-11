@@ -1,4 +1,4 @@
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 
 /**
  * The `meta.json` of the tiles of a section, read into what a viewer draws

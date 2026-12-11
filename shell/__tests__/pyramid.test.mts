@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CHANNELS_LIMIT, SIDE_LIMIT, TILE_SIZES, levelsOf, metaOf, parsePyramid } from "../renderer/pyramid.mjs";
+import { CHANNELS_LIMIT, SIDE_LIMIT, TILE_SIZES, levelsOf, metaOf, parsePyramid } from "../shared/pyramid.mjs";
 import { levelSizes, syntheticMeta } from "./synthetic-pyramid.mjs";
 
 function meta(width: number, height: number, change: Record<string, unknown> = {}): Record<string, unknown> {

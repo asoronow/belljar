@@ -7,7 +7,7 @@ module.exports = {
 		// The compiled files of shell/ are not committed, so they are made before every
 		// start and every package.
 		generateAssets: async () => {
-			execSync("npm run compile:shell", { cwd: __dirname, stdio: "inherit" });
+			execSync("npm run compile", { cwd: __dirname, stdio: "inherit" });
 		},
 	},
 	packagerConfig: {

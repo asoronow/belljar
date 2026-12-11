@@ -1,5 +1,6 @@
 import type { ShellApi } from "../api.mjs";
-import { NOT_SAVED, changeOf, failureText, parseDefaults, type Defaults, type FieldValue } from "./defaults-model.mjs";
+import type { FieldValue } from "../shared/defaults-fields.mjs";
+import { NOT_SAVED, changeOf, failureText, parseDefaults, type Defaults } from "./defaults-model.mjs";
 
 /** How the change of a field ended: saved, not needed, or not made, with what to tell beside the field. */
 export type Settled = { readonly kind: "saved" } | { readonly kind: "unchanged" } | { readonly kind: "failed"; readonly problem: string };

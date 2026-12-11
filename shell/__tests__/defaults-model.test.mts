@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  DEFAULTS_FIELDS,
   isChanged,
   parseDefaults,
   readEntry,
@@ -16,8 +15,8 @@ import {
   failureText,
   problemOf,
   shownFields,
-  type NumberField,
 } from "../renderer/defaults-model.mjs";
+import { DEFAULTS_FIELDS, type NumberField } from "../shared/defaults-fields.mjs";
 
 const DEFAULTS = {
   align: { fetch_weights: true, classical_fallback: true, torch_threads: 4 },

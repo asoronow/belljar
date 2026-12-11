@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { isRecord } from "../api.mjs";
-import { levelsOf, metaOf, parsePyramid } from "../renderer/pyramid.mjs";
+import { levelsOf, metaOf, parsePyramid } from "../shared/pyramid.mjs";
 import { tilesAnswer } from "../renderer/section-model.mjs";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "tiles-contract.json");

@@ -1,5 +1,5 @@
-import { AGE_RANGES, isAgeRange, type AgeRange } from "./ages.mjs";
-import { isRecord } from "./json.mjs";
+import { AGE_RANGES, isAgeRange, type AgeRange } from "../shared/ages.mjs";
+import { isRecord } from "../api.mjs";
 import type { Mark } from "./setup-model.mjs";
 
 /**

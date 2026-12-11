@@ -1,5 +1,4 @@
-import type { Params } from "../api.mjs";
-import { isRecord } from "./json.mjs";
+import { isRecord, type Params } from "../api.mjs";
 import type { Point, Size } from "./viewer-model.mjs";
 
 /** A change to the labels of a section: an area put outside the brain, or given to a region. */

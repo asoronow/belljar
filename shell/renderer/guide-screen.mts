@@ -12,7 +12,7 @@ import {
   type GuidePage,
   type GuideTarget,
 } from "./guide-model.mjs";
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
 const CONTENTS_MODULE = "./generated/guide-contents.mjs";

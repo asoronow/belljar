@@ -90,7 +90,7 @@ test("the credits of the app name its people without an address, and its fonts w
   }
 });
 
-test("the credits name the library kept among the files of the window, at the version that is kept", async () => {
+test("the credits name the library bundled into the window, at the version that is bundled", async () => {
   const credits = await buildCredits(ROOT);
   const vendor = join(ROOT, "shell", "renderer", "vendor");
   const installedAt = join(ROOT, "node_modules", "openseadragon");
@@ -101,10 +101,7 @@ test("the credits name the library kept among the files of the window, at the ve
 
   assert.equal(credits.libraries.length, 1);
   assert.ok(typeof pinned === "object" && pinned !== null && "openseadragon" in pinned);
-  assert.equal(pinned.openseadragon, library.version, "the package the types come from is pinned to the same version");
-  const kept = await readFile(join(vendor, "openseadragon.min.js"));
-  assert.ok(kept.includes(`versionStr:"${library.version}"`), "the file kept says its version");
-  assert.deepEqual(kept, await readFile(join(installedAt, "build", "openseadragon", "openseadragon.min.js")), "the file kept is the one of the package, unchanged");
+  assert.equal(pinned.openseadragon, library.version, "the package that is bundled is pinned to the same version");
   const licence = await readFile(join(vendor, library.licenceFile), "utf8");
   assert.equal(licence, await readFile(join(installedAt, "LICENSE.txt"), "utf8"));
   for (const holder of library.copyright.split("; ")) {

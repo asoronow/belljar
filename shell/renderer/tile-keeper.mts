@@ -1,5 +1,4 @@
-import type { InvokeOutcome, Method, Params, ShellApi, Unsubscribe } from "../api.mjs";
-import { isRecord } from "./json.mjs";
+import { type InvokeOutcome, isRecord, type Method, type Params, type ShellApi, type Unsubscribe } from "../api.mjs";
 
 const BUILD = "view.build_tiles";
 const STATUS = "view.tiles_status";

@@ -1,4 +1,4 @@
-import type { FolderPurpose, LegacySource, ShellApi } from "../api.mjs";
+import { type FolderPurpose, isRecord, type LegacySource, type ShellApi } from "../api.mjs";
 import { actionBanner, button, choiceGroup, noteBanner, progressBanner, setupNeededBanner, wayBack, type ProgressBanner } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
@@ -27,7 +27,6 @@ import {
   type NotImported,
 } from "./new-project-model.mjs";
 import { createImageList } from "./image-list.mjs";
-import { isRecord } from "./json.mjs";
 import { projectHash, sectionsText } from "./projects-model.mjs";
 import { IMAGE_SIZE_HINT, largeText, parseSections, refusedText, type SectionEntry } from "./section-model.mjs";
 import { fractionOf } from "./setup-model.mjs";

@@ -116,11 +116,6 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
     }
   });
 
-  viewer.onUnavailable(() => {
-    stage.hidden = true;
-    banner(noteBanner("fail", "The image cannot be shown"));
-  });
-
   function banner(content: HTMLElement | null): void {
     const hadFocus = bannerSlot.contains(document.activeElement);
     bannerSlot.replaceChildren(...(content === null ? [] : [content]));

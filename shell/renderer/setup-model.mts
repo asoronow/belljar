@@ -1,5 +1,4 @@
-import type { BuildStage, EnvironmentStatus, InvokeOutcome, ServerStatus } from "../api.mjs";
-import { isRecord } from "./json.mjs";
+import { type BuildStage, type EnvironmentStatus, type InvokeOutcome, isRecord, type ServerStatus } from "../api.mjs";
 
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
 export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half";

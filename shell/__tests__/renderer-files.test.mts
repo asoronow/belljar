@@ -30,29 +30,6 @@ function urlOf(file: string): string {
   return new URL(file.slice(RENDERER.length + 1).replaceAll("\\", "/"), PAGE).href;
 }
 
-// The window is served the files under renderer/ and nothing above it, so a script that
-// imports a value from elsewhere in the shell compiles and then fails to load.
-test("every module the window loads imports only modules the window is served", async () => {
-  const modules = await filesUnder(RENDERER, ".mjs");
-  assert.ok(modules.length > 0);
-  for (const module of modules) {
-    const source = await readFile(module, "utf8");
-    await assertServed(urlOf(module), references(source, /^\s*(?:import|export)\s[^"'=(;]*["']([^"']+)["'];?\s*$/gm));
-  }
-});
-
-test("the page lists the library of the viewer before the module that draws with it", async () => {
-  const page = await readFile(join(RENDERER, "index.html"), "utf8");
-  const scripts = [...page.matchAll(/<script\b([^>]*)>/g)].map((script) => script[1] ?? "");
-  const library = scripts.findIndex((attributes) => attributes.includes('src="./vendor/openseadragon.min.js"'));
-  const module = scripts.findIndex((attributes) => /\btype="module"/.test(attributes));
-
-  assert.ok(library !== -1 && module !== -1);
-  assert.ok(library < module, "deferred scripts and modules run in the order the page lists them");
-  assert.match(scripts[library] ?? "", /\bdefer\b/);
-  assert.doesNotMatch(scripts[library] ?? "", /\basync\b/);
-});
-
 test("the page loads only files the window is served, and nothing inline", async () => {
   const page = await readFile(join(RENDERER, "index.html"), "utf8");
 

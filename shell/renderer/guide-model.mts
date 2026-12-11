@@ -1,4 +1,4 @@
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 
 export interface GuidePage {
   readonly slug: string;

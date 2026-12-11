@@ -1,6 +1,6 @@
-import type { Pyramid, Size } from "./pyramid.mjs";
+import type { Pyramid, Size } from "../shared/pyramid.mjs";
 
-export { parsePyramid, type Pyramid, type Size } from "./pyramid.mjs";
+export { parsePyramid, type Pyramid, type Size } from "../shared/pyramid.mjs";
 
 /**
  * What the image viewer works out without the page: how the pyramid of a

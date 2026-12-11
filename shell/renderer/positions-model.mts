@@ -1,4 +1,4 @@
-import { isRecord } from "./json.mjs";
+import { isRecord } from "../api.mjs";
 import type { ProjectStatus } from "./projects-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import type { InvokeOutcome, Progress, ShellApi } from "../api.mjs";
-import type { AgeRange } from "../renderer/ages.mjs";
+import type { AgeRange } from "../shared/ages.mjs";
 import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
 import { STALL_MS, viewOf } from "../renderer/setup-model.mjs";
 import { harness, watcher, type Harness } from "./setup-harness.mjs";
