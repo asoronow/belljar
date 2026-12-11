@@ -44,8 +44,9 @@ def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False
     first axis, which must be the smallest.
 
     With ``per_channel``, a C axis is kept and comes first in what is
-    returned, and a 4-D image without metadata has its channels along its
-    first axis and the planes of each along its second.
+    returned, and an image without metadata has its channels along its
+    first axis: a 3-D one is returned as is, and a 4-D one has the planes of
+    each channel along its second.
 
     Raises:
         ValueError: If the layout cannot be determined from metadata or shape.
@@ -61,7 +62,7 @@ def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False
         raise ValueError(
             f"{name} has unsupported axes '{axes}'; only Z, C and S stack axes can be projected"
         )
-    if img.ndim == 2:
+    if img.ndim == 2 or (per_channel and img.ndim == 3):
         return img
     if img.ndim == 3 and img.shape[0] == min(img.shape):
         return np.max(img, axis=0)

@@ -1911,7 +1911,11 @@ def _project_create(params: Any) -> JobRun:
 def _project_preview(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectPreviewParams, "project.preview", params)
     with _project_errors():
-        sections = Project.preview(request.images, request.detection_images)
+        sections = Project.preview(
+            request.images,
+            request.detection_images,
+            multichannel=request.detection_multichannel,
+        )
     return {
         "sections": _judged(
             sections,
@@ -2134,9 +2138,12 @@ def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
     with _project_errors():
         project = Project.open(request.folder)
         sections, was = project.state.sections, project.state.settings
-        if "detection_images" in request.model_fields_set:
-            sections = project.with_detection_images(request.detection_images)
         settings = _edited_settings("project.preview_edit", project, request.settings)
+        multichannel = settings.detection_multichannel
+        if "detection_images" in request.model_fields_set:
+            sections = project.with_detection_images(request.detection_images, multichannel)
+        elif multichannel != was.detection_multichannel:
+            sections = project.with_multichannel(multichannel)
         edited = Project(
             project.folder,
             project.state.model_copy(update={"settings": settings, "sections": sections}),

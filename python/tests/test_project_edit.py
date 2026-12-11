@@ -294,7 +294,10 @@ def test_changing_multichannel_makes_max_projection_due(
     tmp_path: Path, config: BelljarConfig, client: Client
 ) -> None:
     stains = _images(tmp_path / "dapi", ["s1.tif"])
-    cells = _images(tmp_path / "cells", ["c1.tif"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    planes = np.zeros((2, 6, 8), np.uint16)
+    tifffile.imwrite(cells / "c1.tif", planes, imagej=True, metadata={"axes": "ZYX"})
     folder = tmp_path / "brain"
     project = Project.create(folder, stains, detection_images=cells)
     _finish(project, config, "max_projection")
@@ -306,3 +309,32 @@ def test_changing_multichannel_makes_max_projection_due(
 
     assert redo == ["max_projection"]
     assert _result(client, "project.status", folder=at)["due"] == {"max_projection": ["s1"]}
+
+
+def test_a_detection_tiff_without_axes_is_channels_once_the_project_is_multichannel(
+    tmp_path: Path, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    tifffile.imwrite(cells / "c1.tif", np.zeros((3, 6, 8), np.uint16), photometric="minisblack")
+    folder = tmp_path / "brain"
+    asked = {"images": str(stains), "detection_images": str(cells)}
+
+    def read(shown: Any) -> tuple[int, int]:
+        detection = shown["sections"][0]["detection"]
+        assert detection["format"]["ok"]
+        return detection["channels"], detection["planes"]
+
+    off = read(_result(client, "project.preview", **asked))
+    on = read(_result(client, "project.preview", **asked, detection_multichannel=True))
+    project = Project.create(folder, stains, detection_images=cells)
+    change = {"folder": str(folder), "settings": {"detection_multichannel": True}}
+    edited = read(_result(client, "project.preview_edit", **change))
+    _result(client, "project.set_settings", **change)
+    kept = Project.open(folder).state.sections[0].detection
+
+    assert project.state.sections[0].has_stack
+    assert (off, on, edited) == ((1, 3), (3, 1), (3, 1))
+    assert kept is not None and (kept.channels, kept.planes) == (3, 1)
+    assert not Project.open(folder).state.sections[0].has_stack
