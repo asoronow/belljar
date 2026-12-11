@@ -9,7 +9,7 @@ export interface StampedStatus {
   readonly status: ServerStatus;
 }
 
-/** The channels between the window and the main process; the preload spells them out again. */
+/** The channels between the window and the main process. */
 export const CHANNELS = {
   invoke: "belljar:invoke",
   progress: "belljar:progress",
