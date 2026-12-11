@@ -22,6 +22,7 @@ import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { createLabelEditor } from "./label-editor.mjs";
 import { createThumbnails } from "./review-thumbnails.mjs";
+import { createRowDivider } from "./row-divider.mjs";
 import { projectHash } from "./projects-model.mjs";
 import { positionsHash } from "./run-model.mjs";
 import { tilesAnswer } from "./section-model.mjs";
@@ -46,9 +47,9 @@ async function pictureOf(png: string): Promise<ImageBitmap> {
 }
 
 /**
- * The review of an alignment: the sections in a strip, each with what was
- * said of it, and the chosen one in the viewer under the outlines of the
- * regions it was given.
+ * The review of an alignment: the chosen section in the viewer under the
+ * outlines of the regions it was given, and under the viewer the sections in
+ * one row, each with what was said of it.
  */
 export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): AlignmentScreen {
   // An answer for a project or a section asked for earlier, or after the screen was left, is not shown.
@@ -119,8 +120,9 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     { class: "screen screen--stage" },
     el("div", { class: "screen__top" }, back, el("div", { class: "screen__title" }, heading, meta), editor.save),
     bannerSlot,
-    strip,
     stage,
+    createRowDivider("alignment", strip),
+    strip,
   );
 
   /**
@@ -199,6 +201,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
         return el("li", {}, cell);
       }),
     );
+    strip.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     const shown = current();
     accept.setAttribute("aria-pressed", shown?.review === "accepted" ? "true" : "false");
     flag.setAttribute("aria-pressed", shown?.review === "flagged" ? "true" : "false");
