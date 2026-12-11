@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 
 /**
  * Make the files Electron loads into the window: its script with the
@@ -13,6 +14,23 @@ import { build } from "esbuild";
  * `node --test` runs.
  */
 const shell = join(import.meta.dirname, "..");
+
+/**
+ * Resolve a relative `.mjs` import to the TypeScript source beside it.
+ *
+ * @remarks esbuild takes an existing `.mjs` file before the `.mts` it was compiled from, so
+ * a compiled file left in the tree by another build would be bundled in place of its source.
+ */
+const sourceFirst: Plugin = {
+  name: "source-first",
+  setup(builder) {
+    builder.onResolve({ filter: /^\.{1,2}\/.*\.mjs$/ }, (args) => {
+      const stem = resolve(args.resolveDir, args.path).slice(0, -".mjs".length);
+      const source = [`${stem}.mts`, `${stem}.tsx`].find((path) => existsSync(path));
+      return source === undefined ? undefined : { path: source };
+    });
+  },
+};
 const renderTests = join(shell, "renderer", "__tests__");
 
 await build({
@@ -23,6 +41,7 @@ await build({
   target: "es2023",
   jsx: "automatic",
   define: { "process.env.NODE_ENV": '"production"' },
+  plugins: [sourceFirst],
   logLevel: "warning",
 });
 
@@ -34,6 +53,7 @@ await build({
   format: "cjs",
   target: "es2023",
   external: ["electron"],
+  plugins: [sourceFirst],
   logLevel: "warning",
 });
 
@@ -46,6 +66,7 @@ await build({
   target: "es2023",
   jsx: "automatic",
   define: { "process.env.NODE_ENV": '"production"' },
+  plugins: [sourceFirst],
   logLevel: "warning",
 });
 
@@ -61,5 +82,6 @@ await build({
   loader: { ".css": "empty" },
   // The libraries are CommonJS, which asks for `require` where a module has none.
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+  plugins: [sourceFirst],
   logLevel: "warning",
 });
