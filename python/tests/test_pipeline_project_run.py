@@ -5,7 +5,6 @@ from __future__ import annotations
 import gc
 import json
 import os
-import pickle
 import time
 import weakref
 from dataclasses import dataclass, field
@@ -18,6 +17,7 @@ import pytest
 from belljar.atlas import files as atlas_files
 from belljar.atlas.provider import AtlasProvider
 from belljar.config import BelljarConfig
+from belljar.io.detection_files import encode_detections
 from belljar.io.positions import SectionPosition, set_positions
 from belljar.io.project import Project
 from belljar.pipeline.count import CountStep
@@ -394,7 +394,7 @@ def _detections_and_labels(root: Path) -> tuple[Path, Path]:
         boxes=[[2.0, 2.0, 6.0, 6.0]], scores=[0.9], image_width=40, image_height=40
     )
     for name in STEMS:
-        (detections / f"{name}.pkl").write_bytes(pickle.dumps([found]))
+        (detections / f"{name}.json").write_bytes(encode_detections([found]))
         np.save(labels / f"Annotation_{name}.npy", np.full((40, 40), 5, dtype=np.uint32))
     return detections, labels
 

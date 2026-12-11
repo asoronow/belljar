@@ -127,27 +127,19 @@ class _Output:
             section.
         per_section: Whether each section has a file of its own. A step
             without one writes a single file for all its sections.
-        earlier: The names earlier versions gave the file. A section that
-            has one of them, and not the file of this version, still has its
-            output.
     """
 
     folder: str
     name: str
     per_section: bool = True
-    earlier: tuple[str, ...] = ()
-
-    def names(self, stem: str) -> tuple[str, ...]:
-        """Every name the output of a section may have, that of this version first."""
-        return tuple(name.format(stem=stem) for name in (self.name, *self.earlier))
 
 
 _OUTPUTS: dict[str, _Output] = {
     "max_projection": _Output("max", "{stem}.tif"),
     "sharpen": _Output("sharpened_detection", "{stem}.tif"),
     "estimate": _Output("estimates", "estimates.json", per_section=False),
-    "align": _Output("annotations", "Annotation_{stem}.tif", earlier=("Annotation_{stem}.npy",)),
-    "detect": _Output("detections", "{stem}.json", earlier=("{stem}.pkl",)),
+    "align": _Output("annotations", "Annotation_{stem}.tif"),
+    "detect": _Output("detections", "{stem}.json"),
     "count": _Output("counts", "count_results.csv", per_section=False),
 }
 
@@ -595,12 +587,7 @@ class Project:
         return cls(folder, *_load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
-        """Where ``step`` leaves its output for the section ``stem``.
-
-        A section whose output an earlier version wrote may have it under
-        another name beside this one; :meth:`is_done` and :meth:`check`
-        take either.
-        """
+        """Where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
 
@@ -623,9 +610,7 @@ class Project:
     def is_done(self, step: StepName, stem: str) -> bool:
         """Whether a step need not be run again for a section.
 
-        It need not when its status says done and its output is in place,
-        which is looked up by its path, and for an output an earlier version
-        wrote by the path it had then.
+        It need not when its status says done and its output is in place.
 
         Raises:
             ProjectError: If there is no such step or section.
@@ -633,9 +618,7 @@ class Project:
         state = self._section(stem).steps.get(step)
         if state is None or state.status != "done":
             return False
-        output = _output(step)
-        folder = self.folder / output.folder
-        return any((folder / name).is_file() for name in output.names(stem))
+        return self.output_path(step, stem).is_file()
 
     def mark(
         self,
@@ -931,10 +914,7 @@ class Project:
         as empty: what the project expects in it is reported missing. An
         output that every section of a step shares is reported once when it
         is missing, and never as unrecorded: its being there says nothing of
-        any one section. An output an earlier version wrote under another
-        name counts as the output of its section: it is not reported
-        missing, and when its step is not marked done it is the file
-        reported as unrecorded.
+        any one section.
 
         Returns:
             The mismatches, section by section in the order of the project;
@@ -964,15 +944,11 @@ class Project:
                         shared_reported.add(step)
                         found.append(Mismatch("output_missing", None, step, path))
                     continue
-                there = [
-                    path.with_name(name)
-                    for name in _OUTPUTS[step].names(section.stem)
-                    if present(path.with_name(name))
-                ]
+                there = present(path)
                 if done and not there:
                     found.append(Mismatch("output_missing", section.stem, step, path))
                 elif not done and there:
-                    found.append(Mismatch("output_unrecorded", section.stem, step, there[0]))
+                    found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
     def _section(self, stem: str) -> Section:

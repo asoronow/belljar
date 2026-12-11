@@ -888,10 +888,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--predictions-dir",
         type=Path,
         required=True,
-        help=(
-            "Directory of the detect step's <section>.json files. The .pkl files of an "
-            "earlier version are read as well."
-        ),
+        help="Directory of the detect step's <section>.json files.",
     )
     cnt.add_argument(
         "--annotations-dir",
