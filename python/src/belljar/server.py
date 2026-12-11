@@ -130,13 +130,25 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     position and those that are aligned. With ``sections``
     true, ``sections`` gives the status and summary of every step section by
     section. Both tell what ``project.json`` says, without looking for the
-    outputs.
+    outputs. ``due`` names, for each step that has any, the sections it is
+    counted done for and a run of it would do again, as
+    :func:`belljar.pipeline.project_run.due` tells them.
+``project.preview_edit``
+    Params ``{"folder": str, "detection_images": str | null, "settings":
+    {...}}``, the last two optional; ``{"sections": [...], "redo": [str]}``:
+    the sections as they would be with those detection images, null for
+    none, and the steps the edit would have done again. Nothing is written.
 ``project.set_order``
     Params ``{"folder": str, "order": [str]}``, every stem of the project
     once; ``{"order": [str]}`` as it stands afterwards.
 ``project.set_settings``
     Params ``{"folder": str, "settings": {...}}``; merges a partial update
     into the settings of the project and returns them.
+``project.set_detection_images``
+    Params ``{"folder": str, "detection_images": str | null}``; pairs the
+    images of a folder with the sections as ``project.create`` does, or
+    with null takes the detection images away, in one write of
+    ``project.json``, and returns the project as ``project.open`` gives it.
 ``project.check``
     Params ``{"folder": str}``; compares ``project.json`` with the files on
     disk, listing each folder once and changing nothing: ``{"consistent":
@@ -439,7 +451,7 @@ from belljar.io.user_settings import merge as merge_settings
 from belljar.pipeline.not_ready import not_ready as _not_ready
 from belljar.pipeline.params import ProjectStepParams
 from belljar.pipeline.progress import StepCancelled, decode_progress, download_progress
-from belljar.pipeline.project_run import run_in_project
+from belljar.pipeline.project_run import due, redo_after, run_in_project
 from belljar.pipeline.shared_models import SharedModels
 from belljar.pipeline.steps import (
     STEP_NAMES,
@@ -774,9 +786,13 @@ class BelljarServer:
         self.register_control("projects.recent", self._projects_recent)
         self.register_control("projects.forget", self._projects_forget)
         self.register_control("project.preview", _project_preview)
-        self.register_control("project.status", _project_status)
+        self.register_control(
+            "project.preview_edit", lambda params: _project_preview_edit(params, self.config)
+        )
+        self.register_control("project.status", lambda params: _project_status(params, self.config))
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
+        self.register_control("project.set_detection_images", _project_set_detection_images)
         self.register_control("project.check", _project_check)
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
@@ -1568,9 +1584,7 @@ def _models_status(config: BelljarConfig) -> dict[str, Any]:
     models_dir = config.models_dir
     return {
         "models_dir": str(models_dir),
-        "files": [
-            _file_status_to_dict(file_status(file, models_dir)) for file in model_files()
-        ],
+        "files": [_file_status_to_dict(file_status(file, models_dir)) for file in model_files()],
     }
 
 
@@ -1686,6 +1700,15 @@ class _ProjectPreviewParams(BaseModel):
 
     images: _AbsolutePath | list[_AbsolutePath]
     detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
+
+
+class _ProjectPreviewEditParams(_ProjectParams):
+    detection_images: _AbsolutePath | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class _ProjectSetDetectionImagesParams(_ProjectParams):
+    detection_images: _AbsolutePath | None
 
 
 class _ProjectCreateParams(_ProjectParams):
@@ -1902,16 +1925,17 @@ def _project_open(params: Any) -> dict[str, Any]:
     return opened
 
 
-def _project_status(params: Any) -> dict[str, Any]:
+def _project_status(params: Any, config: BelljarConfig) -> dict[str, Any]:
     request = _project_request(_ProjectStatusParams, "project.status", params)
     with _project_errors():
         project = Project.open(request.folder)
-    status: dict[str, Any] = {
-        "folder": str(project.folder),
-        "name": project.state.name,
-        "section_count": len(project.state.sections),
-        "steps": project.step_counts(),
-    }
+        status: dict[str, Any] = {
+            "folder": str(project.folder),
+            "name": project.state.name,
+            "section_count": len(project.state.sections),
+            "steps": project.step_counts(),
+            "due": due(project, config),
+        }
     verdicts = read_alignment_review(project)
     counts = project.step_counts()
     said = {
@@ -2010,13 +2034,58 @@ def _project_set_settings(params: Any) -> dict[str, Any]:
     # are both kept.
     with _project_errors(), project_lock(request.folder):
         project = Project.open(request.folder)
-        merged = _deep_merge(project.state.settings.model_dump(mode="json"), request.settings)
-        try:
-            settings = ProjectSettings.model_validate(merged)
-        except ValidationError as e:
-            raise _invalid_params("project.set_settings", e) from e
-        project.set_settings(settings)
+        project.set_settings(_edited_settings("project.set_settings", project, request.settings))
     return project.state.settings.model_dump(mode="json")
+
+
+def _edited_settings(method: str, project: Project, changes: dict[str, Any]) -> ProjectSettings:
+    merged = _deep_merge(project.state.settings.model_dump(mode="json"), changes)
+    try:
+        return ProjectSettings.model_validate(merged)
+    except ValidationError as e:
+        raise _invalid_params(method, e) from e
+
+
+def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
+    """Tell what a project would be after an edit, and which steps the edit has done again.
+
+    Params ``{"folder": str, "detection_images": str | null, "settings":
+    {...}}``, the last two optional: detection images left out stay as they
+    are, null takes them away, and the settings are a partial update.
+    Result ``{"sections": [...], "redo": [<step>]}``: the sections as
+    ``project.preview`` gives them, and the steps that stand for a section
+    now and would have it to do again. Nothing is written.
+    """
+    request = _project_request(_ProjectPreviewEditParams, "project.preview_edit", params)
+    with _project_errors():
+        project = Project.open(request.folder)
+        sections = project.state.sections
+        if "detection_images" in request.model_fields_set:
+            sections = project.with_detection_images(request.detection_images)
+        settings = _edited_settings("project.preview_edit", project, request.settings)
+        edited = Project(
+            project.folder,
+            project.state.model_copy(update={"settings": settings, "sections": sections}),
+        )
+        return {
+            "sections": [section.model_dump(mode="json") for section in sections],
+            "redo": redo_after(project, edited, config),
+        }
+
+
+def _project_set_detection_images(params: Any) -> dict[str, Any]:
+    """Give the sections of a project other detection images, or with null none.
+
+    Params ``{"folder": str, "detection_images": str | null}``. The result
+    is the project as ``project.open`` gives it.
+    """
+    request = _project_request(
+        _ProjectSetDetectionImagesParams, "project.set_detection_images", params
+    )
+    with _project_errors():
+        project = Project.open(request.folder)
+        project.set_detection_images(request.detection_images)
+    return _project_to_dict(project)
 
 
 def _project_check(params: Any) -> dict[str, Any]:

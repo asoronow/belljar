@@ -70,6 +70,15 @@ def max_project_file(path: Path) -> NDArray:
         return max_project(series.asarray(), series.axes, path.name)
 
 
+def _holds(path: Path, image: NDArray) -> bool:
+    """Whether the TIFF at ``path`` holds exactly ``image``."""
+    try:
+        held = tiff.imread(path)
+    except Exception:
+        return False
+    return bool(held.dtype == image.dtype and np.array_equal(held, image))
+
+
 class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
     """Collapse z-stack images via max-intensity projection."""
 
@@ -132,8 +141,11 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
                 projected = max_project_file(source)
                 output = outputs[what](planned.stem)
                 output.parent.mkdir(parents=True, exist_ok=True)
-                with written_whole(output) as part:
-                    tiff.imwrite(part, projected)
+                # A projection that is there already keeps its file, so that the steps
+                # that read it do not find another and take the section up again.
+                if not (output.is_file() and _holds(output, projected)):
+                    with written_whole(output) as part:
+                        tiff.imwrite(part, projected)
                 if what == "image" or "height" not in summary:
                     summary.update(height=projected.shape[0], width=projected.shape[1])
             return summary

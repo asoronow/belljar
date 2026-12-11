@@ -20,7 +20,8 @@ function image(mark: string, told: ImageTold | null): HTMLElement {
     { class: "image-list__image", ...(told === null ? { "data-empty": "" } : {}) },
     el("span", { class: "image-list__mark" }, mark),
     el("span", { class: "image-list__name" }, told === null ? IMAGE_MARKS.none : told.name),
-    el("span", { class: "image-list__size" }, told?.size ?? ""),
+    el("span", { class: "image-list__size" }, [told?.size, told?.notes].filter((part) => part !== undefined && part !== "").join(" · ")),
+    told == null || told.large === null ? null : el("span", { class: "image-list__large" }, told.large === "" ? "LARGE" : `LARGE · ${told.large}`),
   );
 }
 

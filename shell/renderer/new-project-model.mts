@@ -209,3 +209,108 @@ export function creatingText(current: number, total: number): string {
 }
 
 export const CANCELLED_CODE = -32800;
+
+/** What each set of images is for and the kinds of file it is read from, shown under its folder. */
+export const IMAGE_HINTS = {
+  alignment: "DAPI or Nissl · TIFF, PNG, JPEG · one channel or RGB · stacks are max projected",
+  detection: "The channel(s) cells are counted in · TIFF, PNG, JPEG · stacks are max projected",
+} as const;
+
+const EDIT_HASH = "#edit-project/";
+
+export function editHash(folder: string): string {
+  return `${EDIT_HASH}${encodeURIComponent(folder)}`;
+}
+
+/** The folder of the project a hash asks to edit, or null when it names none. */
+export function folderOfEditHash(hash: string): string | null {
+  if (!hash.startsWith(EDIT_HASH) || hash.length === EDIT_HASH.length) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(hash.slice(EDIT_HASH.length));
+  } catch {
+    return null;
+  }
+}
+
+function folderOf(image: unknown): string | null {
+  const source = isRecord(image) && typeof image["source"] === "string" ? image["source"] : null;
+  return source === null ? null : source.replace(/[\\/][^\\/]*$/, "");
+}
+
+function choiceOf<Value extends string>(choices: readonly Choice<Value>[], value: unknown): Value | null {
+  return choices.find((choice) => choice.value === value)?.value ?? null;
+}
+
+/** The form of a project that is there, from the answer to opening it; null when it is no such answer. */
+export function formOfProject(opened: unknown): NewProjectForm | null {
+  const settings = isRecord(opened) ? opened["settings"] : null;
+  const sections: unknown = isRecord(opened) ? opened["sections"] : null;
+  if (!isRecord(opened) || !isRecord(settings) || !Array.isArray(sections) || typeof opened["folder"] !== "string") {
+    return null;
+  }
+  const first: unknown = sections[0];
+  const age = choiceOf(AGE_CHOICES, settings["age"]);
+  const hemispheres = choiceOf(HEMISPHERE_CHOICES, settings["hemispheres"]);
+  const imageType = choiceOf(IMAGE_TYPE_CHOICES, settings["image_type"]);
+  if (age === null || hemispheres === null || imageType === null) {
+    return null;
+  }
+  const typed = (size: unknown): string => (typeof size === "number" ? String(size) : "");
+  return {
+    images: folderOf(first),
+    detectionImages: isRecord(first) ? folderOf(first["detection"]) : null,
+    folder: opened["folder"],
+    age,
+    pixelSize: typed(settings["pixel_size_um"]),
+    detectionPixelSize: typed(settings["detection_pixel_size_um"]),
+    hemispheres,
+    imageType,
+  };
+}
+
+export interface EditParams {
+  readonly [name: string]: unknown;
+  readonly folder: string;
+  readonly settings: CreateParams["settings"];
+  /** The folder of the detection images, or null for none; left out when they stay as they are. */
+  readonly detection_images?: string | null;
+}
+
+/** What an edit of a project asks of the server, for a form that needs nothing more; null otherwise. */
+export function editParams(before: NewProjectForm, form: NewProjectForm): EditParams | null {
+  const create = createParams(form);
+  if (create === null) {
+    return null;
+  }
+  return {
+    folder: create.folder,
+    settings: create.settings,
+    ...(form.detectionImages === before.detectionImages ? {} : { detection_images: form.detectionImages }),
+  };
+}
+
+const REDO_LABELS: Readonly<Record<string, string>> = {
+  max_projection: "Max projection",
+  sharpen: "Sharpen",
+  estimate: "Estimate",
+  align: "Align",
+  detect: "Detect",
+  count: "Count",
+};
+
+/** The steps an edit has done again, from the answer to previewing it. */
+export function redoOf(result: unknown): readonly string[] {
+  const redo: unknown = isRecord(result) ? result["redo"] : null;
+  return Array.isArray(redo) ? redo.filter((step) => typeof step === "string") : [];
+}
+
+/** What saving an edit leads to, in one line. */
+export function redoText(redo: readonly string[]): string {
+  if (redo.length === 0) {
+    return "No step needs to run again";
+  }
+  const steps = redo.map((step) => REDO_LABELS[step] ?? step).join(", ");
+  return `${steps} will need to run again · existing results are kept until then`;
+}

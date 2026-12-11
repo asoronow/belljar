@@ -104,11 +104,11 @@ def test_sharpen_writes_the_sharpened_detection_image_and_detect_then_reads_it(
 ) -> None:
     stains, cells = folders
     folder = tmp_path / "brain"
-    project = Project.create(folder, stains, detection_images=cells)
+    Project.create(folder, stains, detection_images=cells)
     config = BelljarConfig(home_dir=tmp_path / "home")
 
     def read(step: str) -> tuple[Path, str]:
-        planned = plan(step, project, config, _params(step, folder)).planned[0]
+        planned = plan(step, Project.open(folder), config, _params(step, folder)).planned[0]
         return planned.inputs["image"], planned.digest
 
     _run("max_projection", folder)
@@ -133,6 +133,7 @@ def test_estimate_and_align_never_read_a_sharpened_image(
     for name in ("sharpened", "sharpened_detection"):
         (folder / name).mkdir(exist_ok=True)
         write_tiff(folder / name / "s2.tif", synthetic.WIDTH, synthetic.HEIGHT)
+    project.mark("sharpen", "s2", "done", {})
     alignments = [
         {"section_name": stem, "ap_position": 400.0, "x_angle": 0.0, "y_angle": 0.0}
         for stem in ("s2", "s10")
@@ -209,11 +210,12 @@ def test_sets_of_different_number_are_refused_and_a_project_of_version_1_is_read
 def test_each_step_reads_the_image_it_is_for(tmp_path: Path, folders: tuple[Path, Path]) -> None:
     stains, cells = folders
     folder = tmp_path / "brain"
-    project = Project.create(folder, stains, detection_images=cells)
+    Project.create(folder, stains, detection_images=cells)
     config = BelljarConfig(home_dir=tmp_path / "home")
 
     def read(step: str) -> Path:
-        return plan(step, project, config, _params(step, folder)).planned[0].inputs["image"]
+        opened = Project.open(folder)
+        return plan(step, opened, config, _params(step, folder)).planned[0].inputs["image"]
 
     before = read("detect")
     projected = _run("max_projection", folder)

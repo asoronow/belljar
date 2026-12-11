@@ -158,7 +158,9 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
         });
       }
     }
-    const next = nextRow(rows, settled.get(folder) ?? new Set());
+    // A step that ran to its end and has sections to do again since is no longer passed over.
+    const due = shown?.status.due;
+    const next = nextRow(rows, new Set([...(settled.get(folder) ?? [])].filter((step) => (due?.get(step)?.size ?? 0) === 0)));
     if (next?.action?.kind === "link") {
       const { href } = next.action;
       return actionBanner({

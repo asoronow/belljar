@@ -107,6 +107,14 @@ def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     answers["project.preview"] = result(
         "project.preview", {"images": str(images), "detection_images": str(cells)}
     )
+    edit = {"folder": str(folder), "detection_images": str(cells)}
+    answers["project.preview_edit"] = result(
+        "project.preview_edit", {**edit, "settings": {"hemispheres": "left"}}
+    )
+    answers["project.set_detection_images"] = result("project.set_detection_images", edit)
+    answers["project.set_settings"] = result(
+        "project.set_settings", {"folder": str(folder), "settings": {"pixel_size_um": 0.65}}
+    )
     creating = client.request(
         "project.create", {"folder": str(tmp_path / "made"), "images": str(images)}
     )

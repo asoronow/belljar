@@ -1,0 +1,171 @@
+"""A project edited after it was made: its settings and its detection images."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from belljar.config import BelljarConfig
+from belljar.io.project import Project
+from belljar.pipeline.project_run import plan
+from belljar.pipeline.steps import project_params_model
+from belljar.server import BelljarServer
+from tests.project_images import write_png, write_tiff
+from tests.server_client import Client
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from belljar.io.project import StepName
+
+
+@pytest.fixture
+def config(tmp_path: Path) -> BelljarConfig:
+    return BelljarConfig(home_dir=tmp_path / "home")
+
+
+@pytest.fixture
+def client(config: BelljarConfig) -> Iterator[Client]:
+    with Client(BelljarServer(config)) as client:
+        yield client
+
+
+def _images(folder: Path, names: list[str]) -> Path:
+    folder.mkdir()
+    for name in names:
+        if name.endswith(".png"):
+            write_png(folder / name)
+        else:
+            write_tiff(folder / name, planes=2)
+    return folder
+
+
+def _finish(project: Project, config: BelljarConfig, *steps: StepName) -> None:
+    """Mark steps done for every section they apply to, as a run of each would have."""
+    for step in steps:
+        params = project_params_model(step)(project=project.folder)
+        for planned in plan(step, project, config, params).planned:
+            planned.output.parent.mkdir(parents=True, exist_ok=True)
+            planned.output.touch()
+            project.mark(step, planned.stem, "done", {"digest": planned.digest})
+            if step == "estimate":
+                (planned.output.parent / f"{planned.stem}.json").touch()
+
+
+def _result(client: Client, method: str, **params: Any) -> Any:
+    response = client.call(method, params)
+    assert "error" not in response, response
+    return response["result"]
+
+
+def _done(status: dict[str, Any]) -> dict[str, int]:
+    """How many sections each step stands for: those done less those to do again."""
+    return {
+        step: counts["done"] - len(status["due"].get(step, []))
+        for step, counts in status["steps"].items()
+    }
+
+
+def test_a_changed_setting_makes_the_steps_that_read_it_due(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png", "s2.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=stains)
+    _finish(project, config, "estimate", "align", "detect", "count")
+    at = str(folder)
+
+    def redo(**settings: Any) -> list[str]:
+        return _result(client, "project.preview_edit", folder=at, settings=settings)["redo"]
+
+    before = _result(client, "project.status", folder=at)
+    half, pixel = redo(hemispheres="left"), redo(pixel_size_um=0.5)
+    _result(client, "project.set_settings", folder=at, settings={"pixel_size_um": 0.5})
+    after = _result(client, "project.status", folder=at)
+
+    assert before["due"] == {} and redo() == []
+    assert half == ["estimate", "align", "count"]
+    assert pixel == ["count"]
+    assert after["due"] == {"count": ["s1", "s2"]}
+    assert after["steps"] == before["steps"]
+
+
+def test_detection_images_added_are_paired_and_detection_then_applies(
+    tmp_path: Path, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s10.png", "s2.png"])
+    cells = _images(tmp_path / "cells", ["b.tif", "a.tif"])
+    folder = tmp_path / "brain"
+    Project.create(folder, stains)
+    asked = {"folder": str(folder), "detection_images": str(cells)}
+
+    shown = _result(client, "project.preview_edit", **asked)
+    before = _result(client, "project.status", folder=str(folder))
+    saved = _result(client, "project.set_detection_images", **asked)
+    after = _result(client, "project.status", folder=str(folder))
+
+    paired = [(section["stem"], section["detection"]["source"]) for section in saved["sections"]]
+    assert paired == [("s2", str(cells / "a.tif")), ("s10", str(cells / "b.tif"))]
+    assert shown["sections"] == saved["sections"] and shown["redo"] == []
+    assert before["steps"]["detect"]["pending"] == 0
+    assert after["steps"]["detect"]["pending"] == 2 and after["steps"]["count"]["pending"] == 2
+
+
+def test_detection_images_of_another_number_are_refused(tmp_path: Path, client: Client) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png", "s2.png"])
+    cells = _images(tmp_path / "cells", ["a.tif"])
+    folder = tmp_path / "brain"
+    Project.create(folder, stains)
+    asked = {"folder": str(folder), "detection_images": str(cells)}
+
+    for method in ("project.preview_edit", "project.set_detection_images"):
+        refused = client.call(method, asked)
+
+        assert "2 alignment images and 1 detection images" in refused["error"]["message"]
+    assert Project.open(folder).state.sections[0].detection is None
+
+
+def test_detection_images_replaced_have_their_steps_done_again_and_keep_their_files(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    cells = _images(tmp_path / "cells", ["a.png"])
+    others = _images(tmp_path / "others", ["b.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=cells)
+    _finish(project, config, "sharpen", "estimate", "align", "detect", "count")
+    asked = {"folder": str(folder), "detection_images": str(others)}
+
+    redo = _result(client, "project.preview_edit", **asked)["redo"]
+    _result(client, "project.set_detection_images", **asked)
+    after = _result(client, "project.status", folder=str(folder))
+    edited = Project.open(folder)
+    read = plan("detect", edited, config, project_params_model("detect")(project=folder))
+
+    assert redo == ["sharpen", "detect", "count"]
+    assert _done(after) == {**dict.fromkeys(after["steps"], 0), "estimate": 1, "align": 1}
+    # What was sharpened of the image before stays on disk and is not read as the new one.
+    assert (folder / "sharpened_detection" / "s1.tif").is_file()
+    assert read.planned[0].inputs["image"] == others / "b.png"
+
+
+def test_detection_images_removed_leave_the_detection_steps_not_used(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=stains)
+    _finish(project, config, "estimate", "align", "detect", "count")
+    asked = {"folder": str(folder), "detection_images": None}
+
+    redo = _result(client, "project.preview_edit", **asked)["redo"]
+    _result(client, "project.set_detection_images", **asked)
+    after = _result(client, "project.status", folder=str(folder))
+
+    unused = {"pending": 0, "done": 0, "failed": 0}
+    assert redo == [] and after["due"] == {}
+    assert all(after["steps"][step] == unused for step in ("sharpen", "detect", "count"))
+    assert after["steps"]["align"]["done"] == 1
+    assert (folder / "detections" / "s1.json").is_file()

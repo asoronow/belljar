@@ -464,14 +464,7 @@ class Project:
         if progress is None:
             progress = NoProgress()
         sources = _sources(images)
-        paired: Sequence[Path | None] = [None] * len(sources)
-        if detection_images is not None:
-            paired = _sources(detection_images)
-            if len(paired) != len(sources):
-                raise ProjectError(
-                    f"There are {len(sources)} alignment images and {len(paired)} detection "
-                    "images. Every section needs one of each."
-                )
+        paired = _paired(len(sources), detection_images)
         sections: list[Section] = []
         for index, (source, detection) in enumerate(zip(sources, paired, strict=True)):
             progress.raise_if_cancelled()
@@ -479,11 +472,7 @@ class Project:
                 index, len(sources), f"Reading {source.name}", section=section_stem(source)
             )
             section = _read_section(source)
-            if detection is not None:
-                read = _read_section(detection)
-                section.detection = DetectionImage(
-                    **read.model_dump(include=set(DetectionImage.model_fields))
-                )
+            section.detection = _read_detection(detection)
             sections.append(section)
         return sections
 
@@ -806,6 +795,74 @@ class Project:
                 raise
             self._record("settings", changed=changed)
 
+    def with_detection_images(
+        self, detection_images: Path | Sequence[Path] | None
+    ) -> list[Section]:
+        """The sections as they would be with other detection images, or none; nothing is made.
+
+        The images are paired with the sections as :meth:`create` pairs them.
+        What sharpening and the max projection made of the images before is
+        not theirs, so both steps are forgotten for every section.
+
+        Raises:
+            ProjectError: As :meth:`preview` raises it of detection images.
+        """
+        paired = _paired(len(self.state.sections), detection_images)
+        return [
+            section.model_copy(
+                update={
+                    "detection": _read_detection(detection),
+                    "steps": {
+                        step: state
+                        for step, state in section.steps.items()
+                        if step not in ("max_projection", "sharpen")
+                    },
+                }
+            )
+            for section, detection in zip(self.state.sections, paired, strict=True)
+        ]
+
+    def set_detection_images(self, detection_images: Path | Sequence[Path] | None) -> None:
+        """Give the sections other detection images, or none, writing ``project.json`` once.
+
+        The sections become those of :meth:`with_detection_images`. No file
+        is removed.
+
+        Raises:
+            ProjectError: As :meth:`preview` raises it of detection images.
+        """
+        with self._lock:
+            self._refresh()
+            kept, lines = self.state.sections, dict(self._lines)
+            sections = self.with_detection_images(detection_images)
+            self.state.sections = sections
+            self._by_stem = {section.stem: section for section in sections}
+            self._lines.clear()
+            try:
+                self._save()
+            except BaseException:
+                self.state.sections = kept
+                self._by_stem = {section.stem: section for section in kept}
+                self._lines.update(lines)
+                raise
+            self._record(
+                "detection_images",
+                images=[
+                    None if section.detection is None else section.detection.source
+                    for section in sections
+                ],
+            )
+
+    def detection_max(self, stem: str) -> Path | None:
+        """The max projection of the detection image a section has now; None when none was made.
+
+        The file alone does not tell: one made of an image the section had
+        before stays where it was.
+        """
+        state = self._section(stem).steps.get("max_projection")
+        path = self.detection_max_path(stem)
+        return path if state is not None and state.status == "done" and path.is_file() else None
+
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone.
 
@@ -1117,6 +1174,30 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
             "spelling of accents, would share their outputs: " + _listed(shared, separator="; ")
         )
     return sorted((path.absolute() for path in sources), key=lambda path: natural_key(path.name))
+
+
+def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Sequence[Path | None]:
+    """The detection image of each of ``count`` sections, in natural order of their names.
+
+    Raises:
+        ProjectError: If there are not as many as the sections.
+    """
+    if detection_images is None:
+        return [None] * count
+    paired = _sources(detection_images)
+    if len(paired) != count:
+        raise ProjectError(
+            f"There are {count} alignment images and {len(paired)} detection "
+            "images. Every section needs one of each."
+        )
+    return paired
+
+
+def _read_detection(source: Path | None) -> DetectionImage | None:
+    if source is None:
+        return None
+    read = _read_section(source)
+    return DetectionImage(**read.model_dump(include=set(DetectionImage.model_fields)))
 
 
 def _read_section(source: Path) -> Section:

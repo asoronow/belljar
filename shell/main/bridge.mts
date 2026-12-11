@@ -83,6 +83,9 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "project.open": 30_000,
   "project.status": 30_000,
   "project.preview": 120_000,
+  "project.preview_edit": 120_000,
+  "project.set_settings": 30_000,
+  "project.set_detection_images": 120_000,
   "view.tiles_status": 30_000,
   "view.atlas_slice": 120_000,
   "view.region_at": 120_000,
@@ -237,6 +240,33 @@ const projectPreview: ParamsCheck = (params) => {
   }
   return { ok: true, params: { images, ...(detection === undefined ? {} : { detection_images: detection }) } };
 };
+
+/**
+ * An edit of a project: the folder of its detection images, null for none,
+ * and some of its settings. `needs` names the params that may not be left out.
+ */
+function projectEdit(needs: readonly string[]): ParamsCheck {
+  return (params) => {
+    const problem = fields(params, ["folder", "detection_images", "settings"]);
+    if (problem !== null) {
+      return refuse(problem);
+    }
+    const missing = needs.find((name) => params[name] === undefined);
+    if (missing !== undefined) {
+      return refuse(`${missing} is needed`);
+    }
+    const passed: Record<string, unknown> = { folder: params["folder"] };
+    const detection = params["detection_images"];
+    if (detection !== undefined) {
+      if (detection !== null && !isAbsolutePath(detection)) {
+        return refuse("detection_images must be the absolute path of a folder, or null");
+      }
+      passed["detection_images"] = detection;
+    }
+    const wrong = nameAndSettingsProblem({ settings: params["settings"] }, passed);
+    return wrong === null ? { ok: true, params: passed } : refuse(wrong);
+  };
+}
 
 const projectImportLegacy: ParamsCheck = (params) => {
   const problem = fields(params, ["folder", "sources", "name", "settings"]);
@@ -618,6 +648,9 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "project.open": folderAndSections,
   "project.status": folderAndSections,
   "project.preview": projectPreview,
+  "project.preview_edit": projectEdit([]),
+  "project.set_settings": projectEdit(["settings"]),
+  "project.set_detection_images": projectEdit(["detection_images"]),
   "project.create": projectCreate,
   "project.import_legacy": projectImportLegacy,
   "view.build_tiles": buildTiles,
@@ -684,6 +717,9 @@ export interface Bridge {
 const KNOWN_FOLDER_METHODS: readonly ServerMethod[] = [
   "project.open",
   "project.status",
+  "project.preview_edit",
+  "project.set_settings",
+  "project.set_detection_images",
   "projects.forget",
   "view.build_tiles",
   "view.tiles_status",
@@ -777,6 +813,10 @@ export function createBridge(targets: BridgeTargets): Bridge {
       return typeof project === "string" && knowsFolder(project) ? null : UNKNOWN_FOLDER;
     }
     if (KNOWN_FOLDER_METHODS.includes(method)) {
+      const images = params?.["detection_images"];
+      if (typeof images === "string" && !chosen.has(images)) {
+        return "detection_images is not a folder chosen in this window";
+      }
       return typeof folder === "string" && knowsFolder(folder) ? null : UNKNOWN_FOLDER;
     }
     return null;

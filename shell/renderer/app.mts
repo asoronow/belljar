@@ -6,6 +6,7 @@ import { createCreditsScreen } from "./credits-screen.mjs";
 import { el } from "./dom.mjs";
 import { isGuideHash } from "./guide-model.mjs";
 import { createGuideScreen } from "./guide-screen.mjs";
+import { folderOfEditHash } from "./new-project-model.mjs";
 import { createNewProjectScreen } from "./new-project-screen.mjs";
 import { positionsFolderOfHash } from "./positions-model.mjs";
 import { createPositionsScreen } from "./positions-screen.mjs";
@@ -27,12 +28,13 @@ declare global {
 const SECTIONS = ["projects", "setup", "guide", "credits"] as const;
 type Section = (typeof SECTIONS)[number];
 
-const ROUTES = ["projects", "new-project", "project", "section", "positions", "alignment", "setup", "guide", "credits"] as const;
+const ROUTES = ["projects", "new-project", "edit-project", "project", "section", "positions", "alignment", "setup", "guide", "credits"] as const;
 type Route = (typeof ROUTES)[number];
 
 const TITLES: Readonly<Record<Route, string>> = {
   projects: "Projects",
   "new-project": "New project",
+  "edit-project": "Edit project",
   project: "Project",
   section: "Section",
   positions: "Positions",
@@ -46,6 +48,7 @@ const TITLES: Readonly<Record<Route, string>> = {
 const SECTION_OF: Readonly<Record<Route, Section>> = {
   projects: "projects",
   "new-project": "projects",
+  "edit-project": "projects",
   project: "projects",
   section: "projects",
   positions: "projects",
@@ -71,8 +74,11 @@ function routeOf(hash: string): Route {
   if (isGuideHash(hash)) {
     return "guide";
   }
+  if (folderOfEditHash(hash) !== null) {
+    return "edit-project";
+  }
   const named = ROUTES.find((route) => `#${route}` === hash);
-  return named === undefined || named === "project" || named === "section" || named === "positions" || named === "alignment" ? "projects" : named;
+  return named === undefined || named === "edit-project" || named === "project" || named === "section" || named === "positions" || named === "alignment" ? "projects" : named;
 }
 
 function start(root: HTMLElement, given: ShellApi): void {
@@ -104,9 +110,17 @@ function start(root: HTMLElement, given: ShellApi): void {
       projects.created(folder, shownRoute === "projects");
     }
   });
+  const editProject = createNewProjectScreen(
+    shell,
+    (folder) => {
+      window.location.hash = projectHash(folder);
+    },
+    true,
+  );
   const screens: Readonly<Record<Route, Screen>> = {
     projects,
     "new-project": newProject,
+    "edit-project": editProject,
     project,
     section,
     positions,
@@ -116,6 +130,7 @@ function start(root: HTMLElement, given: ShellApi): void {
         summary.replaceChildren(statusMark(mark, "bare"));
       }
       newProject.setupNeeded(needed === true);
+      editProject.setupNeeded(needed === true);
       project.setupNeeded(needed === true);
       // Only the screen the app opened on gives way to Setup, and only once: the user is not
       // taken from where they went since.
@@ -147,6 +162,10 @@ function start(root: HTMLElement, given: ShellApi): void {
     const folder = folderOfHash(window.location.hash);
     if (route === "project" && folder !== null) {
       project.open(folder);
+    }
+    const edited = folderOfEditHash(window.location.hash);
+    if (route === "edit-project" && edited !== null) {
+      editProject.open(edited);
     }
     const named = sectionOfHash(window.location.hash);
     if (route === "section" && named !== null) {

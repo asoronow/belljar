@@ -35,6 +35,11 @@ export interface ReviewMarks {
 
 export const NO_MARKS: ReviewMarks = { accepted: new Set(), verdicts: new Map() };
 
+/** The sections each step was done for and has to do again, by step: what it read has changed since. */
+export type Due = ReadonlyMap<string, ReadonlySet<string>>;
+
+export const NOTHING_DUE: Due = new Map();
+
 export interface ProjectStatus {
   readonly name: string;
   readonly sectionCount: number;
@@ -42,6 +47,7 @@ export interface ProjectStatus {
   readonly steps: readonly StepCount[];
   readonly reviews: { readonly positions: ReviewCount; readonly alignment: ReviewCount };
   readonly marks: ReviewMarks;
+  readonly due: Due;
 }
 
 /** The steps a project is never held up by: they are run when the user asks, and nothing waits on them. */
@@ -161,6 +167,12 @@ export function parseStatus(result: unknown): ProjectStatus | null {
   if (sectionCount === null) {
     return null;
   }
+  const due = new Map<string, ReadonlySet<string>>();
+  for (const [step, stems] of Object.entries(isRecord(result["due"]) ? result["due"] : {})) {
+    if (Array.isArray(stems)) {
+      due.set(step, new Set(stems.filter((stem) => typeof stem === "string")));
+    }
+  }
   const steps: StepCount[] = [];
   for (const [step, counts] of Object.entries(result["steps"])) {
     const done = isRecord(counts) ? count(counts["done"]) : null;
@@ -169,7 +181,9 @@ export function parseStatus(result: unknown): ProjectStatus | null {
     if (done === null || failed === null || pending === null) {
       return null;
     }
-    steps.push({ step, label: stepLabelOf(step), done, failed, total: pending + done + failed });
+    // A section the step has to do again is not one it is done for.
+    const standing = Math.max(0, done - (due.get(step)?.size ?? 0));
+    steps.push({ step, label: stepLabelOf(step), done: standing, failed, total: pending + done + failed });
   }
   const reviews = isRecord(result["reviews"]) ? result["reviews"] : {};
   const positions = isRecord(reviews["positions"]) ? reviews["positions"] : {};
@@ -191,6 +205,7 @@ export function parseStatus(result: unknown): ProjectStatus | null {
       alignment: { accepted: said("accepted"), flagged: said("flagged"), total: count(alignment["total"]) ?? 0 },
     },
     marks: { accepted, verdicts },
+    due,
   };
 }
 
