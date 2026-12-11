@@ -24,6 +24,7 @@ from belljar.server import BelljarServer
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 from tests import count_synthetic as synthetic
 from tests.project_images import write_folder, write_png
+from tests.project_synthetic import write_estimates
 from tests.server_client import Client
 
 if TYPE_CHECKING:
@@ -122,32 +123,6 @@ def _open(client: Client, folder: Path) -> None:
 
 def _file(home: Path) -> Any:
     return json.loads((home / SETTINGS_FILE).read_text(encoding="utf-8"))
-
-
-def write_estimates(folder: Path, stems: list[str]) -> Path:
-    """Write estimates as the estimate step does, for the sections named."""
-    path = folder / "estimates" / "estimates.json"
-    path.parent.mkdir(exist_ok=True)
-    alignments = [
-        {
-            "section_name": stem,
-            "ap_position": 400.0 + 50 * index,
-            "x_angle": 2.0,
-            "y_angle": -1.5,
-            "z_angle": 0.0,
-            "region": "A",
-            "hemisphere": "W",
-            "linked": True,
-            "anchoring_vectors": {"ox": 1.0},
-            "uncertainty": [0.5],
-        }
-        for index, stem in enumerate(stems)
-    ]
-    for alignment in alignments:
-        section = {"alignment": alignment, "positions_atlas": asdict(ADULT_POSITION_ATLAS)}
-        (path.parent / f"{alignment['section_name']}.json").write_text(json.dumps(section))
-    path.write_text(json.dumps({"alignments": alignments, "metadata": {"total_sections": 2}}))
-    return path
 
 
 def _position(
@@ -273,6 +248,23 @@ class TestProject:
 
         assert named in error["data"]
         assert (folder / PROJECT_FILE).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("method", "named"),
+    [
+        ("view.build_tiles", lambda folder: {"folder": folder, "sections": ["s1", "nothing"]}),
+        ("view.tiles_status", lambda folder: {"folder": folder, "sections": ["nothing"]}),
+        ("pipeline.max_projection", lambda folder: {"project": folder, "sections": ["nothing"]}),
+        ("review.alignment.set", lambda folder: {"project": folder, "sections": {"nothing": None}}),
+    ],
+)
+def test_a_section_the_project_has_not_is_refused_by_its_name(
+    client: Client, folder: Path, method: str, named: Any
+) -> None:
+    error = _refused(client, method, named(str(folder)))
+
+    assert "nothing" in error["message"]
 
 
 def test_opening_a_project_records_its_folder_name_and_time(
