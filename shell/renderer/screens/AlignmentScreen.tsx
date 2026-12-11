@@ -131,7 +131,7 @@ function ReviewStage({ folder }: { readonly folder: string }): ReactElement {
 
   return (
     <div className="stage" hidden={shown === null}>
-      <div className="stage__bar">
+      <div className="stage__bar review-bar">
         <ToggleButton
           variant="primary"
           pressed={verdict === "accepted"}
@@ -168,10 +168,9 @@ function ReviewStage({ folder }: { readonly folder: string }): ReactElement {
         <div className="review-opacity">
           <Slider label="Outlines" value={opacity} min={0} max={100} onChange={setOpacity} />
         </div>
-        <div className="viewer-status">
-          <span className="viewer-status__item">{region}</span>
-        </div>
-        <KeyLegend hints={KEYS} />
+        <span className="review-region" title={region}>
+          {region}
+        </span>
         <Button
           variant="quiet"
           disabled={nothingToAccept}
@@ -253,7 +252,7 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
   }, [aligning]);
 
   return (
-    <div className="screen screen--stage">
+    <div className="screen screen--stage review">
       <div className="screen__top">
         <BackLink href={projectHash(folder)} {...(dirty ? { onHeld: () => undefined } : {})}>
           Project
@@ -262,6 +261,7 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
           <ScreenHeading headingRef={heading}>Review alignment</ScreenHeading>
           <p className="screen__meta">{summary}</p>
         </div>
+        <KeyLegend hints={KEYS} />
         {editing ? (
           <Button
             variant="primary"

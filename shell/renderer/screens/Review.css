@@ -1,3 +1,33 @@
+/* The review of an alignment */
+
+/* The viewer is what the screen is for: what stands above and below it is set close. */
+.review {
+  gap: 12px;
+}
+
+/* The bar of the review is one row at any width of the window. */
+.review-bar {
+  flex-wrap: nowrap;
+}
+
+.review-bar > .button {
+  flex: none;
+}
+
+/* The name of the region under the pointer takes what the bar has left, and is cut short there. */
+.review-region {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--band-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The sections of a review, in one row under the viewer */
 
 /* The row never wraps: it scrolls sideways, and its pictures are as high as it leaves them. */
@@ -86,6 +116,11 @@
   font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+.review-opacity__label,
+.review-opacity {
+  flex: none;
 }
 
 .review-opacity {
