@@ -83,7 +83,9 @@ export interface DeleteProjectDialogProps extends DeleteProjectFactsProps {
   readonly open: boolean;
   /** True while the deletion asked for is carried out. */
   readonly busy: boolean;
+  /** Called when the question is put away without deleting. */
   onClose(): void;
+  /** Called when the deletion is confirmed. */
   onConfirm(): void;
 }
 
