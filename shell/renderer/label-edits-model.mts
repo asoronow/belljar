@@ -14,14 +14,18 @@ export type LabelEdit =
 /** The edit that gives every cortical layer of a section to its parent region. */
 export const LAYERS_TO_PARENTS: LabelEdit = { kind: "layers_to_parents" };
 
+/** The edits the server keeps for a section, with the limits it sets on them. */
 export interface LabelEdits {
   /** The size of the label map the polygons are given in. */
   readonly size: Size;
   readonly edits: readonly LabelEdit[];
+  /** How many edits a section may have. */
   readonly editsLimit: number;
+  /** How many corners an area may have. */
   readonly verticesLimit: number;
 }
 
+/** A region of the atlas of a project. */
 export interface Region {
   readonly id: number;
   readonly acronym: string;
@@ -73,6 +77,7 @@ export function parseWarning(result: unknown): string | null {
   return typeof warning === "string" && warning !== "" ? warning : null;
 }
 
+/** The regions the server answered with, or null when the answer is not written as that. */
 export function parseRegions(result: unknown): readonly Region[] | null {
   if (!isRecord(result) || !Array.isArray(result["regions"])) {
     return null;
@@ -114,6 +119,7 @@ export function toLabels(at: Point, section: Size, labels: Size): Point {
   return { x: along(at.x, section.width, labels.width), y: along(at.y, section.height, labels.height) };
 }
 
+/** An edit as it is named in the list of edits. */
 export function editText(edit: LabelEdit, regions: readonly Region[]): string {
   if (edit.kind === "erase") {
     return "Erase";
@@ -125,10 +131,12 @@ export function editText(edit: LabelEdit, regions: readonly Region[]): string {
   return `Repaint · ${region?.acronym ?? String(edit.region)}`;
 }
 
+/** Whether the edits on screen differ from the saved ones. */
 export function isDirty(saved: readonly LabelEdit[], now: readonly LabelEdit[]): boolean {
   return JSON.stringify(saved) !== JSON.stringify(now);
 }
 
+/** What `review.labels.set` is asked with to keep the edits of a section. */
 export function saveParams(project: string, section: string, edits: readonly LabelEdit[]): Params {
   return {
     project,
