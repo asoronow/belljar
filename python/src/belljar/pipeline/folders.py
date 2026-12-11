@@ -212,8 +212,8 @@ class DetectFolder(DetectOptions, FolderParams):
         input_dir: Directory of the images.
         output_dir: Where ``<image>.json`` is written for each.
         model_path: The weights of the detection model.
-        save_visualizations: Whether the image of each channel that has a
-            cell is written with the boxes of its cells drawn on it.
+        save_visualizations: Whether a picture of each channel is written
+            with the boxes of its cells drawn on it.
     """
 
     title: ClassVar[str] = "Detect"
@@ -748,10 +748,10 @@ def detect_folder(
 
     The file holds the cells of each channel of the image, as
     `belljar.io.detection_files` describes, and the count command reads it.
-    With ``save_visualizations``, ``<image>_ch<channel>_detections.png``
-    shows each channel that has a cell with the boxes of its cells. An image
-    that cannot be read is named in a warning and the run goes on with the
-    next.
+    With ``save_visualizations``, a picture of each channel shows the boxes
+    of its cells, named as `belljar.io.detection_files.detection_pictures`
+    tells. An image that cannot be read is named in a warning and the run
+    goes on with the next.
 
     Args:
         config: Application settings.
@@ -805,7 +805,8 @@ def _detect(step: DetectStep, progress: Progress, params: DetectFolder) -> StepR
         )
         try:
             results: list[DetectionResult] = []
-            for channel_index, channel in enumerate(detection_planes(file_path)):
+            channels = detection_planes(file_path)
+            for channel_index, channel in enumerate(channels):
                 results.append(detect_neurons(channel, model, config, channel_index=channel_index))
                 total_detections += results[-1].count
             write_whole(
@@ -813,7 +814,7 @@ def _detect(step: DetectStep, progress: Progress, params: DetectFolder) -> StepR
                 encode_detections(results),
             )
             if params.save_visualizations:
-                write_detection_pictures(file_path, results, params.output_dir)
+                write_detection_pictures(file_path.stem, channels, results, params.output_dir)
             processed += 1
         except Exception as error:
             warnings.append(f"Failed to process {file_path.name}: {error}")

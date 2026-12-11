@@ -743,7 +743,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--model-path", type=Path, required=True, help="Path to the YOLO detection model."
     )
     det.add_argument(
-        "--no-visualizations", action="store_true", help="Skip writing detection overlay PNGs."
+        "--no-visualizations", action="store_true", help="Skip writing the BBoxes_ pictures."
     )
     _add_detect_options(det)
 

@@ -61,6 +61,7 @@ __all__ = [
     "DETECTIONS_EXTENSION",
     "DETECTIONS_FORMAT",
     "DETECTIONS_SCHEMA",
+    "detection_pictures",
     "encode_detections",
     "read_desktop_detection_pickle",
     "read_detections",
@@ -75,6 +76,18 @@ _MAX_CHANNELS = 64
 _MAX_CELLS = 5_000_000
 _MAX_SIDE = 1_000_000
 _MAX_NAME = 200
+
+
+def detection_pictures(folder: Path, stem: str, channels: int) -> list[Path]:
+    """Return where the pictures of the detections of a section are, one per channel.
+
+    ``BBoxes_<stem>.png`` for an image of one channel, and
+    ``BBoxes_<stem>_<channel>.png`` for each channel of an image of several,
+    the channels counted from 0.
+    """
+    if channels == 1:
+        return [folder / f"BBoxes_{stem}.png"]
+    return [folder / f"BBoxes_{stem}_{channel}.png" for channel in range(channels)]
 
 
 def _plain(value: object) -> object:

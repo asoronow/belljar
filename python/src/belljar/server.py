@@ -500,6 +500,7 @@ class BelljarServer:
         self.register_control("project.set_settings", _project_set_settings)
         self.register_control("project.set_detection_images", _project_set_detection_images)
         self.register_control("project.check", _project_check)
+        self.register_control("review.detections.get", _review_detections_get)
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
         self.register_job("models.fetch", self._models_fetch)
@@ -2175,6 +2176,63 @@ def _review_alignment_set(params: Any) -> dict[str, Any]:
     with _project_errors(), project_lock(request.project):
         project = Project.open(request.project)
         return _alignment_review(project, set_alignment_review(project, request.sections))
+
+
+def _review_detections_get(params: Any) -> dict[str, Any]:
+    """Report the cells detected in a section, to draw over its image (``review.detections.get``).
+
+    Params: ``{"project": str, "section": str}``.
+
+    Answers ``{"section": str, "count": int, "channels": [{"channel": int,
+    "width": int, "height": int, "count": int, "boxes": [[x1, y1, x2, y2],
+    ...], "scores": [float], "confidence": float, "model": str, "picture":
+    str | null}]}``, with one entry for every channel cells were detected
+    in, in order, also for a channel without a cell. A box is the left, top,
+    right and bottom edge of a cell in pixels of the image the cells were
+    detected in, which has the ``width`` and ``height`` given and the grid
+    of the detection image of the section; ``scores`` holds how sure the
+    model was of each cell, in the order of the boxes. ``confidence`` is the
+    confidence the run kept cells above, ``model`` the weight file of its
+    model, and ``picture`` the path of the picture the detect step wrote of
+    the channel with its boxes, null when it is not there. ``count`` is the
+    number of cells, of the channel and of the section. Every cell is
+    given, however many there are.
+
+    Errors: -32602 for a project that cannot be read, or a section that has
+    no detections.
+    """
+    from belljar.io.detection_files import detection_pictures, read_detections
+
+    request = _project_request(_LabelParams, "review.detections.get", params)
+    with _project_errors():
+        project = Project.open(request.project)
+        if not project.is_done("detect", request.section):
+            raise InvalidParams(f"the section {request.section} has no detections")
+    try:
+        results = read_detections(project.output_path("detect", request.section))
+    except (OSError, ValueError) as error:
+        raise InvalidParams(
+            f"the detections of the section {request.section} cannot be read: {error}"
+        ) from error
+    pictures = detection_pictures(project.folder / "detections", request.section, len(results))
+    return {
+        "section": request.section,
+        "count": sum(result.count for result in results),
+        "channels": [
+            {
+                "channel": result.channel_index,
+                "width": result.image_width,
+                "height": result.image_height,
+                "count": result.count,
+                "boxes": result.boxes,
+                "scores": result.scores,
+                "confidence": result.confidence_threshold,
+                "model": result.model_name,
+                "picture": str(picture) if picture.is_file() else None,
+            }
+            for result, picture in zip(results, pictures, strict=True)
+        ],
+    }
 
 
 def _project_set_order(params: Any) -> dict[str, Any]:

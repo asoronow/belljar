@@ -491,7 +491,7 @@ class TestDetect:
             input_dir=images, output_dir=tmp_path / "detections", model_path=weights, **more
         )
 
-    def test_each_image_gets_a_file_of_its_cells_and_a_picture_of_each_channel_that_has_one(
+    def test_each_image_gets_a_file_of_its_cells_and_a_picture_of_each_channel(
         self, found: list[int], images: Path, tmp_path: Path
     ) -> None:
         models = SharedModels()
@@ -504,10 +504,11 @@ class TestDetect:
         assert result.metrics == {"files_processed": 2, "files_total": 2, "total_detections": 4}
         assert found == [0, 1, 0]
         assert sorted(path.name for path in (tmp_path / "detections").iterdir()) == [
+            "BBoxes_s1_0.png",
+            "BBoxes_s1_1.png",
+            "BBoxes_s2.png",
             "s1.json",
-            "s1_ch0_detections.png",
             "s2.json",
-            "s2_ch0_detections.png",
         ]
         first, second = read_detections(tmp_path / "detections" / "s1.json")
         assert (first.count, second.count) == (2, 0)
