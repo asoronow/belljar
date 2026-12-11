@@ -13,6 +13,7 @@ __all__ = ["Device", "preferred_device", "to_preferred_device"]
 logger = logging.getLogger(__name__)
 
 Device = Literal["mps", "cuda", "cpu"]
+"""The devices a model can run on, by the names torch gives them."""
 
 _Module = TypeVar("_Module", bound="nn.Module")
 

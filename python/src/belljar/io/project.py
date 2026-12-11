@@ -1,12 +1,14 @@
 """A project: one folder that holds everything Belljar knows and makes of a set of sections.
 
 The raw images stay where they are and the project records their paths.
-What the steps produce goes into fixed folders of the project::
+What the steps produce goes into fixed folders of the project:
 
-    project.json     the state: name, settings, sections in order, status of each step
-    history.jsonl    one JSON line per change, appended and never rewritten
-    max/  sharpened_detection/  detections/  estimates/  annotations/  review/  counts/  logs/
-    tiles/           what the window shows of each section, in a folder named by its stem
+```
+project.json     the state: name, settings, sections in order, status of each step
+history.jsonl    one JSON line per change, appended and never rewritten
+max/  sharpened_detection/  detections/  estimates/  annotations/  review/  counts/  logs/
+tiles/           what the window shows of each section, in a folder named by its stem
+```
 
 ``project.json`` is replaced whole on every change: the new content is
 written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
@@ -93,8 +95,11 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2
+"""The version of the layout of ``project.json`` that is written."""
 PROJECT_FILE = "project.json"
+"""Name of the file that holds the state of a project."""
 HISTORY_FILE = "history.jsonl"
+"""Name of the file that holds the history of a project."""
 FOLDERS = (
     "max",
     "sharpened_detection",
@@ -106,10 +111,14 @@ FOLDERS = (
     "logs",
     "tiles",
 )
+"""The folders a new project is made with."""
 
 StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
+"""The name of a step a project keeps a status of."""
 StepStatus = Literal["pending", "done", "failed"]
+"""How a step stands for a section; ``"pending"`` for a step that has not been run."""
 SummaryValue = int | float | str | bool | None
+"""What a value of the summary of a step may be."""
 
 
 @dataclass(frozen=True)
@@ -194,21 +203,21 @@ class ProjectSettings(_Model):
             in micrometres. None when it has not been given: it is then
             that of the alignment images, scaled by how much wider the
             detection image of a section is.
-        age: The age range of the animals.
-        image_type: How the images show their tissue; ``"auto"`` decides
-            image by image.
+        age: The age range of the animals; ``"adult"`` unless given.
+        image_type: How the images show their tissue; ``"auto"``, the
+            default, decides image by image.
         hemispheres: What of a brain an image shows, by the side of the
-            image it is on: ``"whole"`` for a whole section, ``"left"`` for
-            the half that lies on the left of the image of a whole section,
-            ``"right"`` for the half on its right. Which is the left of the
-            animal depends on how the section was mounted, which the image
-            does not tell. ``"both"`` and ``"one"``, as a project made
-            before the halves were told apart states them, are read as
+            image it is on: ``"whole"``, the default, for a whole section,
+            ``"left"`` for the half that lies on the left of the image of a
+            whole section, ``"right"`` for the half on its right. Which is
+            the left of the animal depends on how the section was mounted,
+            which the image does not tell. ``"both"`` and ``"one"``, which a
+            project that does not tell the halves apart states, are read as
             ``"whole"`` and ``"left"``.
         detection_multichannel: Whether the detection images have several
-            channels, each counted on its own. A max projection then keeps
-            the channels of a stack apart; without it a detection TIFF of
-            several channels is refused.
+            channels, each counted on its own; off unless given. A max
+            projection then keeps the channels of a stack apart; without it
+            a detection TIFF of several channels is refused.
         section_spacing_um: Distance between one section and the next, in
             micrometres, a whole number from 10 to 200; None, the default,
             while it has not been given. Positions that are predicted again
@@ -254,6 +263,15 @@ class DetectionImage(_Model):
     """The image of a section that its cells are detected in, as read when it was paired.
 
     Its fields are those `Section` holds of the alignment image.
+
+    Attributes:
+        source: The absolute path of the image.
+        width: Width of the image in pixels.
+        height: Height of the image in pixels.
+        channels: Channels of the image.
+        bit_depth: Bits per sample; None when the format does not tell.
+        planes: Planes of each channel.
+        size_bytes: Size of the file.
     """
 
     source: str
@@ -327,7 +345,7 @@ class ProjectFile(_Model):
     """The content of ``project.json``.
 
     Attributes:
-        schema_version: The version of this layout. Version 1 had no
+        schema_version: The version of this layout. Version 1 has no
             detection images; a project of it is read as it is and written
             as version 2.
         name: The name of the project.
@@ -390,7 +408,7 @@ def _stem_key(stem: str) -> str:
 
 
 def natural_key(name: str) -> tuple[tuple[str | int, ...], str]:
-    """Sort key that orders names as a person reads them: ``s2`` before ``s10``.
+    """Return a sort key that orders names as a person reads them: ``s2`` before ``s10``.
 
     Runs of digits compare as numbers and the rest without regard to case.
     Names that differ only in case, or in leading zeros, fall back to plain
@@ -808,7 +826,7 @@ class Project:
         return path if state is not None and state.status == "done" and path.is_file() else None
 
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
-        """How many sections each step is pending, done and failed for, by the status alone.
+        """Count the sections each step is pending, done and failed for, by the status alone.
 
         Only the sections a step applies to are counted, as `applies` tells.
         """
@@ -907,7 +925,7 @@ class Project:
 
         Args:
             event: What happened, in a word.
-            details: What the line says of it, as JSON takes it.
+            **details: What the line says of it, as JSON takes it.
         """
         with self._lock:
             self._record(event, **details)
@@ -1098,7 +1116,12 @@ def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Seque
 
 
 class ImageFormat(TypedDict):
-    """Whether the steps read an image as what it is for, and why not."""
+    """Whether the steps read an image as what it is for, and why not.
+
+    Attributes:
+        ok: Whether the steps read the image.
+        reason: What is wrong with the image; None for one that is read.
+    """
 
     ok: bool
     reason: str | None

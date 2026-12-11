@@ -36,7 +36,19 @@ _POSITION_ATLAS = TypeAdapter(PositionAtlas)
 
 
 class SectionPosition(BaseModel):
-    """The position of one section as a review states it."""
+    """The position of one section as a review states it.
+
+    Attributes:
+        section: Name of the section.
+        ap: Position from front to back, in coronal planes of the atlas the
+            positions of the project count.
+        angle_x: Tilt of the cut about the x axis, in degrees.
+        angle_y: Tilt of the cut about the y axis, in degrees.
+        angles_linked: Whether the angles of the section are those of all
+            sections.
+        region: The part of the slice the section shows: ``"A"`` all of it,
+            ``"C"`` the cerebrum, ``"NC"`` all but the cerebrum.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

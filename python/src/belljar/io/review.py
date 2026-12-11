@@ -22,15 +22,16 @@ if TYPE_CHECKING:
 __all__ = ["Verdict", "alignment_review_path", "read_alignment_review", "set_alignment_review"]
 
 Verdict = Literal["accepted", "flagged"]
+"""What a person may say of the alignment of a section."""
 
 
 def alignment_review_path(project: Project) -> Path:
-    """Where the verdicts on the alignment of a project are kept."""
+    """Return where the verdicts on the alignment of a project are kept."""
     return project.folder / "review" / "alignment.json"
 
 
 def read_alignment_review(project: Project) -> dict[str, Verdict]:
-    """The verdict on each section that has one; empty for a project nobody reviewed.
+    """Read the verdict on each section that has one; empty for a project nobody reviewed.
 
     Raises:
         ProjectError: If the file is there and cannot be read as verdicts.
