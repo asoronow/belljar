@@ -1,4 +1,4 @@
-import { INVALID_PARAMS, type InvokeOutcome, isRecord } from "../api.mjs";
+import { INVALID_PARAMS, type DeletedProject, type InvokeOutcome, isRecord } from "../api.mjs";
 import { isAgeRange, type AgeRange } from "../shared/ages.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
@@ -334,6 +334,41 @@ export function standingAfter(outcome: InvokeOutcome): Exclude<Standing, null> {
     return outcome.error.kind === "failed" && outcome.error.code === INVALID_PARAMS ? "unreadable" : "unknown";
   }
   return parseStatus(outcome.result) ?? "unknown";
+}
+
+/** What the question before a deletion says goes to the trash. */
+export const DELETE_REMOVES = "Moved to the trash: the project and its results (positions, alignments, counts, pictures)";
+
+/** What the question before a deletion says stays. */
+export const DELETE_KEEPS = "Kept: the original images";
+
+/** Why a project cannot be deleted while one of its runs is under way. */
+export const PROJECT_RUNNING = "A run of this project is in progress";
+
+const NOT_DELETED = "The project could not be deleted";
+
+/** What `shell.deleteProject` answered; null when it is no such answer. */
+export function parseDeleted(result: unknown): DeletedProject | null {
+  if (!isRecord(result) || typeof result["deleted"] !== "boolean" || !Array.isArray(result["failed"])) {
+    return null;
+  }
+  return { deleted: result["deleted"], failed: result["failed"].filter((name) => typeof name === "string") };
+}
+
+/**
+ * Why a deletion did not go through, in a sentence; null when the project is gone.
+ *
+ * @remarks What the main process refuses a deletion with is written for the user.
+ */
+export function notDeletedText(outcome: InvokeOutcome): string | null {
+  if (!outcome.ok) {
+    return outcome.error.kind === "refused" && outcome.error.message !== "" ? outcome.error.message : NOT_DELETED;
+  }
+  const told = parseDeleted(outcome.result);
+  if (told?.deleted === true) {
+    return null;
+  }
+  return told === null || told.failed.length === 0 ? NOT_DELETED : `Not moved to the trash: ${told.failed.join(", ")}`;
 }
 
 /** How many projects are asked about at once. */

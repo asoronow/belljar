@@ -36,6 +36,16 @@
   border-color: var(--muted);
 }
 
+.button--danger {
+  border: 1px solid var(--coral);
+  background: var(--coral-surface);
+  color: var(--coral);
+}
+
+.button--danger:hover {
+  background: var(--coral-tint);
+}
+
 .button--locked {
   border: 1px dashed var(--quiet-line);
   background: transparent;

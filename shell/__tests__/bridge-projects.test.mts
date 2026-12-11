@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { InvokeOutcome } from "../api.mjs";
+import { createBridge } from "../main/bridge.mjs";
 import { RpcError } from "../main/rpc-client.mjs";
-import { bridgeWithChosen, invoke, invokeChosen, targets } from "./bridge-targets.mjs";
+import { bridgeWithChosen, heldJob, invoke, invokeChosen, targets, type HeldJob } from "./bridge-targets.mjs";
 
 const CREATE = { folder: "/data/brain", images: "/data/raw" };
 const UNKNOWN = {
@@ -101,6 +103,66 @@ test("the folder a creation answers with can be opened, however the server spell
   assert.equal(before.ok, false);
   assert.equal(after.ok, true);
   assert.equal(bridge.knowsFolder("/private/data/brain"), true);
+});
+
+test("a deletion trashes only what the server lists inside the project, and keeps the project file while anything else stays", async () => {
+  const own = ["tiles", "max", "project.json"].map((name) => `${CREATE.folder}/${name}`);
+  let listed: readonly string[] = [...own, "/data/raw"];
+  const server = targets((asked) => Promise.resolve(asked === "project.own_entries" ? { folder: CREATE.folder, entries: listed } : "answered"));
+  const bridge = await bridgeWithChosen(server, [CREATE.folder]);
+  const remove = (folder: string): Promise<InvokeOutcome> => bridge("shell.deleteProject", { folder });
+
+  const strange = await remove("/data/raw");
+  const outside = await remove(CREATE.folder);
+  listed = own;
+  server.untrashable.add(`${CREATE.folder}/max`);
+  const partly = await remove(CREATE.folder);
+  const kept = [...server.trashed];
+  server.untrashable.clear();
+  const whole = await remove(CREATE.folder);
+
+  assert.deepEqual(strange, UNKNOWN);
+  assert.deepEqual(outside, { ok: false, error: { kind: "refused", code: null, message: "The files of the project could not be listed" } });
+  assert.deepEqual(partly, { ok: true, result: { deleted: false, failed: ["max"] } });
+  assert.deepEqual(kept, [`${CREATE.folder}/tiles`]);
+  assert.deepEqual(whole, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(server.trashed.slice(1), own);
+  assert.deepEqual(reached(server.calls).map(([method]) => method).slice(-2), ["project.own_entries", "projects.forget"]);
+});
+
+test("a project is not deleted while a step runs in it, and the building of its tiles is stopped first", async () => {
+  const jobs = new Map<string, HeldJob>();
+  const server = targets((asked) => {
+    if (asked === "project.own_entries") {
+      return Promise.resolve({ folder: CREATE.folder, entries: [CREATE.folder] });
+    }
+    const job = heldJob();
+    jobs.set(asked, job);
+    return asked.startsWith("pipeline.") || asked === "view.build_tiles" ? job.result : Promise.resolve("answered");
+  });
+  const bridge = createBridge(server);
+  server.chosen = CREATE.folder;
+  await bridge("shell.chooseFolder", { purpose: "project" });
+  server.cancel = (id) => {
+    server.cancelled.push(id);
+    jobs.get("view.build_tiles")?.fail(new RpcError(-32800, "cancelled", undefined));
+    return Promise.resolve({ cancelled: true });
+  };
+
+  const step = bridge.run("step", "pipeline.align", { project: CREATE.folder });
+  await new Promise((resolve) => setImmediate(resolve));
+  const during = await bridge("shell.deleteProject", { folder: CREATE.folder });
+  jobs.get("pipeline.align")?.finish({});
+  await step;
+  const tiles = bridge.run("tiles", "view.build_tiles", { folder: CREATE.folder });
+  await new Promise((resolve) => setImmediate(resolve));
+  const after = await bridge("shell.deleteProject", { folder: CREATE.folder });
+
+  assert.deepEqual(during, { ok: false, error: { kind: "refused", code: null, message: "A run of this project is in progress" } });
+  assert.equal((await tiles).ok, false);
+  assert.equal(server.cancelled.length, 1);
+  assert.deepEqual(after, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(server.trashed, [CREATE.folder]);
 });
 
 test("a folder chosen in one window's bridge is not known to another", async () => {

@@ -11,6 +11,7 @@ import settingsContract from "../../__tests__/fixtures/settings-contract.json";
 import { answeringShell, scriptedShell, type ScriptedShell } from "../../__tests__/scripted-shell.mjs";
 import type { ServerStatus, ShellApi } from "../../api.mjs";
 import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
+import { DeleteProjectFacts } from "../screens/ProjectMenu.js";
 import { ProjectScreen } from "../screens/ProjectScreen.js";
 import { ProjectsScreen } from "../screens/ProjectsScreen.js";
 import { SetupScreen } from "../screens/SetupScreen.js";
@@ -97,10 +98,24 @@ test("the Projects screen lists each recent project with its state and the one t
   assert.match(page, /<h1[^>]*>Projects<\/h1>/);
   assert.match(page, /href="#new-project"/);
   assert.match(page, /Brain 6<\/span><span class="project-row__meta">3 sections<\/span><span class="project-row__folder" title="\/fixture\/brain"><bdi>\/fixture\/brain</);
+  assert.match(page, /aria-label="More for Brain 6"/);
   assert.match(page, /READY/);
   assert.match(page, /aria-label="Open Brain 6"/);
   assert.match(page, /MISSING/);
   assert.match(page, /aria-label="Remove gone from the list"/);
+});
+
+test("the question before a deletion names the project and its folder, what goes to the trash and what stays", () => {
+  const { stores } = recorded();
+
+  const asked = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running={false} />);
+  const running = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running />);
+
+  assert.match(asked, /Brain 6<\/p><p class="delete-project__folder">\/fixture\/brain</);
+  assert.match(asked, /Moved to the trash: the project and its results \(positions, alignments, counts, pictures\)/);
+  assert.match(asked, /Kept: the original images/);
+  assert.doesNotMatch(asked, /in progress/);
+  assert.match(running, /A run of this project is in progress/);
 });
 
 test("the Project screen shows the steps, the next one to run and the sections, and follows a run by its section", async () => {
@@ -112,6 +127,7 @@ test("the Project screen shows the steps, the next one to run and the sections, 
 
   assert.match(idle, /<h1[^>]*>Brain 6<\/h1>/);
   assert.match(idle, /href="#edit-project\/%2Ffixture%2Fbrain"/);
+  assert.match(idle, /aria-label="More for Brain 6"/);
   assert.match(idle, /class="step"[^>]*data-state="ready"[^>]*>.*Estimate/);
   assert.match(idle, /Run next step/);
   assert.match(idle, /aria-label="s1, [^"]+"/);

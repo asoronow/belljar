@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import { Banner, BannerSlot } from "../components/Banner.js";
 import { Button } from "../components/Button.js";
@@ -16,6 +16,7 @@ import { isActive } from "../stores/jobs-store.mjs";
 import type { OpenProject } from "../stores/projects-store.mjs";
 import { preparingText, type TileKeeper } from "../tile-keeper.mjs";
 import { ImageList } from "./ImageList.js";
+import { ProjectMenu } from "./ProjectMenu.js";
 import { SectionMap } from "./SectionMap.js";
 import { StepSettingsDialog } from "./StepSettingsDialog.js";
 import { FailedSections, StepList } from "./StepList.js";
@@ -162,6 +163,7 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
   const closeSettings = useStepSettings((state) => state.close);
   const preparing = usePreparing(keeper, folder);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [notDeleted, setNotDeleted] = useState<string | null>(null);
 
   const project: OpenProject | null = held?.folder === folder ? held : null;
   const status = project?.status ?? null;
@@ -220,16 +222,28 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
           <p className="screen__meta">{status === null ? "" : projectMeta(status, parseSettings(opened))}</p>
         </div>
         {status === null ? null : (
-          <Button variant="quiet" href={editHash(folder)}>
-            Edit project
-          </Button>
+          <>
+            <Button variant="quiet" href={editHash(folder)}>
+              Edit project
+            </Button>
+            <ProjectMenu
+              name={status.name}
+              folder={folder}
+              onGone={() => {
+                window.location.hash = "#projects";
+              }}
+              onProblem={setNotDeleted}
+            />
+          </>
         )}
         <Button variant="quiet" href="#projects">
           Back
         </Button>
       </div>
       <BannerSlot>
-        {status !== null ? (
+        {notDeleted !== null ? (
+          <Banner kind="error" text={notDeleted} />
+        ) : status !== null ? (
           <StepBanner rows={rows} runs={runs} lacking={lacking} due={status.due} onRun={run} onCancel={cancel} />
         ) : project?.failure != null ? (
           lacking ? (

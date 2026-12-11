@@ -38,6 +38,16 @@ export function stepOf(method: RunMethod): RunStep | null {
   return RUN_STEPS.find((step) => stepMethod(step) === method) ?? null;
 }
 
+/**
+ * Whether a run under way reads or writes the project of a folder.
+ *
+ * @remarks The building of its tiles is not counted: nobody asked for it, and
+ * it is stopped when the project is deleted.
+ */
+export function runsIn(jobs: readonly Job[], folder: string): boolean {
+  return jobs.some((job) => isActive(job) && job.method !== "view.build_tiles" && (job.params?.["project"] ?? job.params?.["folder"]) === folder);
+}
+
 function runningOf(job: Job, step: RunStep): Running {
   return { step, started: job.started, current: job.current, total: job.total, section: job.section, stage: job.stage, since: job.since };
 }

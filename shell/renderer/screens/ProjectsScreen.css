@@ -8,7 +8,7 @@
 
 .project-row {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1.4fr) minmax(0, 1fr) 110px;
+  grid-template-columns: 150px minmax(0, 1.4fr) minmax(0, 1fr) 136px;
   gap: 16px;
   align-items: center;
   min-height: 72px;
@@ -55,6 +55,15 @@
   font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.project-row__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.project-row__actions > .button:first-child {
+  flex: 1 1 auto;
 }
 
 .track {

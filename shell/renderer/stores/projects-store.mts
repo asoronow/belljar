@@ -6,6 +6,7 @@ import {
   STATUS_CALLS_AT_ONCE,
   eachLimited,
   freshStanding,
+  notDeletedText,
   parseRecent,
   parseStatus,
   standingAfter,
@@ -44,6 +45,12 @@ export interface ProjectsState {
   load(): Promise<void>;
   /** Take a project off the list. */
   forget(folder: string): Promise<void>;
+  /**
+   * Delete a project: its own files are moved to the trash, its images stay.
+   *
+   * @returns Why it was not deleted, in a sentence; null once it is gone.
+   */
+  remove(folder: string): Promise<string | null>;
   /** Hold the folder of a project created out of sight, or let go of it with null. */
   setCreated(folder: string | null): void;
   /** Read the project of a folder and hold it as the open one; `again` keeps what is held until the answer is there. */
@@ -102,6 +109,14 @@ export function createProjectsStore(shell: Pick<ShellApi, "invoke">, now: () => 
       const { [folder]: _forgotten, ...standings } = get().standings;
       set({ standings });
       await get().load();
+    },
+    async remove(folder) {
+      const problem = notDeletedText(await shell.invoke("shell.deleteProject", { folder }));
+      // Listed again either way: a deletion that stopped midway has changed what the project holds.
+      const { [folder]: _removed, ...standings } = get().standings;
+      set({ standings });
+      await get().load();
+      return problem;
     },
     setCreated(folder) {
       set({ created: folder });

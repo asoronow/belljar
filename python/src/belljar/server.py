@@ -581,6 +581,7 @@ class BelljarServer:
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
         self.register_control("project.rename", self._project_rename)
+        self.register_control("project.own_entries", _project_own_entries)
         self.register_control("project.set_detection_images", _project_set_detection_images)
         self.register_control("project.check", _project_check)
         self.register_control("review.detections.get", _review_detections_get)
@@ -2019,7 +2020,8 @@ class _ProjectParams(BaseModel):
     """Params shared by the methods that name a project by its folder.
 
     Alone, they are the params of ``projects.forget``, ``project.check``,
-    ``review.positions.get`` and ``review.positions.repredict``.
+    ``project.own_entries``, ``review.positions.get`` and
+    ``review.positions.repredict``.
 
     Attributes:
         folder: The folder of the project, as an absolute path.
@@ -3092,6 +3094,30 @@ def _project_check(params: Any) -> dict[str, Any]:
             for found in mismatches
         ],
     }
+
+
+def _project_own_entries(params: Any) -> dict[str, Any]:
+    """List what of a project's folder is the project's own (``project.own_entries``).
+
+    These are what deleting the project removes: the project file, its
+    history and the folders of its results, among them positions,
+    alignments, counts, pictures and what the window shows of each section.
+    The images the project was made of are never among them, wherever they
+    are, nor is a folder that holds one. Nothing is changed.
+
+    Returns:
+        ``{"folder": str, "entries": [str]}``, each entry an absolute path.
+        The folder itself is the one entry when it holds nothing else;
+        otherwise the entries are in the folder, ``project.json`` last.
+
+    Raises:
+        InvalidParams: If the folder holds no project the server can read.
+    """
+    request = _project_request(_ProjectParams, "project.own_entries", params)
+    with _project_errors():
+        project = Project.open(request.folder)
+        entries = project.own_entries()
+    return {"folder": str(project.folder), "entries": [str(entry) for entry in entries]}
 
 
 def _validation_messages(error: ValidationError) -> list[str]:

@@ -59,7 +59,7 @@ from pydantic import (
 )
 
 from belljar.config import AgeRange
-from belljar.io.atomic import write_whole
+from belljar.io.atomic import part_path, write_whole
 from belljar.pipeline.params import CountOptions, DetectSettings, PolaritySetting, SharpenOptions
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
@@ -74,6 +74,7 @@ __all__ = [
     "applies",
     "HISTORY_FILE",
     "NAME_LIMIT",
+    "OWN_FOLDERS",
     "PROJECT_FILE",
     "SCHEMA_VERSION",
     "SLICE_OF_SETTING",
@@ -115,6 +116,8 @@ FOLDERS = (
     "tiles",
 )
 """The folders a new project is made with."""
+OWN_FOLDERS = (*FOLDERS, "max_detection", "tiles_detection")
+"""Every folder of a project that the steps and the window write into."""
 NAME_LIMIT = 100
 """The most characters the name of a project has."""
 
@@ -919,6 +922,33 @@ class Project:
                     found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
+    def own_entries(self) -> list[Path]:
+        """List what of the folder is the project's own, the images it was made of left out.
+
+        The project's own are ``project.json``, the history and the folders
+        of `OWN_FOLDERS`. A folder among them that holds an image of a
+        section, at any depth, is the user's and is left out whole. Nothing
+        else in the folder is looked at, and no file is changed.
+
+        Returns:
+            The folder itself when it holds nothing but the project's own;
+            otherwise its entries that are, ``project.json`` last, so that
+            removing them in order leaves a project that opens until the
+            end.
+        """
+        images = _image_folders(self.state.sections)
+
+        def is_users(path: Path) -> bool:
+            return any(_same_file(path, folder) for folder in images)
+
+        files = (part_path(self.folder / PROJECT_FILE), self.folder / HISTORY_FILE)
+        folders = [self.folder / name for name in OWN_FOLDERS]
+        own = [path for path in folders if _is_folder(path) and not is_users(path)]
+        own += [path for path in (*files, self.folder / PROJECT_FILE) if _is_file(path)]
+        if len(own) == len(_names(str(self.folder))):
+            return [self.folder]
+        return own
+
     def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
         """Return the sections of the stems given, in their order; every section for None.
 
@@ -979,6 +1009,31 @@ def _named(name: str) -> str:
         return _Named(name=name).name
     except ValidationError:
         raise ProjectError(f"A project name has 1 to {NAME_LIMIT} characters") from None
+
+
+def _image_folders(sections: Sequence[Section]) -> list[Path]:
+    """Return every folder an image of the sections is in, at any depth above it."""
+    folders: dict[Path, None] = {}
+    for section in sections:
+        sources = [section.source, *([section.detection.source] if section.detection else [])]
+        for source in sources:
+            folders.update(dict.fromkeys(Path(source).parents))
+    return list(folders)
+
+
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return False
+
+
+def _is_folder(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink()
+
+
+def _is_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
 
 
 def _history_line(event: str, **details: Any) -> str:

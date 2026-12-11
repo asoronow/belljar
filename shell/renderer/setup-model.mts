@@ -3,7 +3,7 @@ import { type BuildStage, type EnvironmentStatus, type InvokeOutcome, isRecord, 
 /** The colour a status is shown in, by what it means. */
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
 /** The icons a status mark is drawn with. */
-export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half";
+export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half" | "more";
 
 /** The two sets of files the app downloads. */
 export type FileGroup = "models" | "atlas";

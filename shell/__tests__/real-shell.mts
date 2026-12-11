@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { CHANNELS, type InvokeOutcome, type ProgressFrame, type ShellApi, type StampedStatus } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
@@ -29,6 +29,8 @@ export interface RealShell {
   readonly scratch: string;
   /** The home of the server; its files are in `.belljar` under it. */
   readonly home: string;
+  /** The folder of the scratch that stands for the trash of the system: what is trashed is moved into it. */
+  readonly trash: string;
   /** Every report the bridge sent to the window, with the token of its run. */
   readonly frames: ProgressFrame[];
   /** Choose a folder in the dialog, as the user does, so that the bridge passes requests that name it. */
@@ -58,7 +60,10 @@ export async function realShell(options: RealShellOptions = {}): Promise<RealShe
   const { electron, api } = loadPreload();
   const frames: ProgressFrame[] = [];
   const chosen: string[] = [];
+  const trash = join(scratch, "trash");
+  await mkdir(trash);
   let fixtures = 0;
+  let trashed = 0;
   const bridge = createBridge({
     request: (method, params, callOptions) => client.request(method, params, callOptions),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 30_000 }),
@@ -70,6 +75,7 @@ export async function realShell(options: RealShellOptions = {}): Promise<RealShe
       client.start();
     },
     chooseFolder: () => Promise.resolve(chosen.shift() ?? null),
+    trash: (path) => rename(path, join(trash, `${String(++trashed)}-${basename(path)}`)),
     readTileMeta: (folder, stem, image) => readTileMeta(folder, stem, (asked) => bridge.knowsFolder(asked), image),
   });
   let stamped: StampedStatus = { sequence: 0, status: client.status };
@@ -106,6 +112,7 @@ export async function realShell(options: RealShellOptions = {}): Promise<RealShe
     server,
     scratch,
     home,
+    trash,
     frames,
     choose,
     async fixture(asked) {

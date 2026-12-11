@@ -262,6 +262,7 @@ export function startShell(): void {
       const chosen = await dialog.showOpenDialog(window, FOLDER_DIALOGS[purpose]);
       return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
     },
+    trash: (path) => shell.trashItem(path),
     readTileMeta: (folder, stem, image) => readTileMeta(folder, stem, (asked) => bridge.knowsFolder(asked), image),
   });
   ipcMain.handle(CHANNELS.invoke, (event, method: unknown, params: unknown): Promise<InvokeOutcome> => {

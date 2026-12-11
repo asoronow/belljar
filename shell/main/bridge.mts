@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 
 import {
   BUILD_ENVIRONMENT,
@@ -44,6 +44,8 @@ export interface BridgeTargets {
   restartServer(): void;
   /** Let the user choose a folder, or the one file of a purpose that is a file; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
+  /** Move a file or a folder to the trash of the system; rejects when it cannot be moved. */
+  trash(path: string): Promise<void>;
   /** The meta of the tiles of a section of a project, or null while there is none to read. */
   readTileMeta(folder: string, stem: string, image: TileImage): Promise<TileMeta>;
   /**
@@ -95,6 +97,9 @@ export const QUICK_METHODS: readonly ServerMethod[] = ["ping", "config.get", "se
 const FOLDER_PARAMS = ["folder", "project", "images", "detection_images"] as const;
 
 const UNKNOWN_FOLDER = "A folder is not one chosen in this window or listed to it";
+const PROJECT_RUNNING = "A run of this project is in progress";
+const NOT_LISTED = "The files of the project could not be listed";
+const BUILD_TILES: JobMethod = "view.build_tiles";
 
 function isServerMethod(method: unknown): method is ServerMethod {
   return SERVER_METHODS.some((allowed) => allowed === method);
@@ -143,8 +148,46 @@ function namedSections(params: Params): readonly unknown[] {
   return [...[params["section"], params["stem"]].filter((value) => value !== undefined && value !== null), ...listed];
 }
 
+/** A run of the server: its request once it is sent, the project it works in, and its end. */
+interface ServerRun {
+  request: RequestId | null;
+  readonly method: JobMethod;
+  /** The folder of the project the run reads and writes; null for a run of no project. */
+  readonly folder: string | null;
+  readonly ended: Promise<void>;
+}
+
 /** What stops a run: the request of the server it is, or the build of the environment. */
-type Running = { readonly request: RequestId | null } | { readonly build: true };
+type Running = ServerRun | { readonly build: true };
+
+/** The folder of the project a run works in: a step names it `project`, every other run `folder`. */
+function projectOf(params: Params): string | null {
+  const folder = params["project"] ?? params["folder"];
+  return typeof folder === "string" ? folder : null;
+}
+
+/**
+ * The entries `project.own_entries` answered with, when each is the folder of
+ * the project or lies in it; null for any other answer.
+ */
+function ownEntries(result: unknown, folder: string): readonly string[] | null {
+  const entries: unknown = isRecord(result) ? result["entries"] : null;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return null;
+  }
+  const own: string[] = [];
+  for (const entry of entries) {
+    if (typeof entry !== "string" || !isAbsolute(entry)) {
+      return null;
+    }
+    const within = relative(folder, entry);
+    if (within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)) {
+      return null;
+    }
+    own.push(entry);
+  }
+  return own;
+}
 
 /** What carries out the requests of the window, as `createBridge` makes it. */
 export interface Bridge {
@@ -237,8 +280,53 @@ export function createBridge(targets: BridgeTargets): Bridge {
     return strangeFolder(params) ? UNKNOWN_FOLDER : null;
   }
 
+  async function deleteProject(folder: string): Promise<InvokeOutcome> {
+    const runs = [...running.values()].filter((run): run is ServerRun => "folder" in run && run.folder === folder);
+    if (runs.some((run) => run.method !== BUILD_TILES || run.request === null)) {
+      return refused(null, PROJECT_RUNNING);
+    }
+    // Tiles are built without being asked for, and a build left to run would write into what is removed.
+    for (const run of runs) {
+      await cancelRun(run);
+      await run.ended;
+    }
+    const listed = await askServer("project.own_entries", { folder });
+    if (!listed.ok) {
+      return listed;
+    }
+    const entries = ownEntries(listed.result, folder);
+    if (entries === null) {
+      return refused(null, NOT_LISTED);
+    }
+    const failed: string[] = [];
+    for (const [index, entry] of entries.entries()) {
+      // The last entry is what makes the folder a project: it stays while anything else does.
+      if (index === entries.length - 1 && failed.length > 0) {
+        break;
+      }
+      try {
+        await targets.trash(entry);
+      } catch {
+        failed.push(basename(entry));
+      }
+    }
+    if (failed.length > 0) {
+      return { ok: true, result: { deleted: false, failed } };
+    }
+    // A list that cannot be written keeps the project, marked as missing, with its own way off the list.
+    await askServer("projects.forget", { folder });
+    return { ok: true, result: { deleted: true, failed } };
+  }
+
   async function answerShell(method: ShellMethod, params: Params): Promise<InvokeOutcome> {
     switch (method) {
+      case "shell.deleteProject": {
+        const { folder } = params;
+        if (typeof folder !== "string" || !known.has(folder)) {
+          return refused(INVALID_PARAMS, UNKNOWN_FOLDER);
+        }
+        return deleteProject(folder);
+      }
       case "shell.restartServer":
         targets.restartServer();
         return { ok: true, result: null };
@@ -315,17 +403,35 @@ export function createBridge(targets: BridgeTargets): Bridge {
     if (!isJobMethod(method)) {
       return refused(-32601, "This method is not one the window may run");
     }
-    running.set(token, { request: null });
+    let end: () => void = () => undefined;
+    const started: ServerRun = {
+      request: null,
+      method,
+      folder: projectOf(params ?? {}),
+      ended: new Promise<void>((resolve) => {
+        end = resolve;
+      }),
+    };
+    running.set(token, started);
     try {
       const problem = await foldersProblem(method, params ?? {});
       if (problem !== null) {
         return refused(INVALID_PARAMS, problem);
       }
       return await askServer(method, params, report, (request) => {
-        running.set(token, { request });
+        started.request = request;
       });
     } finally {
       running.delete(token);
+      end();
+    }
+  }
+
+  async function cancelRun(run: ServerRun): Promise<void> {
+    if (run.request !== null) {
+      // The job answers its own request once it has stopped; whether the server took the
+      // cancelling is told there, so a cancel that fails is no failure of its own.
+      await targets.cancel(run.request).catch(() => undefined);
     }
   }
 
@@ -336,10 +442,8 @@ export function createBridge(targets: BridgeTargets): Bridge {
     }
     if ("build" in run) {
       targets.environment?.stop();
-    } else if (run.request !== null) {
-      // The job answers its own request once it has stopped; whether the server took the
-      // cancelling is told there, so a cancel that fails is no failure of its own.
-      await targets.cancel(run.request).catch(() => undefined);
+    } else {
+      await cancelRun(run);
     }
   }
 

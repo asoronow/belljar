@@ -1,0 +1,34 @@
+.menu__button {
+  flex: none;
+  width: var(--control);
+  padding: 0;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--panel);
+  box-shadow: var(--raised);
+}
+
+.menu__item {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--corner);
+  color: var(--cream);
+  cursor: pointer;
+}
+
+.menu__item[data-danger] {
+  color: var(--coral);
+}
+
+.menu__item[data-highlighted] {
+  background: var(--band);
+}

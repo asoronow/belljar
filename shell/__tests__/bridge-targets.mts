@@ -18,11 +18,15 @@ export interface Recorded {
   readonly metas: (readonly [string, string] | readonly [string, string, string])[];
   /** What is read as the meta of the tiles of a section. */
   meta: TileMeta;
+  /** The paths moved to the trash, in order. */
+  readonly trashed: string[];
+  /** The paths the trash refuses. */
+  readonly untrashable: Set<string>;
 }
 
 /** Targets that record what the bridge asks of them; the ids of the requests count up from 1. */
 export function targets(
-  answer: (method: string) => Promise<unknown> = () => Promise.resolve("answered"),
+  answer: (method: string, params: Params | undefined) => Promise<unknown> = () => Promise.resolve("answered"),
 ): BridgeTargets & Recorded {
   let nextId = 1;
   const recorded: BridgeTargets & Recorded = {
@@ -35,10 +39,19 @@ export function targets(
     chosen: null,
     metas: [],
     meta: { tiles: "none" },
+    trashed: [],
+    untrashable: new Set(),
+    trash(path) {
+      if (recorded.untrashable.has(path)) {
+        return Promise.reject(new Error("refused"));
+      }
+      recorded.trashed.push(path);
+      return Promise.resolve();
+    },
     request(method, params, options) {
       recorded.calls.push([method, params]);
       recorded.limits.set(method, options);
-      return { id: nextId++, result: answer(method) };
+      return { id: nextId++, result: answer(method, params) };
     },
     cancel(id) {
       recorded.cancelled.push(id);

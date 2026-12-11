@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import { Banner, BannerSlot } from "../components/Banner.js";
 import { Button } from "../components/Button.js";
@@ -7,6 +7,7 @@ import { StatusMark } from "../components/StatusMark.js";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { projectHash, rowOf, type ProjectRow } from "../projects-model.mjs";
 import { useApp, useProjects } from "../stores/context.js";
+import { ProjectMenu } from "./ProjectMenu.js";
 import "./ProjectsScreen.css";
 
 function Track({ row }: { readonly row: ProjectRow }): ReactElement {
@@ -22,7 +23,15 @@ function Track({ row }: { readonly row: ProjectRow }): ReactElement {
   );
 }
 
-function Row({ row, onRemove }: { readonly row: ProjectRow; onRemove(): void }): ReactElement {
+interface RowProps {
+  readonly row: ProjectRow;
+  onRemove(): void;
+  /** Called once the project of the row is off the list. */
+  onGone(): void;
+  onProblem(problem: string | null): void;
+}
+
+function Row({ row, onRemove, onGone, onProblem }: RowProps): ReactElement {
   return (
     <li className="project-row" data-tone={row.mark.tone}>
       <StatusMark mark={row.mark} />
@@ -35,9 +44,12 @@ function Row({ row, onRemove }: { readonly row: ProjectRow; onRemove(): void }):
       </div>
       <Track row={row} />
       {row.action === "open" ? (
-        <Button variant="quiet" href={projectHash(row.folder)} label={`Open ${row.name}`}>
-          Open
-        </Button>
+        <div className="project-row__actions">
+          <Button variant="quiet" href={projectHash(row.folder)} label={`Open ${row.name}`}>
+            Open
+          </Button>
+          <ProjectMenu name={row.name} folder={row.folder} onGone={onGone} onProblem={onProblem} />
+        </div>
       ) : row.action === "remove" ? (
         <Button variant="quiet" onPress={onRemove} label={`Remove ${row.name} from the list`}>
           Remove
@@ -64,6 +76,12 @@ export function ProjectsScreen(): ReactElement {
   const forget = useProjects((state) => state.forget);
   const setCreated = useProjects((state) => state.setCreated);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [notDeleted, setNotDeleted] = useState<string | null>(null);
+  const problem = failure ?? notDeleted;
+  // The pressed button leaves with its row, and the focus with it.
+  const toHeading = (): void => {
+    focusIfLost(heading);
+  };
 
   useEffect(() => {
     // While the server starts there is nothing to ask.
@@ -89,11 +107,13 @@ export function ProjectsScreen(): ReactElement {
         </Button>
       </div>
       <BannerSlot>
-        {failure !== null ? (
-          <Banner kind="error" text={failure}>
-            <Button variant="primary" onPress={() => void load()}>
-              Retry
-            </Button>
+        {problem !== null ? (
+          <Banner kind="error" text={problem}>
+            {failure === null ? null : (
+              <Button variant="primary" onPress={() => void load()}>
+                Retry
+              </Button>
+            )}
           </Banner>
         ) : created !== null ? (
           <Banner kind="good" text="Project created">
@@ -113,11 +133,10 @@ export function ProjectsScreen(): ReactElement {
                 key={project.folder}
                 row={rowOf(project, standings[project.folder]?.standing ?? null)}
                 onRemove={() => {
-                  // The pressed button leaves with its row, and the focus with it.
-                  void forget(project.folder).then(() => {
-                    focusIfLost(heading);
-                  });
+                  void forget(project.folder).then(toHeading);
                 }}
+                onGone={toHeading}
+                onProblem={setNotDeleted}
               />
             ))}
           </ul>

@@ -17,7 +17,7 @@ from belljar.atlas import factory
 from belljar.config import BelljarConfig
 from belljar.io.label_edits import label_edits_path
 from belljar.io.positions import estimate_file
-from belljar.io.project import HISTORY_FILE, PROJECT_FILE, Project
+from belljar.io.project import FOLDERS, HISTORY_FILE, PROJECT_FILE, Project
 from belljar.io.recent_projects import RECENT_FILE
 from belljar.io.user_settings import SETTINGS_FILE
 from belljar.pipeline.progress import NoProgress
@@ -352,6 +352,33 @@ def test_a_project_is_renamed_where_it_is_shown_and_its_folder_keeps_its_name(
     assert [(entry["name"], Path(entry["folder"]).name) for entry in _recent(client)] == [
         ("Brain 6, left", "project")
     ]
+
+
+OWN = [*FOLDERS, HISTORY_FILE, PROJECT_FILE]
+
+
+@pytest.mark.parametrize(
+    ("project", "own"),
+    [
+        ("brain", ["."]),
+        ("raw", OWN),
+        (".", [name for name in OWN if name != "max"]),
+    ],
+    ids=["beside the images", "in the folder of the images", "around the folders of the images"],
+)
+def test_the_own_entries_of_a_project_leave_out_its_images_wherever_they_are(
+    client: Client, tmp_path: Path, project: str, own: list[str]
+) -> None:
+    lab = tmp_path / "lab"
+    images = write_folder(lab / "raw", ["s1.png"])
+    cells = write_folder(lab / "max", ["c1.png"])
+    folder = lab / project
+    Project.create(folder, images, detection_images=cells)
+
+    told = _result(client, "project.own_entries", {"folder": str(folder)})
+
+    assert told["folder"] == str(folder)
+    assert [os.path.relpath(entry, folder) for entry in told["entries"]] == own
 
 
 class TestSettings:
