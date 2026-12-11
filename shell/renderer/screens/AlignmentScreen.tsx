@@ -12,6 +12,7 @@ import { ViewerOverlay, ViewerPane } from "../components/Viewer.js";
 import { useNow } from "../frame/hooks.mjs";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { activityOf } from "../jobs-model.mjs";
+import { isInteractive } from "../key-target.mjs";
 import { createOutlineQueue } from "../outline-queue.mjs";
 import { projectHash } from "../projects-model.mjs";
 import { positionsHash, queued, runText } from "../run-model.mjs";
@@ -233,6 +234,10 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
         return;
       }
       if (event.key === " ") {
+        // A control with the focus is pressed by Space itself.
+        if (isInteractive(target)) {
+          return;
+        }
         event.preventDefault();
         void say("accepted");
       } else if (event.key === "f" || event.key === "F") {

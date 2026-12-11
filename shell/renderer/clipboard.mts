@@ -6,8 +6,7 @@
  * @returns Whether the clipboard took it.
  */
 export function copyText(text: string): boolean {
-  // The window is granted no permission, the one `navigator.clipboard` asks for
-  // among them, so the text is given to a copy the page starts itself.
+  // The main process denies the clipboard permission `navigator.clipboard` needs; a copy the page starts needs none.
   function give(event: ClipboardEvent): void {
     event.clipboardData?.setData("text/plain", text);
     event.preventDefault();
