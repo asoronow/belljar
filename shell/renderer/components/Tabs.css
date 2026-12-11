@@ -1,0 +1,33 @@
+.tabs__list {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--panel-line);
+}
+
+.tabs__tab {
+  min-height: var(--control);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-bottom-width: 3px;
+  border-radius: var(--corner) var(--corner) 0 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tabs__tab:hover {
+  color: var(--cream);
+}
+
+/* The tab that is shown is underlined and heavier as well as coloured. */
+.tabs__tab[data-state="active"] {
+  border-bottom-color: var(--amber);
+  color: var(--cream);
+  font-weight: 600;
+}
+
+.tabs__panel {
+  padding-top: 16px;
+}

@@ -1,4 +1,4 @@
-import type { InvokeOutcome, Params, ShellApi } from "../api.mjs";
+import type { InvokeOutcome, JobHandle, Params, ShellApi } from "../api.mjs";
 import {
   acceptAll,
   alignAgain,
@@ -268,7 +268,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
             variant: "primary",
             onPress: () => {
               bannerSlot.replaceChildren();
-              void shell.invoke("view.build_tiles", { folder: at, sections: [stem] }).then(() => {
+              void shell.run("view.build_tiles", { folder: at, sections: [stem] }).done.then(() => {
                 if (selected === stem && folder === at) {
                   void select(stem);
                 }
@@ -379,6 +379,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     const at = folder;
     const stem = selected;
     const request = alignAgain(at, stem);
+    let job: JobHandle | null = null;
     const banner = progressBanner({
       label: "Cancel",
       variant: "quiet",
@@ -387,7 +388,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
           aligning.cancelling = true;
           banner.taken();
           tellAligning();
-          void shell.invoke("shell.cancel", { method: ALIGN });
+          job?.cancel();
         }
       },
     });
@@ -396,7 +397,14 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     tellAligning();
     render();
     const ticking = setInterval(tellAligning, 1_000);
-    const outcome = await shell.invoke(ALIGN, request.run);
+    job = shell.run(ALIGN, request.run);
+    job.onProgress((told) => {
+      if (aligning !== null) {
+        aligning.run = runAfter(aligning.run, told, Date.now());
+        tellAligning();
+      }
+    });
+    const outcome = await job.done;
     clearInterval(ticking);
     aligning = null;
     const failed = outcome.ok ? (failedSections(outcome.result)[0]?.error ?? runError(outcome.result)) : null;
@@ -494,19 +502,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     const read = outcome.ok ? parseReview(outcome.result) : null;
     if (read === null) {
       bannerSlot.replaceChildren(
-        !outcome.ok && outcome.error.kind === "unknown-folder"
-          ? actionBanner({
-              tone: "warn",
-              text: "Open this project from Projects",
-              action: {
-                label: "Projects",
-                variant: "primary",
-                onPress: () => {
-                  window.location.hash = "#projects";
-                },
-              },
-            })
-          : noteBanner("fail", outcome.ok ? NOT_READ : failureSentence(outcome.error, NOT_READ)),
+        noteBanner("fail", outcome.ok ? NOT_READ : failureSentence(outcome.error, NOT_READ)),
       );
       return;
     }
@@ -558,13 +554,6 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     }
   });
   opacity.addEventListener("input", layOutlines);
-  shell.onProgress((told) => {
-    if (aligning !== null && told.method === ALIGN) {
-      aligning.run = runAfter(aligning.run, told, Date.now());
-      tellAligning();
-    }
-  });
-
   return {
     element,
     heading,

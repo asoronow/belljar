@@ -1,21 +1,16 @@
-import { isRecord, type Progress, type StepMethod } from "../api.mjs";
+import { isRecord, type JobProgress, type StepMethod } from "../api.mjs";
 import { alignmentHash } from "./alignment-model.mjs";
 import { OPTIONAL_STEPS, type ProjectStatus, type ReviewCount } from "./projects-model.mjs";
 import { formatElapsed, type Mark } from "./setup-model.mjs";
 
 /** The steps the window runs, in the order they are run. */
-export const RUN_STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"] as const;
+export const RUN_STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"] as const;
 export type RunStep = (typeof RUN_STEPS)[number];
 
-export const STEP_METHODS: Readonly<Record<RunStep, StepMethod>> = {
-  max_projection: "pipeline.max_projection",
-  sharpen: "pipeline.sharpen",
-  estimate: "pipeline.estimate",
-  align: "pipeline.align",
-  detect: "pipeline.detect",
-  count: "pipeline.count",
-  collate: "pipeline.collate",
-};
+/** The method of the server that runs a step. */
+export function stepMethod(step: RunStep): StepMethod {
+  return `pipeline.${step}`;
+}
 
 export type RowState = "done" | "ready" | "optional" | "needs" | "queued" | "running" | "failed" | "locked" | "absent";
 
@@ -41,9 +36,8 @@ export interface StepRow {
   readonly action: RowAction | null;
 }
 
-/** A step the window asked for and that is not answered yet. */
-export interface Running {
-  readonly step: RunStep;
+/** How far a run is, as its reports told it. */
+export interface Reported {
   /** False while the step waits behind another job of the server. */
   readonly started: boolean;
   readonly current: number;
@@ -53,6 +47,11 @@ export interface Running {
   readonly stage: string | null;
   /** When the section the step is at was begun, by the clock of the window. */
   readonly since: number;
+}
+
+/** A step the window asked for and that is not answered yet. */
+export interface Running extends Reported {
+  readonly step: RunStep;
 }
 
 /** A step asked for and not yet taken up. */
@@ -110,11 +109,10 @@ const ROWS: readonly RowSpec[] = [
   { key: "review", label: "Review alignment", kind: "review", images: ["alignment"], needs: ["align"] },
   { key: "detect", label: "Detect", kind: "step", images: ["detection"], needs: [] },
   { key: "count", label: "Count", kind: "step", images: [], needs: ["align", "detect"] },
-  { key: "collate", label: "Collate", kind: "step", images: [], needs: ["count"] },
 ];
 
 /** The steps that need the detection images: in a project that has none they are not run. */
-const OF_DETECTION: readonly string[] = ["sharpen", "detect", "count", "collate"];
+const OF_DETECTION: readonly string[] = ["sharpen", "detect", "count"];
 
 function isRunStep(key: string): key is RunStep {
   return RUN_STEPS.some((step) => step === key);
@@ -220,18 +218,18 @@ export function nextRow(rows: readonly StepRow[], settled: ReadonlySet<RunStep>)
 }
 
 /**
- * A step after a report of the server: the first report says it was taken
+ * A run after a report of the server: the first report says it was taken
  * up, one that names another section or count says that section was begun,
  * and one that names the same tells the stage its work is at.
  */
-export function runAfter(running: Running, progress: Progress, now: number): Running {
+export function runAfter<R extends Reported>(running: R, progress: JobProgress, now: number): R {
   if (progress.started) {
     return { ...running, started: true, since: now };
   }
   if (running.started && progress.section !== null && progress.section === running.section && progress.current === running.current) {
     return { ...running, total: progress.total, stage: progress.message };
   }
-  return { step: running.step, started: true, current: progress.current, total: progress.total, section: progress.section, stage: null, since: now };
+  return { ...running, started: true, current: progress.current, total: progress.total, section: progress.section, stage: null, since: now };
 }
 
 const DOING: Readonly<Record<RunStep, string>> = {
@@ -241,7 +239,6 @@ const DOING: Readonly<Record<RunStep, string>> = {
   align: "Aligning",
   detect: "Detecting",
   count: "Counting",
-  collate: "Collating",
 };
 
 /** What the banner tells of a step under way: what is done, which section of how many, and its name. */

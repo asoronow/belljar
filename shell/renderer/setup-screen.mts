@@ -4,6 +4,7 @@ import { actionBanner, noteBanner, panel, progressBanner, statusMark, tile, type
 import { createDefaultsPanel } from "./defaults-panel.mjs";
 import { el } from "./dom.mjs";
 import { createSetupController } from "./setup-controller.mjs";
+import type { SettingsStore } from "./stores/settings-store.mjs";
 import { formatBytes, viewOf, type BannerAction, type FileRow, type Mark } from "./setup-model.mjs";
 
 const WAITING: Mark = { tone: "plain", icon: "half", word: "WAITING" };
@@ -35,7 +36,7 @@ export interface Screen {
  * with whether the app lacks something it needs to run: null while that is
  * being found out.
  */
-export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark, needed: boolean | null) => void): Screen {
+export function createSetupScreen(shell: ShellApi, settings: SettingsStore, onSummary: (mark: Mark, needed: boolean | null) => void): Screen {
   let running: ProgressBanner | null = null;
   let runningCancel: string | null = null;
   let asked: string | null = null;
@@ -49,7 +50,7 @@ export function createSetupScreen(shell: ShellApi, onSummary: (mark: Mark, neede
   const atlasesPanel = createAtlasesPanel((range, action) => {
     controller.atlasAction(range, action);
   });
-  const defaultsPanel = createDefaultsPanel(shell);
+  const defaultsPanel = createDefaultsPanel(settings);
   const element = el(
     "div",
     { class: "screen" },

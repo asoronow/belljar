@@ -1,0 +1,78 @@
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 4px;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--tone-line);
+  border-radius: var(--corner);
+  background: var(--tone-surface);
+  box-shadow: var(--raised);
+}
+
+.step__name {
+  font-weight: 600;
+}
+
+.step__count {
+  min-height: 1.4em;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.step .button {
+  margin-top: auto;
+}
+
+.step__images {
+  display: flex;
+  gap: 4px;
+  min-height: 18px;
+}
+
+.step[data-state="locked"],
+.step[data-state="absent"] {
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dim);
+}
+
+.step[data-state="locked"] .mark,
+.step[data-state="absent"] .mark {
+  color: var(--dim);
+}
+
+/* The sections a run failed for */
+
+.failures {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.failures__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--row-line);
+}
+
+.failures__name {
+  color: var(--coral);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.failures__reason {
+  color: var(--muted);
+}

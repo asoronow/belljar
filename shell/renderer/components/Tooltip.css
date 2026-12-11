@@ -1,0 +1,10 @@
+.tooltip {
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--well);
+  box-shadow: var(--raised);
+  color: var(--cream);
+  font-size: 13px;
+}

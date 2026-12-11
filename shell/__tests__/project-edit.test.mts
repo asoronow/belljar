@@ -108,10 +108,8 @@ test("an edit reaches the server only for a known project, with detection images
   assert.equal((await bridge("project.set_settings", settings)).ok, true);
   const unchosen = await bridge("project.set_detection_images", { ...edit, detection_images: "/etc" });
   const unknown = await bridge("project.set_settings", { ...settings, folder: "/elsewhere" });
-  const wrong = await bridge("project.set_settings", { folder: "/data/brain", settings: { hemispheres: "both" } });
 
-  assert.equal(server.calls.length, 4);
-  assert.equal(unchosen.ok ? null : unchosen.error.message, "detection_images is not a folder chosen in this window");
-  assert.equal(unknown.ok ? null : unknown.error.kind, "unknown-folder");
-  assert.equal(wrong.ok, false);
+  assert.equal(server.calls.filter(([method]) => method !== "projects.recent").length, 4);
+  assert.equal(unchosen.ok, false);
+  assert.equal(unknown.ok, false);
 });

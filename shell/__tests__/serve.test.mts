@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { CONTENT_SECURITY_POLICY } from "../main/assets.mjs";
+import { CONTENT_SECURITY_POLICY, STYLE_NONCE_META, contentSecurityPolicy } from "../main/assets.mjs";
 import { createServe } from "../main/serve.mjs";
 import { tilesBase } from "../renderer/viewer-model.mjs";
 import { grayPng } from "./synthetic-pyramid.mjs";
@@ -39,7 +39,7 @@ before(async () => {
   await mkdir(join(renderer, "tiles", "plain", "s1", "0", "0"), { recursive: true });
   await writeFile(join(renderer, "tiles", "plain", "s1", "0", "0", "0_0.png"), "a file of the window");
   await writeFile(join(renderer, "tiles", "page.html"), "<p>a file of the window</p>");
-  await writeFile(join(renderer, "index.html"), "<!doctype html>");
+  await writeFile(join(renderer, "index.html"), `<!doctype html>${STYLE_NONCE_META}`);
   await writeFile(join(renderer, "app.mjs"), "export {};");
   serve = createServe({
     rendererRoot: renderer,
@@ -114,6 +114,18 @@ test("an address of the tiles path never reaches the files of the window", async
   }
   assert.equal((await get(`${ORIGIN}tiles/plain/s1/0/0/0_0.png`)).status, 404);
   assert.equal((await get(`${ORIGIN}tiles/page.html`)).status, 404);
+});
+
+test("a page is answered with a nonce of its own for styles, in its policy and in itself, and scripts stay its files alone", async () => {
+  const first = await get(ORIGIN);
+  const second = await get(ORIGIN);
+  const nonce = /<meta name="style-nonce" content="([A-Za-z0-9+/=]{20,})" \/>/.exec(await first.text())?.[1];
+
+  assert.ok(nonce !== undefined);
+  assert.equal(first.headers.get("content-security-policy"), contentSecurityPolicy(nonce));
+  assert.match(contentSecurityPolicy(nonce), /script-src 'self'; style-src 'self' 'nonce-[^']+';/);
+  assert.equal(contentSecurityPolicy(nonce).includes("unsafe"), false);
+  assert.notEqual(second.headers.get("content-security-policy"), first.headers.get("content-security-policy"));
 });
 
 test("a file of the window is answered with its type and the policy of the window", async () => {

@@ -1,0 +1,21 @@
+/* The way back to the project: a link before the title, apart from the actions. */
+
+.way-back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--control);
+  padding: 0 14px;
+  border: 1px solid var(--blue);
+  border-radius: var(--corner);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.way-back:hover {
+  background: var(--blue-surface);
+  color: var(--cream);
+}

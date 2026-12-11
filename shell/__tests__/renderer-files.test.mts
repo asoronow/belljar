@@ -38,7 +38,7 @@ test("the page loads only files the window is served, and nothing inline", async
 });
 
 test("every stylesheet loads only files the window is served", async () => {
-  for (const sheet of await filesUnder(join(RENDERER, "styles"), ".css")) {
+  for (const sheet of await filesUnder(RENDERER, ".css")) {
     const source = await readFile(sheet, "utf8");
     await assertServed(urlOf(sheet), references(source, /url\(\s*["']?([^"')]+)["']?\s*\)/g));
   }
@@ -62,10 +62,11 @@ function rule(sheet: string, selector: string): string {
 
 test("the focus ring has an outline for forced colours to paint, and no rule takes it from a control", async () => {
   const base = await readFile(join(RENDERER, "styles", "base.css"), "utf8");
-  const components = await readFile(join(RENDERER, "styles", "components.css"), "utf8");
+  const sheets = (await filesUnder(RENDERER, ".css")).filter((sheet) => !sheet.endsWith("app.css")).sort();
+  const written = (await Promise.all(sheets.map((sheet) => readFile(sheet, "utf8")))).join("\n");
 
   assert.match(rule(base, "\n:focus-visible"), /outline: 2px solid transparent;/);
-  const removals = [...`${base}\n${components}`.matchAll(/([^{}]+)\{[^}]*outline: (?:none|0);/g)].map((match) =>
+  const removals = [...written.matchAll(/([^{}]+)\{[^}]*outline: (?:none|0);/g)].map((match) =>
     (match[1] ?? "").replace(/\/\*[^]*?\*\//g, "").trim(),
   );
   assert.deepEqual(removals, [".screen__heading:focus,\n.screen__heading:focus-visible"]);

@@ -1,0 +1,77 @@
+.field[hidden],
+.choices[hidden] {
+  display: none;
+}
+
+.path,
+.input {
+  min-height: var(--control);
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--well);
+  box-shadow: var(--recessed);
+  color: var(--cream);
+  font-family: var(--font-mono);
+}
+
+.path {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.path[data-empty] {
+  color: var(--dim);
+}
+
+.input {
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+.input--number {
+  width: 110px;
+}
+
+.input::placeholder {
+  color: var(--dim);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--coral);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.field__label {
+  font-weight: 600;
+}
+
+.field__inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field__unit {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.field-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 16px;
+}

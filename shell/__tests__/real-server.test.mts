@@ -9,8 +9,9 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import type { InvokeOutcome, Progress } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import type { InvokeOutcome } from "../api.mjs";
+import type { Progress } from "./flow-bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { serverCommand } from "../main/server-command.mjs";
 import { readTileMeta } from "../main/tiles.mjs";
@@ -71,9 +72,8 @@ before(async () => {
 
   const made = new RpcClient(command);
   client = made;
-  made.on("progress", (told) => progress.push(told));
   const chosen = [images, project];
-  const built: Bridge = createBridge({
+  const built: Bridge = flowBridge({
     request: (method, params, options) => made.request(method, params, options),
     cancel: (id) => made.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -83,6 +83,7 @@ before(async () => {
     readTileMeta: (folder, stem) => readTileMeta(folder, stem, (asked) => built.knowsFolder(asked)),
   });
   bridge = built;
+  built.on("progress", (told) => progress.push(told));
   made.start();
   while (made.status !== "ready") {
     const [status] = await once(made, "status");

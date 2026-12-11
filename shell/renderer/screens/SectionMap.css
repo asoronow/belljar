@@ -1,0 +1,101 @@
+/* Sections of a project */
+
+.cell-map {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cell-map__cells {
+  --cell: 24px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--cell));
+  gap: 3px;
+}
+
+.cell-map__cells[data-density="close"] {
+  --cell: 16px;
+  gap: 2px;
+}
+
+.cell-map__cells[data-density="dense"] {
+  --cell: 12px;
+  gap: 2px;
+}
+
+.cell-map__cell {
+  display: block;
+  width: var(--cell, 12px);
+  height: var(--cell, 12px);
+  box-sizing: border-box;
+  border: 1px solid var(--quiet-line);
+  border-radius: 1px;
+  background: var(--well);
+}
+
+.cell-map__cell[data-state="done"] {
+  border-color: var(--teal);
+  background: var(--teal);
+}
+
+.cell-map__cell[data-state="running"] {
+  border-color: var(--blue);
+  background: var(--blue);
+  box-shadow: 0 0 0 2px var(--blue-tint);
+}
+
+/* Half filled and hatched, so that the states are told apart without the colour. */
+.cell-map__cell[data-state="partial"] {
+  border-color: var(--cream);
+  background: linear-gradient(90deg, var(--cream) 50%, var(--well) 50%);
+}
+
+.cell-map__cell[data-state="review"] {
+  border-color: var(--amber);
+  background: linear-gradient(135deg, var(--amber) 50%, var(--well) 50%);
+}
+
+.cell-map__cell[data-state="flagged"] {
+  border-color: var(--amber);
+  background: repeating-linear-gradient(90deg, var(--amber) 0 3px, var(--well) 3px 6px);
+}
+
+.cell-map__cell[data-state="failed"] {
+  border-color: var(--coral);
+  background: repeating-linear-gradient(135deg, var(--coral) 0 3px, var(--well) 3px 6px);
+}
+
+.cell-map__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.cell-map__name {
+  min-width: 0;
+  min-height: 15px;
+  color: var(--cream);
+  overflow-wrap: anywhere;
+}
+
+.cell-map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cell-map__legend li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}

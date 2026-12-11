@@ -1,22 +1,42 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 
-import { CHANNELS, type InvokeOutcome, type Progress, type ShellApi, type StampedStatus } from "../api.mjs";
+import { CHANNELS, type InvokeOutcome, type JobProgress, type ProgressFrame, type ShellApi, type StampedStatus } from "../api.mjs";
+
+type ProgressListener = (progress: JobProgress) => void;
+
+/** The listeners of each run that has not ended, by its token. */
+const runs = new Map<string, Set<ProgressListener>>();
+
+ipcRenderer.on(CHANNELS.progress, (_event: IpcRendererEvent, frame: ProgressFrame): void => {
+  const { token, ...progress } = frame;
+  for (const listener of runs.get(token) ?? []) {
+    listener(progress);
+  }
+});
 
 const api: ShellApi = {
-  invoke(method, params): Promise<InvokeOutcome> {
+  invoke(method, params) {
     return ipcRenderer.invoke(CHANNELS.invoke, method, params);
   },
-  onProgress(listener) {
-    let subscribed = true;
-    const forward = (_event: IpcRendererEvent, progress: Progress): void => {
-      if (subscribed) {
-        listener(progress);
-      }
-    };
-    ipcRenderer.on(CHANNELS.progress, forward);
-    return () => {
-      subscribed = false;
-      ipcRenderer.removeListener(CHANNELS.progress, forward);
+  run(method, params) {
+    const id = crypto.randomUUID();
+    const listeners = new Set<ProgressListener>();
+    runs.set(id, listeners);
+    const done: Promise<InvokeOutcome> = ipcRenderer.invoke(CHANNELS.run, id, method, params).finally(() => {
+      runs.delete(id);
+    });
+    return {
+      id,
+      done,
+      onProgress(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      cancel() {
+        void ipcRenderer.invoke(CHANNELS.cancel, id);
+      },
     };
   },
   onServerState(listener) {
