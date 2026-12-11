@@ -48,7 +48,7 @@ DECIMALS = 4
 def mean_by_structure(
     annotation: NDArray[np.integer], nissl: NDArray[np.integer]
 ) -> dict[int, float]:
-    """The mean of ``nissl`` over the voxels of every id of ``annotation`` but 0.
+    """Compute the mean of ``nissl`` over the voxels of every id of ``annotation`` but 0.
 
     Args:
         annotation: Structure id of every voxel.
@@ -86,7 +86,7 @@ def mean_by_structure(
 
 
 def table_text(means: dict[int, float]) -> str:
-    """The table as the data file of the package holds it."""
+    """Format the table as the data file of the package holds it."""
     return json.dumps({str(structure_id): mean for structure_id, mean in means.items()}, indent=0)
 
 
@@ -108,6 +108,7 @@ def check_registered(path: Path, file: AtlasFile) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line of the measurement."""
     parser = argparse.ArgumentParser(
         description="Measure the mean Nissl intensity of every structure of the adult atlas."
     )
@@ -127,6 +128,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Measure the two volumes and write the table.
+
+    Returns:
+        The exit code: 1 when a file is refused or cannot be read, or the
+        volumes are not on the same grid, otherwise 0.
+    """
     args = parse_args(argv)
     try:
         if not args.any_file:
