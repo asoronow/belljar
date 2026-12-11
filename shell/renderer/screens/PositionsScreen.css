@@ -101,7 +101,11 @@
 }
 
 .position-pane__label {
-  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--panel-line);
   background: var(--band);
   color: var(--band-text);
@@ -110,12 +114,97 @@
   letter-spacing: 0.12em;
 }
 
-.position-pane__atlas {
+.position-pane__label .button {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.position-pane__label .button[aria-pressed="true"] {
+  border-color: var(--amber);
+  box-shadow: inset 0 -3px 0 var(--amber);
+}
+
+.position-pane__slice {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  width: 100%;
-  object-fit: contain;
   background: #000;
+}
+
+/* The layer the mask is painted on lies over the slice at the same size and fit. */
+.position-pane__atlas,
+.position-pane__mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.position-pane__mask {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.position-pane__mask[data-paints] {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* While the mask is painted, the atlas has the row of the panes to itself. */
+.positions__panes[data-masking] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.positions__panes[data-masking] > .position-pane:first-child {
+  display: none;
+}
+
+.mask-bar {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 16px;
+  color: var(--cream);
+  font-family: var(--font-text);
+  font-size: 13px;
+  letter-spacing: normal;
+}
+
+.position-pane__label .key-legend {
+  margin-right: 16px;
+}
+
+.mask-bar__brush {
+  flex: 0 1 280px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mask-bar__brush .slider {
+  min-width: 0;
+}
+
+.mask-bar__value {
+  flex: none;
+  width: 56px;
+  font-family: var(--font-mono);
+}
+
+.mask-bar__note {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.mask-bar__note:empty {
+  display: none;
 }
 
 .position-pane__note {

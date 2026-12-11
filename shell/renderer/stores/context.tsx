@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 
 import type { AppState, AppStore } from "./app-store.mjs";
 import type { JobsState, JobsStore } from "./jobs-store.mjs";
+import type { MaskState } from "./mask-store.mjs";
 import type { ProjectFormState, ProjectFormStore } from "./project-form-store.mjs";
 import type { PositionsState, PositionsStore } from "./positions-store.mjs";
 import type { ProjectsState, ProjectsStore } from "./projects-store.mjs";
@@ -85,6 +86,11 @@ export function useProjectForm<Picked>(editing: boolean, selector: (state: Proje
 /** Read from the review of positions; the component is drawn again when what the selector picks changes. */
 export function usePositions<Picked>(selector: (state: PositionsState) => Picked): Picked {
   return useStore(useStores().positions, selector);
+}
+
+/** Read from the masks of the review of positions; the component is drawn again when what the selector picks changes. */
+export function useMask<Picked>(selector: (state: MaskState) => Picked): Picked {
+  return useStore(useStores().positions.mask, selector);
 }
 
 /** Read from the step settings dialog; the component is drawn again when what the selector picks changes. */

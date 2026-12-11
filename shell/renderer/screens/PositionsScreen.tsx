@@ -1,4 +1,5 @@
-import { useEffect, type ReactElement } from "react";
+import { motion } from "motion/react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import { BackLink } from "../components/BackLink.js";
 import { Banner, BannerSlot } from "../components/Banner.js";
@@ -13,6 +14,7 @@ import {
   angleText,
   isUnaccepted,
   keyMove,
+  movedText,
   REGION_CHOICES,
   withAngle,
   withAp,
@@ -21,12 +23,14 @@ import {
   type Axis,
 } from "../positions-model.mjs";
 import { projectHash } from "../projects-model.mjs";
-import { usePositions } from "../stores/context.js";
+import { useMask, usePositions } from "../stores/context.js";
+import { unsavedMasks } from "../stores/mask-store.mjs";
 import { isUnsaved } from "../stores/positions-store.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { PositionDial } from "./PositionDial.js";
 import { PositionList } from "./PositionList.js";
 import { AtlasPane, SectionPane, type PaneKeeper } from "./PositionPanes.js";
+import { PredictionDialog } from "./PredictionDialog.js";
 import "./PositionsScreen.css";
 
 const KEYS: readonly KeyHint[] = [
@@ -36,7 +40,12 @@ const KEYS: readonly KeyHint[] = [
 ];
 
 /** The controls that answer the keys of the screen themselves while they have the focus. */
-const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], .viewer';
+const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .viewer';
+
+/** The controls Space presses while they have the focus; the arrows are not theirs. */
+const PRESSED = "button, a[href]";
+
+const FADE = { duration: 0.12 } as const;
 
 const planeText = (value: number): string => String(Math.round(value));
 
@@ -52,6 +61,10 @@ export interface PositionsScreenProps {
  * The sections of a project beside the plane of the atlas each is thought to
  * be cut at, where the position along the brain, the two angles of the cut
  * and the part of the brain shown are corrected, and each section accepted.
+ * The sections not yet accepted are predicted from the accepted ones in a
+ * dialog, and a mask is painted on the plane of a section. While the mask
+ * is painted the plane has the room of the dials and of the image of the
+ * section; the keys of the screen stay.
  */
 export function PositionsScreen({ folder, keeper }: PositionsScreenProps): ReactElement {
   const held = usePositions((state) => state.folder);
@@ -69,10 +82,21 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const accept = usePositions((state) => state.accept);
   const move = usePositions((state) => state.move);
   const holdLeave = usePositions((state) => state.holdLeave);
+  const moved = usePositions((state) => state.moved);
+  const masks = useMask((state) => state.saved);
+  const masksUnsaved = useMask((state) => unsavedMasks(state).length > 0);
+  const maskFailure = useMask((state) => state.failure);
+  const masking = useMask((state) => state.tool);
+  const maskSaving = useMask((state) => state.saving);
+  const saveMasks = useMask((state) => state.save);
+  const [predicting, setPredicting] = useState(false);
 
   const loaded = held === folder && saved !== null && now !== null;
   const position = loaded ? now.sections[selected] : undefined;
-  const dirty = loaded && isUnsaved({ saved, now });
+  const dirty = loaded && (isUnsaved({ saved, now }) || masksUnsaved);
+  const told = failure ?? maskFailure;
+  // A stroke begun under the pointer must not move the slice: while the mask is painted its own Save tells of it.
+  const unsavedTold = loaded && (isUnsaved({ saved, now }) || (masksUnsaved && (!masking || leaving)));
 
   useEffect(() => {
     void open(folder);
@@ -86,7 +110,11 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
     }
     const onKey = (event: KeyboardEvent): void => {
       const { target } = event;
-      if (event.altKey || event.ctrlKey || event.metaKey || (target instanceof Element && target.closest(OWN_KEYS) !== null)) {
+      const focused = target instanceof Element ? target : null;
+      if (event.altKey || event.ctrlKey || event.metaKey || focused?.closest(OWN_KEYS) != null) {
+        return;
+      }
+      if (event.key === " " && focused?.closest(PRESSED) != null) {
         return;
       }
       const asked = keyMove(event.key);
@@ -131,6 +159,15 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
         </div>
         <Button
           variant="quiet"
+          disabled={!loaded}
+          onPress={() => {
+            setPredicting(true);
+          }}
+        >
+          Prediction
+        </Button>
+        <Button
+          variant="quiet"
           disabled={!loaded || selected === 0}
           onPress={() => {
             select(selected - 1);
@@ -159,16 +196,23 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
         </Button>
       </div>
       <BannerSlot>
-        {failure !== null ? (
-          <Banner key="failure" kind="error" text={failure} />
-        ) : dirty ? (
+        {told !== null ? (
+          <Banner key="failure" kind="error" text={told} />
+        ) : unsavedTold ? (
           <Banner key="unsaved" kind="warning" text="Unsaved changes">
+            {masksUnsaved && !masking ? (
+              <Button variant="quiet" disabled={maskSaving} onPress={() => void saveMasks()}>
+                Save mask
+              </Button>
+            ) : null}
             {leaving ? (
               <Button variant="quiet" href={projectHash(folder)}>
                 Leave without saving
               </Button>
             ) : null}
           </Banner>
+        ) : moved !== null ? (
+          <Banner key="moved" kind="good" text={movedText(moved)} />
         ) : loaded && allAccepted(now) ? (
           <Banner key="done" kind="good" text="All positions accepted">
             <Button variant="primary" href={projectHash(folder)}>
@@ -180,49 +224,59 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       {!loaded || position === undefined ? null : (
         <div className="positions">
           <div className="positions__main">
-            <div className="positions__controls">
-              <PositionDial
-                label="Front to back"
-                value={position.ap}
-                range={now.apRange}
-                step={1}
-                show={planeText}
-                onChange={(value) => {
-                  edit((positions, at) => withAp(positions, at, value));
-                }}
-              />
-              {angle("Tilt left to right", "angleY")}
-              {angle("Tilt top to bottom", "angleX")}
-              <div className="dial dial--check">
-                <Checkbox
-                  label="Same angles for all sections"
-                  checked={position.linked}
-                  onChange={(linked) => {
-                    edit((positions, at) => withLinked(positions, at, linked));
+            {masking ? null : (
+              <motion.div className="positions__controls" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={FADE}>
+                <PositionDial
+                  label="Front to back"
+                  value={position.ap}
+                  range={now.apRange}
+                  step={1}
+                  show={planeText}
+                  onChange={(value) => {
+                    edit((positions, at) => withAp(positions, at, value));
                   }}
                 />
-                <span id="positions-region" className="visually-hidden">
-                  Part of the brain in the section
-                </span>
-                <SegmentedChoice
-                  labelledBy="positions-region"
-                  options={REGION_CHOICES}
-                  value={position.region}
-                  onChange={(region) => {
-                    edit((positions, at) => withRegion(positions, at, region));
-                  }}
-                />
-                <KeyLegend hints={KEYS} />
-              </div>
-            </div>
-            <div className="positions__panes">
+                {angle("Tilt left to right", "angleY")}
+                {angle("Tilt top to bottom", "angleX")}
+                <div className="dial dial--check">
+                  <Checkbox
+                    label="Same angles for all sections"
+                    checked={position.linked}
+                    onChange={(linked) => {
+                      edit((positions, at) => withLinked(positions, at, linked));
+                    }}
+                  />
+                  <span id="positions-region" className="visually-hidden">
+                    Part of the brain in the section
+                  </span>
+                  <SegmentedChoice
+                    labelledBy="positions-region"
+                    options={REGION_CHOICES}
+                    value={position.region}
+                    onChange={(region) => {
+                      edit((positions, at) => withRegion(positions, at, region));
+                    }}
+                  />
+                  <KeyLegend hints={KEYS} />
+                </div>
+              </motion.div>
+            )}
+            <div className="positions__panes" data-masking={masking ? "" : undefined}>
               <SectionPane keeper={keeper} folder={folder} stem={position.section} />
-              <AtlasPane slice={slice} />
+              <AtlasPane slice={slice} section={position.section}>
+                <KeyLegend hints={KEYS} />
+              </AtlasPane>
             </div>
           </div>
-          <PositionList saved={saved} now={now} selected={selected} onSelect={select} />
+          <PositionList saved={saved} now={now} masks={masks} selected={selected} onSelect={select} />
         </div>
       )}
+      <PredictionDialog
+        open={predicting}
+        onClose={() => {
+          setPredicting(false);
+        }}
+      />
     </div>
   );
 }
