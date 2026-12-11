@@ -1,0 +1,15 @@
+/* The bar between a viewer and the row of sections under it */
+
+.row-divider {
+  flex: none;
+  height: 10px;
+  margin: -4px 0;
+  border-radius: var(--corner);
+  cursor: row-resize;
+  touch-action: none;
+  background: linear-gradient(var(--panel-line), var(--panel-line)) center / 48px 2px no-repeat;
+}
+
+.row-divider:hover {
+  background-color: var(--quiet);
+}

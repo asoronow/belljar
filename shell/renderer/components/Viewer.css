@@ -1,0 +1,75 @@
+/* The image viewer of a section */
+
+.viewer-host {
+  display: contents;
+}
+
+.viewer {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--well);
+  box-shadow: var(--recessed);
+}
+
+.viewer__stage,
+.viewer__overlays {
+  position: absolute;
+  inset: 0;
+}
+
+.viewer__stage .openseadragon-canvas {
+  cursor: grab;
+}
+
+.viewer__stage .openseadragon-canvas:active {
+  cursor: grabbing;
+}
+
+.viewer__stage .openseadragon-canvas:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--cream);
+}
+
+.viewer__overlays {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.viewer__overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.viewer__tools {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--panel-line);
+  border-radius: var(--corner);
+  background: var(--panel);
+  box-shadow: var(--raised);
+}
+
+.viewer__tool {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--quiet-line);
+  border-radius: var(--corner);
+  background: var(--quiet);
+  color: var(--cream);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.viewer__tool:hover {
+  border-color: var(--muted);
+}

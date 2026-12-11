@@ -100,6 +100,8 @@ export interface Viewer {
   onView(listener: (view: View) => void): Unsubscribe;
   onPointer(listener: (report: PointerReport) => void): Unsubscribe;
   onTiles(listener: (report: TilesReport) => void): Unsubscribe;
+  /** Let go of the tiles, the overlays, the listeners and the drawing of the library; the viewer is not used after. */
+  destroy(): void;
 }
 
 let made = 0;
@@ -769,6 +771,19 @@ export function createViewer(options: ViewerOptions): Viewer {
     onView: (listener) => viewListeners.add(listener),
     onPointer: (listener) => pointerListeners.add(listener),
     onTiles: (listener) => tilesListeners.add(listener),
+    destroy() {
+      api.setSource(null);
+      for (const laid of overlays.values()) {
+        laid.canvas.remove();
+      }
+      overlays.clear();
+      viewListeners.clear();
+      pointerListeners.clear();
+      tilesListeners.clear();
+      stopRatioWatch?.();
+      drawn?.destroy();
+      drawn = null;
+    },
   };
 
   element.append(
