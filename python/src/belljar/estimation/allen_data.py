@@ -5,11 +5,12 @@ Institute Brain Atlas API, computes 9-value anchoring labels from the provided
 alignment transforms, and scores dataset quality for training filtering.
 
 Allen API reference:
-  - RMA: https://api.brain-map.org/api/v2/data
-  - SectionDataSet: product_id=1 (ISH), plane_of_section=coronal
-  - Alignment2d: image -> section (tvr_00..tvr_11, 3x4 affine)
-  - Alignment3d: section -> CCFv3 (trv_00..trv_11, 3x4 affine)
-  - CCFv3 dimensions at 25um: 528 AP x 320 DV x 456 ML
+
+- RMA: https://api.brain-map.org/api/v2/data
+- SectionDataSet: product_id=1 (ISH), plane_of_section=coronal
+- Alignment2d: image -> section (tvr_00..tvr_11, 3x4 affine)
+- Alignment3d: section -> CCFv3 (trv_00..trv_11, 3x4 affine)
+- CCFv3 dimensions at 25um: 528 AP x 320 DV x 456 ML
 """
 
 from __future__ import annotations
@@ -31,7 +32,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Allen Brain Atlas API base URL
 ALLEN_API_BASE = "https://api.brain-map.org/api/v2/data"
 
 # CCFv3 reference dimensions at 25um resolution
@@ -39,10 +39,10 @@ CCF_AP = 528   # Anterior-Posterior
 CCF_DV = 320   # Dorsal-Ventral
 CCF_ML = 456   # Medial-Lateral
 
-# Default rate limit between API calls (seconds)
+# Seconds between API calls
 DEFAULT_RATE_LIMIT = 0.5
 
-# Default image downsample level (4 = ~16x smaller)
+# Each level halves both sides of the image.
 DEFAULT_DOWNSAMPLE = 4
 
 # Rows returned per API page
@@ -57,7 +57,7 @@ def _api_get(url: str, rate_limit: float = DEFAULT_RATE_LIMIT) -> dict:
         rate_limit: Seconds to sleep after the request.
 
     Returns:
-        Parsed JSON response dict.
+        The parsed JSON response.
 
     Raises:
         urllib.error.URLError: On network errors.
@@ -95,7 +95,7 @@ def query_allen_experiments(
         max_rows: Maximum total experiments to fetch (None=all).
 
     Returns:
-        List of experiment dicts from the API.
+        The experiments as the API describes them, failed ones left out.
     """
     experiments: list[dict] = []
     offset = 0
@@ -126,7 +126,6 @@ def query_allen_experiments(
             experiments = experiments[:max_rows]
             break
 
-        # If we got fewer than a full page, we're done
         if len(rows) < _PAGE_SIZE:
             break
 
@@ -138,10 +137,12 @@ def get_section_images(experiment: dict) -> list[dict]:
     """Extract section images with alignment data from an experiment dict.
 
     Args:
-        experiment: A single experiment dict from query_allen_experiments().
+        experiment: A single experiment dict from
+            `belljar.estimation.allen_data.query_allen_experiments`.
 
     Returns:
-        List of section image dicts, each containing alignment2d data.
+        The section images of the experiment, each with its alignment2d data;
+        empty if the experiment has none.
     """
     return experiment.get("section_images", [])
 
@@ -150,7 +151,7 @@ def _parse_alignment_matrix(alignment: dict, prefix: str) -> NDArray | None:
     """Parse a 3x4 affine matrix from Allen alignment fields.
 
     The Allen API stores affine transforms as flat fields named
-    {prefix}_00, {prefix}_01, ..., {prefix}_11 representing a 3x4 matrix.
+    ``{prefix}_00``, ``{prefix}_01``, ..., ``{prefix}_11`` representing a 3x4 matrix.
 
     Args:
         alignment: Dict with alignment fields.
@@ -179,13 +180,15 @@ def compose_alignment_transforms(
     """Compose 2D and 3D alignment transforms to compute anchoring labels.
 
     Transforms the image center and offset points through the 2D->3D chain
-    to produce a 9-value anchoring vector [ox, oy, oz, ux, uy, uz, vx, vy, vz]
-    normalized to [0, 1] based on CCFv3 dimensions.
+    to produce a 9-value anchoring vector ``[ox, oy, oz, ux, uy, uz, vx, vy, vz]``
+    divided by the CCFv3 dimensions:
 
-    The pipeline:
-        1. Image pixel -> Section coords (Alignment2d: tvr_* fields)
-        2. Section coords -> CCFv3 reference space (Alignment3d: trv_* fields)
-        3. Normalize by CCFv3 dimensions
+    1. Image pixel -> section coordinates (Alignment2d: ``tvr_*`` fields).
+    2. Section coordinates -> CCFv3 reference space (Alignment3d: ``trv_*`` fields).
+    3. Division by the CCFv3 dimensions.
+
+    The origin is the image center; u and v are the offsets of the points half
+    the shorter image side to its right and below it.
 
     Args:
         section: Section image dict with alignment2d.
@@ -194,10 +197,8 @@ def compose_alignment_transforms(
         image_height: Height of section image in pixels (at native resolution).
 
     Returns:
-        9-element array [ox,oy,oz, ux,uy,uz, vx,vy,vz] normalized to [0,1],
-        or None if alignment data is missing.
+        The 9-value anchoring vector, or None if alignment data is missing.
     """
-    # Parse 2D alignment (image -> section)
     alignment2d = section.get("alignment2d")
     if alignment2d is None:
         return None
@@ -206,7 +207,6 @@ def compose_alignment_transforms(
     if mat_2d is None:
         return None
 
-    # Parse 3D alignment (section -> CCFv3)
     alignment3d = experiment.get("alignment3d")
     if alignment3d is None:
         return None
@@ -217,30 +217,24 @@ def compose_alignment_transforms(
 
     def transform_point_2d_to_3d(px: float, py: float) -> NDArray:
         """Transform a 2D image pixel through 2D->3D chain."""
-        # 2D affine: (x, y) -> (sx, sy) in section space
         pt_2d = np.array([px, py, 1.0])
         section_pt = mat_2d @ np.array([pt_2d[0], pt_2d[1], 0.0, 1.0])
 
-        # 3D affine: (sx, sy, 0) -> (ap, dv, ml) in CCFv3 space
         section_3d = np.array([section_pt[0], section_pt[1], section_pt[2], 1.0])
         ccf_pt = mat_3d @ section_3d
 
         return ccf_pt
 
-    # Origin: center of image
     cx, cy = image_width / 2.0, image_height / 2.0
     origin = transform_point_2d_to_3d(cx, cy)
 
-    # U vector: horizontal offset (width direction)
     offset = min(image_width, image_height) / 2.0
     p_right = transform_point_2d_to_3d(cx + offset, cy)
     u_vec = p_right - origin
 
-    # V vector: vertical offset (height direction)
     p_down = transform_point_2d_to_3d(cx, cy + offset)
     v_vec = p_down - origin
 
-    # Normalize to [0, 1] based on CCFv3 dimensions
     dims = np.array([CCF_ML, CCF_DV, CCF_AP], dtype=np.float64)
     origin_norm = origin / dims
     u_norm = u_vec / dims
@@ -253,13 +247,20 @@ def compose_alignment_transforms(
 def assess_experiment_quality(sections: list[dict], experiment: dict) -> float:
     """Score an experiment's data quality from 0 to 1.
 
-    Evaluates three criteria:
-        1. AP monotonicity: are sections ordered by increasing AP position?
-        2. Angle variance: are consecutive section angles consistent (< 5 deg)?
-        3. AP coverage: what fraction of the atlas AP range is covered?
+    Combines three criteria, weighted 0.4, 0.3 and 0.3:
+
+    1. AP monotonicity: the share of consecutive sections whose AP position
+       moves in the prevailing direction.
+    2. Angle consistency: the mean angle between the planes of consecutive
+       sections, 1 at one degree or less and 0 at ten degrees or more.
+    3. AP coverage: the fraction of the atlas AP range that is covered.
+
+    An experiment with fewer than three sections that have alignment data
+    scores 0.
 
     Args:
-        sections: Section image dicts from get_section_images().
+        sections: Section image dicts from
+            `belljar.estimation.allen_data.get_section_images`.
         experiment: Parent experiment dict with alignment3d.
 
     Returns:
@@ -268,7 +269,6 @@ def assess_experiment_quality(sections: list[dict], experiment: dict) -> float:
     if len(sections) < 3:
         return 0.0
 
-    # Compute anchoring vectors for all sections
     anchorings = []
     for section in sections:
         anch = compose_alignment_transforms(section, experiment)
@@ -280,26 +280,22 @@ def assess_experiment_quality(sections: list[dict], experiment: dict) -> float:
 
     anchorings_arr = np.array(anchorings)
 
-    # Extract AP positions (oz = index 2)
+    # oz, the AP position, is index 2 of an anchoring vector.
     ap_positions = anchorings_arr[:, 2]
 
-    # 1. Monotonicity score: fraction of consecutive pairs that are in order
     diffs = np.diff(ap_positions)
     if len(diffs) == 0:
         monotonicity = 0.0
     else:
-        # Count pairs that are monotonically increasing (or decreasing)
         increasing = np.sum(diffs > 0)
         decreasing = np.sum(diffs < 0)
         monotonicity = max(increasing, decreasing) / len(diffs)
 
-    # 2. Angle variance score: compute angles between consecutive section planes
     u_vecs = anchorings_arr[:, 3:6]
     v_vecs = anchorings_arr[:, 6:9]
 
     angle_diffs = []
     for i in range(len(anchorings_arr) - 1):
-        # Normal of each plane
         n1 = np.cross(u_vecs[i], v_vecs[i])
         n2 = np.cross(u_vecs[i + 1], v_vecs[i + 1])
         norm1 = np.linalg.norm(n1)
@@ -311,16 +307,13 @@ def assess_experiment_quality(sections: list[dict], experiment: dict) -> float:
 
     if angle_diffs:
         mean_angle_diff = np.mean(angle_diffs)
-        # Score: 1.0 if mean angle < 1 deg, 0.0 if > 10 deg
         angle_score = float(np.clip(1.0 - (mean_angle_diff - 1.0) / 9.0, 0.0, 1.0))
     else:
         angle_score = 0.0
 
-    # 3. AP coverage score: fraction of [0, 1] range covered
     ap_range = float(ap_positions.max() - ap_positions.min())
     coverage = float(np.clip(ap_range, 0.0, 1.0))
 
-    # Weighted combination
     score = 0.4 * monotonicity + 0.3 * angle_score + 0.3 * coverage
     return float(np.clip(score, 0.0, 1.0))
 
@@ -367,20 +360,19 @@ def assess_batch_quality(
     data_dir: Path,
     model_path: Path | None = None,
 ) -> dict:
-    """Run automated quality checks on downloaded Allen data.
+    """Score every downloaded experiment from the anchoring labels in its saved metadata.
 
-    Stage 1 (automated): Re-scores experiments using monotonicity, angle
-    variance, and AP coverage metrics from the saved metadata.
-
-    Stage 2 (model-assisted, optional): If model_path is provided, runs
-    inference and compares predictions vs Allen labels.
+    The score of an experiment is the mean of its AP monotonicity and its AP
+    coverage; one with fewer than three labelled sections scores 0.
 
     Args:
         data_dir: Directory containing downloaded experiments with metadata.pkl.
-        model_path: Optional path to trained model for cross-validation.
+        model_path: Not read.
 
     Returns:
-        Dict with quality assessment results per experiment.
+        Under ``experiments``, the score and its parts for each experiment id;
+        ``mean_score``, ``median_score`` and ``n_experiments`` when any
+        experiment was scored; ``error`` when there is no metadata.pkl.
     """
     metadata_path = data_dir / "metadata.pkl"
     if not metadata_path.exists():
@@ -397,7 +389,6 @@ def assess_batch_quality(
         if not exp_sections:
             continue
 
-        # Collect anchoring vectors for this experiment
         anchorings = []
         for _sec_id, sec_meta in sorted(exp_sections.items()):
             anch = sec_meta.get("anchoring")
@@ -411,13 +402,11 @@ def assess_batch_quality(
         anchorings_arr = np.array(anchorings)
         ap_positions = anchorings_arr[:, 2]
 
-        # Monotonicity
         diffs = np.diff(ap_positions)
         increasing = np.sum(diffs > 0)
         decreasing = np.sum(diffs < 0)
         monotonicity = max(increasing, decreasing) / len(diffs) if len(diffs) > 0 else 0.0
 
-        # AP coverage
         ap_range = float(ap_positions.max() - ap_positions.min())
         coverage = float(np.clip(ap_range, 0.0, 1.0))
 
@@ -449,7 +438,7 @@ def filter_by_quality(
         min_score: Minimum quality score to accept.
 
     Returns:
-        Tuple of (accepted_experiment_ids, rejected_experiment_ids).
+        The ids of the accepted experiments, then those of the rejected ones.
     """
     quality = assess_batch_quality(data_dir)
     experiments = quality.get("experiments", {})

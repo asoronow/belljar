@@ -1,8 +1,8 @@
 """Training datasets for the slice position estimator.
 
 Provides datasets for both synthetic atlas slices (with known ground truth)
-and real tissue images (for domain adaptation). Supports configurable
-preprocessing: CLAHE (default), Sobel (legacy), or none.
+and real tissue images (unlabeled). Supports configurable preprocessing:
+CLAHE (default), Sobel edges, or none.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 def _sobel_edges(image: NDArray) -> NDArray:
-    """Apply Sobel edge detection matching the original preprocessing (legacy)."""
+    """Apply the Sobel edge detection the 3-output estimator of the original app is fed."""
     blurred = cv2.GaussianBlur(image, (3, 3), sigmaX=0, sigmaY=0)
     gx = cv2.Sobel(blurred, cv2.CV_64F, 1, 0, ksize=3, delta=25)
     gy = cv2.Sobel(blurred, cv2.CV_64F, 0, 1, ksize=3, delta=25)
@@ -63,9 +63,10 @@ class AngledAtlasDataset(Dataset):
     Each sample is a 2D atlas slice rendered at a known (position, x_angle, y_angle),
     stored as PNG images with a metadata pickle file containing the labels.
 
-    Supports both the legacy 3-output format and the new 9-output anchoring
-    vector format. When metadata contains an 'anchoring' key, those values
-    are used directly instead of converting from 3-value format.
+    Labels come as 9-value anchoring vectors or as three values (position and
+    two angles, each normalized to [0, 1]). When the metadata of a sample
+    contains an 'anchoring' key, those values are used directly instead of
+    being converted from its position and angles.
     """
 
     def __init__(
@@ -77,6 +78,20 @@ class AngledAtlasDataset(Dataset):
         angle_range: tuple[float, float] = (-10.0, 10.0),
         preprocessing: str = "clahe",
     ) -> None:
+        """Index the PNGs of a directory and read its ``metadata.pkl``.
+
+        Args:
+            data_path: Directory of PNG images with a ``metadata.pkl`` keyed by
+                file name stem. Without that file every label is built from a
+                position and angles of 0.
+            transform: Turns a preprocessed image into the input tensor.
+            output_format: ``"anchoring"`` for 9-value labels; anything else
+                gives the three normalized values.
+            ap_range: (min, max) AP position the position is normalized by.
+            angle_range: (min, max) in degrees the angles of a 3-value label
+                are normalized by.
+            preprocessing: One of "clahe", "sobel", or "none".
+        """
         self.data_path = data_path
         self.transform = transform
         self.output_format = output_format
@@ -101,7 +116,7 @@ class AngledAtlasDataset(Dataset):
         return len(self.file_list)
 
     def _normalize_legacy(self, pos: float, x_angle: float, y_angle: float) -> torch.Tensor:
-        """Normalize legacy 3-value labels to [0, 1]."""
+        """Normalize 3-value labels to [0, 1]."""
         pos_norm = (pos - self.ap_range[0]) / (self.ap_range[1] - self.ap_range[0])
         x_norm = (x_angle - self.angle_range[0]) / (self.angle_range[1] - self.angle_range[0])
         y_norm = (y_angle - self.angle_range[0]) / (self.angle_range[1] - self.angle_range[0])
@@ -132,7 +147,6 @@ class AngledAtlasDataset(Dataset):
         stem = Path(filename).stem
         label_data = self.metadata.get(stem, {})
 
-        # New format: use precomputed anchoring vectors directly
         if self.output_format == "anchoring" and "anchoring" in label_data:
             anchoring = label_data["anchoring"]
             label = torch.tensor(anchoring, dtype=torch.float32)
@@ -164,6 +178,15 @@ class TissueDataset(Dataset):
         target_size: tuple[int, int] = (256, 256),
         preprocessing: str = "clahe",
     ) -> None:
+        """Index the PNG, JPEG and TIFF images of a directory.
+
+        Args:
+            data_path: Directory of the images.
+            transform: Turns a preprocessed image into the input tensor; a
+                plain conversion to a tensor if None.
+            target_size: (width, height) every image is resized to.
+            preprocessing: One of "clahe", "sobel", or "none".
+        """
         self.data_path = data_path
         self.transform = transform
         self.target_size = target_size
@@ -204,6 +227,7 @@ class GaussianNoise:
         self.std = std
 
     def __call__(self, tensor: torch.Tensor) -> torch.Tensor:
+        """Return the tensor with noise of the configured mean and spread added."""
         return tensor + torch.randn(tensor.size()) * self.std + self.mean
 
     def __repr__(self) -> str:

@@ -1,8 +1,4 @@
-"""Cell/neuron detection using YOLO + SAHI.
-
-Refactored from find_neurons.py with configurable parameters
-and proper type hints.
-"""
+"""Cell detection on section images with a YOLO model run tile by tile through SAHI."""
 
 from __future__ import annotations
 
@@ -74,16 +70,18 @@ def detect_neurons(
     config: DetectionConfig,
     channel_index: int = 0,
 ) -> DetectionResult:
-    """Run neuron detection on a single image/channel.
+    """Detect the cells of one plane of an image and screen them by size and shape.
 
     Args:
-        image: Input image (grayscale or BGR uint8).
-        model: Pre-loaded SAHI detection model.
-        config: Detection configuration.
-        channel_index: Channel index for multi-channel images.
+        image: The plane, grayscale or BGR.
+        model: A model made by `belljar.detection.detector.create_detection_model`.
+        config: Tile size and overlap, and the area and eccentricity thresholds
+            of the screening.
+        channel_index: Index of the plane among the channels of its image,
+            recorded in the result.
 
     Returns:
-        DetectionResult with bounding boxes and scores.
+        The boxes and scores of the cells that pass the screening.
     """
     prepared = _prepare_for_detection(image)
 
@@ -132,7 +130,7 @@ def create_detection_model(
 
     Args:
         model_path: Path to the YOLO model weights.
-        config: Detection configuration.
+        config: Supplies the confidence threshold.
 
     Returns:
         Configured detection model ready for inference. A run that was
@@ -170,7 +168,7 @@ def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -
 
     Args:
         image: Input image (BGR uint8).
-        boxes: List of [x1, y1, x2, y2] bounding boxes.
+        boxes: Bounding boxes, each ``[x1, y1, x2, y2]`` in pixels.
         output_path: Path to save the annotated image; its extension names
             the format.
 

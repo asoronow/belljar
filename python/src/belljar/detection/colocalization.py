@@ -4,13 +4,12 @@ A cell is the box a detector drew around it, ``[x1, y1, x2, y2]`` in pixels
 of the image, and its centre is the middle of that box. Three rules say when
 a cell of channel A and a cell of channel B are the same cell:
 
-``centroid_distance``
-    Their centres are no further apart than the threshold, in micrometres.
-``centroid_in_box``
-    The centre of either lies in or on the box of the other. No threshold.
-``iou``
-    The overlap of their boxes over the area both cover is above the
-    threshold, with the corner pixels of a box counted as part of it.
+- ``centroid_distance``: their centres are no further apart than the
+  threshold, in micrometres.
+- ``centroid_in_box``: the centre of either lies in or on the box of the
+  other. No threshold.
+- ``iou``: the overlap of their boxes over the area both cover is above the
+  threshold, with the corner pixels of a box counted as part of it.
 
 None of the rules pairs the cells off: a cell of A is colocalized as soon as
 one cell of B fits the rule, and a cell of B may do that for several cells
@@ -40,7 +39,7 @@ __all__ = ["as_boxes", "colocalized"]
 
 
 def as_boxes(boxes: Sequence[Sequence[float]]) -> Boxes:
-    """The boxes of a detection result as an array of shape (cells, 4)."""
+    """Return the boxes of a detection result as an array of shape (cells, 4)."""
     return np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
 
 

@@ -2,9 +2,11 @@
 
 A network gives either three values, the position along the anterior-posterior
 axis and two tilt angles, or nine: three 3-D vectors that define the cutting
-plane, as QuickNII and DeepSlice (Nature Communications, 2023) state it::
+plane, as QuickNII and DeepSlice (Nature Communications, 2023) state it:
 
-    [ox, oy, oz, ux, uy, uz, vx, vy, vz]
+```
+[ox, oy, oz, ux, uy, uz, vx, vy, vz]
+```
 
 ``o`` is the origin of the section in atlas space, ``u`` the unit vector
 along its width and ``v`` the one along its height.
@@ -77,6 +79,16 @@ class SliceEstimator(nn.Module):
         orthogonalize: bool = True,
         pretrained: bool = True,
     ) -> None:
+        """Build the network.
+
+        Args:
+            num_outputs: Size of the head: 9 for anchoring vectors.
+            dropout_rate: Dropout probability before the head.
+            orthogonalize: Whether the six direction outputs are made
+                orthonormal by `belljar.estimation.predictor.gram_schmidt_6d`.
+            pretrained: Whether the backbone starts from the ImageNet weights,
+                fetched from the network when they are not on the machine.
+        """
         super().__init__()
         self.orthogonalize = orthogonalize
         # A network about to receive a whole state dict has no use for the ImageNet weights,
@@ -104,6 +116,7 @@ class SliceEstimator(nn.Module):
         self.fc = nn.Linear(2048, num_outputs)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the outputs for a batch of one-channel images, shape (B, num_outputs)."""
         x = self.conv1(x)
         x = self.bn1(x)
         x = self.relu(x)
@@ -186,6 +199,7 @@ class DINOv2Estimator(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the outputs for a batch of images, shape (B, num_outputs)."""
         # DINOv2 expects 3-channel input
         if x.shape[1] == 1:
             x = x.repeat(1, 3, 1, 1)
@@ -239,6 +253,7 @@ class LegacySliceEstimator(nn.Module):
         return nn.Sequential(*layers)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return position and two tilt angles, each normalized, for a batch of images."""
         x = self.conv1(x)
         x = self.conv2(x)
         x = self.conv3(x)
@@ -258,18 +273,19 @@ def _get_transforms(config: EstimationConfig) -> Callable[[NDArray], torch.Tenso
 
 
 FIRST_VERSION_PREPROCESSING = "sobel"
+"""Name of the preprocessing `belljar.estimation.predictor.first_version_input` applies."""
 _FIRST_VERSION_SIZE = 256
 _FIRST_VERSION_MEAN = 0.1253
 _FIRST_VERSION_STD = 0.0986
 
 
 def is_first_version(model: nn.Module) -> bool:
-    """Whether a model is the 3-output estimator the desktop app installs."""
+    """Tell whether a model is the 3-output estimator the desktop app installs."""
     return isinstance(model, LegacySliceEstimator)
 
 
 def read_as_first_version(path: Path) -> NDArray[Any]:
-    """Read a section image as the first version did for its estimator: 8-bit grey by OpenCV.
+    """Read a section image as the first-version estimator expects it: 8-bit grey by OpenCV.
 
     An image OpenCV cannot read is read as every other step reads it and
     brought to 8 bits.
@@ -286,7 +302,7 @@ def read_as_first_version(path: Path) -> NDArray[Any]:
 
 
 def first_version_input(image: NDArray[Any]) -> torch.Tensor:
-    """The tensor the first version fed its estimator for a grey 8-bit image.
+    """Return the tensor the first-version estimator is fed for a grey 8-bit image.
 
     It is what ``predict_sample_slices`` of ``py/map.py`` computes: the image
     at 256 by 256, blurred, its Sobel edges, scaled to [0, 1] and normalised.
@@ -466,19 +482,18 @@ def anchoring_to_legacy(
     ap_range: tuple[float, float] = DEFAULT_AP_RANGE,
     angle_range: tuple[float, float] = DEFAULT_ANGLE_RANGE,
 ) -> tuple[float, float, float]:
-    """Convert 9-value anchoring vectors to legacy (z_pos, x_angle, y_angle).
+    """Convert 9-value anchoring vectors to a position and two tilt angles.
 
-    The anchoring vector defines the cutting plane via three 3D points.
-    We extract the AP position from the origin's z-coordinate and compute
-    the tilt angles from the plane normal.
+    The AP position is the origin's z-coordinate scaled to ``ap_range``; the
+    tilt angles come from the normal of the plane that u and v span.
 
     Args:
-        anchoring: Array of 9 values [ox,oy,oz, ux,uy,uz, vx,vy,vz].
+        anchoring: The 9 values ``[ox, oy, oz, ux, uy, uz, vx, vy, vz]``.
         ap_range: Min/max AP position for denormalization.
-        angle_range: Min/max angle for denormalization.
+        angle_range: Not read; the angles come out in degrees as they are.
 
     Returns:
-        Tuple of (z_position, x_angle, y_angle) in physical units.
+        The AP position in atlas slices, then the x and y tilt angles in degrees.
     """
     a = np.array(anchoring, dtype=np.float64)
     o = a[0:3]  # Origin
@@ -492,7 +507,6 @@ def anchoring_to_legacy(
     if norm > 1e-8:
         normal = normal / norm
 
-    # Tilt angles from normal vector
     # x_angle: tilt around x-axis (related to normal's y component)
     # y_angle: tilt around y-axis (related to normal's x component)
     x_angle = np.degrees(np.arctan2(normal[1], normal[2]))
@@ -507,7 +521,7 @@ def legacy_to_anchoring(
     y_angle: float,
     ap_range: tuple[float, float] = DEFAULT_AP_RANGE,
 ) -> list[float]:
-    """Convert legacy (z_pos, x_angle, y_angle) to 9-value anchoring vectors.
+    """Convert a position and two tilt angles to 9-value anchoring vectors.
 
     Args:
         z_position: AP position in atlas coordinates.
@@ -516,7 +530,8 @@ def legacy_to_anchoring(
         ap_range: Min/max AP position for normalization.
 
     Returns:
-        List of 9 values [ox,oy,oz, ux,uy,uz, vx,vy,vz].
+        The 9 values ``[ox, oy, oz, ux, uy, uz, vx, vy, vz]``, with the origin
+        at the center of the section.
     """
     z_norm = (z_position - ap_range[0]) / (ap_range[1] - ap_range[0])
 

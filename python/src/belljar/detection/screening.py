@@ -1,8 +1,4 @@
-"""Post-detection screening and filtering.
-
-Extracted from find_neurons.py — provides configurable area-based,
-statistical, and eccentricity-based filtering of detections.
-"""
+"""Screening of detected cells by box area, area outliers and eccentricity."""
 
 from __future__ import annotations
 
@@ -19,13 +15,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Bumped whenever the shape screening semantics change, so results produced
-# by different filters can be told apart.
+# Recorded with every detection result: results screened under different
+# shape-screening semantics carry different numbers and can be told apart.
 ECCENTRICITY_FILTER_VERSION = 2
 
 
 def xyxy_to_area(box: list[float]) -> float:
-    """Compute bounding box area from [x1, y1, x2, y2] format."""
+    """Compute the area of a bounding box given as ``[x1, y1, x2, y2]``."""
     return (box[2] - box[0]) * (box[3] - box[1])
 
 
@@ -41,7 +37,7 @@ def check_eccentricity(
     reason keeps the box and logs a warning rather than dropping a detection.
 
     Args:
-        box: Bounding box [x1, y1, x2, y2].
+        box: Bounding box ``[x1, y1, x2, y2]``.
         threshold: Maximum eccentricity to keep (0 = circle, 1 = line).
         image: Full image (BGR uint8).
 
@@ -86,21 +82,22 @@ def screen_predictions(
 ) -> list[Any]:
     """Screen SAHI prediction objects by area and eccentricity.
 
-    Two-pass filtering:
-    1. Remove objects below the area threshold.
-    2. Remove statistical outliers (> mean + 2*std area).
+    Three filters run in order:
+
+    1. Remove objects whose box area is not above the area threshold.
+    2. Remove statistical outliers (area of mean + 2 * std or more). Skipped,
+       along with the third filter, when fewer than three objects remain.
     3. Optionally filter by eccentricity.
 
     Args:
-        prediction_objects: List of SAHI ObjectPrediction objects.
+        prediction_objects: SAHI ObjectPrediction objects.
         area_threshold: Minimum bounding box area in pixels.
         eccentricity_threshold: Maximum eccentricity. None to skip.
         image: Full image required for eccentricity filtering.
 
     Returns:
-        Filtered list of prediction objects.
+        The prediction objects that pass every filter.
     """
-    # Pass 1: Area threshold
     first_pass = [
         obj for obj in prediction_objects
         if xyxy_to_area(obj.bbox.to_xyxy()) > area_threshold
@@ -109,7 +106,6 @@ def screen_predictions(
     if len(first_pass) < 3:
         return first_pass
 
-    # Pass 2: Statistical outlier removal
     areas = [xyxy_to_area(obj.bbox.to_xyxy()) for obj in first_pass]
     avg_area = np.mean(areas)
     std_area = np.std(areas)
@@ -120,7 +116,6 @@ def screen_predictions(
         if xyxy_to_area(obj.bbox.to_xyxy()) < upper_bound
     ]
 
-    # Pass 3: Eccentricity filtering (optional)
     if eccentricity_threshold is not None and image is not None:
         second_pass = [
             obj for obj in second_pass

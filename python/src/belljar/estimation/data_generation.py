@@ -1,8 +1,8 @@
-"""Training data generation for the v2 slice position estimator.
+"""Training data generation for the slice position estimator.
 
-Generates synthetic atlas slices with 9-value anchoring labels using the v2
-slicer (full 3D rotation), CLAHE normalization, and domain randomization
-augmentations. Replaces the legacy Sobel + DANN approach.
+Generates synthetic atlas slices with 9-value anchoring labels using the
+slicer of `belljar.atlas.slicer` (full 3D rotation), CLAHE normalization, and
+domain randomization augmentations.
 """
 
 from __future__ import annotations
@@ -42,12 +42,12 @@ def clahe_normalize(
 ) -> NDArray:
     """Apply CLAHE normalization to a grayscale image.
 
-    Replaces Sobel edge preprocessing. CLAHE normalizes local contrast
-    without destroying structural information, making atlas and tissue
-    images more comparable.
+    CLAHE normalizes local contrast without destroying structural
+    information, making atlas and tissue images more comparable.
 
     Args:
-        image: Grayscale uint8 image.
+        image: Grayscale image. One that is not uint8 is converted first:
+            uint16 divided by 256, float taken as [0, 1] and scaled to 255.
         clip_limit: CLAHE clip limit (higher = more contrast).
         tile_grid_size: Grid size for local histogram equalization.
 
@@ -81,17 +81,21 @@ def compute_anchoring_from_rotation(
 ) -> list[float]:
     """Compute 9-value anchoring vectors directly from rotation parameters.
 
-    Uses the exact same rotation math as slice_3d_volume() to ensure
-    mathematical correspondence between the slicing geometry and labels.
+    Uses the same rotation as `belljar.atlas.slicer.slice_3d_volume`, so the
+    label matches the geometry of the slice.
 
     The slicer works in [z, y, x] volume space:
-      - Flat slice plane: width along x-axis [0, 0, 1], height along y-axis [0, 1, 0]
-      - Rotation: Rotation.from_euler("xyz", [x_angle, y_angle, z_angle])
-      - After rotation, u = R @ [0, 0, 1], v = R @ [0, 1, 0]
+
+    - Flat slice plane: width along x-axis [0, 0, 1], height along y-axis [0, 1, 0]
+    - Rotation: ``Rotation.from_euler("xyz", [x_angle, y_angle, z_angle])``
+    - After rotation, u = R @ [0, 0, 1], v = R @ [0, 1, 0]
 
     Output in QuickNII convention [ox, oy, oz, ux, uy, uz, vx, vy, vz]:
-      - Coordinates normalized to [0, 1] by volume dimensions
-      - o mapped from volume [z, y, x] to QuickNII [x, y, z]
+
+    - The origin is the center of the section, (0.5, 0.5), at the AP position
+      normalized to [0, 1] by ``ap_range``
+    - u and v are unit direction vectors, reordered from volume [z, y, x] to
+      QuickNII [x, y, z]
 
     Args:
         z_position: AP position in voxel coordinates.
@@ -100,17 +104,16 @@ def compute_anchoring_from_rotation(
         z_angle: In-plane rotation in degrees.
         volume_shape: Volume shape as (Z, Y, X).
         ap_range: (min, max) AP range for normalization.
-                  If None, uses (0, volume_shape[0]).
+            If None, uses (0, volume_shape[0]).
 
     Returns:
-        List of 9 floats [ox, oy, oz, ux, uy, uz, vx, vy, vz].
+        The nine values, in the order of the QuickNII convention.
     """
     z_dim, y_dim, x_dim = volume_shape
 
     if ap_range is None:
         ap_range = (0.0, float(z_dim))
 
-    # Build the same rotation as the slicer
     rot = Rotation.from_euler("xyz", [x_angle, y_angle, z_angle], degrees=True)
     R = rot.as_matrix()
 
@@ -118,29 +121,23 @@ def compute_anchoring_from_rotation(
     width_dir = np.array([0.0, 0.0, 1.0])   # x-axis
     height_dir = np.array([0.0, 1.0, 0.0])  # y-axis
 
-    # Rotated basis vectors
     u_vol = R @ width_dir   # rotated width direction [z, y, x]
     v_vol = R @ height_dir  # rotated height direction [z, y, x]
 
-    # Normalize AP position
     z_norm = (z_position - ap_range[0]) / (ap_range[1] - ap_range[0])
 
-    # Origin in normalized space: center of the section
     # Volume [z, y, x] -> QuickNII convention [x, y, z]
     ox = 0.5  # center x
     oy = 0.5  # center y
     oz = z_norm  # AP position
 
-    # u and v: map from volume [z, y, x] -> [x, y, z] and normalize
     # u_vol = [dz, dy, dx] in volume space
-    # In QuickNII: ux=dx/x_dim, uy=dy/y_dim, uz=dz/z_dim
     ux = u_vol[2] / x_dim * x_dim   # = u_vol[2] (already unit-scale)
     uy = u_vol[1] / y_dim * y_dim   # = u_vol[1]
     uz = u_vol[0] / (ap_range[1] - ap_range[0]) * (ap_range[1] - ap_range[0])  # = u_vol[0]
 
-    # Simplification: since basis vectors are unit vectors describing direction,
-    # store them directly (consistent with how they're used in the slicer).
-    # The reconstruction is: for pixel (i, j) in 2D image,
+    # The basis vectors are unit directions, stored as the slicer uses them:
+    # for pixel (i, j) of the 2D image,
     # sample_point = origin + j * u + i * v  (in volume space).
     ux = u_vol[2]  # x-component
     uy = u_vol[1]  # y-component
@@ -180,28 +177,24 @@ def apply_domain_randomization(
     """
     result = image.astype(np.float32)
 
-    # Brightness/contrast jitter
     alpha = rng.uniform(0.6, 1.4)  # contrast
     beta = rng.uniform(-30, 30)    # brightness
     result = np.clip(alpha * result + beta, 0, 255)
 
-    # Gaussian noise
     sigma = rng.uniform(0, 15)
     if sigma > 0:
         noise = rng.normal(0, sigma, result.shape).astype(np.float32)
         result = np.clip(result + noise, 0, 255)
 
-    # Gaussian blur (random kernel size)
     kernel_size = int(rng.choice([0, 3, 5, 7]))
     if kernel_size > 0:
         result = cv2.GaussianBlur(result.astype(np.uint8), (kernel_size, kernel_size), 0).astype(
             np.float32
         )
 
-    # Stain-mode-aware intensity simulation (replaces gamma + inversion)
     result = simulate_stain(result, rng, stain_weights=stain_weights)
 
-    # Local rectangular dropout (10% probability) — simulates tears/folds
+    # A filled rectangle simulates tears and folds.
     if rng.random() < 0.10:
         h, w = result.shape[:2]
         rh = rng.integers(h // 10, h // 4)
@@ -211,7 +204,6 @@ def apply_domain_randomization(
         fill_val = rng.choice([0.0, 255.0])
         result[ry : ry + rh, rx : rx + rw] = fill_val
 
-    # Elastic deformation (20% probability)
     if rng.random() < 0.20:
         result = _elastic_deform(result.astype(np.uint8), rng).astype(np.float32)
 
@@ -237,15 +229,12 @@ def _elastic_deform(
     """
     h, w = image.shape[:2]
 
-    # Generate coarse random displacement field
     dx_coarse = rng.uniform(-magnitude, magnitude, (grid_size, grid_size)).astype(np.float32)
     dy_coarse = rng.uniform(-magnitude, magnitude, (grid_size, grid_size)).astype(np.float32)
 
-    # Upscale to full resolution using bicubic interpolation
     dx = cv2.resize(dx_coarse, (w, h), interpolation=cv2.INTER_CUBIC)
     dy = cv2.resize(dy_coarse, (w, h), interpolation=cv2.INTER_CUBIC)
 
-    # Create sampling grid
     y_grid, x_grid = np.meshgrid(
         np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij"
     )
@@ -263,7 +252,7 @@ def _elastic_deform(
 
 STAIN_PROFILES: dict[str, dict] = {
     "nissl": {
-        # Absorption stain, dark-on-light. Source modality — near-identity.
+        # Absorption stain, dark-on-light. The modality of the atlas: near-identity.
         "invert": False,
         "gamma_range": (0.9, 1.1),
     },
@@ -322,11 +311,9 @@ def simulate_stain(
     profile = STAIN_PROFILES[mode]
     result = image.copy()
 
-    # Stain-specific gamma correction (narrow range preserves structure)
     gamma = rng.uniform(*profile["gamma_range"])
     result = 255.0 * np.power(np.clip(result / 255.0, 0, 1), gamma)
 
-    # Invert for fluorescence modes (absorption=dark-on-light → light-on-dark)
     if profile["invert"]:
         result = 255.0 - result
 
@@ -346,46 +333,48 @@ def generate_single_sample(
 ) -> tuple[NDArray, list[float], dict[str, Any]]:
     """Generate a single training sample from the atlas.
 
+    The slice is cut at a random position and random angles, sometimes
+    reduced to one hemisphere, then rotated, scaled and sheared in its plane,
+    resized to 256 by 256, randomized in appearance and CLAHE-normalized.
+
     Args:
         atlas_ref: 3D atlas reference volume (uint8, as returned by
             AtlasProvider.reference).
         rng: Random generator.
         config: Data generation configuration.
-        ap_range: AP range for label normalization.
+        ap_range: AP range for label normalization. If None, the full depth
+            of the volume.
 
     Returns:
-        Tuple of (image, anchoring_9, metadata_dict).
+        The image, its 9-value anchoring label, and the metadata of the
+        sample: position, angles, label, hemisphere flag and the in-plane
+        augmentations applied.
     """
     z_dim, y_dim, x_dim = atlas_ref.shape
 
     if ap_range is None:
         ap_range = (0.0, float(z_dim))
 
-    # Sample random position and angles
     z_pos = int(rng.integers(config.z_range[0], config.z_range[1]))
     x_angle = rng.uniform(*config.x_angle_range)
     y_angle = rng.uniform(*config.y_angle_range)
     z_angle = rng.uniform(*config.z_angle_range)
 
-    # Slice the atlas volume
     atlas_slice = slice_3d_volume(atlas_ref, z_pos, x_angle, y_angle, z_angle, order=1)
 
-    # Compute anchoring label
     volume_shape = (int(atlas_ref.shape[0]), int(atlas_ref.shape[1]), int(atlas_ref.shape[2]))
     anchoring = compute_anchoring_from_rotation(
         float(z_pos), x_angle, y_angle, z_angle, volume_shape, ap_range
     )
 
-    # Hemisphere masking (50% chance)
     is_hemi = rng.random() < config.hemisphere_prob
     if is_hemi:
         half_w = atlas_slice.shape[1] // 2
         atlas_slice = atlas_slice[:, :half_w]
-        # Pad to recenter
         pad_width = atlas_slice.shape[1] // 2
         atlas_slice = np.pad(atlas_slice, ((0, 0), (0, pad_width)), mode="constant")
 
-    # In-plane augmentations (nuisance transforms — NOT in the label)
+    # The in-plane transforms are nuisance variation: the label does not include them.
     h, w = atlas_slice.shape[:2]
     center = (w // 2, h // 2)
 
@@ -399,17 +388,14 @@ def generate_single_sample(
         shear_mat = np.array([[1, 0, 0], [shear, 1, 0]], dtype=np.float32)
         atlas_slice = cv2.warpAffine(atlas_slice, shear_mat, (w, h))
 
-    # Pad and resize
     atlas_slice = np.pad(atlas_slice, 25, mode="constant", constant_values=0)
-    target_size = 256  # Will use config.input_size at dataset load time
+    target_size = 256
     atlas_slice = cv2.resize(
         atlas_slice, (target_size, target_size), interpolation=cv2.INTER_LINEAR
     )
 
-    # Domain randomization
     atlas_slice = apply_domain_randomization(atlas_slice, rng, stain_weights=config.stain_weights)
 
-    # CLAHE normalization
     atlas_slice = clahe_normalize(atlas_slice, clip_limit=config.clahe_clip_limit)
 
     metadata = {
@@ -437,7 +423,7 @@ def _worker_generate_batch(
     ap_range: tuple[float, float],
     reference_names: list[str] | None = None,
 ) -> list[tuple[str, dict[str, Any]]]:
-    """Worker function for parallel generation. Reads atlas from shared memmap.
+    """Generate one batch of samples in a worker process, reading the atlas from a shared memmap.
 
     Args:
         memmap_path: Path(s) to the memory-mapped atlas file(s).
@@ -452,13 +438,12 @@ def _worker_generate_batch(
         reference_names: Names of references (parallel to memmap_path list).
 
     Returns:
-        List of (filename_stem, metadata) tuples.
+        The file name stem and the metadata of each sample written.
     """
     from belljar.config import DataGenerationConfig
 
     config = DataGenerationConfig.model_validate(config_dict)
 
-    # Load reference volumes from memmaps
     if isinstance(memmap_path, list):
         atlas_refs = [
             np.memmap(p, dtype=d, mode="r", shape=atlas_shape)
@@ -475,7 +460,6 @@ def _worker_generate_batch(
     for seed in seeds:
         rng = np.random.default_rng(seed)
 
-        # Select reference volume randomly
         ref_idx = rng.integers(0, len(atlas_refs))
         atlas_ref = atlas_refs[ref_idx]
         ref_name = ref_names[ref_idx]
@@ -507,11 +491,16 @@ def generate_dataset(
     via a memory-mapped file. Workers read from the same mmap (one copy
     in the OS page cache), avoiding per-worker atlas duplication.
 
+    The labels are written beside the PNGs as ``metadata.pkl``, keyed by file
+    name stem, and as ``metadata.csv``. The samples of a worker that fails
+    are logged and left out.
+
     Args:
         output_dir: Directory for output PNGs and metadata.
         atlas_name: BrainGlobe atlas identifier.
         config: Data generation config. Uses defaults if None.
-        num_workers: Number of parallel workers.
+        num_workers: Number of parallel workers. If None, the number in
+            ``config``, else the CPU count up to 4.
         ap_range: AP range for normalization. If None, derived from atlas.
         seed: Master RNG seed for reproducibility.
         reference_name: Which reference volume to use (e.g. "default", "nissl").
@@ -528,7 +517,6 @@ def generate_dataset(
     if num_workers is None:
         num_workers = config.num_workers or min(os.cpu_count() or 1, 4)
 
-    # Resolve reference list
     if reference_names is None:
         reference_names = [reference_name]
 
@@ -536,7 +524,6 @@ def generate_dataset(
     num_samples = config.num_samples
     config_dict = config.model_dump()
 
-    # Load atlas reference volumes
     from belljar.atlas.provider import AtlasProvider
 
     memmap_paths: list[str] = []
@@ -561,7 +548,6 @@ def generate_dataset(
             ref_name, atlas_ref.shape, atlas_ref.dtype, atlas_mem_mb,
         )
 
-        # Write to temp memmap
         with tempfile.NamedTemporaryFile(suffix=f"_{ref_name}.dat", delete=False) as tmp:
             mm_path = tmp.name
         mm = np.memmap(mm_path, dtype=atlas_ref.dtype, mode="w+", shape=atlas_ref.shape)
@@ -577,11 +563,9 @@ def generate_dataset(
     assert ap_range is not None
 
     try:
-        # Generate unique seeds for reproducibility
         master_rng = np.random.default_rng(seed)
         all_seeds = master_rng.integers(0, 2**31, size=num_samples).tolist()
 
-        # Distribute seeds across workers
         batch_size = max(1, num_samples // num_workers)
         seed_batches = [
             all_seeds[i : i + batch_size] for i in range(0, num_samples, batch_size)
@@ -622,16 +606,13 @@ def generate_dataset(
                     logger.error("Worker failed: %s", e)
 
     finally:
-        # Clean up temp memmap files
         for mm_path in memmap_paths:
             with contextlib.suppress(OSError):
                 os.unlink(mm_path)
 
-    # Save metadata
     with open(output_dir / "metadata.pkl", "wb") as f:
         pickle.dump(all_metadata, f)
 
-    # Also save as CSV for human inspection
     _write_metadata_csv(output_dir / "metadata.csv", all_metadata)
 
     logger.info("Dataset generation complete: %d samples in %s", len(all_metadata), output_dir)

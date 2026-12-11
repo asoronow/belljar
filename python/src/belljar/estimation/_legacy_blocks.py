@@ -1,7 +1,7 @@
-"""Legacy ResNet building blocks for backward compatibility with v1 weights.
+"""ResNet building blocks that load weights saved by the original app.
 
-These reproduce the exact architecture from model.py so that
-existing trained weights can be loaded.
+The layer names and shapes match those weight files exactly; changing either
+makes the files unloadable.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import torch.nn as nn
 
 
 class ResidualBlock(nn.Module):
-    """Bottleneck residual block matching the v1 TissuePredictor architecture."""
+    """Bottleneck residual block with the layer layout of the original app's weights."""
 
     def __init__(
         self,
@@ -44,6 +44,7 @@ class ResidualBlock(nn.Module):
             )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the block's output for a batch of feature maps."""
         residual = self.shortcut(x)
         out = self.relu(self.bn1(self.conv1(x)))
         out = self.relu(self.bn2(self.conv2(out)))
