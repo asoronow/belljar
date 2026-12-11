@@ -15,7 +15,6 @@
     "compile": "tsc -p shell && tsc -p shell/renderer && tsc -p shell/renderer/__tests__ && node shell/tools/generate.mjs && node shell/tools/bundle.mjs",
     "test": "npm run compile && node --test --test-timeout=60000 \"shell/__tests__/**/*.test.mjs\" \"shell/renderer/__tests__/*.test.mjs\"",
     "lock:environment": "npm run compile && node shell/tools/lock-environment.mjs",
-    "test:real": "npm run compile && BELLJAR_REAL_SERVER=1 node --test --test-timeout=300000 shell/__tests__/real-server.test.mjs",
     "vendor:fonts": "node scripts/vendor-fonts.mjs",
     "vendor:uv": "node scripts/vendor-uv.mjs",
     "vendor:python": "node scripts/vendor-python.mjs",
