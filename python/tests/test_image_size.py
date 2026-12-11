@@ -17,6 +17,10 @@ def test_three_sizes_are_ok_or_large_with_a_reason_and_none_is_refused() -> None
         "reason": "Needs about 36 GB of memory, and this machine has 16 GB. Takes about "
         "22 minutes to sharpen.",
     }
+    assert check_image_size(2500, 2607, 1, 1, 8, "alignment", memory_bytes=16 * GB) == {
+        "level": "large",
+        "reason": "Alignment takes several minutes per section at this size.",
+    }
     # The same image of cells is large where the machine has less memory.
     assert check_image_size(12145, 12661, 1, 1, 8, "detection", memory_bytes=8 * GB) == {
         "level": "large",

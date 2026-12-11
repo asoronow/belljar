@@ -20,8 +20,11 @@ Role = Literal["alignment", "detection"]
 GB = 2**30
 
 # Estimated: the labels, the sides, the map, the masks and the pictures of a section, which the
-# align step holds on the grid of the whole image whatever size it registers at.
+# align step holds on the grid of the image.
 ALIGN_BYTES_PER_PIXEL = 30
+# Measured: a section of 633 pixels a side was aligned in 41 seconds and one of 1200 in 93; one
+# of 2500 was not done after five and a half minutes.
+SLOW_ALIGNMENT_SIDE = 1500
 
 # Estimated: the detection model and what it is run with.
 DETECT_BASELINE_BYTES = 2 * GB
@@ -79,8 +82,10 @@ def check_image_size(
 
     Returns:
         ``"large"`` with a reason when a step is expected to need more than
-        ``COMFORTABLE_SHARE`` of the memory of the machine, or longer than
-        ``SLOW_SECONDS`` for the section. An image is never refused.
+        ``COMFORTABLE_SHARE`` of the memory of the machine, an alignment
+        image is longer than ``SLOW_ALIGNMENT_SIDE``, or sharpening is
+        expected to take longer than ``SLOW_SECONDS`` for the section. An
+        image is never refused.
     """
     if memory_bytes is None:
         memory_bytes = machine_memory_bytes()
@@ -100,6 +105,8 @@ def check_image_size(
             f"Needs about {round(needed / GB)} GB of memory, and this machine has "
             f"{round(memory_bytes / GB)} GB."
         )
+    if role == "alignment" and max(width, height) > SLOW_ALIGNMENT_SIDE:
+        expect.append("Alignment takes several minutes per section at this size.")
     if seconds > SLOW_SECONDS:
         expect.append(f"Takes about {round(seconds / 60)} minutes to sharpen.")
     if not expect:
