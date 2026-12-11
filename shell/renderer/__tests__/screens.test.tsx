@@ -45,7 +45,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
  * given the state a store was made with; here that is the state the test
  * brought it to.
  */
-function current<State>(store: StoreApi<State>): StoreApi<State> {
+function current<Store extends Pick<StoreApi<unknown>, "getState">>(store: Store): Store {
   return { ...store, getInitialState: store.getState };
 }
 

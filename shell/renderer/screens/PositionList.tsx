@@ -3,12 +3,15 @@ import { useEffect, useRef, type ReactElement } from "react";
 import { RowDivider } from "../components/RowDivider.js";
 import { StatusMark } from "../components/StatusMark.js";
 import { positionMark, regionTag, type Positions } from "../positions-model.mjs";
+import { maskOf, type Masks } from "../stores/mask-store.mjs";
 import "./ImageList.css";
 
 /** The props of {@link PositionList}. */
 export interface PositionListProps {
   readonly saved: Positions;
   readonly now: Positions;
+  /** The saved masks of the sections: one that has a mask is tagged. */
+  readonly masks: Masks;
   /** The index of the section shown. */
   readonly selected: number;
   onSelect(index: number): void;
@@ -21,7 +24,7 @@ export interface PositionListProps {
  * @remarks The height the row is dragged to is remembered from one visit to
  * the next.
  */
-export function PositionList({ saved, now, selected, onSelect }: PositionListProps): ReactElement {
+export function PositionList({ saved, now, masks, selected, onSelect }: PositionListProps): ReactElement {
   const row = useRef<HTMLOListElement>(null);
   const current = useRef<HTMLButtonElement>(null);
 
@@ -49,6 +52,7 @@ export function PositionList({ saved, now, selected, onSelect }: PositionListPro
                 <StatusMark mark={positionMark(saved, now, index)} variant="bare" />
                 <span className="position-row__name">{position.section}</span>
                 {tag === null ? null : <span className="region-tag">{tag}</span>}
+                {maskOf(masks, position.section).length === 0 ? null : <span className="region-tag">MASK</span>}
               </button>
             </li>
           );

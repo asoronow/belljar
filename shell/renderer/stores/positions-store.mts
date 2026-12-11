@@ -2,30 +2,43 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 
 import { isRecord, type ShellApi } from "../../api.mjs";
 import { failureSentence } from "../failure.mjs";
+import { strokesParam, type Stroke } from "../mask-model.mjs";
 import {
   acceptParams,
   isDirty,
   isUnaccepted,
   nextUnaccepted,
   parsePositions,
+  parseRepredicted,
+  parseSpacing,
+  predictRefusal,
   sliceParams,
   withAp,
   type KeyMove,
   type Positions,
 } from "../positions-model.mjs";
 import { isSuperseded } from "../section-model.mjs";
+import { createMaskStore, maskOf, unsavedMasks, type MaskStore } from "./mask-store.mjs";
 
 const NOT_READ = "The positions could not be read";
 const NOT_SAVED = "The positions could not be saved";
 const NO_ATLAS = "The atlas cannot be shown";
+const NOT_PREDICTED = "The positions could not be predicted";
+const SPACING_NOT_SAVED = "The section spacing could not be saved";
 /** A drag of a slider asks for one slice when it rests, not one for each step of it. */
 const SLICE_DELAY_MS = 120;
 
-/** The plane of the atlas a section is cut at, as the server drew it: two PNG images in base64. */
+/** The plane of the atlas a section is cut at, as the server drew it: PNG images in base64, all of one size. */
 export interface AtlasSlice {
   readonly referencePng: string;
   /** The outlines of the regions; null when the server sent none. */
   readonly outlinesPng: string | null;
+  /** What the mask of the section erases of the slice; null for a section without a mask. */
+  readonly maskPng: string | null;
+  /** The mask the slice was drawn for. */
+  readonly mask: readonly Stroke[];
+  /** The size of one pixel of the images, in micrometres; null when the server did not tell. */
+  readonly pixelUm: number | null;
 }
 
 /** The review of the positions of one project: what is saved, what is on screen, and the plane shown beside it. */
@@ -45,6 +58,10 @@ export interface PositionsState {
   readonly leaving: boolean;
   /** The plane of the section shown, as last drawn by the server. */
   readonly slice: AtlasSlice | null;
+  /** The distance from one section to the next in micrometres, as the project states it; null when it states none. */
+  readonly spacing: number | null;
+  /** How many sections the last prediction moved; null once anything was changed since. */
+  readonly moved: number | null;
   /** Begin the review of the project of a folder. */
   open(folder: string): Promise<void>;
   /** End the review: answers still under way are dropped. */
@@ -63,30 +80,40 @@ export interface PositionsState {
   move(move: KeyMove): void;
   /** Take note that the way back was tried. */
   holdLeave(): void;
+  /** State the distance between sections in the project, or that it has none; whether it was written. */
+  saveSpacing(spacing: number | null): Promise<boolean>;
+  /**
+   * Move every section that is not accepted onto the trend of the accepted
+   * ones; whether the server did. Refused while a change is not saved or
+   * fewer than two sections are accepted.
+   */
+  predict(): Promise<boolean>;
 }
 
-/** The store of the review of positions. */
-export type PositionsStore = StoreApi<PositionsState>;
+/** The store of the review of positions, with the store of the masks painted in it. */
+export type PositionsStore = StoreApi<PositionsState> & { readonly mask: MaskStore };
 
 /** Whether the positions on screen differ from the saved ones. */
 export function isUnsaved(state: Pick<PositionsState, "saved" | "now">): boolean {
   return state.saved !== null && state.now !== null && isDirty(state.saved, state.now);
 }
 
-const CLOSED = { folder: null, saved: null, now: null, selected: 0, saving: false, failure: null, leaving: false, slice: null } as const;
+const CLOSED = { folder: null, saved: null, now: null, selected: 0, saving: false, failure: null, leaving: false, slice: null, spacing: null, moved: null } as const;
 
 /**
  * Make the store of the review of positions.
  *
  * @remarks An answer for a project or a plane asked for earlier, or after the
  * review ended, is never shown: only the newest request of each kind is kept.
+ * The plane is asked for with the mask of its section as it stands on screen,
+ * and again whenever that mask changes.
  */
-export function createPositionsStore(shell: Pick<ShellApi, "invoke">): PositionsStore {
+export function createPositionsStore(shell: Pick<ShellApi, "invoke">, mask: MaskStore = createMaskStore(shell)): PositionsStore {
   let asked = 0;
   let sliceAsked = 0;
   let sliceTimer: ReturnType<typeof setTimeout> | null = null;
 
-  return createStore<PositionsState>()((set, get) => {
+  const store = createStore<PositionsState>()((set, get) => {
     async function askSlice(): Promise<void> {
       const { now, selected } = get();
       const position = now?.sections[selected];
@@ -94,7 +121,8 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
         return;
       }
       const asking = ++sliceAsked;
-      const outcome = await shell.invoke("view.atlas_slice", sliceParams(position));
+      const strokes = maskOf(mask.getState().now, position.section);
+      const outcome = await shell.invoke("view.atlas_slice", { ...sliceParams(position), ...(strokes.length === 0 ? {} : { mask: strokesParam(strokes) }) });
       // One asked for since takes the place of this one at the server too, which then answers this as superseded.
       if (asking !== sliceAsked || isSuperseded(outcome)) {
         return;
@@ -103,8 +131,16 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
       if (!outcome.ok || !isRecord(outcome.result)) {
         set({ failure: outcome.ok ? NO_ATLAS : failureSentence(outcome.error, NO_ATLAS) });
       } else if (typeof reference === "string") {
-        const outlines = outcome.result["outlines_png"];
-        set({ slice: { referencePng: reference, outlinesPng: typeof outlines === "string" ? outlines : null } });
+        const { outlines_png: outlines, mask_png: erased, pixel_um: pixelUm } = outcome.result;
+        set({
+          slice: {
+            referencePng: reference,
+            outlinesPng: typeof outlines === "string" ? outlines : null,
+            maskPng: typeof erased === "string" ? erased : null,
+            mask: strokes,
+            pixelUm: typeof pixelUm === "number" && pixelUm > 0 ? pixelUm : null,
+          },
+        });
       }
     }
 
@@ -140,7 +176,7 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
         return;
       }
       const changed = change(now, selected);
-      set({ now: changed, failure: null, leaving: leaving && isDirty(saved, changed) });
+      set({ now: changed, failure: null, moved: null, leaving: leaving && isDirty(saved, changed) });
       sliceSoon();
     }
 
@@ -160,11 +196,22 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
         set({ saving: false, failure: outcome.ok ? NOT_SAVED : failureSentence(outcome.error, NOT_SAVED) });
         return;
       }
-      set({ saving: false, failure: null, leaving: false, saved: answered, now: answered });
+      set({ saving: false, failure: null, leaving: false, moved: null, saved: answered, now: answered });
       if (moveOn) {
         select(nextUnaccepted(answered, get().selected));
       }
     }
+
+    mask.subscribe((state, before) => {
+      const { now, selected, leaving } = get();
+      const section = now?.sections[selected]?.section;
+      if (section !== undefined && maskOf(state.now, section) !== maskOf(before.now, section)) {
+        sliceSoon();
+      }
+      if (leaving && !isUnsaved(get()) && unsavedMasks(state).length === 0) {
+        set({ leaving: false });
+      }
+    });
 
     return {
       ...CLOSED,
@@ -187,12 +234,18 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
         }
         set({ saved: answered, now: answered });
         sliceNow();
+        void mask.getState().open(folder, answered.sections.map((position) => position.section));
+        const project = await shell.invoke("project.open", { folder, sections: false });
+        if (asking === asked && project.ok) {
+          set({ spacing: parseSpacing(project.result) });
+        }
       },
       close() {
         asked += 1;
         sliceAsked += 1;
         stopSliceTimer();
         set(CLOSED);
+        mask.getState().close();
       },
       move(move) {
         const { saved, now, selected } = get();
@@ -215,10 +268,45 @@ export function createPositionsStore(shell: Pick<ShellApi, "invoke">): Positions
         }
       },
       holdLeave() {
-        if (isUnsaved(get())) {
+        if (isUnsaved(get()) || unsavedMasks(mask.getState()).length > 0) {
           set({ leaving: true });
         }
       },
+      async saveSpacing(spacing) {
+        const { folder } = get();
+        if (folder === null) {
+          return false;
+        }
+        const asking = asked;
+        const outcome = await shell.invoke("project.set_settings", { folder, settings: { section_spacing_um: spacing } });
+        if (asking !== asked) {
+          return false;
+        }
+        set(outcome.ok ? { spacing, failure: null } : { failure: failureSentence(outcome.error, SPACING_NOT_SAVED) });
+        return outcome.ok;
+      },
+      async predict() {
+        const { folder, saved, now, saving } = get();
+        if (folder === null || saved === null || now === null || saving || predictRefusal(saved, now) !== null) {
+          return false;
+        }
+        const asking = asked;
+        set({ saving: true });
+        const outcome = await shell.invoke("review.positions.repredict", { folder });
+        if (asking !== asked) {
+          return false;
+        }
+        const answered = outcome.ok ? parsePositions(outcome.result) : null;
+        if (answered === null) {
+          set({ saving: false, failure: outcome.ok ? NOT_PREDICTED : failureSentence(outcome.error, NOT_PREDICTED) });
+          return false;
+        }
+        set({ saving: false, failure: null, saved: answered, now: answered, moved: outcome.ok ? parseRepredicted(outcome.result) : null });
+        sliceNow();
+        return true;
+      },
     };
   });
+
+  return Object.assign(store, { mask });
 }

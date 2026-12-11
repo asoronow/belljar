@@ -31,7 +31,7 @@ const FOLDER = "/fixture/brain";
 const TWO_CHANNELS = { tiles: "ready", meta: tiles.metas.find((meta) => meta.channels === 2) };
 
 /** A store that is drawn from as it stands, and not as it was made. */
-function current<State>(store: StoreApi<State>): StoreApi<State> {
+function current<Store extends Pick<StoreApi<unknown>, "getState">>(store: Store): Store {
   return { ...store, getInitialState: store.getState };
 }
 

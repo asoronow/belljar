@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import { BackLink } from "../components/BackLink.js";
 import { Banner, BannerSlot } from "../components/Banner.js";
@@ -13,6 +13,7 @@ import {
   angleText,
   isUnaccepted,
   keyMove,
+  movedText,
   REGION_CHOICES,
   withAngle,
   withAp,
@@ -21,12 +22,14 @@ import {
   type Axis,
 } from "../positions-model.mjs";
 import { projectHash } from "../projects-model.mjs";
-import { usePositions } from "../stores/context.js";
+import { useMask, usePositions } from "../stores/context.js";
+import { unsavedMasks } from "../stores/mask-store.mjs";
 import { isUnsaved } from "../stores/positions-store.mjs";
 import type { TileKeeper } from "../tile-keeper.mjs";
 import { PositionDial } from "./PositionDial.js";
 import { PositionList } from "./PositionList.js";
 import { AtlasPane, SectionPane, type PaneKeeper } from "./PositionPanes.js";
+import { PredictionDialog } from "./PredictionDialog.js";
 import "./PositionsScreen.css";
 
 const KEYS: readonly KeyHint[] = [
@@ -36,7 +39,7 @@ const KEYS: readonly KeyHint[] = [
 ];
 
 /** The controls that answer the keys of the screen themselves while they have the focus. */
-const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], .viewer';
+const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .mask-bar, .viewer';
 
 const planeText = (value: number): string => String(Math.round(value));
 
@@ -52,6 +55,8 @@ export interface PositionsScreenProps {
  * The sections of a project beside the plane of the atlas each is thought to
  * be cut at, where the position along the brain, the two angles of the cut
  * and the part of the brain shown are corrected, and each section accepted.
+ * The sections not yet accepted are predicted from the accepted ones in a
+ * dialog, and a mask is painted on the plane of a section.
  */
 export function PositionsScreen({ folder, keeper }: PositionsScreenProps): ReactElement {
   const held = usePositions((state) => state.folder);
@@ -69,10 +74,18 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const accept = usePositions((state) => state.accept);
   const move = usePositions((state) => state.move);
   const holdLeave = usePositions((state) => state.holdLeave);
+  const moved = usePositions((state) => state.moved);
+  const masks = useMask((state) => state.saved);
+  const masksUnsaved = useMask((state) => unsavedMasks(state).length > 0);
+  const maskFailure = useMask((state) => state.failure);
+  const maskSaving = useMask((state) => state.saving);
+  const saveMasks = useMask((state) => state.save);
+  const [predicting, setPredicting] = useState(false);
 
   const loaded = held === folder && saved !== null && now !== null;
   const position = loaded ? now.sections[selected] : undefined;
-  const dirty = loaded && isUnsaved({ saved, now });
+  const dirty = loaded && (isUnsaved({ saved, now }) || masksUnsaved);
+  const told = failure ?? maskFailure;
 
   useEffect(() => {
     void open(folder);
@@ -131,6 +144,15 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
         </div>
         <Button
           variant="quiet"
+          disabled={!loaded}
+          onPress={() => {
+            setPredicting(true);
+          }}
+        >
+          Prediction
+        </Button>
+        <Button
+          variant="quiet"
           disabled={!loaded || selected === 0}
           onPress={() => {
             select(selected - 1);
@@ -159,16 +181,23 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
         </Button>
       </div>
       <BannerSlot>
-        {failure !== null ? (
-          <Banner key="failure" kind="error" text={failure} />
+        {told !== null ? (
+          <Banner key="failure" kind="error" text={told} />
         ) : dirty ? (
           <Banner key="unsaved" kind="warning" text="Unsaved changes">
+            {masksUnsaved ? (
+              <Button variant="quiet" disabled={maskSaving} onPress={() => void saveMasks()}>
+                Save mask
+              </Button>
+            ) : null}
             {leaving ? (
               <Button variant="quiet" href={projectHash(folder)}>
                 Leave without saving
               </Button>
             ) : null}
           </Banner>
+        ) : moved !== null ? (
+          <Banner key="moved" kind="good" text={movedText(moved)} />
         ) : loaded && allAccepted(now) ? (
           <Banner key="done" kind="good" text="All positions accepted">
             <Button variant="primary" href={projectHash(folder)}>
@@ -217,12 +246,18 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
             </div>
             <div className="positions__panes">
               <SectionPane keeper={keeper} folder={folder} stem={position.section} />
-              <AtlasPane slice={slice} />
+              <AtlasPane slice={slice} section={position.section} />
             </div>
           </div>
-          <PositionList saved={saved} now={now} selected={selected} onSelect={select} />
+          <PositionList saved={saved} now={now} masks={masks} selected={selected} onSelect={select} />
         </div>
       )}
+      <PredictionDialog
+        open={predicting}
+        onClose={() => {
+          setPredicting(false);
+        }}
+      />
     </div>
   );
 }

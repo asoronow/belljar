@@ -248,6 +248,53 @@ export function allAccepted(positions: Positions): boolean {
   return positions.sections.every((position) => position.accepted);
 }
 
+/** The least and the most the distance between sections can be, in micrometres. */
+export const SPACING: Range = [10, 200];
+
+/** The distance between sections a project states in what `project.open` answered; null when it states none. */
+export function parseSpacing(result: unknown): number | null {
+  const settings = isRecord(result) ? result["settings"] : null;
+  const spacing = isRecord(settings) ? settings["section_spacing_um"] : null;
+  return finite(spacing) ? spacing : null;
+}
+
+/** A spacing as it stands in its field: empty for none. */
+export function spacingText(spacing: number | null): string {
+  return spacing === null ? "" : String(spacing);
+}
+
+/**
+ * The spacing a field states: null for an empty field, which states none,
+ * and undefined for what is not a whole number of micrometres in the range.
+ */
+export function spacingOf(text: string): number | null | undefined {
+  const typed = text.trim();
+  if (typed === "") {
+    return null;
+  }
+  const spacing = Number(typed);
+  return Number.isInteger(spacing) && spacing >= SPACING[0] && spacing <= SPACING[1] ? spacing : undefined;
+}
+
+/** Why the sections that are not accepted cannot be predicted from the accepted ones; null when they can. */
+export function predictRefusal(saved: Positions, now: Positions): string | null {
+  if (isDirty(saved, now)) {
+    return "Accept the changed sections first";
+  }
+  return saved.sections.filter((position) => position.accepted).length < 2 ? "Accept two sections first" : null;
+}
+
+/** How many sections `review.positions.repredict` answered that it moved; null when it did not tell. */
+export function parseRepredicted(result: unknown): number | null {
+  const moved = isRecord(result) ? result["repredicted"] : null;
+  return Array.isArray(moved) ? moved.length : null;
+}
+
+/** What a prediction did, as the banner tells it. */
+export function movedText(moved: number): string {
+  return moved === 0 ? "No section moved" : moved === 1 ? "1 section moved" : `${String(moved)} sections moved`;
+}
+
 /** The longer side a plane of the atlas is asked for at, in pixels. */
 export const SLICE_SIZE = 512;
 

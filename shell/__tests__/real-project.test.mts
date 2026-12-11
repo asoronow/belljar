@@ -19,7 +19,8 @@ import {
 import { parseDetections } from "../renderer/detections-model.mjs";
 import { closed, editText, isDirty as editsDirty, parseLabelEdits, parseRegions, regionNamed, saveParams } from "../renderer/label-edits-model.mjs";
 import { redoOf } from "../renderer/new-project-model.mjs";
-import { acceptParams, isDirty, parsePositions, withAp } from "../renderer/positions-model.mjs";
+import { parseMask, strokesParam, type Stroke } from "../renderer/mask-model.mjs";
+import { acceptParams, isDirty, parsePositions, parseRepredicted, parseSpacing, predictRefusal, withAp } from "../renderer/positions-model.mjs";
 import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
 import { failedSections, lastRun, nextRow, queued, rowsOf, runAfter, runError, runFraction, runText, stepMethod, type RunStep, type Running } from "../renderer/run-model.mjs";
 import { isSuperseded } from "../renderer/section-model.mjs";
@@ -168,6 +169,36 @@ test("positions are read, corrected and saved through the real server, and the r
   assert.deepEqual([before, await row()], [
     ["needs", "0 / 3 accepted"],
     ["done", "3 / 3 accepted"],
+  ]);
+});
+
+test("a mask is kept by the real server, and the sections not accepted are predicted from two that are", async () => {
+  const folder = projectOf(await shell.fixture({ stage: "estimated" }));
+  const section = { project: folder, section: "s1" };
+  const strokes: Stroke[] = [{ radiusUm: 60, points: [[1000, 1500], [1400.5, 1500]] }];
+  const before = parsePositions(resultOf(await shell.api.invoke("review.positions.get", { folder }), "review.positions.get"));
+  assert.ok(before !== null);
+
+  const set = parseMask(resultOf(await shell.api.invoke("review.mask.set", { ...section, strokes: strokesParam(strokes) }), "review.mask.set"));
+  const got = parseMask(resultOf(await shell.api.invoke("review.mask.get", section), "review.mask.get"));
+  const none = parseMask(resultOf(await shell.api.invoke("review.mask.get", { project: folder, section: "s2" }), "review.mask.get"));
+  await shell.api.invoke("project.set_settings", { folder, settings: { section_spacing_um: 50 } });
+  const spacing = parseSpacing(resultOf(await shell.api.invoke("project.open", { folder, sections: false }), "project.open"));
+  const early = resultOf(await shell.api.invoke("review.positions.repredict", { folder }), "review.positions.repredict");
+  const two = parsePositions(resultOf(await shell.api.invoke("review.positions.set", acceptParams(folder, before, withAp(withAp(before, 0, 300), 1, 320), 0)), "review.positions.set"));
+  assert.ok(two !== null);
+  const answer = resultOf(await shell.api.invoke("review.positions.repredict", { folder }), "review.positions.repredict");
+  const predicted = parsePositions(answer);
+
+  assert.deepEqual([set?.strokes, got?.strokes, none?.strokes], [strokes, strokes, []]);
+  assert.deepEqual([got?.limits.strokes, got?.limits.points], [200, 2000]);
+  assert.equal(spacing, 50);
+  assert.deepEqual([predictRefusal(before, before), parseRepredicted(early)], ["Accept two sections first", 0]);
+  assert.deepEqual([predictRefusal(two, two), parseRepredicted(answer)], [null, 1]);
+  assert.deepEqual(predicted?.sections.map((position) => [position.ap === two.sections[predicted.sections.indexOf(position)]?.ap, position.accepted]), [
+    [true, true],
+    [true, true],
+    [false, false],
   ]);
 });
 
