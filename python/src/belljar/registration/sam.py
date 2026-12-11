@@ -37,7 +37,7 @@ def load_sam_predictor(
             used as it is, and a failure to move the model there is raised.
 
     Returns:
-        A predictor ready for :func:`belljar.registration.section_mask.isolate_section`.
+        A predictor ready for `belljar.registration.section_mask.isolate_section`.
 
     Raises:
         FileNotFoundError: If the weights file does not exist.

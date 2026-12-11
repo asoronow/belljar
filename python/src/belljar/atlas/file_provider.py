@@ -3,8 +3,8 @@
 The atlas is the 2022 release of the Allen CCFv3 annotation at 10 micrometres
 with a Nissl reference image on the same grid, or with the reference painted
 from the annotation. Its volumes are the files
-registered in :mod:`belljar.atlas.files`, decoded once into the atlas cache
-and memory-mapped from there by :mod:`belljar.atlas.nrrd_cache`. The names of
+registered in `belljar.atlas.files`, decoded once into the atlas cache
+and memory-mapped from there by `belljar.atlas.nrrd_cache`. The names of
 its structures are a data file of the package.
 """
 
@@ -76,12 +76,12 @@ class FileAtlasProvider(AtlasSource):
     it is not there yet, which takes a while the first time, and
     memory-mapped: ``reference`` and ``annotation`` are read-only arrays of
     which only the planes that are indexed are read from disk. A decode that
-    a read sets off reports to nobody; :meth:`prepare` decodes ahead of the
+    a read sets off reports to nobody; `prepare` decodes ahead of the
     first read and reports to the progress it is given.
 
     The provider never downloads. A file that is missing raises
-    :class:`belljar.io.verified_files.FileUnavailableError`, and one that is
-    not the registered file :class:`belljar.io.verified_files.FileMismatchError`;
+    `belljar.io.verified_files.FileUnavailableError`, and one that is
+    not the registered file `belljar.io.verified_files.FileMismatchError`;
     both name the file and the command that fetches it.
 
     Args:

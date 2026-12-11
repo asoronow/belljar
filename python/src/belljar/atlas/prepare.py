@@ -3,10 +3,10 @@
 The atlas kept as files is ready when its files are in the atlas files
 directory and verified, and each is decoded into the atlas cache. A provider
 decodes a volume by itself the first time it is read, which holds up the step
-that reads it; :func:`prepare_atlas` does both ahead of that.
+that reads it; `prepare_atlas` does both ahead of that.
 
 A BrainGlobe atlas is ready when it is in BrainGlobe's directory.
-:func:`prepare_atlas` has BrainGlobe download one that is not.
+`prepare_atlas` has BrainGlobe download one that is not.
 """
 
 from __future__ import annotations

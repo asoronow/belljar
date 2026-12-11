@@ -1,6 +1,6 @@
 """How a running step tells how far it is, and how it learns that it was asked to stop.
 
-A step is handed one :class:`Progress` for the length of a run. It reports
+A step is handed one `Progress` for the length of a run. It reports
 through it, and asks it at every point where stopping leaves nothing half
 done whether to go on. This module imports none of the libraries the steps
 compute with, so that a caller can hold a progress without loading them.
@@ -43,7 +43,7 @@ _stage_listener: ContextVar[Callable[[str | None], None] | None] = ContextVar(
 def stage(name: str) -> None:
     """Tell which stage the work of one section has come to, in a few fixed words.
 
-    Whoever runs the work listens through :func:`stages_told_to`; where
+    Whoever runs the work listens through `stages_told_to`; where
     nobody does, nothing is told. A run that was cancelled stops here: the
     work of the section has written nothing yet.
 

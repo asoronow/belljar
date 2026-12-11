@@ -15,7 +15,7 @@ from pydantic import ConfigDict, Field
 from belljar.config import ALLEN_CCFV3_2022_ATLAS
 
 TiltModel = Literal["rotation", "linear"]
-"""The tilt models of :mod:`belljar.atlas.slicer` that an alignment can be stated in."""
+"""The tilt models of `belljar.atlas.slicer` that an alignment can be stated in."""
 
 
 ADULT_PLANES = 1320
@@ -92,7 +92,7 @@ class PositionAtlas:
 
         Returns:
             The position in planes of the other atlas; ``ap_position`` itself
-            when :meth:`lies_as` holds.
+            when `lies_as` holds.
         """
         if self.lies_as(other):
             return ap_position

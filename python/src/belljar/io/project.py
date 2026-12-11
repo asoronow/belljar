@@ -25,7 +25,7 @@ Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 No file of the project is indexed. An output has a fixed name made from the
 stem of its section, so it is found by its path, and what an image is (its
 size, its channels) is read once, when the project is created. Opening a
-project reads ``project.json`` and nothing else. :meth:`Project.check` alone
+project reads ``project.json`` and nothing else. `Project.check` alone
 lists folders, each of them once.
 
 This module imports none of the libraries that read images until a project
@@ -240,7 +240,7 @@ class StepState(_Model):
 class DetectionImage(_Model):
     """The image of a section that its cells are detected in, as read when it was paired.
 
-    Its fields are those :class:`Section` holds of the alignment image.
+    Its fields are those `Section` holds of the alignment image.
     """
 
     source: str
@@ -269,7 +269,7 @@ class Section(_Model):
         width: Width of the image in pixels.
         height: Height of the image in pixels.
         channels: Channels of the image, as the display tiles show them
-            (:mod:`belljar.viewer.tiles`): those of the channel axis of a
+            (`belljar.viewer.tiles`): those of the channel axis of a
             TIFF, whether they are kept as pages or not, or without one the
             samples of a pixel; one for a grey PNG or JPEG, and three for
             any other, its alpha left out.
@@ -388,7 +388,7 @@ def project_lock(folder: Path) -> threading.RLock:
     """The lock of a project folder: one for the folder, however it is spelled, in this process.
 
     Whoever reads a project in order to change it holds the lock from the
-    reading to the writing. The methods of :class:`Project` that change the
+    reading to the writing. The methods of `Project` that change the
     state take it themselves; a thread that holds it may take it again.
     """
     key = os.path.realpath(folder)
@@ -403,7 +403,7 @@ class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
     Every method that changes the state reads ``project.json`` again under
-    :func:`project_lock`, changes what it read, writes the file and appends
+    `project_lock`, changes what it read, writes the file and appends
     to the history before it returns, so no object writes over what another
     one changed; when the writing fails, the object holds the state as it
     was. An object that only reads sees the state as of its own last reading
@@ -431,7 +431,7 @@ class Project:
         progress: Progress | None = None,
         multichannel: bool = False,
     ) -> list[Section]:
-        """The sections :meth:`create` would make of the images given, and nothing made.
+        """The sections `create` would make of the images given, and nothing made.
 
         ``multichannel`` is the setting ``detection_multichannel`` the
         detection images are read by.
@@ -640,7 +640,7 @@ class Project:
             marks: The status and the summary of each section, by its stem.
 
         Raises:
-            ProjectError: As :meth:`mark` raises it; nothing is recorded then.
+            ProjectError: As `mark` raises it; nothing is recorded then.
         """
         from belljar.io.strict_json import strict
 
@@ -698,7 +698,7 @@ class Project:
         """Replace the settings; the history takes the fields that changed.
 
         The detection images are read again when ``detection_multichannel``
-        changes, as :meth:`with_multichannel` reads them.
+        changes, as `with_multichannel` reads them.
         """
         after = settings.model_dump(mode="json")
 
@@ -739,14 +739,14 @@ class Project:
     ) -> list[Section]:
         """The sections as they would be with other detection images, or none; nothing is made.
 
-        The images are paired with the sections as :meth:`create` pairs them,
+        The images are paired with the sections as `create` pairs them,
         and read by ``multichannel``, or when it is None by the setting of
         the project.
         What sharpening and the max projection made of the images before is
         not theirs, so both steps are forgotten for every section.
 
         Raises:
-            ProjectError: As :meth:`preview` raises it of detection images.
+            ProjectError: As `preview` raises it of detection images.
         """
         if multichannel is None:
             multichannel = self.state.settings.detection_multichannel
@@ -755,11 +755,11 @@ class Project:
     def set_detection_images(self, detection_images: Path | Sequence[Path] | None) -> None:
         """Give the sections other detection images, or none, writing ``project.json`` once.
 
-        The sections become those of :meth:`with_detection_images`. No file
+        The sections become those of `with_detection_images`. No file
         is removed.
 
         Raises:
-            ProjectError: As :meth:`preview` raises it of detection images.
+            ProjectError: As `preview` raises it of detection images.
         """
 
         def apply(state: ProjectFile) -> dict[str, Any]:
@@ -789,7 +789,7 @@ class Project:
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone.
 
-        Only the sections a step applies to are counted, as :func:`applies` tells.
+        Only the sections a step applies to are counted, as `applies` tells.
         """
         counts: dict[StepName, dict[StepStatus, int]] = {
             step: {"pending": 0, "done": 0, "failed": 0} for step in STEPS
@@ -1160,7 +1160,7 @@ def _read_detection(source: Path | None, multichannel: bool) -> DetectionImage |
 def _read_section(source: Path, multichannel: bool = False) -> Section:
     """Describe an image from its header; no pixel is decoded.
 
-    ``multichannel`` is passed on to :func:`belljar.io.formats.tiff_layout`.
+    ``multichannel`` is passed on to `belljar.io.formats.tiff_layout`.
 
     Raises:
         ProjectError: If the file cannot be read as an image, whatever the

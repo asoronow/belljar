@@ -267,7 +267,7 @@ def manifest_problems(manifest: Any, keys: Sequence[str] | None = None) -> list[
             is checked: ``sections``, a mapping of rows that each name their
             ``set``, and ``floors``, a mapping. With them, the rows of those
             sections: ``file``, ``v10`` where there is one, and under
-            ``slice`` every key :func:`alignment_of` reads, each of its type.
+            ``slice`` every key `alignment_of` reads, each of its type.
 
     Returns:
         One line per problem, naming the section and the key; empty when the
@@ -376,7 +376,7 @@ def section_row(
         mean_dice_no_cut: Mean Dice of the plate with the atlas cut switched
             off, when that pass was run.
         labels_on_channel_share: Share of the channel of a torn plate that
-            carries a label, as :func:`labelled_share_of_channel` gives it.
+            carries a label, as `labelled_share_of_channel` gives it.
     """
     scores = scores or {}
     dense = (report or {}).get("alignment") or {}
@@ -445,7 +445,7 @@ def check_floors(
     whole manifest it fails for not being stated.
 
     Args:
-        rows: One row per selected section, as :func:`section_row` makes
+        rows: One row per selected section, as `section_row` makes
             them, the sections that were not scored among them.
         floors: The ``floors`` block of the manifest.
         whole_manifest: Whether the rows are every section of the manifest.
@@ -984,7 +984,7 @@ def _sha256(data: bytes) -> str:
 
 
 def read_overrides(path: Path) -> dict[str, Any]:
-    """The settings a file overrides, as :func:`run_config` takes them.
+    """The settings a file overrides, as `run_config` takes them.
 
     Raises:
         ValueError: If the file cannot be read or does not hold a JSON
@@ -1009,7 +1009,7 @@ def run_config(
         home: The Belljar home directory the run reads its files from.
         exact: Whether the ITK fits run on one thread.
         overrides: Settings that take the place of the defaults, nested as
-            :class:`belljar.config.BelljarConfig` nests them:
+            `belljar.config.BelljarConfig` nests them:
             ``{"atlas_cut": {"fit_margin": 0.01}}``.
 
     Raises:
@@ -1115,7 +1115,7 @@ def run_record(
 
     Returns:
         ``exact``; ``belljar_version``; ``settings``, the SHA-256 of what
-        :func:`run_settings` gives; ``overrides``, the settings a settings
+        `run_settings` gives; ``overrides``, the settings a settings
         file put in the place of the defaults, for a reader: ``settings``
         covers them; ``weights``, the name, file name and
         SHA-256 of each weight file; ``atlas``, its ``name``, its
@@ -1156,7 +1156,7 @@ def record_differences(earlier: Any, current: Mapping[str, Any]) -> list[str]:
 
     Args:
         earlier: What ``settings.json`` of the directory holds.
-        current: The record of this run, as :func:`run_record` makes it.
+        current: The record of this run, as `run_record` makes it.
 
     Returns:
         One line per difference: each of ``exact``, ``belljar_version``,

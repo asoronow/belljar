@@ -1,9 +1,9 @@
 """BrainGlobe Atlas API integration.
 
 Serves the atlases BrainGlobe distributes (Allen Mouse, Waxholm Rat, and 30+
-others) with the interface of :class:`belljar.atlas.source.AtlasSource`. The
+others) with the interface of `belljar.atlas.source.AtlasSource`. The
 adult mouse atlas Belljar keeps as files of its own is served by
-:mod:`belljar.atlas.file_provider`.
+`belljar.atlas.file_provider`.
 """
 
 from __future__ import annotations
@@ -60,11 +60,11 @@ class AtlasProvider(AtlasSource):
     """Wrapper around BrainGlobe Atlas API for belljar.
 
     Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline. Only :meth:`prepare`
+    compatible with the existing belljar pipeline. Only `prepare`
     downloads: an atlas that is not ready on this machine is downloaded by
     BrainGlobe, into BrainGlobe's own directory, when ``prepare`` is called
     with fetching on. Every other access loads what is on this machine or
-    raises :class:`AtlasUnavailableError`.
+    raises `AtlasUnavailableError`.
 
     Args:
         atlas_name: BrainGlobe atlas identifier (e.g., "allen_mouse_10um").
@@ -99,7 +99,7 @@ class AtlasProvider(AtlasSource):
         """Load the atlas, downloading it through BrainGlobe when it is not ready on this machine.
 
         An atlas is ready when BrainGlobe's directory holds one folder of it
-        with the files :data:`belljar.atlas.brainglobe_files.REQUIRED_FILES`
+        with the files `belljar.atlas.brainglobe_files.REQUIRED_FILES`
         names. A folder that lacks one is removed and the atlas downloaded
         again when ``fetch`` is on, and left as it is when ``fetch`` is off.
         Several versions of the atlas are never touched: BrainGlobe loads

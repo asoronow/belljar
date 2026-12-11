@@ -129,7 +129,7 @@ def displacement_field(transform: sitk.Transform, shape: tuple[int, int]) -> NDA
     """Tabulate a transform as shifts: atlas position minus section position, per section pixel.
 
     The shifts are in double precision, as the transform computes them;
-    :func:`dense_map` holds the positions themselves, rounded to single
+    `dense_map` holds the positions themselves, rounded to single
     precision for an image remap.
 
     Args:
@@ -164,7 +164,7 @@ def sample_labels(
     Args:
         atlas_labels: Atlas label slice.
         positions: Atlas x and y of each section pixel, of shape
-            (height, width, 2), as :func:`dense_map` returns.
+            (height, width, 2), as `dense_map` returns.
 
     Returns:
         The label at the atlas pixel nearest to each position, of the dtype of
@@ -214,7 +214,7 @@ def folding_share(
 def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = None) -> float:
     """Share of section pixels at which a dense map folds the section over itself.
 
-    The measure of :func:`folding_share` for a map that no transform stands
+    The measure of `folding_share` for a map that no transform stands
     behind, such as one corrected pixel by pixel. The Jacobian is taken from
     the differences between neighbouring pixels of the map: central ones
     inside the image, one-sided ones on its edge. A pixel at which the
@@ -222,7 +222,7 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
 
     Args:
         positions: Atlas x and y of each section pixel, of shape
-            (height, width, 2), as :func:`dense_map` returns.
+            (height, width, 2), as `dense_map` returns.
         mask: Pixels to measure over; the whole image when omitted.
 
     Returns:

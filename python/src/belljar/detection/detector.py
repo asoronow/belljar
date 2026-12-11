@@ -166,7 +166,7 @@ def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -
     """Draw bounding boxes on an image and save to disk.
 
     The file is in its place whole or not at all, as
-    :func:`belljar.io.atomic.write_whole` puts it there.
+    `belljar.io.atomic.write_whole` puts it there.
 
     Args:
         image: Input image (BGR uint8).

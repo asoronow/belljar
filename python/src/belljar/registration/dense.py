@@ -38,8 +38,8 @@ from the affine already found, shares the rest::
     )
 
 The registration itself splits at the polish, its costliest fit:
-:func:`transform_before_polish` fits what comes before it and
-:func:`finish_registration` does the rest. A registration carries the
+`transform_before_polish` fits what comes before it and
+`finish_registration` does the rest. A registration carries the
 transform it was given to polish, so that one fitted without the polish can
 be finished with it and no fit is repeated::
 
@@ -234,7 +234,7 @@ def prepare(
     with the section's.
 
     Args:
-        section: What :func:`prepare_section` returned, or the same under
+        section: What `prepare_section` returned, or the same under
             another mask.
         atlas: 8-bit atlas reference slice chosen for the section.
         atlas_labels: Atlas label slice matching ``atlas``; zero outside the
@@ -319,13 +319,13 @@ def register_dense(
 ) -> DenseResult:
     """Fit the feature field and the polish on a preparation and carry the labels over.
 
-    Runs :func:`transform_before_polish` and :func:`finish_registration` in a
+    Runs `transform_before_polish` and `finish_registration` in a
     row. ``settings.feature_field`` and ``settings.polish`` switch the two
     stages on and off independently; with both off the transform is the
     affine of the preparation.
 
     Args:
-        prepared: What :func:`prepare` returned.
+        prepared: What `prepare` returned.
         settings: Registration settings; the defaults when omitted. The
             settings of the feature field, the polish, the vote and the two
             folding shares are read here.
@@ -361,8 +361,8 @@ def finish_registration(
     share, which the result carries either way.
 
     Args:
-        prepared: What :func:`prepare` returned.
-        before_polish: What :func:`transform_before_polish` returned for
+        prepared: What `prepare` returned.
+        before_polish: What `transform_before_polish` returned for
             ``prepared``, or the ``before_polish`` of a registration of it.
             It is left as it is.
         settings: Registration settings; the defaults when omitted. The
@@ -434,7 +434,7 @@ def transform_before_polish(
     ``settings.feature_field`` is on.
 
     Args:
-        prepared: What :func:`prepare` returned.
+        prepared: What `prepare` returned.
         settings: Registration settings; the defaults when omitted. The
             settings of the feature field are read here.
 

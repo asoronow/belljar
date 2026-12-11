@@ -1,7 +1,7 @@
 """Max projection pipeline step.
 
-Collapses z-stack images to a single YX plane per file, using the TIFF's
-axis metadata to decide which dimensions are stack dimensions.
+Collapses a stack to a single YX plane, or to one per channel, using the axes
+the TIFF names to tell which dimensions hold planes.
 """
 
 from __future__ import annotations
@@ -68,13 +68,13 @@ def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False
 
 
 def max_project_file(path: Path, *, per_channel: bool = False) -> NDArray:
-    """Read a TIFF and collapse it as :func:`max_project` does, keeping its dtype."""
+    """Read a TIFF and collapse it as `max_project` does, keeping its dtype."""
     axes = tiff_header(path).axes
     return max_project(read_tiff(path), axes, path.name, per_channel=per_channel)
 
 
 def _holds(path: Path, image: NDArray) -> bool:
-    """Whether the TIFF at ``path`` holds exactly ``image``."""
+    """Tell whether the TIFF at ``path`` holds exactly ``image``."""
     try:
         held = read_tiff(path)
     except Exception:

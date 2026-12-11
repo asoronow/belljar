@@ -7,7 +7,7 @@ number back together under each pickle protocol, and it answers those names
 with functions of its own, which build nothing but arrays of numbers.
 Lists, tuples, dictionaries, numbers, strings and bytes need no name and are
 read as they are. Any other name stops the reading with
-:class:`ForbiddenPickle` before anything is called.
+`ForbiddenPickle` before anything is called.
 
 What an array may be
 --------------------

@@ -106,7 +106,7 @@ class Refinement:
         positions: The refined dense map the labels were looked up through:
             atlas x and y of each section pixel, float32 of shape
             (height, width, 2), as
-            :func:`belljar.registration.labels.dense_map` lays a map out.
+            `belljar.registration.labels.dense_map` lays a map out.
     """
 
     labels: NDArray[np.integer]
@@ -291,7 +291,7 @@ def align_section(
             brain.
         atlas_pixel_um: Size of a pixel of ``atlas``, in micrometres. The
             atlas cut takes its limits in pixels from it, as
-            :class:`belljar.registration.atlas_cut.CutLengths` holds them.
+            `belljar.registration.atlas_cut.CutLengths` holds them.
         predictor: Segmentation model that section isolation prompts.
         extractor: Feature extractor of the dense registration. May be None
             when ``settings.feature_field`` is off.
@@ -310,7 +310,7 @@ def align_section(
             labels and map, before the labels come off the gaps. Without it
             the labels and the map are those of the registration, as they are
             for a registration that fell back to its affine.
-            :func:`belljar.registration.refine.label_refiner` builds the
+            `belljar.registration.refine.label_refiner` builds the
             refinement of the settings.
 
     Returns:
@@ -322,7 +322,7 @@ def align_section(
         ValueError: If ``atlas_pixel_um`` is not a positive number, ``cut`` is
             not a boolean image of the shape of
             ``atlas`` or leaves no labelled atlas pixel, ``refine`` returns
-            something other than a :class:`Refinement` whose labels are an
+            something other than a `Refinement` whose labels are an
             integer image of the shape of ``tissue`` that 32 unsigned bits
             can hold and whose map is a float32 dense map of the section, or
             section isolation or the dense registration refuse their inputs.

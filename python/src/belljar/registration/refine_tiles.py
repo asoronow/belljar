@@ -18,7 +18,7 @@ magnified, so that the same model describes it several times more finely.
               where tiles meet.
     cortex    The result is faded to zero over the cortex and a margin around
               it, and smoothed. The cortex is left to
-              :mod:`belljar.registration.refine_laminar`, which moves it
+              `belljar.registration.refine_laminar`, which moves it
               along its depth alone.
 
 The result is a residual in section pixels, x before y: a registration
@@ -181,7 +181,7 @@ def fit_tile(
 ) -> torch.Tensor:
     """Fit the displacement inside one tile at which the atlas features match the section's.
 
-    The fit is that of :func:`belljar.registration.field.optimise_field`, on
+    The fit is that of `belljar.registration.field.optimise_field`, on
     the control grids, steps and weights the settings give for a tile.
 
     Args:
@@ -198,7 +198,7 @@ def fit_tile(
 
     Raises:
         ValueError: If the tissue mask reaches no cell of the feature grid:
-            :func:`belljar.registration.field.covers_feature_grid` tells
+            `belljar.registration.field.covers_feature_grid` tells
             beforehand.
     """
     if settings is None:
@@ -224,12 +224,12 @@ def blend_tiles(
     Each control-point field is interpolated bicubically to the pixels of its
     tile and scaled to pixels, one normalised unit being half the tile's
     extent between its first and last pixel centre. Where tiles overlap, a
-    pixel takes their average weighted by :func:`tile_window`.
+    pixel takes their average weighted by `tile_window`.
 
     Args:
         shape: Shape of the image.
         tiles: Each fitted tile with its control-point displacements, of
-            shape (1, 2, points, points), as :func:`fit_tile` returns them.
+            shape (1, 2, points, points), as `fit_tile` returns them.
 
     Returns:
         Array of shape (height, width, 2): the x and y displacement of each
@@ -305,7 +305,7 @@ def tile_residual(
             registration.
         tissue_mask: The section's solid tissue.
         pair_features: Gives the reduced features of a section tile and an
-            atlas tile; :func:`magnified_pair_features` builds it from a
+            atlas tile; `magnified_pair_features` builds it from a
             feature extractor.
         isocortex_ids: Structure ids of the isocortex and everything in it.
         settings: Refinement settings; the defaults when omitted.

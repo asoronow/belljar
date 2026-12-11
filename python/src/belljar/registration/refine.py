@@ -5,9 +5,9 @@ section pixel, and the map is corrected in two steps, each fitted on the
 atlas as the map before it lays it on the section.
 
     tiles    A residual fitted tile by tile on magnified features, everywhere
-             but over the cortex: :mod:`belljar.registration.refine_tiles`.
+             but over the cortex: `belljar.registration.refine_tiles`.
     laminar  A shift along cortical depth fitted on brightness, inside the
-             cortex only: :mod:`belljar.registration.refine_laminar`.
+             cortex only: `belljar.registration.refine_laminar`.
 
 A step yields a residual ``r`` in section pixels, and the corrected map sends
 the section pixel ``p`` to where the map before it sent ``p + r(p)``. The
@@ -15,9 +15,9 @@ labels are then looked up through the corrected map and smoothed by the vote
 that smooths the labels of a registration. The corrected map is handed back
 with them.
 
-:func:`label_refiner` builds the refinement once, for the feature extractor
+`label_refiner` builds the refinement once, for the feature extractor
 and the atlas at hand, in the form
-:func:`belljar.registration.section.align_section` takes it.
+`belljar.registration.section.align_section` takes it.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def shift_map(positions: NDArray[np.float32], residual: NDArray[np.float32]) -> 
     Args:
         positions: Atlas x and y of each section pixel, of shape
             (height, width, 2), as
-            :func:`belljar.registration.labels.dense_map` returns.
+            `belljar.registration.labels.dense_map` returns.
         residual: The x and y shift of each section pixel in pixels, of the
             same shape.
 
@@ -107,7 +107,7 @@ class SectionRefiner:
 
     Calling it refines the registration chosen for a section and returns the
     section's labels with the corrected map, as
-    :class:`belljar.registration.section.LabelRefiner` asks.
+    `belljar.registration.section.LabelRefiner` asks.
     """
 
     def __init__(
@@ -127,7 +127,7 @@ class SectionRefiner:
                 told apart: tiles are fitted everywhere and no laminar shift
                 is.
             settings: Refinement settings; the defaults when omitted.
-                ``enabled`` is not read here: :func:`label_refiner` builds no
+                ``enabled`` is not read here: `label_refiner` builds no
                 refiner when it is off.
         """
         self._settings = RefinementConfig() if settings is None else settings
@@ -164,7 +164,7 @@ class SectionRefiner:
             with the corrected map they were looked up through.
 
         Raises:
-            ValueError: As :meth:`refine_map` raises.
+            ValueError: As `refine_map` raises.
         """
         positions = dense_map(transform, (tissue.shape[0], tissue.shape[1]))
         refined = self.refine_map(tissue, atlas, atlas_labels, positions, tissue_mask)

@@ -135,7 +135,7 @@ def _run(what: str) -> str:
 
 
 class Carrier:
-    """Pickles as a call of :func:`_run`, as a file made to run code does."""
+    """Pickles as a call of `_run`, as a file made to run code does."""
 
     def __reduce__(self) -> tuple[Any, tuple[str]]:
         return (_run, ("carried",))

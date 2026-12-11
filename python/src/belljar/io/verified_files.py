@@ -13,7 +13,7 @@
                download that starts on https stays on https through every
                redirect.
 
-Each kind of file subclasses :class:`RegisteredFile` to say what its files are
+Each kind of file subclasses `RegisteredFile` to say what its files are
 called in messages and which command fetches them.
 """
 
@@ -177,7 +177,7 @@ def file_status(file: RegisteredFile, directory: Path) -> FileStatus:
     """Tell how a registered file stands in its directory, without hashing it.
 
     Nothing is written: a file reported as ``"unverified"`` is hashed, and the
-    check recorded, by :func:`ensure_file`.
+    check recorded, by `ensure_file`.
     """
     path = directory / file.file_name
     try:
@@ -294,7 +294,7 @@ def ensure_files(
     progress: Callable[[RegisteredFile, int, int], None] | None = None,
     fetch: bool = True,
 ) -> list[RegisteredFileError]:
-    """Make each file ready as :func:`ensure_file` does, going on past one that fails.
+    """Make each file ready as `ensure_file` does, going on past one that fails.
 
     Returns:
         The errors of the files that could not be made ready, in the order of

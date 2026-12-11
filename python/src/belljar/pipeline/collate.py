@@ -1,14 +1,14 @@
 """Results collation pipeline step.
 
-Adds the count files of an experiment up over their sections into
+Adds the counts of a project up over its sections into
 ``collated_results.csv``, one row per region and channel, which
-:mod:`belljar.io.count_tables` describes.
+`belljar.io.count_tables` describes.
 
-A count file in the layout of earlier versions is read as well. Its regions
-hold their own cells but not those of the regions below them, so its rows are
-kept apart from the others under the ``rollup`` ``one_level``, they have no
-area in square micrometres and no density, and their region columns are
-looked up in the atlas by acronym.
+`collate_counts` also reads a count file in the layout of earlier versions.
+Its regions hold their own cells but not those of the regions below them, so
+its rows are kept apart from the others under the ``rollup`` ``one_level``,
+they have no area in square micrometres and no density, and their region
+columns are looked up in the atlas by acronym.
 """
 
 from __future__ import annotations
@@ -128,7 +128,7 @@ def collate_counts(
 
 
 def _place(total: _Sum) -> tuple[int, tuple[int, ...], str]:
-    """Where a row stands among those of its rollup: atlas regions, other regions, outside."""
+    """Tell where a row stands among those of its rollup: atlas regions, other regions, outside."""
     if total.region is not None:
         return (0, total.region.path, "")
     return (2 if total.row.region_id == OUTSIDE_ID else 1, (), total.row.acronym)

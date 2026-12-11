@@ -421,7 +421,7 @@ def predict_with_uncertainty(
         device: Device for inference.
 
     Returns:
-        The :func:`predict_slice_position` dict plus 'uncertainty' (per-output
+        The `predict_slice_position` dict plus 'uncertainty' (per-output
         std over the MC samples), 'mc_samples', and 'mean_prediction'.
     """
     if device is None:

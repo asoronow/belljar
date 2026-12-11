@@ -20,14 +20,14 @@ PolaritySetting = Literal["auto", "fluorescence", "brightfield"]
 
 ``"fluorescence"`` is bright tissue on a dark slide and ``"brightfield"`` dark
 tissue on a bright one, the values of
-:class:`belljar.imaging.polarity.Polarity`. ``"auto"`` leaves it to be decided
+`belljar.imaging.polarity.Polarity`. ``"auto"`` leaves it to be decided
 image by image, from its pixels.
 """
 
 ColocalizationMethod = Literal["centroid_distance", "centroid_in_box", "iou"]
 """The rule by which a cell of one channel and a cell of another are the same cell.
 
-:mod:`belljar.detection.colocalization` describes the three.
+`belljar.detection.colocalization` describes the three.
 """
 
 COLOCALIZATION_THRESHOLDS: dict[ColocalizationMethod, float] = {

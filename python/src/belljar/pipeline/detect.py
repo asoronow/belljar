@@ -1,7 +1,7 @@
 """Cell detection pipeline step.
 
-Runs YOLO + SAHI tiled detection on tissue images, with post-processing
-(area filtering, statistical outlier removal, eccentricity filtering).
+Detects the cells of each channel of a section with YOLO over SAHI tiles and
+screens them by area and eccentricity.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ class DetectStep(PipelineStep[DetectParams]):
     """Detect cells/neurons in tissue images using YOLO + SAHI."""
 
     def _model(self, model_path: Path) -> DetectionModel:
-        """The detection model of a weight file, from the holder of the step."""
+        """Return the detection model of a weight file, from the holder of the step."""
         config = self.config.detection
         # The confidence threshold is set in the model when it is made.
         return self.models.detector.model(

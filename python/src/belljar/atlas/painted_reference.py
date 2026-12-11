@@ -73,7 +73,7 @@ def paint_reference(
 
     Returns:
         The painted slice, of the shape of ``labels``, on the scale of the
-        intensities; :func:`belljar.atlas.intensity.rescale_slice` stretches
+        intensities; `belljar.atlas.intensity.rescale_slice` stretches
         it as it does any other reference slice.
     """
     present, position = np.unique(labels, return_inverse=True)

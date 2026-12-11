@@ -3,7 +3,7 @@
 The atlas is a volume whose every plane holds the synthetic atlas slice in its
 left half and the mirror of it in its right, so the section of the synthetic
 slide lies in the left hemisphere of any plane. The models are the stand-ins
-of :mod:`tests.registration_synthetic`, put where the step loads the real
+of `tests.registration_synthetic`, put where the step loads the real
 ones from their weight files. `run_step` takes the step over a project of
 such slides once, for every test that reads what it wrote.
 """
@@ -65,7 +65,7 @@ POSITIONS_ATLAS = {
     "first_plane": 0,
     "last_plane": PLANES - 1,
 }
-"""The atlas of :func:`atlas`, as the alignments of a run name the one their positions count."""
+"""The atlas of `atlas`, as the alignments of a run name the one their positions count."""
 
 
 def atlas() -> ArrayAtlas:

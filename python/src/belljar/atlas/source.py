@@ -61,7 +61,7 @@ def id_path(entry: Mapping[str, Any]) -> tuple[int, ...]:
 
 
 def lost_in_warp_entry() -> dict[str, Any]:
-    """The structure map entry of id 0, the label of pixels no structure was warped onto."""
+    """Return the structure map entry of id 0, the label of pixels no structure was warped onto."""
     return {
         "name": "Lost in Warp",
         "acronym": "LIW",
@@ -90,7 +90,7 @@ class AtlasSource(ABC):
         """Whether the reference is painted from the labels of each slice.
 
         Such an atlas has no reference volume: a slice of its reference is
-        what :func:`belljar.atlas.painted_reference.paint_reference` makes
+        what `belljar.atlas.painted_reference.paint_reference` makes
         of the same slice of ``annotation``.
         """
         return self.reference_name == PAINTED_REFERENCE
@@ -116,7 +116,7 @@ class AtlasSource(ABC):
 
         The ids are plain ints. ``id_path`` holds the ids from the root of
         the hierarchy down to the structure, joined by ``/``. Id 0 is
-        :func:`lost_in_warp_entry`.
+        `lost_in_warp_entry`.
         """
 
     @property
@@ -164,7 +164,7 @@ class AtlasSource(ABC):
     def mirror_plane(self) -> float:
         """Where the plane between the two sides of the atlas lies, in columns.
 
-        Found from the annotation as :mod:`belljar.atlas.sides` tells, once
+        Found from the annotation as `belljar.atlas.sides` tells, once
         for the atlas.
 
         Raises:
@@ -177,7 +177,7 @@ class AtlasSource(ABC):
         return mirror_plane(self.annotation, self.labelled_planes)
 
     def hemisphere_sides(self, hemisphere: str = "W") -> NDArray[np.uint8]:
-        """The side of each column of the volume :meth:`hemisphere_annotation` gives.
+        """Return the side of each column of the volume `hemisphere_annotation` gives.
 
         The columns of the whole volume are told apart by the plane between
         its sides. A half is the side it is named by throughout: an image
@@ -229,12 +229,15 @@ class AtlasSource(ABC):
         return _hemisphere(self.reference, hemisphere), self.hemisphere_annotation(hemisphere)
 
     def hemisphere_annotation(self, hemisphere: str = "W") -> NDArray:
-        """The annotation whole, or one half of its columns: the first for "L", the rest for "R"."""
+        """Return the annotation whole, or one half of its columns.
+
+        The half is the first for ``"L"`` and the rest for ``"R"``.
+        """
         return _hemisphere(self.annotation, hemisphere)
 
 
 def painted_reference_has_no_volume(atlas_name: str) -> ValueError:
-    """The error of asking a painted atlas for its reference volume."""
+    """Return the error of asking a painted atlas for its reference volume."""
     return ValueError(
         f"the reference of the atlas {atlas_name} is painted from the labels of each slice "
         "and has no volume"
@@ -242,7 +245,7 @@ def painted_reference_has_no_volume(atlas_name: str) -> ValueError:
 
 
 def _hemisphere(volume: NDArray, hemisphere: str) -> NDArray:
-    """A volume, or a row of its columns, whole or as one half of the columns."""
+    """Return a volume, or a row of its columns, whole or as one half of the columns."""
     middle = volume.shape[-1] // 2
     if hemisphere == "L":
         return volume[..., :middle]

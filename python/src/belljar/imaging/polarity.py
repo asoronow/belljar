@@ -120,13 +120,13 @@ def from_pixels(image: NDArray) -> PixelEvidence:
     brightfield otherwise, at confidence 0.
 
     Args:
-        image: Any image :func:`to_grey_uint8` accepts.
+        image: Any image `to_grey_uint8` accepts.
 
     Returns:
         The polarity, how one-sided the border is, and the border share behind it.
 
     Raises:
-        ValueError: If :func:`to_grey_uint8` rejects the image.
+        ValueError: If `to_grey_uint8` rejects the image.
     """
     grey = to_grey_uint8(image)
     scale = min(1.0, _ANALYSIS_MAX_SIDE / max(grey.shape))
@@ -158,7 +158,7 @@ def from_pixels(image: NDArray) -> PixelEvidence:
 def to_grey_uint8(image: NDArray) -> NDArray[np.uint8]:
     """Reduce a loaded image to 8-bit grayscale.
 
-    This is the step between :func:`load_image` and the functions that work
+    This is the step between `load_image` and the functions that work
     on a section, which take an 8-bit grayscale image.
 
     Colour is reduced with BGR weights whatever the channel order, and an
@@ -230,7 +230,7 @@ def load_image(path: Path | str) -> NDArray:
     describes the file, not how the tissue was imaged: afterwards a larger
     value is always a brighter pixel.
 
-    Unlike :func:`belljar.io.formats.read_image`, nothing is converted to
+    Unlike `belljar.io.formats.read_image`, nothing is converted to
     8 bits, and only the first page of a TIFF is read.
 
     Args:
@@ -313,8 +313,8 @@ def to_bright_tissue(image: NDArray[np.uint8], polarity: Polarity | str) -> NDAr
     fluorescence image is returned as it is.
 
     Args:
-        image: 8-bit grayscale image, as :func:`to_grey_uint8` returns.
-        polarity: Polarity of ``image``, as a :class:`Polarity` or its value.
+        image: 8-bit grayscale image, as `to_grey_uint8` returns.
+        polarity: Polarity of ``image``, as a `Polarity` or its value.
 
     Returns:
         An 8-bit image in which brighter means more tissue.

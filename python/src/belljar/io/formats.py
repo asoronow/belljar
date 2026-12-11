@@ -60,7 +60,7 @@ def to_uint8_by_depth(image: NDArray) -> NDArray[np.uint8]:
 def tiff_layout(
     axes: str, shape: Sequence[int], multichannel: bool = False
 ) -> tuple[int, int] | None:
-    """The channels of a TIFF and the planes of each, from the axes and shape of its series.
+    """Return the channels of a TIFF and the planes of each, from the axes and shape of its series.
 
     The channels are those of the axis C, or without one the samples of a
     pixel, and every other axis beside Y and X counts planes, which are
@@ -104,7 +104,7 @@ def is_tiff(path: Path) -> bool:
 
 
 def section_stem(path: Path) -> str:
-    """The file name up to its first dot: the key every pipeline step names its output by."""
+    """Return the file name up to its first dot: the key every pipeline step names its output by."""
     return path.name.split(".")[0]
 
 

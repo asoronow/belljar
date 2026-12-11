@@ -3,9 +3,7 @@
     tissue    The image is read as it is stored, its polarity is decided, and
               it is reduced to 8-bit grayscale with bright tissue.
     slice     The atlas is cut along the plane the alignment states.
-    register  By the registrar of the run: the dense registration, or the
-              classical one when the weights of the dense one could not be
-              had.
+    register  By the dense registration of the run.
     measure   The label-free measures of the labels on the prepared tissue,
               and from them whether the section wants looking at. They are
               taken inside a tissue mask thresholded from the image, which
@@ -13,14 +11,13 @@
               registration made: where the registration missed a piece, its
               own mask misses it too, and the two would agree that nothing
               is wrong.
-    write     The files below, each named by its section.
+    write     The two files below, each named by its section.
 
-The files of a section are all there and all of one run, or none is there.
-Whatever an earlier run left of a section is removed before the section is
-aligned. Each file is then written under its name followed by ``.part`` and
-moved into place once all are written, the labels last, so that labels in
-the output directory mean the rest of the section is beside them. A section
-that fails at any point leaves no file behind.
+The files of a section are both there and of one run, or neither is there.
+Each is written under its name followed by ``.part`` and moved into place,
+the labels last, so that labels in the output directory mean the report is
+beside them. A section that fails leaves no file behind, and what an
+earlier version left of it under other names is removed with them.
 
 Files
 -----
@@ -29,21 +26,7 @@ Files
     tiled and compressed TIFF that names its atlas, the size of the image,
     the hemisphere and, when it was given, the size of a pixel. A second
     image in it holds the side of the atlas each pixel maps to.
-    :mod:`belljar.io.label_files` describes it.
-``Atlas_<section>.png``
-    The atlas reference slice laid on the image as the labels were: for the
-    dense registration through its final map, so that the two match pixel
-    for pixel.
-``Label_<section>.png``
-    The labels in the colours of the atlas.
-``Composite_<section>.png``
-    The image as it is stored, in grey, with the coloured labels laid over
-    it: a brightfield section keeps its dark tissue on a bright slide.
-``Masks_<section>.npz``
-    Boolean images on the grid of the image: ``outline``, the section as it
-    was found on the slide; ``tissue``, its solid tissue; ``gaps``, its tears
-    and holes. With ``cut``, on the grid of the atlas slice, when the atlas
-    was cut. Written for the dense registration only.
+    `belljar.io.label_files` describes it.
 ``Report_<section>.json``
     What was done to the section and how it came out, as strict JSON.
 
@@ -54,69 +37,57 @@ no number is NaN or infinite. Keys may be added; ``schema`` is raised when
 one changes its meaning or goes away.
 
 ``schema``
-    Version of this layout, ``REPORT_SCHEMA``: 2. A report of version 1 has
-    no ``measures_mask``, and the ``measures`` and ``check_position`` of a
-    section the dense registration aligned were taken inside the tissue the
-    registration itself found.
-``section``
-    Name of the section.
-``belljar_version``
-    Version of the package that wrote the report.
+    Version of this layout, ``REPORT_SCHEMA``.
+``section``, ``belljar_version``
+    Name of the section, and the version of the package that wrote the report.
 ``seconds``
     Time the section took, from reading its image until its files were ready
     to be written, to the millisecond.
 ``method``
-    ``name`` is ``"dense"`` or ``"classical"``. ``fallback_reason`` says why
-    the classical registration ran in place of the dense one, and is null
-    when the dense one ran.
+    ``name`` is ``"dense"`` and ``fallback_reason`` null: the keys of reports
+    written when there was a second registration.
 ``slice``
     The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
     ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
     ``positions_atlas`` is the atlas of the run as the position counts it:
     its ``name``, the number of its ``planes``, and the ``first_plane`` and
-    the ``last_plane`` of its brain.
-    ``converted_from`` is null when the position was stated in planes of the
-    atlas the section was aligned to, or of one whose brain lies between the
-    same planes. Otherwise it holds the ``atlas`` the position was stated in,
-    the number of its ``planes``, the ``first_plane`` and the ``last_plane``
-    of its brain and the ``ap_position`` stated, and the ``ap_position`` of
-    the slice is that position at the same share of the way through the brain
-    of the atlas of the run, as
-    :meth:`belljar.types.PositionAtlas.plane_in` gives it.
+    the ``last_plane`` of its brain. ``converted_from`` is null when the
+    position was stated in planes of the atlas the section was aligned to,
+    or of one whose brain lies between the same planes. Otherwise it holds
+    the ``atlas`` the position was stated in, its ``planes``,
+    ``first_plane`` and ``last_plane`` and the ``ap_position`` stated, and
+    the ``ap_position`` of the slice is that position at the same share of
+    the way through the brain of the atlas of the run, as
+    `belljar.types.PositionAtlas.plane_in` gives it.
 ``polarity``
     The polarity the image was read in and what decided it, as
-    :meth:`belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
+    `belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
 ``alignment``
-    What the dense registration measured and decided, as
-    :meth:`belljar.registration.section.AlignmentReport.to_dict` gives it;
-    null for the classical registration. Its ``polished_before_choice`` says
-    when the registrations of a cut section were compared. True: they were
-    compared after their polish, and ``fit_first``, ``fit_cut``,
+    What the registration measured and decided, as
+    `belljar.registration.section.AlignmentReport.to_dict` gives it. Its
+    ``polished_before_choice`` says when the registrations of a cut section
+    were compared. True: after their polish, and ``fit_first``, ``fit_cut``,
     ``fit_cut_refit``, ``explained_cut`` and ``explained_cut_refit`` are of
-    polished registrations. False: they were compared before their polish,
-    or the polish is off, and those five measures are of registrations
-    without a polish. Null: the atlas was not cut.
+    polished registrations. False: before their polish, or the polish is
+    off. Null: the atlas was not cut.
 ``classical``
-    ``mutual_information`` and ``normalized_cross_correlation`` of the
-    classical registration; null for the dense one.
+    Null; a key of reports written when there was a second registration.
 ``measures``
     The label-free measures of the final labels, as
-    :meth:`belljar.registration.measures.SectionMeasures.to_dict` gives them.
-    They are taken on the prepared tissue inside the mask ``measures_mask``
-    names, for either registration. ``coverage`` is therefore the share of
-    all the tissue on the image that carries a label, where
-    ``tissue_coverage`` under ``alignment`` is the share of the tissue the
-    registration found: a section of which a piece was missed has a high
-    ``tissue_coverage`` and a low ``coverage``.
+    `belljar.registration.measures.SectionMeasures.to_dict` gives them,
+    taken on the prepared tissue inside the mask ``measures_mask`` names.
+    ``coverage`` is therefore the share of all the tissue on the image that
+    carries a label, where ``tissue_coverage`` under ``alignment`` is the
+    share of the tissue the registration found: a section of which a piece
+    was missed has a high ``tissue_coverage`` and a low ``coverage``.
 ``measures_mask``
     Name of the tissue mask the measures were taken inside:
     ``"tissue_reference_mask"``, the mask
-    :func:`belljar.registration.measures.tissue_reference_mask` thresholds
-    from the prepared tissue.
+    `belljar.registration.measures.tissue_reference_mask` thresholds from
+    the prepared tissue.
 ``check_folding``
     Whether the registration, or the map the labels came through, folds on
-    more of the section than passes unremarked. Null for the classical
-    registration, whose folding is not measured.
+    more of the section than passes unremarked.
 ``check_position``
     Whether the labels may sit in the wrong place: the layer 4 label lies at
     either end of the depth range its offset is searched over, the labelled
@@ -126,15 +97,14 @@ one changes its meaning or goes away.
 ``atlas``
     ``name`` and ``reference`` of the atlas, its ``version`` as its
     distributor states it (null for an atlas that states none), the
-    ``age_range`` of the settings that selected it (``"adult"`` when the
-    atlas was named), its ``files`` (``name``,
-    ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
-    as registered files), and ``missing_structure_groups``, the structure
-    groups the atlas has no structure for: the measures that read one of
-    them are null.
+    ``age_range`` of the settings that selected it, its ``files``
+    (``name``, ``file_name`` and ``sha256`` of each, none for an atlas that
+    is not kept as registered files), and ``missing_structure_groups``, the
+    structure groups the atlas has no structure for: the measures that read
+    one of them are null.
 ``weights``
     ``name``, ``file_name`` and ``sha256`` of each weight file the
-    registration ran on; none for the classical registration.
+    registration ran on.
 ``torch_threads``
     Number of threads torch computed on while the section was aligned. The
     last bits of every fit depend on it, so two runs agree to the pixel only
@@ -339,7 +309,7 @@ class AlignedSection:
         tissue: The prepared section image.
         registered: The labels and what came with them.
         measures: The label-free measures of the labels, inside the tissue
-            :func:`belljar.registration.measures.tissue_reference_mask` finds
+            `belljar.registration.measures.tissue_reference_mask` finds
             on the prepared image.
         check_folding: Whether the registration folds on more of the section
             than passes unremarked; None when its folding is not measured.
@@ -642,13 +612,13 @@ class SectionAligner:
 
         The files an earlier run left of the section are removed once the
         section is aligned, or could not be, and the section's own are
-        written all or none, as :meth:`SectionFiles.write` does it: when
+        written all or none, as `SectionFiles.write` does it: when
         this raises, the output directory holds no file of the section. A
         run that is cancelled on the way leaves the files as they were.
 
         Args:
             image_path: The section image.
-            alignment: Where the section lies, as :meth:`align` takes it; its
+            alignment: Where the section lies, as `align` takes it; its
                 ``section_name`` names the files written.
             output_dir: Directory the files are written into; it exists.
             polarity: Polarity set by the user; decided from the image when
@@ -688,9 +658,8 @@ def section_summary(report: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         ``section``, ``method``, ``candidate`` (the registration the labels
-        were taken from; None for the classical registration),
-        ``check_folding``, ``check_position``, ``outline_dice`` and
-        ``seconds``.
+        were taken from), ``check_folding``, ``check_position``,
+        ``outline_dice`` and ``seconds``.
     """
     dense = report["alignment"]
     return {

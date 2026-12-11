@@ -1,8 +1,8 @@
 """Estimation pipeline step.
 
-Runs the slice position estimator on a batch of tissue section images,
-producing alignment parameters (AP position, angles, anchoring vectors)
-for downstream registration.
+Predicts where each section of a project lies in the atlas, smooths the
+positions and angles across the sections, and writes them through
+`belljar.io.positions` for the align step.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 
 def _json_default(obj: Any) -> Any:
-    """JSON encoder for numpy types."""
+    """Convert a numpy value to what JSON can hold."""
     if isinstance(obj, np.floating):
         return float(obj)
     if isinstance(obj, np.integer):
@@ -98,7 +98,7 @@ def _alignments(
 def _alignments_as_first_version(
     predictions: list[dict[str, Any]], hemisphere: str
 ) -> list[dict[str, Any]]:
-    """The alignments the first version made of what its estimator said.
+    """Return the alignments the first version made of what its estimator said.
 
     As ``predict_sample_slices`` of ``py/map.py`` does: every section keeps
     the plane predicted for it, and all are given the mean of the angles.

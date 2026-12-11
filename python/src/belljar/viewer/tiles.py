@@ -100,7 +100,7 @@ _STRIP_ROWS = 256
 
 
 def level_sizes(width: int, height: int) -> list[tuple[int, int]]:
-    """The width and height of every level of an image, level 0 first."""
+    """Return the width and height of every level of an image, level 0 first."""
     sizes = [(width, height)]
     while max(sizes[-1]) > TILE_SIZE:
         last_width, last_height = sizes[-1]
@@ -133,7 +133,7 @@ def read_channels(path: Path) -> list[NDArray[Any]]:
 
 
 def _read_tiff(path: Path) -> NDArray[Any]:
-    """The channels of a TIFF, as an array with the channels along its first axis."""
+    """Return the channels of a TIFF, as an array with the channels along its first axis."""
     header = tiff_header(path)
     axes = header.axes
     if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
@@ -190,7 +190,7 @@ def _read_colour(path: Path) -> NDArray[Any]:
 
 
 def display_range(channel: NDArray[Any]) -> tuple[float, float]:
-    """The values of a channel shown as black and as white.
+    """Return the values of a channel shown as black and as white.
 
     Returns:
         The 0.5 and the 99.8 percentile of the pixels that are not zero, of

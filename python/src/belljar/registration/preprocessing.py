@@ -27,7 +27,7 @@ def resize_nearest_neighbor(image: NDArray, new_size: tuple[int, int]) -> NDArra
     """Resize an image of labels: each pixel takes the label its centre falls on.
 
     No value is made that the image does not hold, and every pixel of the
-    result reads a pixel of the image, as :func:`nearest_index` tells.
+    result reads a pixel of the image, as `nearest_index` tells.
 
     Args:
         image: 2-D array.

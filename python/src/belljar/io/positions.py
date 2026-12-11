@@ -209,7 +209,7 @@ def write_estimates(
 
 
 def accepted_positions(project: Project) -> list[str]:
-    """The sections whose position a review accepted, by the marks alone."""
+    """Return the sections whose position a review accepted, by the marks alone."""
     review = _review(project)
     accepted = _named(review, "accepted") | _named(review, "edited")
     return [
@@ -222,7 +222,7 @@ def accepted_positions(project: Project) -> list[str]:
 
 
 def partial_regions(project: Project) -> dict[str, str]:
-    """The region of each estimated section that shows less than its whole slice."""
+    """Return the region of each estimated section that shows less than its whole slice."""
     regions: dict[str, str] = {}
     for section in project.state.sections:
         try:
@@ -235,7 +235,7 @@ def partial_regions(project: Project) -> dict[str, str]:
 
 
 def get_positions(project: Project) -> dict[str, Any]:
-    """The position of every section that has one, in the order of the project.
+    """Return the position of every section that has one, in the order of the project.
 
     Returns:
         ``sections``, each with its plane ``ap``, its angles in degrees,

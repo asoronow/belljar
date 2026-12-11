@@ -169,7 +169,7 @@ class AlignStep(PipelineStep[AlignParams]):
         return SectionAligner(atlas, groups, registrar, self.config, positions_atlas)
 
     def _ready_atlas(self, progress: Progress) -> AtlasSource:
-        """The atlas of the run, with the volumes of the one kept as files checked and decoded.
+        """Return the atlas of the run, with the volumes of one kept as files checked and decoded.
 
         A BrainGlobe atlas that is not on this machine is downloaded here,
         unless ``align.fetch_weights`` is off.

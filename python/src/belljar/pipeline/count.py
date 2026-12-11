@@ -2,7 +2,7 @@
 
 Reads the cells the detect step found in each section and the labels the
 align step warped onto it, and writes two tables that
-:mod:`belljar.io.count_tables` describes: ``count_results.csv``, the cells
+`belljar.io.count_tables` describes: ``count_results.csv``, the cells
 and the area of every region of every section, and ``colocalization.csv``,
 the cells that two channels of a section share.
 
@@ -54,12 +54,12 @@ Labels less than 16 pixels wide or high are not the labels of a section.
 Files read
 ----------
 The cells of a section are read from ``<section>.json``, which
-:mod:`belljar.io.detection_files` describes, and its labels from
-``Annotation_<section>.tif``, which :mod:`belljar.io.label_files` describes.
-Where a section has no label file, ``Annotation_<section>.npy`` or the
-``Annotation_<section>.pkl`` of the desktop app is read. A pickle is read
-through :mod:`belljar.io.restricted_pickle`, which runs nothing the file
-names and refuses a file that names anything but arrays.
+`belljar.io.detection_files` describes, and its labels from
+``Annotation_<section>.tif``, which `belljar.io.label_files` describes, as a
+person edited them. `load_annotation` also reads the ``.npy`` file of an
+earlier version and the ``.pkl`` of the desktop app, the latter through
+`belljar.io.restricted_pickle`, which runs nothing the file names and
+refuses a file that names anything but arrays.
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def load_annotation(path: Path) -> NDArray:
 
 
 def load_sides(path: Path) -> NDArray[np.uint8] | None:
-    """The side of the atlas each pixel of the labels of a section maps to.
+    """Return the side of the atlas each pixel of the labels of a section maps to.
 
     Args:
         path: The file the labels are read from.
@@ -209,7 +209,7 @@ def check_one_image(
             side, or the labels, the image a label file states and the
             image of the cells are not of one image as the module tells it.
             Channels that do not state one image size are left to
-            :func:`count_section`.
+            `count_section`.
     """
     if annotation.ndim != 2 or min(annotation.shape) < _MIN_LABEL_SIDE:
         raise ValueError(
@@ -244,7 +244,7 @@ def check_one_image(
 
 
 def one_image(one: tuple[int, int], other: tuple[int, int]) -> bool:
-    """Whether two sizes, each a width and a height, are one image at two scales.
+    """Tell whether two sizes, each a width and a height, are one image at two scales.
 
     The smaller is the larger at a scale ``f`` when each of its sides is
     less than a pixel from the scaled side: ``|w - W * f| < 1`` and
@@ -320,7 +320,7 @@ def count_section(
         colocalization_threshold: The threshold of that rule; None for a
             rule without one.
         sides: The side of the atlas each pixel of ``annotation`` maps to,
-            as :mod:`belljar.io.label_files` names the sides; None for
+            as `belljar.io.label_files` names the sides; None for
             labels that state none.
 
     Returns:
@@ -368,7 +368,7 @@ def count_section(
     nothing = _Tally()
 
     def sides_of(holds: Callable[[_Tally], bool]) -> list[int]:
-        """The sides a region has rows of: the two of the atlas, and any it holds something of."""
+        """Return the sides a region has rows of: both of the atlas, and any other it holds."""
         found = {side for side, tally in area.items() if holds(tally)}
         for channel in cells:
             found.update(side for side, tally in channel.items() if holds(tally))
@@ -458,7 +458,7 @@ def _pixels_per_label(
     row_read: NDArray[np.intp],
     column_read: NDArray[np.intp],
 ) -> dict[int, dict[int, int]]:
-    """Side -> label -> pixels of the image that read it.
+    """Count the pixels of the image that read each label, by side.
 
     A pixel of the labels is read by as many pixels of the image as rows of
     the image read its row times columns that read its column. The labels
@@ -485,7 +485,7 @@ def _pixels_per_label(
 
 
 def _with_sides(labels: NDArray, sides: NDArray[np.uint8] | None) -> NDArray[np.int64]:
-    """Each label and its side as one number: the label times ``_SIDES``, plus the side."""
+    """Return each label and its side as one number: the label times ``_SIDES``, plus the side."""
     placed = labels.astype(np.int64) * _SIDES
     return placed if sides is None else placed + sides
 
@@ -497,7 +497,7 @@ def _cells_per_label(
     row_read: NDArray[np.intp],
     column_read: NDArray[np.intp],
 ) -> dict[int, dict[int, int]]:
-    """Side -> label under the centre of each box -> cells.
+    """Count the cells whose centre is on each label, by side.
 
     A centre that is not on the image, as the module tells it, is on label 0
     and of no known side.

@@ -209,7 +209,7 @@ class ProjectRun:
         warnings: list[str] | None = None,
         reason: str | None = None,
     ) -> StepResult:
-        """The result of the run, with the outcome of every section asked for.
+        """Return the result of the run, with the outcome of every section asked for.
 
         A run succeeds unless it is said to have failed or every section it
         had to do failed.
@@ -239,7 +239,7 @@ class ProjectRun:
         )
 
     def sections(self, rest: Outcome = "cancelled") -> list[dict[str, Any]]:
-        """The outcome of every section asked for, in that order; ``rest`` for one with none."""
+        """Return the outcome of every section asked for, in order; ``rest`` for one with none."""
         listed = []
         for stem in self._asked:
             outcome, reason, error = self.outcomes.get(stem, (rest, None, None))
@@ -391,7 +391,7 @@ def plan(
 
 
 def _done(project: Project, step: StepName) -> list[str]:
-    """The sections a step applies to and is marked done for, in the order of the project."""
+    """Return the sections a step applies to and is marked done for, in the order of the project."""
     return [
         section.stem
         for section in project.state.sections
@@ -402,7 +402,7 @@ def _done(project: Project, step: StepName) -> list[str]:
 
 
 def due(project: Project, config: BelljarConfig) -> dict[str, list[str]]:
-    """The sections each step is marked done for and has to do again, by step.
+    """Return the sections each step is marked done for and has to do again, by step.
 
     A step has a section to do again when a run of it without any option
     would not pass the section over, or when a step it reads the output of
@@ -430,7 +430,7 @@ def due(project: Project, config: BelljarConfig) -> dict[str, list[str]]:
 
 
 def redo_after(project: Project, edited: Project, config: BelljarConfig) -> list[str]:
-    """The steps that stand for a section of ``project`` and would not once it is ``edited``.
+    """Return the steps that stand for a section of ``project`` and would not once it is ``edited``.
 
     Args:
         project: The project as it is.
@@ -455,7 +455,7 @@ def redo_after(project: Project, edited: Project, config: BelljarConfig) -> list
 
 
 def imported_summary(step_name: str, project: Project, section: Section) -> dict[str, Any]:
-    """What the state of a step says of an output that was brought in, not made by a run.
+    """Return what the state of a step says of an output that was brought in, not made by a run.
 
     No run made the output, so it has no digest of settings and weights to
     compare. It stands for the output of the step until the raw image of
@@ -501,7 +501,7 @@ _MISSING = {
 
 
 def _identity(what: str, path: Path) -> list[Any]:
-    """A file as a digest takes it: its path, its size and its time of change.
+    """Return a file as a digest takes it: its path, its size and its time of change.
 
     Raises:
         StepError: If the file is not there.
@@ -521,7 +521,7 @@ def _digest(settings: str, identities: Sequence[Any]) -> str:
 def detection_pixel_size(
     project: Project, section: Section, alignment_pixel_size_um: float | None = None
 ) -> float | None:
-    """The width in micrometres of a pixel of the image the cells of a section are detected in.
+    """Return the width in micrometres of a pixel of the image a section's cells are detected in.
 
     Areas are counted in pixels of that image. For a section with a
     detection image it is the size the project states for the detection
@@ -550,7 +550,7 @@ def detection_pixel_size(
 
 
 def _reason_of(error: BaseException) -> tuple[str, str]:
-    """A reason code and a sentence fit to show for what the work of a section raised."""
+    """Return a reason code and a sentence fit to show for what the work of a section raised."""
     if isinstance(error, StepError):
         return error.reason, str(error)
     described = not_ready(error)
