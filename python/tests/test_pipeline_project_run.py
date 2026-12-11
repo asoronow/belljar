@@ -42,11 +42,11 @@ STEMS = ["s1", "s2", "s3"]
 
 @pytest.fixture
 def stacks(tmp_path: Path) -> Path:
-    """A project of three stacks of three planes."""
+    """A project of three stacks of three planes, each the detection image of its section too."""
     raw = tmp_path / "raw"
     raw.mkdir()
     images = [write_tiff(raw / f"{stem}.tif", planes=3) for stem in STEMS]
-    Project.create(tmp_path / "brain", images)
+    Project.create(tmp_path / "brain", images, detection_images=images)
     return tmp_path / "brain"
 
 

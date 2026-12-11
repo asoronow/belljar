@@ -19,7 +19,7 @@
     "steps": {
       "max_projection": {
         "pending": 0,
-        "done": 3,
+        "done": 0,
         "failed": 0
       },
       "sharpen": {

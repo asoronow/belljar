@@ -80,7 +80,8 @@ def aligned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     raw = tmp_path / "raw"
     raw.mkdir()
     stems = ["s1", "s2"]
-    project = Project.create(tmp_path / "brain", [write_png(raw / f"{stem}.png") for stem in stems])
+    images = [write_png(raw / f"{stem}.png") for stem in stems]
+    project = Project.create(tmp_path / "brain", images, detection_images=images)
     for folder in ("detections", "annotations"):
         (project.folder / folder).mkdir(exist_ok=True)
     for stem in stems:

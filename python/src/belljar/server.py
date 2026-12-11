@@ -229,7 +229,7 @@ paths of the project, does only the sections it has yet to be run for, as
 Its result has, beside the fields of every step result, ``"sections"``: one
 ``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
 "reason": str | null, "error": str | null}`` per section asked for, in the
-order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``,
+order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``, ``no_detection_image``,
 ``section_not_found``, ``image_unreadable``, ``out_of_memory``, ``failed``,
 or one of those of an atlas or a model that is not ready) and ``error`` a
 sentence fit to show, never the words of an exception. While a section is
@@ -264,8 +264,8 @@ leaves no project and no file it wrote.
 ``view.build_tiles`` takes ``{"folder": str, "sections": [str]}``, the
 sections optional, and builds the display tiles of the sections named, or of
 every section of the project: :mod:`belljar.viewer.tiles` describes the
-files. Each section is built from its sharpened image, else its max
-projection, else its source, whichever is there, with a progress notification
+files. Each section is built from its max projection, else its
+source, whichever is there, with a progress notification
 before each. A section whose tiles were made of that image as it stands is
 passed over. The answer is ``{"built": [stem], "current": [stem], "failed":
 [{"section": stem, "error": str}]}``. The folder of a section appears whole

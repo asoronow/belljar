@@ -90,7 +90,7 @@ def old(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LegacySources:
     _pickled_from_a_script(folders["detections"] / "Predictions_s1.pkl", cells, monkeypatch)
     (folders["detections"] / "Predictions_s2.pkl").write_bytes(b"not a pickle")
     (folders["counts"] / "count_results.csv").write_text(COUNTS)
-    return LegacySources(**folders)
+    return LegacySources(**folders, detection_images=folders["images"])
 
 
 def _kept(sources: LegacySources) -> dict[str, tuple[int, int]]:
@@ -130,7 +130,7 @@ class TestImport:
             old.images / "s2.png",
         ]
         assert (folder / "max" / "s1.tif").read_bytes() == (old.max / "s1.tif").read_bytes()
-        assert (folder / "sharpened" / "s1.tif").is_file()
+        assert (folder / "sharpened_detection" / "s1.tif").is_file()
         labels = folder / "annotations" / "Annotation_s1.tif"
         assert (read_labels(labels) == 315).all() and read_labels(labels).shape == (16, 20)
         described = read_label_description(labels)

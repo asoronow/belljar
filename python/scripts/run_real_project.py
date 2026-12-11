@@ -44,7 +44,7 @@ AGAIN = ["align_again", "align_edited", "count_flagged"]
 OUTPUT_FOLDERS = [
     "max",
     "max_detection",
-    "sharpened",
+    "sharpened_detection",
     "estimates",
     "annotations",
     "detections",

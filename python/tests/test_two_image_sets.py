@@ -93,26 +93,78 @@ def test_a_max_projection_is_for_stacks_only_and_nothing_waits_on_it(tmp_path: P
     estimated = plan("estimate", project, config, _params("estimate", folder))
 
     assert counts["max_projection"] == {"pending": 1, "done": 0, "failed": 0}
-    assert counts["sharpen"]["pending"] == counts["estimate"]["pending"] == 2
+    assert counts["estimate"]["pending"] == 2
+    assert counts["sharpen"] == counts["detect"] == {"pending": 0, "done": 0, "failed": 0}
     assert told == {"flat": ("skipped", "not_a_stack"), "stack": ("done", None)}
     assert estimated.remaining == ["flat", "stack"]
-    assert not (folder / "sharpened").exists() or not any((folder / "sharpened").iterdir())
 
 
-def test_a_png_section_sharpens(tmp_path: Path, folders: tuple[Path, Path]) -> None:
+def test_sharpen_writes_the_sharpened_detection_image_and_detect_then_reads_it(
+    tmp_path: Path, folders: tuple[Path, Path]
+) -> None:
+    stains, cells = folders
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=cells)
+    config = BelljarConfig(home_dir=tmp_path / "home")
+
+    def read(step: str) -> tuple[Path, str]:
+        planned = plan(step, project, config, _params(step, folder)).planned[0]
+        return planned.inputs["image"], planned.digest
+
+    _run("max_projection", folder)
+    before = {step: read(step) for step in ("estimate", "detect")}
+    sharpened = _run("sharpen", folder)
+    written = folder / "sharpened_detection" / "s2.tif"
+
+    assert sharpened.success and sharpened.metrics["sections_done"] == 2
+    assert written.is_file() and not (folder / "sharpened").exists()
+    assert before["detect"][0] == folder / "max_detection" / "s2.tif"
+    assert read("detect")[0] == written and read("detect")[1] != before["detect"][1]
+    assert read("estimate") == before["estimate"]
+
+
+def test_estimate_and_align_never_read_a_sharpened_image(
+    tmp_path: Path, folders: tuple[Path, Path]
+) -> None:
+    stains, _ = folders
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=stains)
+    config = BelljarConfig(home_dir=tmp_path / "home")
+    for name in ("sharpened", "sharpened_detection"):
+        (folder / name).mkdir(exist_ok=True)
+        write_tiff(folder / name / "s2.tif", synthetic.WIDTH, synthetic.HEIGHT)
+    alignments = [
+        {"section_name": stem, "ap_position": 400.0, "x_angle": 0.0, "y_angle": 0.0}
+        for stem in ("s2", "s10")
+    ]
+
+    def read(step: str, **asked: Any) -> Path:
+        planned = plan(step, project, config, _params(step, folder, **asked)).planned
+        return planned[0].inputs["image"]
+
+    assert read("estimate") == read("align", alignments=alignments) == stains / "s2.png"
+    assert read("detect") == folder / "sharpened_detection" / "s2.tif"
+    assert tiles_status(project, None) == {"s2": "none", "s10": "none"}
+    assert build_tiles(project, None, NoProgress())["built"] == ["s2", "s10"]
+    made_of = json.loads((folder / "tiles" / "s2" / "meta.json").read_text())["source"]
+    assert made_of["kind"] == "source"
+
+
+def test_steps_of_detection_are_refused_in_a_project_without_detection_images(
+    tmp_path: Path, folders: tuple[Path, Path]
+) -> None:
     folder = tmp_path / "brain"
     Project.create(folder, folders[0])
 
-    sharpened = _run("sharpen", folder)
-
-    assert sharpened.success and sharpened.metrics["sections_done"] == 2
-    assert (folder / "sharpened" / "s2.tif").is_file()
+    for step in ("sharpen", "detect", "count", "collate"):
+        with pytest.raises(ProjectError, match="no detection images"):
+            _run(step, folder, make=_never)
 
 
 def test_a_stage_of_the_work_is_reported_for_its_section(
     tmp_path: Path, folders: tuple[Path, Path]
 ) -> None:
-    project = Project.create(tmp_path / "brain", folders[0])
+    project = Project.create(tmp_path / "brain", folders[0], detection_images=folders[1])
     config = BelljarConfig(home_dir=tmp_path / "home")
     told: list[tuple[int, str, str | None]] = []
 
@@ -171,7 +223,7 @@ def test_each_step_reads_the_image_it_is_for(tmp_path: Path, folders: tuple[Path
     assert (folder / "max_detection" / "s2.tif").is_file()
     assert before == cells / "cells_a.tif"
     assert read("detect") == folder / "max_detection" / "s2.tif"
-    assert read("sharpen") == read("estimate") == stains / "s2.png"
+    assert read("sharpen") == read("detect") and read("estimate") == stains / "s2.png"
     assert _run("max_projection", folder, make=_never).success
 
 

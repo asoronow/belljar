@@ -58,7 +58,7 @@ def _steady(value: Any, roots: tuple[str, ...]) -> Any:
 def _answers(client: Client, tmp_path: Path) -> dict[str, Any]:
     images = write_folder(tmp_path / "raw", ["s1.png", "s2.png", "s3.png"])
     folder = tmp_path / "brain"
-    project = Project.create(folder, images, name="Brain 6")
+    project = Project.create(folder, images, name="Brain 6", detection_images=images)
     for stem in ("s1", "s2", "s3"):
         project.mark("max_projection", stem, "done", {})
     project.mark("sharpen", "s1", "done", {})

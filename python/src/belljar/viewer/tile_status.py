@@ -39,7 +39,7 @@ VERSION = 1
 TILE_SIZE = 512
 META_FILE = "meta.json"
 
-SourceKind = Literal["sharpened", "max", "source"]
+SourceKind = Literal["max", "source"]
 
 TilesState = Literal["none", "current", "stale", "unreadable"]
 """How the tiles of a section stand: there are none, they are of its image as it stands, they
@@ -60,15 +60,14 @@ class TileSource:
 
 
 def best_image(project: Project, section: Section) -> TileSource:
-    """The image of a section there is most to see in: sharpened, else projected, else as read.
+    """The image a section is aligned by and shown as: its max projection, else as read.
 
     Each is looked for by its path.
 
     Raises:
-        FileNotFoundError: If none of the three is there.
+        FileNotFoundError: If neither is there.
     """
     candidates = (
-        TileSource("sharpened", project.output_path("sharpen", section.stem)),
         TileSource("max", project.output_path("max_projection", section.stem)),
         TileSource("source", Path(section.source)),
     )

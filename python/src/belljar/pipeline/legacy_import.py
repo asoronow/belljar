@@ -6,7 +6,8 @@ other folders hold for its sections is brought into the project's own
 files, in the formats this version writes:
 
     max          ``<section>.tif``                    copied
-    sharpened    ``<section>.tif``                    copied
+    sharpened    ``<section>.tif``                    copied, as the sharpened image
+                                                      cells are detected in
     alignment    ``Annotation_<section>.pkl``,        written as the label file
                  ``.npy`` or ``.tif``
                  ``alignment.pkl``                    written as the estimate of each section
@@ -16,7 +17,8 @@ files, in the formats this version writes:
 The desktop app detected cells in a second folder of images where it had
 one. Given as ``detection_images``, they are paired with the images in
 sorted order as :meth:`Project.create` pairs them, and the detections of a
-section are then those named by its detection image and of its size.
+section are then those named by its detection image and of its size, and
+its sharpened image is the one named by its detection image.
 
 ``alignment.pkl`` is looked for in the alignment folder and then beside the
 images, where the desktop app wrote it. A file belongs to the section whose
@@ -214,7 +216,6 @@ def _bring_in(
     shown = SLICE_OF_SETTING[project.state.settings.hemispheres]
 
     projected = _by_section(work, "max", sources.max, stems, _is_tiff)
-    sharpened = _by_section(work, "sharpened", sources.sharpened, stems, _is_tiff)
     labels = _by_section(work, "alignment", sources.alignment, stems, _is_labels)
     detected_in = {
         section.stem: section.stem
@@ -224,6 +225,9 @@ def _bring_in(
     }
     cells = _by_section(
         work, "detections", sources.detections, set(detected_in.values()), _is_cells
+    )
+    sharpened = _by_section(
+        work, "sharpened", sources.sharpened, set(detected_in.values()), _is_tiff
     )
     positions = _positions(work, sources)
 
@@ -235,8 +239,9 @@ def _bring_in(
             target = project.output_path("max_projection", stem)
             work.bring("max", "max_projection", section, projected.get(stem), target, _copy)
         if sources.sharpened is not None:
+            file = sharpened.get(detected_in[stem])
             target = project.output_path("sharpen", stem)
-            work.bring("sharpened", "sharpen", section, sharpened.get(stem), target, _copy)
+            work.bring("sharpened", "sharpen", section, file, target, _copy)
         placed = None if positions is None else positions.of.get(stem)
         if positions is not None:
             work.bring(
