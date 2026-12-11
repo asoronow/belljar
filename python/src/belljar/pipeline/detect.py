@@ -13,8 +13,8 @@ from belljar.detection.detector import (
     _prepare_for_detection,
     create_detection_model,
     detect_neurons,
+    detection_planes,
     export_bboxes,
-    load_image,
 )
 from belljar.io.atomic import write_whole
 from belljar.io.detection_files import encode_detections
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from numpy.typing import NDArray
     from sahi.models.base import DetectionModel
 
     from belljar.pipeline.progress import Progress
@@ -39,16 +38,6 @@ if TYPE_CHECKING:
     from belljar.types import DetectionResult, StepResult
 
 logger = logging.getLogger(__name__)
-
-
-def _channels(path: Path) -> list[NDArray]:
-    """Read an image as the planes cells are detected on, one per channel."""
-    img, index_order = load_image(path)
-    if img.ndim == 3 and index_order == "C":
-        return [img[c] for c in range(img.shape[0])]
-    if img.ndim == 3 and index_order == "F":
-        return [img[:, :, c] for c in range(img.shape[2])]
-    return [img]
 
 
 def write_detection_pictures(
@@ -62,7 +51,7 @@ def write_detection_pictures(
         folder: Where ``<stem>_ch<channel>_detections.png`` is written for
             each channel that has a cell.
     """
-    channels = _channels(image)
+    channels = detection_planes(image)
     for index, result in enumerate(results):
         if result.boxes:
             picture = folder / f"{image.stem}_ch{index}_detections.png"
@@ -99,7 +88,7 @@ class DetectStep(PipelineStep[DetectParams]):
         model = self._model(model_path)
 
         def detect(planned: Planned) -> dict[str, Any]:
-            channels = _channels(planned.inputs["image"])
+            channels = detection_planes(planned.inputs["image"])
             results = []
             for index, channel in enumerate(channels):
                 if len(channels) > 1:

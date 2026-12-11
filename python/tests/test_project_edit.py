@@ -9,8 +9,8 @@ import pytest
 import tifffile
 
 from belljar.config import BelljarConfig
+from belljar.detection.detector import detection_planes
 from belljar.io.project import Project, ProjectError, ProjectSettings
-from belljar.pipeline.detect import _channels
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import plan, run_in_project
 from belljar.pipeline.sharpen import sharpen_image
@@ -259,7 +259,7 @@ def test_a_multichannel_detection_stack_is_projected_channel_by_channel(
     assert np.array_equal(tifffile.imread(flat), stack.max(axis=0))
     assert sharpened.success
     assert detect.planned[0].inputs == {"image": folder / "sharpened_detection" / "s1.tif"}
-    assert [channel.shape for channel in _channels(detect.planned[0].inputs["image"])] == [
+    assert [channel.shape for channel in detection_planes(detect.planned[0].inputs["image"])] == [
         (48, 64),
         (48, 64),
     ]

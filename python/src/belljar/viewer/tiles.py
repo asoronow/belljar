@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
-from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
+from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, axis_roles, is_tiff
 from belljar.io.tiff_files import read_tiff, tiff_header
 from belljar.viewer.tile_status import (
     META_FILE,
@@ -148,16 +148,15 @@ def _read_tiff(path: Path) -> NDArray[Any]:
         )
     image = read_tiff(path)
 
-    if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
-        channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
-        stack = tuple(
-            index for index, axis in enumerate(axes) if axis not in ("Y", "X", channel_axis)
-        )
+    roles = axis_roles(axes)
+    if roles is not None:
+        channel_axis, stack = roles
         if stack:
             image = image.max(axis=stack)
-        kept = [axis for axis in axes if axis in ("Y", "X", channel_axis)]
-        order = [kept.index(axis) for axis in (channel_axis, "Y", "X") if axis is not None]
-        image = image.transpose(order)
+        kept = [index for index in range(len(axes)) if index not in stack]
+        named = [axes[index] for index in kept]
+        first = () if channel_axis is None else (kept.index(channel_axis),)
+        image = image.transpose(*first, named.index("Y"), named.index("X"))
         if channel_axis is None:
             image = image[None]
     elif image.ndim == 2:

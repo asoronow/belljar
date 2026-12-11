@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import cv2
@@ -25,6 +26,37 @@ KNOWN_AXES = frozenset("ZCSYX")
 UNLABELED_AXES = frozenset("QI")
 
 
+def axis_roles(axes: str) -> tuple[int | None, tuple[int, ...]] | None:
+    """Tell which of the named axes of a TIFF holds its channels and which hold its planes.
+
+    The channels are along the axis C, or without one along the samples of
+    a pixel, S; every other axis beside Y and X holds planes.
+
+    Returns:
+        The index of the channel axis, None when there is none, and the
+        indexes of the axes of planes; None when the axes are not all named
+        among Z, C, S, Y and X.
+    """
+    if not (set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes):
+        return None
+    channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
+    stack = tuple(index for index, axis in enumerate(axes) if axis not in ("Y", "X", channel_axis))
+    return (None if channel_axis is None else axes.index(channel_axis)), stack
+
+
+def to_uint8_by_depth(image: NDArray) -> NDArray[np.uint8]:
+    """Bring an image to 8 bits by the depth it is stored in.
+
+    A 16-bit image is divided by 256 and a floating-point one, taken to lie
+    between 0 and 1, multiplied by 255; any other is cast as it is.
+    """
+    if image.dtype == np.uint16:
+        return (image / 256).astype(np.uint8)
+    if image.dtype in (np.float32, np.float64):
+        return (image * 255).astype(np.uint8)
+    return image.astype(np.uint8)
+
+
 def tiff_layout(
     axes: str, shape: Sequence[int], multichannel: bool = False
 ) -> tuple[int, int] | None:
@@ -43,14 +75,11 @@ def tiff_layout(
         that is not read this way: an axis that is none of these, such as
         time, or dimensions without names that are not a stack of planes.
     """
-    if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
-        channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
-        channels = 1 if channel_axis is None else shape[axes.index(channel_axis)]
-        planes = 1
-        for axis, size in zip(axes, shape, strict=True):
-            if axis not in ("Y", "X", channel_axis):
-                planes *= size
-        return channels, planes
+    roles = axis_roles(axes)
+    if roles is not None:
+        channel_axis, stack = roles
+        channels = 1 if channel_axis is None else shape[channel_axis]
+        return channels, math.prod(shape[index] for index in stack)
     if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
         return None
     if len(shape) == 2:
