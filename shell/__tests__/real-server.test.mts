@@ -186,17 +186,14 @@ test("the server tells which tiles are to be built again, and builds those alone
   assert.deepEqual(await build(), built);
   assert.deepEqual([await told(), await build()], ["current", current]);
 
-  // An image the server prefers appears in the project.
   await mkdir(join(folder, "max"), { recursive: true });
   await copyFile(raw, projected);
   assert.deepEqual([await told(), await build()], ["stale", built]);
   assert.deepEqual([await told(), await build()], ["current", current]);
 
-  // That image changes.
   await utimes(projected, new Date(), new Date(Date.now() + 5_000));
   assert.deepEqual([await told(), await build()], ["stale", built]);
 
-  // The image goes, and the one the section was made of is read again.
   await rm(projected);
   assert.deepEqual([await told(), await build(), await told()], ["stale", built, "current"]);
   const read = tilesAnswer(resultOf(await shell.api.invoke("shell.tileMeta", { folder, stem }), "shell.tileMeta"));

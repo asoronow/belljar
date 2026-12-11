@@ -4,6 +4,7 @@ import { flowBridge, type FlowBridge } from "./flow-bridge.mjs";
 import type { CallOptions } from "../main/rpc-client.mjs";
 import type { TileMeta } from "../main/tiles.mjs";
 
+/** What recording targets keep of the calls a bridge makes, and the answers a test sets for them. */
 export interface Recorded {
   readonly calls: [string, Params | undefined][];
   readonly limits: Map<string, CallOptions>;
@@ -88,13 +89,14 @@ export async function invokeChosen(server: BridgeTargets & Recorded, method: unk
   return (await bridgeWithChosen(server, folders))(method, params);
 }
 
+/** A job whose result the test settles. */
 export interface HeldJob {
   readonly result: Promise<unknown>;
   finish(value: unknown): void;
   fail(error: Error): void;
 }
 
-/** A job that is answered when the test says so. */
+/** Make a job that is answered when the test says so. */
 export function heldJob(): HeldJob {
   let finish: (value: unknown) => void = () => undefined;
   let fail: (error: Error) => void = () => undefined;

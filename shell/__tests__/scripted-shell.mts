@@ -4,21 +4,23 @@ import type { CallMethod, InvokeOutcome, JobProgress, Params, RunMethod, ServerS
 export interface Asked {
   readonly method: CallMethod | RunMethod;
   readonly params: Params | undefined;
-  /** True once a run was asked to stop. */
+  /** True once the run is asked to stop. */
   cancelled: boolean;
   answer(outcome: InvokeOutcome): void;
   /** Send a report of a run to its listeners; what is left out is zero, empty or null. */
   tell(progress: Partial<JobProgress>): void;
 }
 
+/** A shell that answers nothing itself, with the requests made of it. */
 export interface ScriptedShell {
   readonly shell: ShellApi;
-  /** The calls and the runs, in the order they were asked. */
+  /** The calls and the runs, in the order they are asked. */
   readonly asked: Asked[];
   /** Tell the listeners the state of the server. */
   server(status: ServerStatus): void;
 }
 
+/** The parts of an {@link answeringShell} a test supplies beyond its answers. */
 export interface AnsweringOptions {
   /** Subscribe a run to the reports of its method. */
   onProgress?(method: RunMethod, listener: (progress: JobProgress) => void): () => void;

@@ -9,8 +9,9 @@ import { LATEST_NAME, installerName, platformFolder } from "../main/updates.mjs"
 
 const BUCKET_RELEASES = "gs://belljar_updates/releases";
 
+/** One file of the folder of a platform in the releases. */
 export interface FeedFile {
-  /** The file as it was made, or null for one that is written here. */
+  /** The file as the build made it, or null for one that is written here. */
   readonly from: string | null;
   /** Its name in the folder of the platform. */
   readonly name: string;
@@ -30,9 +31,11 @@ function only(made: readonly string[], test: (name: string) => boolean, what: st
 
 /**
  * What the folder of a platform holds after a release, of the files a build
- * made. On Windows it is the feed Squirrel wrote; elsewhere the installer
+ * makes. On Windows it is the feed Squirrel writes; elsewhere the installer
  * under a name that carries its version, and the `latest.json` that tells
  * the app of that version.
+ *
+ * @throws When the build did not make exactly one of a file that is needed.
  */
 export function feedFiles(platform: string, arch: string, version: string, made: readonly string[]): readonly FeedFile[] {
   if (platform === "win32") {

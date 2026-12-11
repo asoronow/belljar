@@ -7,11 +7,13 @@ import { packagedPackages, parseCredits, type Credits } from "./credits.mjs";
 import { brokenLinks, moduleOf, renderPage, type RenderedPage } from "./guide.mjs";
 
 /**
- * Write what the window loads of the guide, the credits and the command line reference, as modules under
- * `shell/renderer/generated`: the window is given scripts of its own origin
- * and cannot fetch a file, so each page is a module that exports its HTML.
+ * Write what the window loads of the guide, the credits and the command line
+ * reference, as modules under `shell/renderer/generated`: the window is given
+ * scripts of its own origin and cannot fetch a file, so each page is a module
+ * that exports its HTML.
  */
 
+/** The rendered guide. */
 export interface Guide {
   readonly pages: readonly RenderedPage[];
   /** The files of the images folder that the pages show. */
@@ -66,6 +68,11 @@ export async function buildGuide(guideDir: string): Promise<Guide> {
 /** Electron goes into the app as itself: what its package depends on only fetches it. */
 const RUNTIME = ["electron"];
 
+/**
+ * Read the credits of a checkout: those written by hand, and the packages that go into the app.
+ *
+ * @throws When a licence file the credits name is not among the files of the window.
+ */
 export async function buildCredits(appRoot: string): Promise<Credits> {
   const written = parseCredits(JSON.parse(await readFile(join(appRoot, "shell", "credits.json"), "utf8")));
   for (const font of written.fonts) {
@@ -103,6 +110,7 @@ export async function buildCliReference(appRoot: string): Promise<readonly Refer
   return reference;
 }
 
+/** Write the generated modules of a checkout, replacing those that are there. */
 export async function generate(appRoot: string): Promise<void> {
   const guideDir = join(appRoot, "docs", "guide");
   const out = join(appRoot, "shell", "renderer", "generated");

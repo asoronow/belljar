@@ -1,7 +1,8 @@
 // Fetches the `uv` the app builds its Python environment with, for one platform, into
 // vendor/uv/<platform>-<arch>/, unless the pinned version is there already. A platform is
-// pinned here when shell/environment.json has an environment for it. The release archive is checked against the hash pinned here
-// and unpacked with the system's tar, which reads a zip on Windows too.
+// pinned here when shell/environment.json has an environment for it. The release archive is
+// checked against the hash pinned here and unpacked with the system's tar, which reads a zip
+// on Windows too.
 // Usage: node scripts/vendor-uv.mjs [platform] [arch]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

@@ -1,5 +1,5 @@
 // The Project screen's models on the real server: a step that is run, reported and cancelled,
-// and the reviews of projects the fixture script made at a later stage of the work. The steps
+// and the reviews of projects the fixture script made with steps already done. The steps
 // that load a model are never run to their end: the home of the server holds no weights.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";

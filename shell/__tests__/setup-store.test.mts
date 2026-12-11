@@ -41,7 +41,7 @@ function watcher(): { changed(): void; until(holds: () => boolean, what: string)
   };
 }
 
-/** The store as the tests ask it: what it holds now, and what it does. */
+/** The store as the tests ask it: what it holds, and what it does. */
 interface SetupController extends Pick<SetupStoreState, "setUp" | "retry" | "stop" | "tick" | "atlasAction"> {
   state(): SetupState;
   atlases(): AtlasesState;

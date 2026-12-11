@@ -30,7 +30,7 @@ const FOLDER = "/fixture/brain";
 /** The tiles of a section of two channels, as the main process tells them. */
 const TWO_CHANNELS = { tiles: "ready", meta: tiles.metas.find((meta) => meta.channels === 2) };
 
-/** A store that is drawn from as it stands, and not as it was made. */
+/** A store that is drawn from as it stands, not from its initial state. */
 function current<Store extends Pick<StoreApi<unknown>, "getState">>(store: Store): Store {
   return { ...store, getInitialState: store.getState };
 }

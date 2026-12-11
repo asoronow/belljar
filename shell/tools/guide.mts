@@ -10,23 +10,27 @@ import MarkdownIt from "markdown-it";
  * fragment into its page as it is.
  */
 
+/** A page of the guide as it is written. */
 export interface PageSource {
   /** The name of the file, such as `align.md`. */
   readonly file: string;
   readonly markdown: string;
 }
 
+/** A heading of a page, with the anchor links reach it by. */
 export interface Heading {
   readonly anchor: string;
   readonly text: string;
   readonly level: number;
 }
 
+/** A link from a page to a page of the guide, or to a heading of one. */
 export interface InternalLink {
   readonly slug: string;
   readonly anchor: string | null;
 }
 
+/** A page as the window shows it, with what it links to and shows. */
 export interface RenderedPage {
   readonly slug: string;
   readonly title: string;
@@ -37,6 +41,7 @@ export interface RenderedPage {
   readonly images: readonly string[];
 }
 
+/** What a page is checked against as it renders. */
 export interface GuideContext {
   /** The files of every page of the guide. */
   readonly files: readonly string[];
@@ -44,14 +49,22 @@ export interface GuideContext {
   readonly images: readonly string[];
 }
 
+/** The route of the guide in the window. */
 export const GUIDE_ROUTE = "#guide";
+/** Where the window loads the images of the guide from. */
 export const IMAGES_URL = "generated/guide-images";
+/** What the id of a heading begins with in the page of the window. */
 export const ANCHOR_PREFIX = "guide-";
 
 const PAGE_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const PAGE_LINK = /^(?:\.\/)?([a-z0-9]+(?:-[a-z0-9]+)*\.md)?(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/;
 const IMAGE_SOURCE = /^(?:\.\/)?images\/([A-Za-z0-9][A-Za-z0-9._-]*\.(?:png|jpe?g))$/;
 
+/**
+ * The slug of a page: the name of its file without `.md`.
+ *
+ * @throws When the file is not named as a page is.
+ */
 export function slugOf(file: string): string {
   if (!PAGE_FILE.test(file)) {
     throw new Error(`${file} is no name for a page: lower case letters, digits and hyphens, ending in .md`);
@@ -59,6 +72,7 @@ export function slugOf(file: string): string {
   return file.slice(0, -".md".length);
 }
 
+/** The address of a page in the window, or of a heading of it. */
 export function pageHash(slug: string, anchor: string | null = null): string {
   return anchor === null ? `${GUIDE_ROUTE}/${slug}` : `${GUIDE_ROUTE}/${slug}/${anchor}`;
 }
@@ -84,7 +98,7 @@ interface RenderState {
   heading: Heading | null;
 }
 
-// The renderer of markdown-it passes each rule the env object the page was parsed with.
+// The renderer of markdown-it passes each rule the env object the page is parsed with.
 const states = new WeakMap<object, RenderState>();
 
 function stateOf(env: unknown): RenderState {

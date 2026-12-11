@@ -26,7 +26,7 @@ import { createStepSettingsStore } from "../stores/step-settings-store.mjs";
 
 const FOLDER = "/fixture/brain";
 
-/** What the server was recorded answering; the project is opened as the answer that lists its sections. */
+/** The recorded answers of the server; the project is opened as the answer that lists its sections. */
 const ANSWERS: Readonly<Record<string, unknown>> = {
   "projects.recent": contract["projects.recent"],
   "project.status": contract["project.status"],
@@ -42,7 +42,7 @@ const ANSWERS: Readonly<Record<string, unknown>> = {
 
 /**
  * A store that is drawn from as it stands. Drawn to markup, a component is
- * given the state a store was made with; here that is the state the test
+ * given the initial state of a store; here that is the state the test
  * brought it to.
  */
 function current<Store extends Pick<StoreApi<unknown>, "getState">>(store: Store): Store {

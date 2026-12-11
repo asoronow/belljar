@@ -1,5 +1,5 @@
-// Loaded into the running window by the check that drives it: the components no screen
-// shows yet, drawn over the page so that the policy of the window applies to them.
+// Loaded into the running window by the check that drives it: components drawn over the
+// page so that the policy of the window applies to them.
 import { useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 
