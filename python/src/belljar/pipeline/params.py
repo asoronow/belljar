@@ -94,7 +94,6 @@ class EstimateParams(StepParams):
     input_dir: Path
     output_dir: Path
     model_path: Path | None = None
-    gcs_model_uri: str | None = None
     uncertainty: bool = False
     hemisphere: Literal["W", "L", "R"] = "W"
 
@@ -296,7 +295,6 @@ class EstimateProjectParams(_WholeProjectParams):
     """What the estimate step is asked for in a project."""
 
     model_path: Path | None = None
-    gcs_model_uri: str | None = None
     uncertainty: bool = False
 
 

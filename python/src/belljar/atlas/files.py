@@ -14,23 +14,14 @@ checked and used, and not downloaded a second time.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
 from belljar.config import ALLEN_CCFV3_2022_ATLAS, PAINTED_REFERENCE
-from belljar.io.verified_files import (
-    FileMismatchError,
-    FileUnavailableError,
-    RegisteredFile,
-    RegisteredFileError,
-    ensure_file,
-)
+from belljar.io.verified_files import RegisteredFile
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
-    from belljar.config import AtlasConfig, BelljarConfig
+    from belljar.config import AtlasConfig
 
 __all__ = [
     "ANNOTATION_2022",
@@ -39,12 +30,6 @@ __all__ = [
     "REFERENCE_FILES",
     "SINGLE_BRAIN_NISSL",
     "AtlasFile",
-    "AtlasFileMismatchError",
-    "AtlasFileProgress",
-    "AtlasFileUnavailableError",
-    "AtlasFiles",
-    "AtlasFilesError",
-    "ensure_atlas_files",
     "is_file_atlas",
     "reference_file",
     "reference_name",
@@ -54,37 +39,12 @@ __all__ = [
 _SOURCE = "https://storage.googleapis.com/belljar_updates/atlas"
 
 
-class AtlasFilesError(RegisteredFileError):
-    """An atlas file could not be made ready for use."""
-
-    file: AtlasFile
-
-
-class AtlasFileUnavailableError(AtlasFilesError, FileUnavailableError):
-    """An atlas file is not in the atlas files directory and was not obtained.
-
-    Raised when no download was asked for, when the download failed or
-    brought fewer bytes than registered, and when the directory cannot be
-    read or written.
-    """
-
-
-class AtlasFileMismatchError(AtlasFilesError, FileMismatchError):
-    """A file is not the registered atlas file: its size or its hash differs.
-
-    Raised for a file found in the atlas files directory, which is left as it
-    is, and for a download of which nothing is kept.
-    """
-
-
 @dataclass(frozen=True)
 class AtlasFile(RegisteredFile):
     """One volume of the atlas, stored as a gzip NRRD file."""
 
     kind: ClassVar[str] = "atlas"
     fetch_command: ClassVar[str] = "belljar atlas fetch"
-    unavailable_error: ClassVar[type[FileUnavailableError]] = AtlasFileUnavailableError
-    mismatch_error: ClassVar[type[FileMismatchError]] = AtlasFileMismatchError
 
 
 ANNOTATION_2022 = AtlasFile(
@@ -138,24 +98,6 @@ REFERENCE_FILES: dict[str, AtlasFile] = {
 
 ATLAS_FILES = (ANNOTATION_2022, AVERAGED_NISSL, SINGLE_BRAIN_NISSL)
 
-AtlasFileProgress = Callable[[AtlasFile, int, int], None]
-"""Called while a file downloads, with the file, the bytes received and the bytes expected."""
-
-
-@dataclass(frozen=True)
-class AtlasFiles:
-    """The verified files of the configured atlas.
-
-    Attributes:
-        annotation: The annotation volume.
-        reference: The reference image volume; None for the painted
-            reference, which has no file.
-    """
-
-    annotation: Path
-    reference: Path | None
-
-
 def is_file_atlas(atlas: AtlasConfig) -> bool:
     """Whether the configured atlas is the one kept as files, and not one of BrainGlobe's."""
     return atlas.selected_atlas_name == ALLEN_CCFV3_2022_ATLAS
@@ -201,45 +143,3 @@ def required_atlas_files(atlas: AtlasConfig) -> tuple[AtlasFile, ...]:
         return ()
     reference = reference_file(atlas)
     return (ANNOTATION_2022,) if reference is None else (ANNOTATION_2022, reference)
-
-
-def ensure_atlas_files(
-    config: BelljarConfig,
-    *,
-    progress: AtlasFileProgress | None = None,
-    fetch: bool = True,
-) -> AtlasFiles:
-    """Return the files of the configured atlas, verified, fetching the missing ones.
-
-    The files are looked for in ``config.atlas_files_dir``, each as
-    :func:`belljar.io.verified_files.ensure_file` does it: a file that is
-    there is hashed once and the check recorded, and a file of another size
-    or hash is refused and left as it is.
-
-    Args:
-        config: Application settings; ``atlas`` and ``atlas_files_dir`` are
-            read here.
-        progress: Called with the file, the bytes received and the bytes
-            expected while a file downloads.
-        fetch: Whether missing files may be downloaded.
-
-    Returns:
-        The paths of the verified annotation and of the reference the
-        configuration selects.
-
-    Raises:
-        AtlasFileUnavailableError: If a file is missing and could not be
-            fetched.
-        AtlasFileMismatchError: If a file does not have the registered size
-            and hash.
-        ValueError: If the configured atlas is one of BrainGlobe's.
-    """
-    reference = reference_file(config.atlas)
-    directory = config.atlas_files_dir
-    annotation = ensure_file(ANNOTATION_2022, directory, progress=progress, fetch=fetch)
-    return AtlasFiles(
-        annotation=annotation,
-        reference=None
-        if reference is None
-        else ensure_file(reference, directory, progress=progress, fetch=fetch),
-    )

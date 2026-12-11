@@ -152,7 +152,7 @@ def load_dinov2_extractor(
 
     Args:
         weights_path: The weights of ``DINOV2_MODEL`` as a safetensors file,
-            the one :data:`belljar.registration.weights.DINOV2_VIT_S14`
+            the one :data:`belljar.io.model_files.DINOV2_VIT_S14`
             describes.
         device: Device to run the model on. When omitted, the Apple GPU is
             preferred, then CUDA, then the CPU, and a model that cannot be

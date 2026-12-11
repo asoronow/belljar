@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_json
 from belljar.io.project import Project, ProjectError
 from belljar.pipeline.project_run import estimate_file
 from belljar.types import ADULT_POSITION_ATLAS, PositionAtlas, SliceAlignment
@@ -60,11 +60,6 @@ def _review_file(project: Project) -> Path:
 def _json(path: Path) -> Any:
     with open(path, encoding="utf-8") as file:
         return json.load(file)
-
-
-def _write(path: Path, content: Any) -> None:
-    with written_whole(path) as part, open(part, "w", encoding="utf-8") as file:
-        json.dump(content, file, indent=2, allow_nan=False)
 
 
 def _read(
@@ -251,14 +246,14 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
             changed.append(alignment)
     for alignment in changed:
         stem = alignment.section_name
-        _write(estimate_file(project, stem), {**files[stem], "alignment": asdict(alignment)})
+        write_json(estimate_file(project, stem), {**files[stem], "alignment": asdict(alignment)})
     try:
         table = _json(_table_file(project))
     except (OSError, ValueError):
         table = None
     if not isinstance(table, dict):
         table = {"positions_atlas": asdict(atlas)}
-    _write(
+    write_json(
         _table_file(project),
         {**table, "alignments": [asdict(alignment) for alignment in alignments]},
     )
@@ -267,6 +262,6 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
         "accepted": sorted(accepted),
         "time": datetime.now(timezone.utc).isoformat(),
     }
-    _write(_review_file(project), review)
+    write_json(_review_file(project), review)
     project.record("positions", sections=len(positions), edited=len(edited))
     return _answer(alignments, atlas, review)

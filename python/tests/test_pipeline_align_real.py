@@ -23,10 +23,10 @@ import torch
 from belljar.config import AlignConfig, BelljarConfig, DenseRegistrationConfig
 from belljar.evaluation.measures import tissue_reference_mask
 from belljar.io.label_files import read_labels
+from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
-from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment, StepResult
 from tests import registration_fixtures as fixtures
 from tests import registration_recorded as recorded_runs

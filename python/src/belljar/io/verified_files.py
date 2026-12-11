@@ -14,7 +14,7 @@
                redirect.
 
 Each kind of file subclasses :class:`RegisteredFile` to say what its files are
-called in messages, which command fetches them, and which errors report them.
+called in messages and which command fetches them.
 """
 
 from __future__ import annotations
@@ -25,12 +25,10 @@ import http.client
 import json
 import logging
 import os
-import secrets
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Generic, Literal, TypeVar
+from typing import IO, TYPE_CHECKING, Any, BinaryIO, ClassVar, Literal
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -87,21 +85,7 @@ class FileMismatchError(RegisteredFileError):
     Raised for a file found in the directory, which is left as it is, and for
     a download that brought the registered number of bytes with another hash,
     or more bytes than registered, of which nothing is kept.
-
-    Attributes:
-        actual_sha256: SHA-256 of the file or of the download; None when the
-            size alone told it apart: a file of another size is not hashed,
-            and a download is cut off once it exceeds the registered size.
-        actual_size: Size in bytes of the file, or the bytes read of the
-            download.
     """
-
-    def __init__(
-        self, message: str, file: RegisteredFile, actual_sha256: str | None, actual_size: int
-    ) -> None:
-        super().__init__(message, file)
-        self.actual_sha256 = actual_sha256
-        self.actual_size = actual_size
 
 
 @dataclass(frozen=True)
@@ -122,9 +106,6 @@ class RegisteredFile:
         kind: What files of this kind make up, in one word a program can
             tell them apart by.
         fetch_command: The command that fetches files of this kind, as typed.
-        unavailable_error: Raised for a file of this kind that was not obtained.
-        mismatch_error: Raised for a file of this kind that is not the
-            registered one.
     """
 
     name: str
@@ -139,17 +120,13 @@ class RegisteredFile:
     noun: ClassVar[str] = "file"
     kind: ClassVar[str] = "file"
     fetch_command: ClassVar[str]
-    unavailable_error: ClassVar[type[FileUnavailableError]] = FileUnavailableError
-    mismatch_error: ClassVar[type[FileMismatchError]] = FileMismatchError
 
-
-F = TypeVar("F", bound=RegisteredFile)
 
 FileState = Literal["verified", "unverified", "wrong_size", "missing"]
 
 
 @dataclass(frozen=True)
-class FileStatus(Generic[F]):
+class FileStatus:
     """How a registered file stands in its directory, as far as can be told without hashing.
 
     Attributes:
@@ -162,13 +139,13 @@ class FileStatus(Generic[F]):
         size_on_disk: Size of the file in bytes; None when it is missing.
     """
 
-    file: F
+    file: RegisteredFile
     path: Path
     state: FileState
     size_on_disk: int | None
 
 
-def file_status(file: F, directory: Path) -> FileStatus[F]:
+def file_status(file: RegisteredFile, directory: Path) -> FileStatus:
     """Tell how a registered file stands in its directory, without hashing it.
 
     Nothing is written: a file reported as ``"unverified"`` is hashed, and the
@@ -190,10 +167,10 @@ def file_status(file: F, directory: Path) -> FileStatus[F]:
 
 
 def ensure_file(
-    file: F,
+    file: RegisteredFile,
     directory: Path,
     *,
-    progress: Callable[[F, int, int], None] | None = None,
+    progress: Callable[[RegisteredFile, int, int], None] | None = None,
     fetch: bool = True,
 ) -> Path:
     """Return the path of a file that is known to be the registered one.
@@ -223,13 +200,11 @@ def ensure_file(
     Raises:
         FileUnavailableError: If the file is missing and ``fetch`` is off, if
             its download fails or brings fewer bytes than registered, or if
-            the directory cannot be read or written. The error raised is the
-            file's ``unavailable_error``.
+            the directory cannot be read or written.
         FileMismatchError: If the file in the directory does not have the
             registered size and hash, or if a download brings the registered
             number of bytes with another hash, or more bytes. A file in the
-            directory is left untouched. The error raised is the file's
-            ``mismatch_error``.
+            directory is left untouched.
     """
     path = directory / file.file_name
     try:
@@ -237,19 +212,19 @@ def ensure_file(
     except FileNotFoundError:
         found = None
     except OSError as error:
-        raise file.unavailable_error(
+        raise FileUnavailableError(
             f"{path} cannot be read ({type(error).__name__}: {error})", file
         ) from error
 
     if found is None:
         if not fetch:
-            raise file.unavailable_error(
+            raise FileUnavailableError(
                 f"{file.file_name} is not in {directory} and no download was asked for. "
                 f"Run `{file.fetch_command}`, or save {file.url} as {path}.",
                 file,
             )
         logger.info("Downloading %s from %s", file.file_name, file.url)
-        _record(directory, file, _download(file, directory, progress), fetched=True)
+        _record(directory, file, _download(file, directory, progress))
         logger.info("Downloaded and verified %s", path)
         return path
 
@@ -258,41 +233,37 @@ def ensure_file(
         f"or replace it with {file.url}."
     )
     if found.st_size != file.size:
-        raise file.mismatch_error(
+        raise FileMismatchError(
             f"{path} is not the registered {file.title} {file.noun}: expected {file.size} "
             f"bytes, found {found.st_size} bytes. {left_as_it_is}",
             file,
-            None,
-            found.st_size,
         )
     if _is_recorded(_read_manifest(directory).get(file.file_name), file, found):
         return path
     try:
         sha256 = _sha256(path)
     except OSError as error:
-        raise file.unavailable_error(
+        raise FileUnavailableError(
             f"{path} cannot be read ({type(error).__name__}: {error})", file
         ) from error
     if sha256 != file.sha256:
-        raise file.mismatch_error(
+        raise FileMismatchError(
             f"{path} is not the registered {file.title} {file.noun}: expected sha256 "
             f"{file.sha256}, found sha256 {sha256}. {left_as_it_is}",
             file,
-            sha256,
-            found.st_size,
         )
     # The stat taken before hashing is the one recorded: a file changed while it was being
     # read then differs from its record and is hashed again.
-    _record(directory, file, found, fetched=False)
+    _record(directory, file, found)
     logger.info("Verified %s", path)
     return path
 
 
 def ensure_files(
-    files: Iterable[F],
+    files: Iterable[RegisteredFile],
     directory: Path,
     *,
-    progress: Callable[[F, int, int], None] | None = None,
+    progress: Callable[[RegisteredFile, int, int], None] | None = None,
     fetch: bool = True,
 ) -> list[RegisteredFileError]:
     """Make each file ready as :func:`ensure_file` does, going on past one that fails.
@@ -311,9 +282,9 @@ def ensure_files(
 
 
 def _download(
-    file: F,
+    file: RegisteredFile,
     directory: Path,
-    progress: Callable[[F, int, int], None] | None,
+    progress: Callable[[RegisteredFile, int, int], None] | None,
 ) -> os.stat_result:
     """Download a file into its place, keeping nothing unless it is the registered one.
 
@@ -324,30 +295,29 @@ def _download(
         FileUnavailableError: If the file could not be fetched or written.
         FileMismatchError: If what arrived is not the registered file.
     """
-    part_path = directory / f"{file.file_name}.{secrets.token_hex(4)}.part"
+    # The part file has one name, so that what a killed download left is written over by the next.
+    part_path = directory / f"{file.file_name}.part"
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with open(part_path, "xb") as part:
+        with open(part_path, "wb") as part:
             sha256 = _receive(file, part, progress)
             # The bytes are on disk before the file takes its name, so that a crash cannot
             # leave the name on a file the manifest vouches for and the disk does not hold.
             part.flush()
             os.fsync(part.fileno())
         if sha256 != file.sha256:
-            raise file.mismatch_error(
+            raise FileMismatchError(
                 f"The download of {file.file_name} from {file.url} is not the registered "
                 f"file: expected sha256 {file.sha256}, received sha256 {sha256} in the "
                 f"{file.size} bytes expected. Nothing was kept.",
                 file,
-                sha256,
-                file.size,
             )
         # Renaming changes neither the size nor the modification time, so the stat is taken
         # here, where a failure is reported as the rest of the download is.
         placed = part_path.stat()
         os.replace(part_path, directory / file.file_name)
     except (OSError, http.client.HTTPException) as error:
-        raise file.unavailable_error(
+        raise FileUnavailableError(
             f"{file.file_name} could not be downloaded from {file.url} into {directory} "
             f"({type(error).__name__}: {error}). Run `{file.fetch_command}` to try again, or "
             f"save the file as {directory / file.file_name} by hand.",
@@ -385,9 +355,9 @@ class _HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _receive(
-    file: F,
+    file: RegisteredFile,
     part: BinaryIO,
-    progress: Callable[[F, int, int], None] | None,
+    progress: Callable[[RegisteredFile, int, int], None] | None,
 ) -> str:
     """Write the registered number of bytes from the URL to ``part`` and return their SHA-256.
 
@@ -413,18 +383,16 @@ def _receive(
             if progress is not None:
                 progress(file, received, file.size)
             if received > file.size:
-                raise file.mismatch_error(
+                raise FileMismatchError(
                     f"The download of {file.file_name} from {file.url} is not the "
                     f"registered file: expected {file.size} bytes with sha256 "
                     f"{file.sha256}, and more bytes than that were sent. Nothing was kept.",
                     file,
-                    None,
-                    received,
                 )
     # A response read in chunks ends quietly when the connection drops, and a page sent in
     # place of the file is short as well: either way another attempt may bring the file.
     if received < file.size:
-        raise file.unavailable_error(
+        raise FileUnavailableError(
             f"The download of {file.file_name} from {file.url} ended after {received} of "
             f"{file.size} bytes. Nothing was kept; run `{file.fetch_command}` to try again.",
             file,
@@ -473,34 +441,22 @@ def _is_recorded(
     )
 
 
-def _record(directory: Path, file: RegisteredFile, found: os.stat_result, *, fetched: bool) -> None:
+def _record(directory: Path, file: RegisteredFile, found: os.stat_result) -> None:
     """Record in the manifest that the file, as found, is the registered one.
 
-    A file that was already recorded with this hash keeps the times of its
-    first record. A manifest that cannot be written is logged and otherwise
-    ignored: the file is then hashed again the next time it is asked for.
+    A manifest that cannot be written is logged and otherwise ignored: the
+    file is then hashed again the next time it is asked for.
     """
     records = _read_manifest(directory)
-    previous = records.get(file.file_name, {})
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    if fetched:
-        fetched_at, verified_at = now, now
-    elif previous.get("sha256") == file.sha256:
-        fetched_at, verified_at = previous.get("fetched_at"), previous.get("verified_at", now)
-    else:
-        fetched_at, verified_at = None, now
     records[file.file_name] = {
         "name": file.name,
         "sha256": file.sha256,
         "size": file.size,
-        "url": file.url,
-        "fetched_at": fetched_at,
-        "verified_at": verified_at,
         "modified_ns": found.st_mtime_ns,
     }
 
     path = directory / MANIFEST_NAME
-    part_path = directory / f"{MANIFEST_NAME}.{secrets.token_hex(4)}.part"
+    part_path = directory / f"{MANIFEST_NAME}.part"
     try:
         part_path.write_text(json.dumps({"files": records}, indent=2) + "\n", encoding="utf-8")
         os.replace(part_path, path)

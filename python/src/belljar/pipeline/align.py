@@ -41,8 +41,14 @@ from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.provider import AtlasProvider
 from belljar.config import ADULT
 from belljar.evaluation.structures import StructureGroups
+from belljar.io import model_files
 from belljar.io.formats import list_images, section_stem
-from belljar.io.verified_files import RegisteredFileError
+from belljar.io.verified_files import (
+    FileMismatchError,
+    FileUnavailableError,
+    RegisteredFileError,
+    ensure_file,
+)
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import AlignParams, AlignProjectParams, expect
@@ -56,7 +62,6 @@ from belljar.pipeline.section_alignment import (
     section_summary,
 )
 from belljar.pipeline.shared_models import AUTOMATIC_DEVICE, weights_identity
-from belljar.registration import weights as registration_weights
 from belljar.registration.features import load_dinov2_extractor
 from belljar.registration.sam import load_sam_predictor
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment, StepResult
@@ -328,12 +333,16 @@ class AlignStep(PipelineStep[AlignParams]):
                 registration in their place.
         """
         try:
-            weights = registration_weights.ensure_registration_weights(
-                self.config,
-                progress=download_progress(progress),
-                fetch=self.config.align.fetch_weights,
+            sam, dinov2 = (
+                ensure_file(
+                    file,
+                    self.config.models_dir,
+                    progress=download_progress(progress),
+                    fetch=self.config.align.fetch_weights,
+                )
+                for file in (model_files.SAM_VIT_B, model_files.DINOV2_VIT_S14)
             )
-        except registration_weights.WeightsUnavailableError as error:
+        except FileUnavailableError as error:
             if not self.config.align.classical_fallback:
                 raise _CannotRun(
                     "The weights of the dense registration are unavailable, and the settings "
@@ -345,7 +354,7 @@ class AlignStep(PipelineStep[AlignParams]):
                 error,
             )
             return ClassicalRegistrar(atlas.structure_map, self.config.registration, str(error))
-        except registration_weights.WeightsMismatchError as error:
+        except FileMismatchError as error:
             raise _CannotRun(str(error)) from error
         settings = self.config.dense_registration
         models = self.models
@@ -353,30 +362,30 @@ class AlignStep(PipelineStep[AlignParams]):
         return DenseRegistrar(
             _loaded(
                 "segmentation model",
-                weights.sam,
+                sam,
                 lambda: models.segmentation.model(
-                    (weights_identity(weights.sam), AUTOMATIC_DEVICE),
-                    lambda: load_sam_predictor(weights.sam),
+                    (weights_identity(sam), AUTOMATIC_DEVICE),
+                    lambda: load_sam_predictor(sam),
                 ),
             ),
             _loaded(
                 "feature model",
-                weights.dinov2,
+                dinov2,
                 # The extractor carries the long side it scales an image to.
                 lambda: models.features.model(
                     (
-                        weights_identity(weights.dinov2),
+                        weights_identity(dinov2),
                         AUTOMATIC_DEVICE,
                         settings.feature_long_side,
                     ),
                     lambda: load_dinov2_extractor(
-                        weights.dinov2, long_side=settings.feature_long_side
+                        dinov2, long_side=settings.feature_long_side
                     ),
                 ),
             ),
             groups,
             self.config,
-            registration_weights.REGISTRATION_WEIGHTS,
+            model_files.REGISTRATION_WEIGHTS,
         )
 
 

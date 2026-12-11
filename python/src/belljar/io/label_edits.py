@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_json
 from belljar.io.project import ProjectError, project_lock
 
 if TYPE_CHECKING:
@@ -153,8 +153,7 @@ def set_label_edits(
         path = label_edits_path(project, stem)
         path.parent.mkdir(parents=True, exist_ok=True)
         content = {"version": _VERSION, "edits": [edit.to_dict() for edit in edits]}
-        with written_whole(path) as part:
-            part.write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8")
+        write_json(path, content, indent=1)
         project.record("review", of="labels", section=stem, edits=len(edits))
 
 

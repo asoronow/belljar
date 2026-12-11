@@ -1,8 +1,4 @@
-"""Image format handling utilities.
-
-Centralized image I/O supporting TIFF (8/16-bit), PNG, JPG, and
-multi-channel formats.
-"""
+"""Which image files the steps take, how a TIFF lays out its channels, and reading one as 8 bits."""
 
 from __future__ import annotations
 
@@ -10,7 +6,8 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-import tifffile as tiff
+
+from belljar.io.tiff_files import read_tiff
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -141,8 +138,7 @@ def read_image(path: Path, grayscale: bool = False) -> NDArray:
     ext = path.suffix.lower()
 
     if ext in (".tif", ".tiff"):
-        img = tiff.imread(str(path))
-        # Handle 16-bit
+        img = read_tiff(path)
         if img.dtype == np.uint16:
             img = (img / 256).astype(np.uint8)
         elif img.dtype in (np.float32, np.float64):

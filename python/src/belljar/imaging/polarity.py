@@ -26,9 +26,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import cv2
 import numpy as np
-import tifffile
 
 from belljar.io.formats import is_tiff
+from belljar.io.tiff_files import read_tiff_page, tiff_metadata
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -202,14 +202,13 @@ def from_metadata(path: Path | str) -> MetadataEvidence:
 
 
 def _from_tiff_tags(path: Path) -> MetadataEvidence:
-    with tifffile.TiffFile(path) as tiff:
-        page = tiff.pages.first
-        ome = tiff.ome_metadata or ""
-        free_text = _imagej_text(tiff.imagej_metadata)
-        if not (page.is_ome or page.is_imagej):
-            free_text.append(page.description or "")
-        photometric = getattr(page.photometric, "name", str(page.photometric))
-        samples_per_pixel = page.samplesperpixel
+    stated = tiff_metadata(path)
+    ome = stated.ome
+    free_text = _imagej_text(stated.imagej)
+    if stated.description is not None:
+        free_text.append(stated.description)
+    photometric = stated.photometric
+    samples_per_pixel = stated.samples_per_pixel
 
     for attribute, value in _OME_MODE_ATTRIBUTES.findall(ome):
         mode = value.lower()
@@ -398,10 +397,8 @@ def load_image(path: Path | str) -> NDArray:
         return image
 
     try:
-        with tifffile.TiffFile(path) as tiff:
-            page = tiff.pages.first
-            values = page.asarray()
-            min_is_white = getattr(page.photometric, "name", "") == "MINISWHITE"
+        values = read_tiff_page(path)
+        min_is_white = tiff_metadata(path).min_is_white
     except Exception as error:
         raise ImageDecodeError(
             f"TIFF file could not be decoded: {path} ({type(error).__name__}: {error})"

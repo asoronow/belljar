@@ -49,8 +49,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     the defaults when the server started. A file that could not be made
     sense of does not keep the server from starting: ``status`` says what was
     found and ``problem`` is a sentence fit to show, the defaults are in force
-    in its place, and the file is kept, under the name ``<path>.set-aside``,
-    when a new one is first written. :mod:`belljar.io.user_settings` describes
+    in its place, and the file is written over when a setting is next
+    changed. :mod:`belljar.io.user_settings` describes
     the file and says which sections of the configuration it keeps: those of
     the app, and not ``training`` or ``estimation.data_generation``. The
     settings of a project are not among these and go on counting for that
@@ -1887,7 +1887,7 @@ def _project_create(params: Any) -> JobRun:
     a progress notification before each that names its section, and a
     cancelled job stops before the next. The result is the project as
     ``project.open`` gives it. A creation that is cancelled or fails leaves
-    no ``project.json`` and no folder it made. What the project refuses, a
+    no ``project.json``. What the project refuses, a
     folder that holds one already or an image that cannot be read, is
     answered with -32602 once the job has run into it.
     """
@@ -1976,16 +1976,14 @@ def _view_build_tiles(params: Any) -> JobRun:
 
 def _view_tiles_status(params: Any) -> dict[str, Any]:
     request = _project_request(_BuildTilesParams, "view.tiles_status", params)
-    from belljar.viewer.tile_status import detection_tiles_status, tiles_status
+    from belljar.viewer.tile_status import tiles_status
 
     with _project_errors():
-        project = Project.open(request.folder)
-        status = tiles_status(project, request.sections)
-        of_cells = detection_tiles_status(project, request.sections)
+        status = tiles_status(Project.open(request.folder), request.sections)
     return {
         "sections": [
-            {"section": stem, "tiles": tiles, "detection_tiles": of_cells[stem]}
-            for stem, tiles in status.items()
+            {"section": stem, "tiles": tiles, "detection_tiles": of_cells}
+            for stem, (tiles, of_cells) in status.items()
         ]
     }
 
@@ -2224,7 +2222,7 @@ def _step_result_to_dict(result: StepResult) -> dict[str, Any]:
     return told
 
 
-def _file_status_to_dict(status: FileStatus[Any]) -> dict[str, Any]:
+def _file_status_to_dict(status: FileStatus) -> dict[str, Any]:
     """Describe a file and how it stands; ``credit`` is there for a file that has one."""
     file = status.file
     described = {

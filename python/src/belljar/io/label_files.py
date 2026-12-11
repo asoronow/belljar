@@ -37,24 +37,10 @@ holds the structure ids alone, and says nothing of sides.
 
 What is read
 ------------
-A label file holds the image of the structure ids, of two dimensions and
-one unsigned 32-bit integer per pixel in either byte order, the image of
-the sides or none after it, and nothing else. The pixels of an image are
-not compressed, or compressed with Deflate without a predictor. A tile, and
-a strip that is compressed, has at most 4,194,304 pixels. An image has at
-most 268,435,456 pixels, 16,384 by 16,384 or two and a half times a section
-of 12,000 by 9,000. All of this is checked from the tags, before a pixel is
-read.
-
-Reading an image takes its memory, at most 1 GiB for the structure ids at
-four bytes a pixel and a quarter of that for the sides, and that of one
-tile or compressed strip beside it, at most 16 MiB: each
-is decompressed to no more than the bytes its size calls for and laid into
-the image, a strip that is not compressed is read straight into the image,
-and an image in the other byte order is turned in place.
-
-Whatever else a file holds, and whatever goes wrong while it is read, the
-reader raises ``ValueError`` naming the file.
+A label file holds the image of the structure ids, of two dimensions and one
+unsigned 32-bit integer per pixel, the image of the sides or none after it,
+and nothing else. An image has at most 268,435,456 pixels. A file that holds
+anything else is refused with a ``ValueError`` that names it.
 """
 
 from __future__ import annotations
@@ -62,16 +48,15 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
-import os
-import zlib
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar, overload
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 import numpy as np
-import tifffile
+from pydantic import ConfigDict, Field
+from pydantic.dataclasses import dataclass
+
+from belljar.io.tiff_files import read_tiff_page, tiff_header, write_tiled_tiff
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -104,17 +89,12 @@ LABEL_FILE_EXTENSION = "tif"
 _TILE = 512
 _UM_PER_CM = 10_000.0
 _MAX_PIXELS = 1 << 28
-_MAX_SEGMENT_PIXELS = 1 << 22
 _MAX_SIDE = 1_000_000
 _MAX_PIXEL_UM = 1_000_000
-_UNCOMPRESSED = 1
-# Deflate under the tag value Adobe gave it and under the one of the TIFF specification.
-_DEFLATE = (8, 32946)
-_HEMISPHERES = ("W", "L", "R")
 _SCHEMAS = (LABEL_SCHEMA, LABEL_SCHEMA_WITH_SIDES)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, config=ConfigDict(strict=True))
 class LabelDescription:
     """What a label file says of itself.
 
@@ -138,45 +118,14 @@ class LabelDescription:
             neither of the two.
     """
 
-    atlas_name: str
+    atlas_name: Annotated[str, Field(min_length=1)]
     atlas_version: str | None
-    source_width: int
-    source_height: int
-    hemisphere: str
-    pixel_size_um: float | None = None
-    schema: int = LABEL_SCHEMA
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.atlas_name, str) or not self.atlas_name:
-            raise ValueError(f"atlas_name is {self.atlas_name!r}, where a name is expected")
-        if self.hemisphere not in _HEMISPHERES:
-            raise ValueError(
-                f"hemisphere is {_shown(self.hemisphere)}, where one of "
-                f"{', '.join(_HEMISPHERES)} is expected"
-            )
-        if self.atlas_version is not None and not isinstance(self.atlas_version, str):
-            raise ValueError(
-                f"atlas_version is {_shown(self.atlas_version)}, where text is expected"
-            )
-        for name in ("source_width", "source_height"):
-            value = getattr(self, name)
-            if type(value) is not int or not 1 <= value <= _MAX_SIDE:
-                raise ValueError(
-                    f"{name} is {_shown(value)}, where a whole number from 1 to {_MAX_SIDE} is "
-                    "expected"
-                )
-        if type(self.schema) is not int or self.schema not in _SCHEMAS:
-            raise ValueError(
-                f"schema is {_shown(self.schema)}, where one of "
-                f"{', '.join(map(str, _SCHEMAS))} is expected"
-            )
-        size = self.pixel_size_um
-        # Compared and never converted: a whole number can be too large for a float.
-        if size is not None and (type(size) not in (int, float) or not 0 < size <= _MAX_PIXEL_UM):
-            raise ValueError(
-                f"pixel_size_um is {_shown(size)}, where a length above zero and at most "
-                f"{_MAX_PIXEL_UM} is expected"
-            )
+    source_width: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
+    source_height: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
+    hemisphere: Annotated[str, Field(pattern="^[WLR]$")]
+    # A whole number stays one, so that the file states the size as it was given.
+    pixel_size_um: Annotated[int | float, Field(gt=0, le=_MAX_PIXEL_UM)] | None = None
+    schema: int = Field(default=LABEL_SCHEMA, ge=LABEL_SCHEMA, le=LABEL_SCHEMA_WITH_SIDES)
 
     def to_json(self) -> str:
         return json.dumps(
@@ -226,30 +175,16 @@ def encode_label_file(
             f"{sides.dtype} with shape {sides.shape}"
         )
     schema = LABEL_SCHEMA if sides is None else LABEL_SCHEMA_WITH_SIDES
-    geometry: dict[str, Any] = {}
-    if description.pixel_size_um is not None:
-        per_cm = _UM_PER_CM / description.pixel_size_um
-        geometry = {"resolution": (per_cm, per_cm), "resolutionunit": "CENTIMETER"}
     packed = io.BytesIO()
-    with tifffile.TiffWriter(packed) as writer:
-        writer.write(
-            labels,
-            tile=(_TILE, _TILE),
-            compression="zlib",
-            photometric="minisblack",
-            description=dataclasses.replace(description, schema=schema).to_json(),
-            metadata=None,
-            **geometry,
-        )
-        if sides is not None:
-            writer.write(
-                sides,
-                tile=(_TILE, _TILE),
-                compression="zlib",
-                photometric="minisblack",
-                metadata=None,
-                **geometry,
-            )
+    write_tiled_tiff(
+        packed,
+        [labels] if sides is None else [labels, sides],
+        tile=_TILE,
+        description=dataclasses.replace(description, schema=schema).to_json(),
+        pixels_per_cm=(
+            None if description.pixel_size_um is None else _UM_PER_CM / description.pixel_size_um
+        ),
+    )
     return packed.getvalue()
 
 
@@ -265,7 +200,9 @@ def read_labels(path: Path) -> NDArray[np.uint32]:
             stored as the module tells it, or cannot be read whole.
         OSError: If the file cannot be read.
     """
-    return _read(path, lambda pages: pages[0], np.uint32)
+    labels = _read(path, 0, np.uint32)
+    assert labels is not None
+    return labels
 
 
 def read_sides(path: Path) -> NDArray[np.uint8] | None:
@@ -280,7 +217,7 @@ def read_sides(path: Path) -> NDArray[np.uint8] | None:
             value that is no side.
         OSError: If the file cannot be read.
     """
-    sides = _read(path, lambda pages: pages[1] if len(pages) > 1 else None, np.uint8)
+    sides = _read(path, 1, np.uint8)
     if sides is not None and sides.size and int(sides.max()) > RIGHT_SIDE:
         raise ValueError(
             f"{path.name} is not a label file: its second image holds {int(sides.max())}, "
@@ -289,36 +226,45 @@ def read_sides(path: Path) -> NDArray[np.uint8] | None:
     return sides
 
 
-@overload
-def _read(
-    path: Path,
-    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage],
-    dtype: type[_PixelT],
-) -> NDArray[_PixelT]: ...
-@overload
-def _read(
-    path: Path,
-    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage | None],
-    dtype: type[_PixelT],
-) -> NDArray[_PixelT] | None: ...
-def _read(
-    path: Path,
-    chosen: Callable[[Sequence[tifffile.TiffPage]], tifffile.TiffPage | None],
-    dtype: type[_PixelT],
-) -> NDArray[_PixelT] | None:
-    """Decode one image of a label file, every image of which was checked by its tags first."""
+def _read(path: Path, index: int, dtype: type[_PixelT]) -> NDArray[_PixelT] | None:
+    """One image of a label file; None when the file is a label file without that image."""
     try:
-        with tifffile.TiffFile(path) as file, open(path, "rb") as handle:
-            page = chosen(_checked_pages(file, path.name))
-            if page is None:
-                return None
-            return _decoded(handle, page, dtype, file.byteorder, path.name)
+        header = tiff_header(path)
+        size = (header.height, header.width)
+        if header.pages not in (1, 2):
+            raise _NotALabelFile(
+                f"{path.name} is not a label file: it holds {header.pages} images"
+            )
+        if not _is(header.dtype, np.uint32) or header.shape != size:
+            raise _NotALabelFile(
+                f"{path.name} is not a label file: its first image is of {header.dtype} with "
+                f"shape {header.shape}, where a 2-D image of uint32 is expected"
+            )
+        if header.width * header.height > _MAX_PIXELS:
+            raise _NotALabelFile(
+                f"{path.name} states an image of {header.width} by {header.height} pixels; a "
+                f"label file holds at most {_MAX_PIXELS}"
+            )
+        if index >= header.pages:
+            return None
+        image = read_tiff_page(path, index)
     except (OSError, _NotALabelFile):
         raise
     except Exception as error:
         raise ValueError(
             f"{path.name} could not be decoded as a label file: {type(error).__name__}: {error}"
         ) from error
+    if not _is(image.dtype, dtype) or image.shape != size:
+        raise _NotALabelFile(
+            f"{path.name} is not a label file: its image {index + 1} is of {image.dtype} with "
+            f"shape {image.shape}, where one of {np.dtype(dtype)} with shape {size} is expected"
+        )
+    return image.astype(dtype, copy=False)
+
+
+def _is(found: np.dtype[Any], wanted: type[np.generic]) -> bool:
+    """Whether a type is the wanted one, in either byte order."""
+    return found.kind == "u" and found.itemsize == np.dtype(wanted).itemsize
 
 
 def read_label_description(path: Path) -> LabelDescription | None:
@@ -335,8 +281,7 @@ def read_label_description(path: Path) -> LabelDescription | None:
         OSError: If the file cannot be read.
     """
     try:
-        with tifffile.TiffFile(path) as file:
-            text = file.pages.first.description
+        text = tiff_header(path).description
     except OSError:
         raise
     except Exception as error:
@@ -369,133 +314,6 @@ def read_label_description(path: Path) -> LabelDescription | None:
             f"the description of {path.name} is not what a label file states: "
             f"{type(error).__name__}: {error}"
         ) from error
-
-
-def _checked_pages(file: tifffile.TiffFile, name: str) -> list[tifffile.TiffPage]:
-    """The images of a label file, checked by their tags alone: the ids, then the sides if any."""
-    if len(file.pages) not in (1, 2):
-        raise _NotALabelFile(f"{name} is not a label file: it holds {len(file.pages)} images")
-    pages = [_checked_page(file, index, name) for index in range(len(file.pages))]
-    if len(pages) == 2 and pages[1].shape != pages[0].shape:
-        raise _NotALabelFile(
-            f"{name} is not a label file: its second image has shape {pages[1].shape} and "
-            f"its first {pages[0].shape}"
-        )
-    return pages
-
-
-def _checked_page(file: tifffile.TiffFile, index: int, name: str) -> tifffile.TiffPage:
-    """One image of a label file, checked by its tags alone."""
-    page = file.pages[index]
-    wanted = (np.uint32, np.uint8)[index]
-    dtype = None if not isinstance(page, tifffile.TiffPage) else page.dtype
-    if (
-        not isinstance(page, tifffile.TiffPage)
-        or len(page.shape) != 2
-        or page.samplesperpixel != 1
-        or dtype is None
-        or dtype.kind != "u"
-        or dtype.itemsize != np.dtype(wanted).itemsize
-    ):
-        raise _NotALabelFile(
-            f"{name} is not a label file: its image {index + 1} is of {dtype} with shape "
-            f"{getattr(page, 'shape', None)}, where a 2-D image of {np.dtype(wanted)} is expected"
-        )
-    height, width = page.shape
-    if height * width > _MAX_PIXELS:
-        raise _NotALabelFile(
-            f"{name} states an image of {width} by {height} pixels; a label file holds at most "
-            f"{_MAX_PIXELS}"
-        )
-    compression = int(page.compression)
-    if compression != _UNCOMPRESSED and compression not in _DEFLATE:
-        raise _NotALabelFile(
-            f"{name} is not a label file: its image is compressed by the TIFF scheme "
-            f"{compression}, where Deflate or no compression is expected"
-        )
-    if int(page.predictor) != 1 or int(page.fillorder) != 1:
-        raise _NotALabelFile(
-            f"{name} is not a label file: its image is stored with a predictor or with its "
-            "bits in reverse"
-        )
-    rows, columns = _segment_shape(page)
-    bounded = page.is_tiled or compression != _UNCOMPRESSED
-    if rows < 1 or columns < 1 or (bounded and rows * columns > _MAX_SEGMENT_PIXELS):
-        raise _NotALabelFile(
-            f"{name} stores its image in tiles or strips of {columns} by {rows} pixels; a "
-            f"label file has at most {_MAX_SEGMENT_PIXELS} in each"
-        )
-    return page
-
-
-def _segment_shape(page: tifffile.TiffPage) -> tuple[int, int]:
-    """Rows and columns of a tile of the page, or of a strip of one that has no tiles."""
-    if page.is_tiled:
-        return int(page.tilelength), int(page.tilewidth)
-    height, width = page.shape
-    return min(int(page.rowsperstrip), height), width
-
-
-def _decoded(
-    handle: io.BufferedReader,
-    page: tifffile.TiffPage,
-    dtype: type[_PixelT],
-    byte_order: str,
-    name: str,
-) -> NDArray[_PixelT]:
-    """Read the image of a checked page, each tile or strip to no more than its own bytes.
-
-    Args:
-        handle: The file, open for reading.
-        page: An image of it, as :func:`_checked_pages` checked it.
-        dtype: Type of a pixel of that image.
-        byte_order: ``"<"`` or ``">"``, as the header of the file states it.
-        name: What to call the file in an error.
-    """
-    height, width = page.shape
-    rows, columns = _segment_shape(page)
-    corners = [(top, left) for top in range(0, height, rows) for left in range(0, width, columns)]
-    offsets, lengths = page.dataoffsets, page.databytecounts
-    size = os.fstat(handle.fileno()).st_size
-    if len(offsets) != len(corners) or len(lengths) != len(corners):
-        raise _NotALabelFile(
-            f"{name} holds {len(offsets)} tiles or strips, where its tags call for {len(corners)}"
-        )
-    compressed = int(page.compression) != _UNCOMPRESSED
-    stored = np.dtype(dtype).newbyteorder("<" if byte_order == "<" else ">")
-    labels = np.empty((height, width), dtype=stored)
-    for (top, left), offset, length in zip(corners, offsets, lengths, strict=True):
-        # A tile is stored whole, also where it reaches past the image; a strip ends with it.
-        held_rows = rows if page.is_tiled else min(rows, height - top)
-        expected = held_rows * columns * stored.itemsize
-        if offset < 0 or length < 0 or offset + length > size:
-            raise _NotALabelFile(f"{name} states a tile or strip past the end of the file")
-        handle.seek(offset)
-        if not compressed and not page.is_tiled:
-            if (
-                length != expected
-                or handle.readinto(labels[top : top + held_rows].data) != expected
-            ):
-                raise _NotALabelFile(
-                    f"{name} holds a strip that is not of the {expected} bytes its size calls for"
-                )
-            continue
-        raw = handle.read(length)
-        if compressed:
-            raw = zlib.decompressobj().decompress(raw, expected + 1)
-        if len(raw) != expected:
-            raise _NotALabelFile(
-                f"{name} holds a tile or strip that is not of the {expected} bytes its size "
-                "calls for"
-            )
-        segment = np.frombuffer(raw, dtype=stored).reshape(held_rows, columns)
-        take_rows, take_columns = min(held_rows, height - top), min(columns, width - left)
-        labels[top : top + take_rows, left : left + take_columns] = segment[
-            :take_rows, :take_columns
-        ]
-    if not stored.isnative:
-        labels.byteswap(inplace=True)
-    return labels.view(dtype)
 
 
 def _shown(value: object) -> str:

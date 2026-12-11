@@ -22,12 +22,12 @@ from belljar.config import ADULT, AGE_RANGE_ATLASES, AtlasConfig
 from belljar.io.verified_files import RegisteredFileError, ensure_files, file_status
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-    from belljar.atlas.files import AtlasFile, AtlasFileProgress
     from belljar.atlas.nrrd_cache import DecodeProgress
     from belljar.config import AgeRange, BelljarConfig
-    from belljar.io.verified_files import FileStatus
+    from belljar.io.verified_files import FileStatus, RegisteredFile
 
 __all__ = [
     "AgeRangeStatus",
@@ -48,7 +48,7 @@ class AtlasVolumeStatus:
         cache_built: Whether the decoded volume is there.
     """
 
-    file: FileStatus[AtlasFile]
+    file: FileStatus
     cache_path: Path
     cache_built: bool
 
@@ -135,7 +135,7 @@ def atlas_status(config: BelljarConfig) -> list[AtlasVolumeStatus]:
 def prepare_atlas(
     config: BelljarConfig,
     *,
-    download: AtlasFileProgress | None = None,
+    download: Callable[[RegisteredFile, int, int], None] | None = None,
     decode: DecodeProgress | None = None,
 ) -> list[Exception]:
     """Fetch and verify the files of the configured atlas, then decode them into the cache.

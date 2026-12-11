@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import json
 import logging
 import os
 import shutil
@@ -53,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_json, write_whole, written_whole
 from belljar.io.count_tables import CountTableError, read_count_table, write_count_table
 from belljar.io.detection_files import encode_detections, read_desktop_detection_pickle
 from belljar.io.formats import TIFF_EXTENSIONS, section_stem
@@ -289,7 +288,7 @@ def _bring_in(
         "imported": {step: len(done) for step, done in work.done.items()},
         "unmatched": work.unmatched,
     }
-    _write_json(project.folder / "logs" / REPORT_FILE, report)
+    write_json(project.folder / "logs" / REPORT_FILE, report)
     project.record("imported", **report["imported"], unmatched=len(work.unmatched))
     progress.report(len(sections), len(sections), "Project imported")
     return report
@@ -388,7 +387,7 @@ def _positions(work: _Import, sources: LegacySources) -> _Positions | None:
 def _write_estimate(target: Path, alignment: SliceAlignment | None) -> None:
     if alignment is None:
         raise ValueError("No alignment of this section.")
-    _write_json(
+    write_json(
         target, {"alignment": asdict(alignment), "positions_atlas": asdict(ADULT_POSITION_ATLAS)}
     )
 
@@ -399,7 +398,7 @@ def _estimates_table(work: _Import, positions: _Positions | None) -> None:
     if positions is None or not placed:
         return
     table = work.project.output_path("estimate", placed[0])
-    _write_json(
+    write_json(
         table,
         {
             "alignments": [asdict(positions.of[stem]) for stem in placed],
@@ -466,20 +465,11 @@ def _write_labels(file: Path, target: Path, described: LabelDescription) -> None
         )
     if not np.issubdtype(labels.dtype, np.integer) or labels.min() < 0:
         raise ValueError("Its labels are not structure ids.")
-    encoded = encode_label_file(labels.astype(np.uint32, copy=False), described)
-    with written_whole(target) as part:
-        part.write_bytes(encoded)
+    write_whole(target, encode_label_file(labels.astype(np.uint32, copy=False), described))
 
 
 def _write_cells(file: Path, target: Path, image_size: tuple[int, int]) -> None:
-    encoded = encode_detections(read_desktop_detection_pickle(file, image_size))
-    with written_whole(target) as part:
-        part.write_bytes(encoded)
-
-
-def _write_json(path: Path, content: Any) -> None:
-    with written_whole(path) as part, open(part, "w", encoding="utf-8") as file:
-        json.dump(content, file, indent=2, allow_nan=False)
+    write_whole(target, encode_detections(read_desktop_detection_pickle(file, image_size)))
 
 
 def _plainly(error: BaseException) -> str:

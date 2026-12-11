@@ -7,7 +7,6 @@ for downstream registration.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -15,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from belljar.estimation.model_manager import ensure_model
 from belljar.estimation.postprocess import (
     enforce_orthogonality,
     integrate_angles,
@@ -29,9 +27,11 @@ from belljar.estimation.predictor import (
     predict_with_uncertainty,
     read_as_first_version,
 )
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_json
 from belljar.io.formats import list_images, read_image, section_stem
+from belljar.io.model_files import PREDICTOR, model_file
 from belljar.io.project import SLICE_OF_SETTING
+from belljar.io.verified_files import RegisteredFileError
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import EstimateParams, EstimateProjectParams, expect
 from belljar.pipeline.progress import StepCancelled
@@ -175,8 +175,8 @@ def _table(
 
 
 def _write_json(path: Path, content: dict[str, Any]) -> None:
-    with written_whole(path) as part, open(part, "w") as f:
-        json.dump(content, f, indent=2, default=_json_default)
+    # An estimate that is not a number is written as NaN and read back as one.
+    write_json(path, content, default=_json_default, allow_nan=True)
 
 
 class EstimateStep(PipelineStep[EstimateParams]):
@@ -221,15 +221,10 @@ class EstimateStep(PipelineStep[EstimateParams]):
         use_uncertainty = params.uncertainty
 
         try:
-            model_path = ensure_model(
-                model_path=params.model_path,
-                gcs_uri=params.gcs_model_uri,
-                models_dir=self.config.models_dir,
-            )
-        except FileNotFoundError as e:
+            model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
+        except (FileNotFoundError, RegisteredFileError) as e:
             return StepResult(success=False, errors=[str(e)])
 
-        # Load model
         estimation_config = self.config.estimation
         # The checkpoint is read into a model built with or without the layer that
         # makes the direction vectors orthogonal.
@@ -243,7 +238,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
         )
         logger.info("Model loaded from %s", model_path)
 
-        # List input images
         files = list_images(input_dir)
         if not files:
             return StepResult(
@@ -252,7 +246,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         progress.report(0, len(files), "Starting estimation")
 
-        # Run inference on each section
         predictions: list[dict[str, Any]] = []
         warnings: list[str] = []
 
@@ -285,7 +278,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         alignments = _alignments_for(model, predictions, use_uncertainty, params.hemisphere)
 
-        # Save output
         output_file = output_dir / "estimates.json"
         output_data = _table(
             alignments, model_path, _preprocessing_of(model, estimation_config), use_uncertainty
@@ -309,12 +301,8 @@ class EstimateStep(PipelineStep[EstimateParams]):
         self, progress: Progress, params: EstimateProjectParams, run: ProjectRun
     ) -> StepResult:
         try:
-            model_path = ensure_model(
-                model_path=params.model_path,
-                gcs_uri=params.gcs_model_uri,
-                models_dir=self.config.models_dir,
-            )
-        except FileNotFoundError as e:
+            model_path = model_file(PREDICTOR.file_name, self.config.models_dir, params.model_path)
+        except (FileNotFoundError, RegisteredFileError) as e:
             return run.cannot_run(e, str(e), "weights_missing")
         estimation_config = self.config.estimation
         model = self.models.estimator.model(

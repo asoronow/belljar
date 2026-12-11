@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from belljar.config import BelljarConfig
-from belljar.estimation.model_manager import DEFAULT_MODEL_NAME, INSTALLED_MODEL_NAME
+from belljar.io.model_files import PREDICTOR
 from belljar_dev.server_process import Server, linked_home
 
 STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"]
@@ -50,7 +50,7 @@ OUTPUT_FOLDERS = [
 
 def link_app_models(home: Path, linked: Path) -> None:
     """Link the estimator and the detector of the desktop app into a linked home."""
-    names = [DEFAULT_MODEL_NAME, INSTALLED_MODEL_NAME, BelljarConfig().detection.model_name]
+    names = [PREDICTOR.file_name, BelljarConfig().detection.model_name]
     for name in names:
         if (home / "models" / name).is_file() and not (linked / "models" / name).exists():
             (linked / "models" / name).symlink_to(home / "models" / name)

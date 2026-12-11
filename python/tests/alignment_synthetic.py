@@ -26,11 +26,11 @@ from belljar.config import (
     RefinementConfig,
     RegistrationConfig,
 )
+from belljar.io import model_files
+from belljar.io.model_files import WeightFile
 from belljar.pipeline import align as align_module
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.params import AlignParams
-from belljar.registration import weights as registration_weights
-from belljar.registration.weights import WeightFile
 from tests import registration_synthetic as synthetic
 from tests.atlas_source import ArrayAtlas
 from tests.progress_recording import RecordingProgress
@@ -133,9 +133,9 @@ def stand_in_weights() -> tuple[WeightFile, WeightFile]:
 def register_stand_in_weights(monkeypatch: pytest.MonkeyPatch) -> tuple[WeightFile, WeightFile]:
     """Put the two small weight files in the place of the registration's own."""
     sam, dinov2 = stand_in_weights()
-    monkeypatch.setattr(registration_weights, "SAM_VIT_B", sam)
-    monkeypatch.setattr(registration_weights, "DINOV2_VIT_S14", dinov2)
-    monkeypatch.setattr(registration_weights, "REGISTRATION_WEIGHTS", (sam, dinov2))
+    monkeypatch.setattr(model_files, "SAM_VIT_B", sam)
+    monkeypatch.setattr(model_files, "DINOV2_VIT_S14", dinov2)
+    monkeypatch.setattr(model_files, "REGISTRATION_WEIGHTS", (sam, dinov2))
     return sam, dinov2
 
 

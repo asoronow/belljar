@@ -11,14 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import tifffile as tiff
 import torch
 from sahi import AutoDetectionModel
 from sahi.predict import get_sliced_prediction
 from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_whole
+from belljar.io.tiff_files import read_tiff
 from belljar.pipeline.progress import may_stop
 from belljar.types import DetectionResult
 
@@ -61,7 +61,7 @@ def load_image(file_path: Path) -> tuple[NDArray, str]:
     """
     ext = file_path.suffix.lower()
     if ext in (".tif", ".tiff"):
-        img = tiff.imread(str(file_path))
+        img = read_tiff(file_path)
         if len(img.shape) == 3:
             return img, "C"
         return img, "F"
@@ -168,7 +168,7 @@ def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -
     """Draw bounding boxes on an image and save to disk.
 
     The file is in its place whole or not at all, as
-    :func:`belljar.io.atomic.written_whole` puts it there.
+    :func:`belljar.io.atomic.write_whole` puts it there.
 
     Args:
         image: Input image (BGR uint8).
@@ -190,5 +190,4 @@ def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -
             f"an image of {result.dtype} with shape {result.shape} has no "
             f"{output_path.suffix} form"
         )
-    with written_whole(output_path) as part:
-        part.write_bytes(data.tobytes())
+    write_whole(output_path, data.tobytes())

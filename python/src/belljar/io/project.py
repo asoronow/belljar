@@ -34,7 +34,6 @@ is created, so that the server can open a project without loading them.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import os
@@ -57,15 +56,14 @@ from pydantic import (
 )
 
 from belljar.config import AgeRange
-from belljar.io.atomic import file_token, write_durably
+from belljar.io.atomic import write_whole
 from belljar.pipeline.params import PolaritySetting
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
-    from belljar.io.atomic import FileToken
     from belljar.pipeline.progress import Progress
 
 __all__ = [
@@ -404,40 +402,25 @@ def project_lock(folder: Path) -> threading.RLock:
 class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
-    Every method that changes the state writes ``project.json`` and appends
-    to the history before it returns; when the writing fails, the object holds
-    the state as it was before the change. Any number of objects, on any thread of
-    the process, may hold one folder and change it. A change is made under
-    :func:`project_lock`, and starts by looking whether ``project.json`` is
-    still the file this object last read or wrote; when another object has
-    written it meanwhile, the state is read again and the change is made to
-    that, so no object writes over what another one changed. An object that
-    only reads sees the state as of its own last reading or change. Another
-    process that writes the folder is not kept out by the lock: its changes
-    are taken in the same way, and one made between the look and the write is
-    lost.
+    Every method that changes the state reads ``project.json`` again under
+    :func:`project_lock`, changes what it read, writes the file and appends
+    to the history before it returns, so no object writes over what another
+    one changed; when the writing fails, the object holds the state as it
+    was. An object that only reads sees the state as of its own last reading
+    or change. Another process that writes the folder is not kept out by the
+    lock, and a change it makes between the reading and the writing is lost.
 
     Attributes:
         folder: The folder of the project.
         state: The content of ``project.json``, to be read. It is changed
-            through the methods only: a section changed in place is written
-            as it was. A change may replace the object with one read anew.
+            through the methods only, and a change replaces the object with
+            one read anew.
     """
 
-    def __init__(
-        self,
-        folder: Path,
-        state: ProjectFile,
-        token: FileToken | None = None,
-        lines: dict[str, str] | None = None,
-    ) -> None:
+    def __init__(self, folder: Path, state: ProjectFile) -> None:
         self.folder = folder
         self.state = state
         self._by_stem = {section.stem: section for section in state.sections}
-        # The line of each section as project.json holds it, kept so that a save encodes only
-        # the sections that changed since the last one.
-        self._lines: dict[str, str] = {} if lines is None else lines
-        self._token = token
         self._lock = project_lock(folder)
 
     @classmethod
@@ -492,12 +475,12 @@ class Project:
         The sections are put in the natural order of the names of their
         images. Detection images are paired with them one to one in the
         natural order of their own names, whatever those are. Nothing is
-        made in ``folder`` until every image has been read, and a creation
-        that does not finish removes the folders and the files it made
-        itself, and nothing else. ``project.json`` and the
-        history are made only where there is none: a file of either name
-        that is there, or turns up while the images are read, is left as it
-        is and the creation refused.
+        made in ``folder`` until every image has been read. The folder is a
+        project once ``project.json`` is written, which is done last: a
+        creation that fails before leaves no project, and may leave empty
+        folders. ``project.json`` and the history are made only where there
+        is none: a file of either name that is there, or turns up while the
+        images are read, is left as it is and the creation refused.
 
         Args:
             folder: Where the project goes; made if it is not there.
@@ -537,33 +520,15 @@ class Project:
         except ValidationError as error:
             raise ProjectError("; ".join(_messages(error))) from error
         project = cls(folder, state)
-        folders_made: list[Path] = []
-        files_made: list[Path] = []
         with project._lock:
             _refuse_project(folder)
             try:
-                for wanted in (*_missing(folder), *(folder / name for name in FOLDERS)):
-                    if _make_folder(wanted):
-                        folders_made.append(wanted)
-                project._token = write_durably(folder / PROJECT_FILE, project._content(), new=True)
-                files_made.append(folder / PROJECT_FILE)
-                with open(folder / HISTORY_FILE, "x", encoding="utf-8", newline="\n") as history:
-                    files_made.append(folder / HISTORY_FILE)
-                    history.write(
-                        _history_line("created", name=state.name, sections=len(sections))
-                    )
-            except BaseException as error:
-                for file_made in files_made:
-                    with contextlib.suppress(OSError):
-                        file_made.unlink()
-                for folder_made in reversed(folders_made):
-                    with contextlib.suppress(OSError):
-                        folder_made.rmdir()
-                if isinstance(error, FileExistsError):
-                    raise ProjectError(
-                        f"{folder} came to hold a project while this one was made"
-                    ) from error
-                raise
+                for wanted in (folder, *(folder / kept for kept in FOLDERS)):
+                    wanted.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, NotADirectoryError) as error:
+                raise ProjectError(f"{error.filename} is not a folder") from error
+            write_whole(folder / PROJECT_FILE, _encoded(state), durable=True)
+            project._record("created", name=state.name, sections=len(sections))
         # The project is made: a report that fails takes nothing back.
         try:
             progress.report(len(sections), len(sections), "Project created")
@@ -582,7 +547,7 @@ class Project:
                 under a newer schema, holding a field it does not know, or
                 not fitting the schema otherwise.
         """
-        return cls(folder, *_load(folder))
+        return cls(folder, _load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
         """Where ``step`` leaves its output for the section ``stem``."""
@@ -647,29 +612,21 @@ class Project:
                 kept = strict(summary)
             except TypeError as error:
                 raise ProjectError(f"summary: {error}") from error
-        state: StepState | None = None
+        new: StepState | None = None
         if status != "pending":
             try:
-                state = StepState(status=status, summary=kept)
+                new = StepState(status=status, summary=kept)
             except ValidationError as error:
                 raise ProjectError("; ".join(_messages(error))) from error
-        with self._lock:
-            self._refresh()
-            section = self._section(stem)
-            steps, line = section.steps, self._lines.pop(stem, None)
-            section.steps = {name: held for name, held in steps.items() if name != step}
-            if state is not None:
-                section.steps[step] = state
-            try:
-                self._save()
-            except BaseException:
-                section.steps = steps
-                if line is None:
-                    self._lines.pop(stem, None)
-                else:
-                    self._lines[stem] = line
-                raise
-            self._record("step", step=step, section=stem, status=status, summary=kept)
+
+        def apply(state: ProjectFile) -> dict[str, Any]:
+            section = _section_of(state, stem)
+            section.steps = {name: held for name, held in section.steps.items() if name != step}
+            if new is not None:
+                section.steps[step] = new
+            return {"step": step, "section": stem, "status": status, "summary": kept}
+
+        self._change("step", apply)
 
     def mark_many(
         self,
@@ -696,30 +653,16 @@ class Project:
                 raise ProjectError(f"summary: {error}") from error
             except ValidationError as error:
                 raise ProjectError("; ".join(_messages(error))) from error
-        with self._lock:
-            self._refresh()
-            sections = {stem: self._section(stem) for stem in states}
-            before = {
-                stem: (section.steps, self._lines.pop(stem, None))
-                for stem, section in sections.items()
-            }
-            for stem, section in sections.items():
+
+        def apply(state: ProjectFile) -> dict[str, Any]:
+            for stem, section in [(stem, _section_of(state, stem)) for stem in states]:
                 section.steps = {**section.steps, step: states[stem]}
-            try:
-                self._save()
-            except BaseException:
-                for stem, (steps, line) in before.items():
-                    sections[stem].steps = steps
-                    if line is None:
-                        self._lines.pop(stem, None)
-                    else:
-                        self._lines[stem] = line
-                raise
-            self._record(
-                "steps",
-                step=step,
-                sections={stem: state.status for stem, state in states.items()},
-            )
+            return {
+                "step": step,
+                "sections": {stem: new.status for stem, new in states.items()},
+            }
+
+        self._change("steps", apply)
 
     def set_order(self, stems: Sequence[str]) -> None:
         """Put the sections in the order given.
@@ -730,29 +673,26 @@ class Project:
         """
         order = list(stems)
         given = set(order)
-        with self._lock:
-            self._refresh()
+
+        def apply(state: ProjectFile) -> dict[str, Any] | None:
+            by_stem = {section.stem: section for section in state.sections}
             problems: list[str] = []
             if len(given) != len(order):
                 problems.append("a section is named more than once")
-            unknown = sorted(given - self._by_stem.keys(), key=natural_key)
+            unknown = sorted(given - by_stem.keys(), key=natural_key)
             if unknown:
                 problems.append("not in the project: " + _listed(unknown))
-            missing = [stem for stem in self._by_stem if stem not in given]
+            missing = [stem for stem in by_stem if stem not in given]
             if missing:
                 problems.append("left out: " + _listed(missing))
             if problems:
                 raise ProjectError("order: " + "; ".join(problems))
-            if order == [section.stem for section in self.state.sections]:
-                return
-            sections = self.state.sections
-            self.state.sections = [self._by_stem[stem] for stem in order]
-            try:
-                self._save()
-            except BaseException:
-                self.state.sections = sections
-                raise
-            self._record("order", order=order)
+            if order == list(by_stem):
+                return None
+            state.sections = [by_stem[stem] for stem in order]
+            return {"order": order}
+
+        self._change("order", apply)
 
     def set_settings(self, settings: ProjectSettings) -> None:
         """Replace the settings; the history takes the fields that changed.
@@ -761,30 +701,24 @@ class Project:
         changes, as :meth:`with_multichannel` reads them.
         """
         after = settings.model_dump(mode="json")
-        with self._lock:
-            self._refresh()
-            before = self.state.settings.model_dump(mode="json")
+
+        def apply(state: ProjectFile) -> dict[str, Any] | None:
+            before = state.settings.model_dump(mode="json")
             changed = {
                 field: {"from": before[field], "to": value}
                 for field, value in after.items()
                 if before[field] != value
             }
             if not changed:
-                return
-            kept, sections, lines = self.state.settings, self.state.sections, dict(self._lines)
+                return None
             if "detection_multichannel" in changed:
-                self.state.sections = self.with_multichannel(settings.detection_multichannel)
-                self._by_stem = {section.stem: section for section in self.state.sections}
-                self._lines.clear()
-            self.state.settings = settings
-            try:
-                self._save()
-            except BaseException:
-                self.state.settings, self.state.sections = kept, sections
-                self._by_stem = {section.stem: section for section in sections}
-                self._lines.update(lines)
-                raise
-            self._record("settings", changed=changed)
+                state.sections = _with_multichannel(
+                    state.sections, settings.detection_multichannel
+                )
+            state.settings = settings
+            return {"changed": changed}
+
+        self._change("settings", apply)
 
     def with_multichannel(self, multichannel: bool) -> list[Section]:
         """The sections with their detection images read as the setting has them; nothing is made.
@@ -798,19 +732,7 @@ class Project:
         Raises:
             ProjectError: If a detection image cannot be read.
         """
-        sections: list[Section] = []
-        for section in self.state.sections:
-            source = None if section.detection is None else Path(section.detection.source)
-            read = _read_detection(source, multichannel) if source and source.is_file() else None
-            if read is not None and read != section.detection:
-                steps = {
-                    step: state
-                    for step, state in section.steps.items()
-                    if step not in ("max_projection", "sharpen")
-                }
-                section = section.model_copy(update={"detection": read, "steps": steps})
-            sections.append(section)
-        return sections
+        return _with_multichannel(self.state.sections, multichannel)
 
     def with_detection_images(
         self, detection_images: Path | Sequence[Path] | None, multichannel: bool | None = None
@@ -828,20 +750,7 @@ class Project:
         """
         if multichannel is None:
             multichannel = self.state.settings.detection_multichannel
-        paired = _paired(len(self.state.sections), detection_images)
-        return [
-            section.model_copy(
-                update={
-                    "detection": _read_detection(detection, multichannel),
-                    "steps": {
-                        step: state
-                        for step, state in section.steps.items()
-                        if step not in ("max_projection", "sharpen")
-                    },
-                }
-            )
-            for section, detection in zip(self.state.sections, paired, strict=True)
-        ]
+        return _with_detection_images(self.state.sections, detection_images, multichannel)
 
     def set_detection_images(self, detection_images: Path | Sequence[Path] | None) -> None:
         """Give the sections other detection images, or none, writing ``project.json`` once.
@@ -852,32 +761,20 @@ class Project:
         Raises:
             ProjectError: As :meth:`preview` raises it of detection images.
         """
-        with self._lock:
-            self._refresh()
-            kept, lines = self.state.sections, dict(self._lines)
-            sections = self.with_detection_images(detection_images)
-            _refuse_formats(
-                sections,
-                alignment=False,
-                multichannel=self.state.settings.detection_multichannel,
-            )
-            self.state.sections = sections
-            self._by_stem = {section.stem: section for section in sections}
-            self._lines.clear()
-            try:
-                self._save()
-            except BaseException:
-                self.state.sections = kept
-                self._by_stem = {section.stem: section for section in kept}
-                self._lines.update(lines)
-                raise
-            self._record(
-                "detection_images",
-                images=[
+
+        def apply(state: ProjectFile) -> dict[str, Any]:
+            multichannel = state.settings.detection_multichannel
+            sections = _with_detection_images(state.sections, detection_images, multichannel)
+            _refuse_formats(sections, alignment=False, multichannel=multichannel)
+            state.sections = sections
+            return {
+                "images": [
                     None if section.detection is None else section.detection.source
                     for section in sections
-                ],
-            )
+                ]
+            }
+
+        self._change("detection_images", apply)
 
     def detection_max(self, stem: str) -> Path | None:
         """The max projection of the detection image a section has now; None when none was made.
@@ -949,34 +846,40 @@ class Project:
                     found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
+    def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
+        """The sections of the stems given, in their order; every section for None.
+
+        Raises:
+            ProjectError: If the project has no section of a stem given.
+        """
+        if stems is None:
+            return list(self.state.sections)
+        return [self._section(stem) for stem in stems]
+
     def _section(self, stem: str) -> Section:
         section = self._by_stem.get(stem)
         if section is None:
             raise ProjectError(f"the project has no section {stem!r}")
         return section
 
-    def _refresh(self) -> None:
-        """Take in the state another writer left, if ``project.json`` is not the file last seen."""
-        try:
-            current = file_token(os.stat(self.folder / PROJECT_FILE))
-        except OSError:
-            current = None
-        if current is None or current != self._token:
-            self.state, self._token, self._lines = _load(self.folder)
-            self._by_stem = {section.stem: section for section in self.state.sections}
+    def _change(self, event: str, apply: Callable[[ProjectFile], dict[str, Any] | None]) -> None:
+        """Change ``project.json``: read it, change what was read, write it, then hold it.
 
-    def _content(self) -> bytes:
-        """The state as ``project.json`` holds it."""
-        lines = self._lines
-        for section in self.state.sections:
-            if section.stem not in lines:
-                lines[section.stem] = section.model_dump_json()
-        head = self.state.model_dump_json(exclude={"sections"})
-        sections = ",\n".join([lines[section.stem] for section in self.state.sections])
-        return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
-
-    def _save(self) -> None:
-        self._token = write_durably(self.folder / PROJECT_FILE, self._content())
+        Args:
+            event: What the history calls the change.
+            apply: Changes the state it is given and returns what the history
+                says of the change; None when there is nothing to change,
+                and nothing is written then.
+        """
+        with self._lock:
+            state = _load(self.folder)
+            details = apply(state)
+            if details is not None:
+                write_whole(self.folder / PROJECT_FILE, _encoded(state), durable=True)
+            self.state = state
+            self._by_stem = {section.stem: section for section in state.sections}
+            if details is not None:
+                self._record(event, **details)
 
     def record(self, event: str, **details: Any) -> None:
         """Add a line to the history of the project.
@@ -1010,82 +913,72 @@ def _refuse_project(folder: Path) -> None:
         )
 
 
-def _make_folder(folder: Path) -> bool:
-    """Make a folder unless it is there; tell whether this call made it."""
-    try:
-        folder.mkdir()
-    except FileExistsError:
-        if folder.is_dir():
-            return False
-        raise ProjectError(f"{folder} is not a folder") from None
-    except NotADirectoryError:
-        raise ProjectError(f"{folder.parent} is not a folder") from None
-    return True
+def _encoded(state: ProjectFile) -> bytes:
+    """The state as ``project.json`` holds it: its head, then one section a line."""
+    head = state.model_dump_json(exclude={"sections"})
+    sections = ",\n".join(section.model_dump_json() for section in state.sections)
+    return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
 
 
-def _load(folder: Path) -> tuple[ProjectFile, FileToken, dict[str, str]]:
-    """Read the ``project.json`` of a folder.
+def _section_of(state: ProjectFile, stem: str) -> Section:
+    for section in state.sections:
+        if section.stem == stem:
+            return section
+    raise ProjectError(f"the project has no section {stem!r}")
 
-    Returns:
-        The state, what tells the file from the next one written, and the
-        lines of the sections as :func:`_section_lines` finds them.
-    """
+
+def _with_multichannel(sections: Sequence[Section], multichannel: bool) -> list[Section]:
+    """The sections with their detection images read as the setting has them."""
+    read_anew: list[Section] = []
+    for section in sections:
+        source = None if section.detection is None else Path(section.detection.source)
+        read = _read_detection(source, multichannel) if source and source.is_file() else None
+        if read is not None and read != section.detection:
+            steps = {
+                step: state
+                for step, state in section.steps.items()
+                if step not in ("max_projection", "sharpen")
+            }
+            section = section.model_copy(update={"detection": read, "steps": steps})
+        read_anew.append(section)
+    return read_anew
+
+
+def _with_detection_images(
+    sections: Sequence[Section],
+    detection_images: Path | Sequence[Path] | None,
+    multichannel: bool,
+) -> list[Section]:
+    """The sections with other detection images, or none, read by the setting given."""
+    paired = _paired(len(sections), detection_images)
+    return [
+        section.model_copy(
+            update={
+                "detection": _read_detection(detection, multichannel),
+                "steps": {
+                    step: state
+                    for step, state in section.steps.items()
+                    if step not in ("max_projection", "sharpen")
+                },
+            }
+        )
+        for section, detection in zip(sections, paired, strict=True)
+    ]
+
+
+def _load(folder: Path) -> ProjectFile:
+    """Read the ``project.json`` of a folder."""
     path = folder / PROJECT_FILE
     try:
-        with open(path, "rb") as file:
-            content = file.read()
-            token = file_token(os.fstat(file.fileno()))
+        content = path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         raise ProjectError(f"{folder} holds no project: there is no {PROJECT_FILE}") from None
     except OSError as error:
         raise ProjectError(f"{path} cannot be read: {error}") from error
     try:
-        state = ProjectFile.model_validate_json(content)
+        return ProjectFile.model_validate_json(content)
     except ValidationError as error:
         raise _unreadable(path, content, error) from error
-    return state, token, _section_lines(content, state)
-
-
-def _section_lines(content: bytes, state: ProjectFile) -> dict[str, str]:
-    """The line of each section in a ``project.json`` laid out one section per line.
-
-    A save then writes these lines back and encodes only the sections that
-    changed, the first save after a reading too. A file laid out otherwise,
-    by hand or by another program, gives no lines, and its first save encodes
-    every section.
-
-    Args:
-        content: The file, which was valid and gave ``state``.
-        state: The state read from it.
-
-    Returns:
-        The JSON of every section by its stem, or nothing unless every line
-        between the first and the last two is one section.
-    """
-    sections = state.sections
-    lines = content.split(b"\n")
-    if (
-        len(lines) != len(sections) + 3
-        or not lines[0].endswith(b'"sections":[')
-        or lines[-2:] != [b"]}", b""]
-    ):
-        return {}
-    found: dict[str, str] = {}
-    last = len(sections) - 1
-    for index, section in enumerate(sections):
-        line = lines[index + 1]
-        if index != last:
-            if not line.endswith(b"},"):
-                return {}
-            line = line[:-1]
-        # A line that opens with the stem of its section opens that section, since a line
-        # break stands only between values. When every line opens its own section, each line
-        # also ends it.
-        opening = f'{{"stem":{json.dumps(section.stem, ensure_ascii=False)},'.encode()
-        if not line.startswith(opening) or not line.endswith(b"}"):
-            return {}
-        found[section.stem] = line.decode()
-    return found
 
 
 def _output(step: str) -> _Output:
@@ -1093,16 +986,6 @@ def _output(step: str) -> _Output:
     if output is None:
         raise ProjectError(f"a project has no step {step!r}; its steps are {', '.join(STEPS)}")
     return output
-
-
-def _missing(folder: Path) -> list[Path]:
-    """The folder and those above it that are not there, the outermost first."""
-    missing: list[Path] = []
-    current = folder.absolute()
-    while not current.exists():
-        missing.append(current)
-        current = current.parent
-    return missing[::-1]
 
 
 def _now() -> str:
@@ -1226,14 +1109,13 @@ def image_format(
     tiff = is_tiff(source)
     readable, whole_numbers, colour = True, (image.bit_depth or 8) <= 16, image.channels > 1
     if tiff:
-        import tifffile
+        from belljar.io.tiff_files import tiff_header
 
-        with tifffile.TiffFile(source) as file:
-            series = file.series[0]
-            several = multichannel and role == "detection"
-            readable = tiff_layout(series.axes, series.shape, several) is not None
-            whole_numbers = whole_numbers and series.dtype.kind in "ui"
-            colour = "S" in series.axes
+        header = tiff_header(source)
+        several = multichannel and role == "detection"
+        readable = tiff_layout(header.axes, header.shape, several) is not None
+        whole_numbers = whole_numbers and header.dtype.kind in "ui"
+        colour = "S" in header.axes
     reason = None
     if not readable:
         reason = "Its pages are not one image or one stack"
@@ -1315,22 +1197,15 @@ _Header = tuple[int, int, int, "int | None", int]
 
 
 def _tiff_header(source: Path, multichannel: bool) -> _Header:
-    import tifffile
-
     from belljar.io.formats import tiff_layout
+    from belljar.io.tiff_files import tiff_header
 
-    with tifffile.TiffFile(source) as file:
-        page = file.pages[0]
-        if not isinstance(page, tifffile.TiffPage):
-            raise ValueError("the file holds no image")
-        series = file.series[0]
-        layout = (
-            None
-            if page.extrasamples
-            else tiff_layout(series.axes, series.shape, multichannel)
-        )
-        channels, planes = layout or (page.samplesperpixel, len(file.pages))
-        return (page.imagewidth, page.imagelength, channels, page.bitspersample, planes)
+    header = tiff_header(source)
+    layout = (
+        None if header.extra_samples else tiff_layout(header.axes, header.shape, multichannel)
+    )
+    channels, planes = layout or (header.samples_per_pixel, header.pages)
+    return (header.width, header.height, channels, header.bits_per_sample, planes)
 
 
 _PILLOW_FORMATS = ("PNG", "JPEG")

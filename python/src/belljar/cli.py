@@ -121,7 +121,6 @@ def _estimate_params(args: argparse.Namespace) -> StepParams:
         input_dir=args.input_dir,
         output_dir=args.output_dir,
         model_path=args.model_path,
-        gcs_model_uri=args.gcs_model_uri,
         uncertainty=args.uncertainty,
         hemisphere=args.hemisphere,
     )
@@ -289,7 +288,6 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     steps: dict[str, dict[str, Any]] = {
         "estimate": {
             "model_path": args.model_path,
-            "gcs_model_uri": args.gcs_model_uri,
             "uncertainty": args.uncertainty,
         },
         # Left at auto, the images are taken as the project says they are.
@@ -343,7 +341,6 @@ def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
         input_dir=input_dir,
         output_dir=estimates_dir,
         model_path=args.model_path,
-        gcs_model_uri=args.gcs_model_uri,
         uncertainty=args.uncertainty,
     )
     if not _execute(_make_step("estimate", config), estimate):
@@ -611,9 +608,6 @@ def _build_parser() -> argparse.ArgumentParser:
         "--model-path", type=Path, default=None, help="Path to estimator model checkpoint."
     )
     est.add_argument(
-        "--gcs-model-uri", type=str, default=None, help="GCS URI to download model from."
-    )
-    est.add_argument(
         "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."
     )
     est.add_argument(
@@ -711,9 +705,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--model-path", type=Path, default=None, help="Path to estimator model checkpoint."
-    )
-    run.add_argument(
-        "--gcs-model-uri", type=str, default=None, help="GCS URI to download the estimator from."
     )
     run.add_argument(
         "--uncertainty", action="store_true", help="Enable MC Dropout uncertainty estimation."

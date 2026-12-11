@@ -9,14 +9,9 @@ A project is one entry however its folder is spelled: the folder is kept as
 its real path, with links followed, and two spellings that name the same
 folder on disk are the same project.
 
-The list is never lost to a problem in reading it. A file that is not there
-is an empty list. A file that cannot be read is left alone and nothing is
-written over it. A file that is not JSON, or holds no list, is moved aside
-under the name ``recent_projects.json.bad`` before a new list is written. An
-entry that cannot be made sense of is passed over, and the others kept.
-Fields this version does not know, in the file or in an entry, are kept as
-they are, so a list written by a newer version is read and written back
-whole.
+A file that is not there, is not JSON or holds no list is an empty list, and
+the next project recorded writes over it. A file that cannot be read is left
+alone. An entry that cannot be made sense of is passed over.
 """
 
 from __future__ import annotations
@@ -28,14 +23,13 @@ import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from belljar.io.atomic import write_durably
+from belljar.io.atomic import write_json
 from belljar.io.project import PROJECT_FILE
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = [
-    "BAD_SUFFIX",
     "RECENT_FILE",
     "RECENT_LIMIT",
     "RecentProjectsError",
@@ -47,7 +41,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 RECENT_FILE = "recent_projects.json"
-BAD_SUFFIX = ".bad"
 RECENT_LIMIT = 50
 """The number of projects kept; the one opened longest ago is let go first."""
 
@@ -62,10 +55,6 @@ class RecentProjectsError(OSError):
     """The list cannot be read or written; the message is fit to show a user."""
 
 
-class _Corrupt(Exception):
-    """The file was read and is not a list of projects."""
-
-
 def record(home_dir: Path, folder: Path, name: str) -> None:
     """Put a project at the head of the list, in place of what the list had for its folder.
 
@@ -75,15 +64,13 @@ def record(home_dir: Path, folder: Path, name: str) -> None:
         name: The name of the project as it stands.
 
     Raises:
-        RecentProjectsError: If the list cannot be read or written. A list
-            that cannot be read is not written over.
+        RecentProjectsError: If the list cannot be read or written.
     """
     real = os.path.realpath(folder)
     with _LOCK:
-        content = _read(home_dir, set_aside=True)
-        entries = [entry for entry in _entries(content) if not _same(entry["folder"], real)]
+        entries = [entry for entry in _read(home_dir) if not _same(entry["folder"], real)]
         entries.insert(0, {"folder": real, "name": name, "last_opened": _now()})
-        _write(home_dir, content, entries[:RECENT_LIMIT])
+        _write(home_dir, entries[:RECENT_LIMIT])
 
 
 def forget(home_dir: Path, folder: Path) -> bool:
@@ -94,12 +81,11 @@ def forget(home_dir: Path, folder: Path) -> bool:
     """
     real = os.path.realpath(folder)
     with _LOCK:
-        content = _read(home_dir, set_aside=True)
-        entries = _entries(content)
+        entries = _read(home_dir)
         kept = [entry for entry in entries if not _same(entry["folder"], real)]
         if len(kept) == len(entries):
             return False
-        _write(home_dir, content, kept)
+        _write(home_dir, kept)
         return True
 
 
@@ -108,14 +94,14 @@ def listed(home_dir: Path) -> list[dict[str, Any]]:
 
     A project whose folder was moved, deleted or is on a volume that is not
     mounted stays on the list, so that the user sees what became of it and
-    takes it off or brings it back. A file that is not a list is left where
-    it is and counts as empty.
+    takes it off or brings it back. A file that is not a list counts as
+    empty, and the next project recorded writes over it.
 
     Raises:
         RecentProjectsError: If the list is there and cannot be read.
     """
     with _LOCK:
-        entries = _entries(_read(home_dir, set_aside=False))
+        entries = _read(home_dir)
     return [
         {
             "folder": entry["folder"],
@@ -141,70 +127,42 @@ def _same(recorded: str, real: str) -> bool:
         return False
 
 
-def _read(home_dir: Path, *, set_aside: bool) -> dict[str, Any]:
-    """The content of the file, or an empty one when there is no list to keep.
-
-    Args:
-        home_dir: The Belljar home.
-        set_aside: Whether a file that is not a list is moved out of the way,
-            as it is before a new list takes its place.
+def _read(home_dir: Path) -> list[dict[str, Any]]:
+    """The entries of the file that name a folder, a name and a time; none without a list.
 
     Raises:
-        RecentProjectsError: If the file is there and cannot be read, or is
-            not a list and cannot be moved aside.
+        RecentProjectsError: If the file is there and cannot be read.
     """
-    path = home_dir / RECENT_FILE
     try:
-        raw = path.read_bytes()
+        raw = (home_dir / RECENT_FILE).read_bytes()
     except FileNotFoundError:
-        return {}
+        return []
     except OSError as error:
         logger.warning("The list of recent projects cannot be read (%s)", error)
         raise RecentProjectsError("The list of recent projects cannot be read") from error
     try:
-        return _parsed(raw)
-    except _Corrupt as error:
-        if not set_aside:
-            logger.warning("The list of recent projects is not one (%s)", error)
-            return {}
-        bad = path.with_name(path.name + BAD_SUFFIX)
-        logger.warning("The list of recent projects is not one and is moved to %s (%s)", bad, error)
-        try:
-            os.replace(path, bad)
-        except OSError as moving:
-            raise RecentProjectsError("The list of recent projects cannot be read") from moving
-        return {}
-
-
-def _parsed(raw: bytes) -> dict[str, Any]:
-    try:
         content = json.loads(raw)
-    except (ValueError, RecursionError) as error:
-        raise _Corrupt(str(error)) from error
+    except (ValueError, RecursionError):
+        content = None
     if not isinstance(content, dict) or not isinstance(content.get("projects"), list):
-        raise _Corrupt("no list of projects")
-    return content
+        logger.warning("The list of recent projects is not one and counts as empty")
+        return []
+    return [
+        entry
+        for entry in content["projects"]
+        if isinstance(entry, dict)
+        and all(isinstance(entry.get(field), str) for field in ("folder", "name", "last_opened"))
+    ]
 
 
-def _entries(content: dict[str, Any]) -> list[dict[str, Any]]:
-    """The entries that name a folder, a name and a time, each with whatever else it holds."""
-    entries: list[dict[str, Any]] = []
-    for entry in content.get("projects", []):
-        if isinstance(entry, dict) and all(
-            isinstance(entry.get(field), str) for field in ("folder", "name", "last_opened")
-        ):
-            entries.append(entry)
-        else:
-            logger.warning("An entry of the recent projects is passed over: %s", repr(entry))
-    return entries
-
-
-def _write(home_dir: Path, content: dict[str, Any], entries: list[dict[str, Any]]) -> None:
-    written = {"schema_version": SCHEMA_VERSION, **content, "projects": entries}
+def _write(home_dir: Path, entries: list[dict[str, Any]]) -> None:
     try:
         home_dir.mkdir(parents=True, exist_ok=True)
-        encoded = (json.dumps(written, indent=2) + "\n").encode()
-        write_durably(home_dir / RECENT_FILE, encoded)
+        write_json(
+            home_dir / RECENT_FILE,
+            {"schema_version": SCHEMA_VERSION, "projects": entries},
+            allow_nan=True,
+        )
     except OSError as error:
         logger.warning("The list of recent projects cannot be written (%s)", error)
         raise RecentProjectsError("The list of recent projects cannot be written") from error

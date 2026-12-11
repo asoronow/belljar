@@ -389,11 +389,9 @@ def plan(
     Raises:
         ProjectError: If the project has no section of a stem given.
     """
-    by_stem = {section.stem: section for section in project.state.sections}
-    stems = list(by_stem) if params.sections is None else list(params.sections)
-    unknown = [stem for stem in stems if stem not in by_stem]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
+    sections = project.sections_named(params.sections)
+    by_stem = {section.stem: section for section in sections}
+    stems = [section.stem for section in sections]
     run = ProjectRun(project, step_name, _asked=stems)
     settings = json.dumps(
         {
@@ -671,10 +669,12 @@ def _settings(
             "hemispheres": of_the_project.hemispheres,
             "uncertainty": params.uncertainty,
             "model": _file_identity(params.model_path),
-            "gcs_model_uri": params.gcs_model_uri,
+            # Part of the digest of estimates that projects hold: without the key they
+            # would all read as out of date.
+            "gcs_model_uri": None,
         }
     if isinstance(params, AlignProjectParams):
-        from belljar.registration.weights import REGISTRATION_WEIGHTS
+        from belljar.io.model_files import REGISTRATION_WEIGHTS
 
         given = params.alignments or []
         return {

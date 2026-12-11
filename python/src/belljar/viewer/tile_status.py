@@ -13,10 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from belljar.io.project import ProjectError
-
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from belljar.io.project import Project, Section
 
@@ -29,7 +27,6 @@ __all__ = [
     "TilesState",
     "best_image",
     "detection_image",
-    "detection_tiles_status",
     "is_current",
     "recorded_path",
     "tiles_status",
@@ -100,42 +97,6 @@ def detection_image(project: Project, section: Section) -> TileSource | None:
     )
 
 
-def detection_tiles_status(
-    project: Project, stems: Sequence[str] | None
-) -> dict[str, TilesState | None]:
-    """How the tiles of the detection images stand, as :func:`tiles_status` tells of the others.
-
-    Returns:
-        The state for each section, None for one without a detection image.
-
-    Raises:
-        ProjectError: If the project has no section of a stem given.
-    """
-    by_stem = {section.stem: section for section in project.state.sections}
-    if stems is None:
-        stems = list(by_stem)
-    unknown = [stem for stem in stems if stem not in by_stem]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
-    status: dict[str, TilesState | None] = {}
-    for stem in stems:
-        if by_stem[stem].detection is None:
-            status[stem] = None
-            continue
-        folder = project.detection_tiles_folder(stem)
-        meta = _read_meta(folder)
-        if not isinstance(meta, dict):
-            status[stem] = meta
-            continue
-        try:
-            source = detection_image(project, by_stem[stem])
-        except FileNotFoundError:
-            source = None
-        made = source is not None and _made_of(meta, folder, source)
-        status[stem] = "current" if made else "stale"
-    return status
-
-
 def is_current(folder: Path, source: TileSource) -> bool:
     """Whether the tiles in ``folder`` were made of ``source`` as its file stands now.
 
@@ -146,14 +107,14 @@ def is_current(folder: Path, source: TileSource) -> bool:
     return isinstance(meta, dict) and _made_of(meta, folder, source)
 
 
-def tiles_status(project: Project, stems: Sequence[str] | None) -> dict[str, TilesState]:
+def tiles_status(
+    project: Project, stems: Sequence[str] | None
+) -> dict[str, tuple[TilesState, TilesState | None]]:
     """How the tiles of the sections of a project stand, by the rule a build passes a section over.
 
-    A section whose tiles are current is one :func:`belljar.viewer.tiles.build_tiles`
-    would leave as it is. For each section one ``meta.json`` is read, and
-    for one that has tiles a handful of files are looked up: its images, to
-    find the best there is, and the first tile of every channel. No image
-    and no tile is opened.
+    Tiles that are current are those :func:`belljar.viewer.tiles.build_tiles`
+    would leave as they are. Only ``meta.json`` is read; images and tiles
+    are looked up by their paths and none is opened.
 
     Args:
         project: The project.
@@ -161,33 +122,37 @@ def tiles_status(project: Project, stems: Sequence[str] | None) -> dict[str, Til
             order of the project.
 
     Returns:
-        The state of the tiles of each section, in the order asked for.
-        Tiles whose section has no image left are stale.
+        For each section, in the order asked for, the state of the tiles of
+        its alignment image and of its detection image, None for a section
+        without a detection image. Tiles whose image is not there are stale.
 
     Raises:
         ProjectError: If the project has no section of a stem given.
     """
-    by_stem = {section.stem: section for section in project.state.sections}
-    if stems is None:
-        stems = list(by_stem)
-    unknown = [stem for stem in stems if stem not in by_stem]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
-
-    status: dict[str, TilesState] = {}
-    for stem in stems:
-        folder = project.tiles_folder(stem)
-        meta = _read_meta(folder)
-        if not isinstance(meta, dict):
-            status[stem] = meta
-            continue
-        try:
-            source = best_image(project, by_stem[stem])
-        except FileNotFoundError:
-            status[stem] = "stale"
-            continue
-        status[stem] = "current" if _made_of(meta, folder, source) else "stale"
+    status: dict[str, tuple[TilesState, TilesState | None]] = {}
+    for section in project.sections_named(stems):
+        stem = section.stem
+        status[stem] = (
+            _state(project.tiles_folder(stem), lambda s=section: best_image(project, s)),
+            None
+            if section.detection is None
+            else _state(
+                project.detection_tiles_folder(stem),
+                lambda s=section: detection_image(project, s),
+            ),
+        )
     return status
+
+
+def _state(folder: Path, find_source: Callable[[], TileSource | None]) -> TilesState:
+    meta = _read_meta(folder)
+    if not isinstance(meta, dict):
+        return meta
+    try:
+        source = find_source()
+    except FileNotFoundError:
+        return "stale"
+    return "current" if source is not None and _made_of(meta, folder, source) else "stale"
 
 
 def recorded_path(path: Path, folder: Path) -> str:

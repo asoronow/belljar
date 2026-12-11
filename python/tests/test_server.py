@@ -16,9 +16,8 @@ import tifffile as tiff
 from belljar.atlas.files import ATLAS_FILES
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.io import model_files
-from belljar.io.model_files import ANKOU, CHAOSDRUID, PREDICTOR
+from belljar.io.model_files import ANKOU, CHAOSDRUID, PREDICTOR, REGISTRATION_WEIGHTS
 from belljar.pipeline import max_projection
-from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.server import BelljarServer
 from tests.server_client import TIME_LIMIT, Client, HeldJob
 
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from belljar.atlas.files import AtlasFile
-    from belljar.registration.weights import WeightFile
+    from belljar.io.model_files import WeightFile
     from tests.weights_source import LocalSource
 
 CANCELLED = {"code": -32800, "message": "Request cancelled"}
@@ -346,11 +345,9 @@ class TestMachine:
         monkeypatch: pytest.MonkeyPatch,
         client: Client,
     ) -> None:
-        from belljar.registration import weights
-
         absent = weights_source.unserved_weight(b"not served", "absent.pth")
         served = weights_source.weight(b"served", "served.safetensors")
-        monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (absent, served))
+        monkeypatch.setattr(model_files, "REGISTRATION_WEIGHTS", (absent, served))
 
         response = client.call("models.fetch")
 

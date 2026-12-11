@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import tifffile as tiff
 from skimage.filters import unsharp_mask
 from skimage.morphology import disk, white_tophat
 
 from belljar.io.atomic import written_whole
 from belljar.io.formats import check_unique_stems, is_tiff, list_images, section_stem
+from belljar.io.tiff_files import read_tiff, write_tiff
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import SharpenParams, SharpenProjectParams, expect
 from belljar.types import StepResult
@@ -64,7 +64,7 @@ def enhance_contrast(image: NDArray, saturation_level: float = 0.05) -> NDArray:
 def _read(path: Path) -> NDArray:
     """Read an image of any kind a project takes as one grey plane, keeping its depth."""
     if is_tiff(path):
-        return np.asarray(tiff.imread(str(path)))
+        return read_tiff(path)
     img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise FileNotFoundError(f"Failed to read image: {path}")
@@ -150,7 +150,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
                 img = _read(file_path)
                 result = sharpen_image(img, equalize=equalize, radius=radius, amount=amount)
                 with written_whole(output_dir / f"{section}.tif") as part:
-                    tiff.imwrite(part, result)
+                    write_tiff(part, result)
                 processed += 1
             except Exception as e:
                 warnings.append(f"Failed to process {file_path.name}: {e}")
@@ -176,7 +176,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
                 img, equalize=asked.equalize, radius=asked.radius, amount=asked.amount
             )
             with written_whole(planned.output) as part:
-                tiff.imwrite(part, result)
+                write_tiff(part, result)
             return {"height": result.shape[-2], "width": result.shape[-1]}
 
         run.each(progress, "Sharpening", sharpen)

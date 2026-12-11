@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Literal, get_args
 
-from belljar.io.atomic import written_whole
+from belljar.io.atomic import write_json
 from belljar.io.project import ProjectError, project_lock
 
 if TYPE_CHECKING:
@@ -62,10 +62,7 @@ def set_alignment_review(
     Raises:
         ProjectError: If the project has no section of a stem named.
     """
-    known = {section.stem for section in project.state.sections}
-    unknown = [stem for stem in changes if stem not in known]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
+    project.sections_named(list(changes))
     with project_lock(project.folder):
         verdicts = read_alignment_review(project)
         for stem, verdict in changes.items():
@@ -75,7 +72,6 @@ def set_alignment_review(
                 verdicts[stem] = verdict
         path = alignment_review_path(project)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with written_whole(path) as part:
-            part.write_text(json.dumps({"sections": verdicts}, indent=1) + "\n", encoding="utf-8")
+        write_json(path, {"sections": verdicts}, indent=1)
         project.record("review", of="alignment", sections=changes)
     return verdicts
