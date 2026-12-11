@@ -10,10 +10,12 @@ import tiles from "../../__tests__/fixtures/tiles-contract.json";
 import { answeringShell } from "../../__tests__/scripted-shell.mjs";
 import type { InvokeOutcome, Params } from "../../api.mjs";
 import { AlignmentReview, createReviewStores } from "../screens/AlignmentScreen.js";
+import { DetectionsReview } from "../screens/DetectionsScreen.js";
 import { ReviewProvider } from "../screens/review-context.js";
 import { SectionView } from "../screens/SectionScreen.js";
 import { StepSettingsFields } from "../screens/StepSettingsDialog.js";
 import { createAppStore } from "../stores/app-store.mjs";
+import { createDetectionsStore } from "../stores/detections-store.mjs";
 import { StoresProvider, type Stores } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
 import { createPositionsStore } from "../stores/positions-store.mjs";
@@ -154,4 +156,38 @@ test("the settings of a step show the values in force, and tell what a change le
   assert.match(changed, /Detect, Count will need to run again/);
   assert.match(unfit, /Choose the model file/);
   assert.match(unfit, /MODEL FILE.*None chosen.*aria-label="Choose the model file"/);
+});
+
+test("the Review detections screen shows the cells of a section by channel, their count and the row of sections", async () => {
+  const opened = contract["project.set_detection_images"];
+  const channel = { width: 64, height: 48, scores: [0.9, 0.8], confidence: 0.5, model: "chaosdruid.pt", picture: null };
+  const { keeper } = windowOver({
+    "project.open": () => ({ ...opened, sections: opened.sections.map((section) => (section.stem === "s1" ? { ...section, steps: { detect: { status: "done", summary: {} } } } : section)) }),
+    "project.status": () => ({ ...contract["project.status"], due: {} }),
+    "shell.tileMeta": () => TWO_CHANNELS,
+    "review.detections.get": () => ({
+      section: "s1",
+      count: 3,
+      channels: [
+        { ...channel, channel: 0, count: 2, boxes: [[1, 2, 10, 12], [20, 20, 30, 31]] },
+        { ...channel, channel: 1, count: 1, boxes: [[5, 5, 9, 9]], scores: [0.7] },
+      ],
+    }),
+  });
+  const store = createDetectionsStore(keeper.shell, keeper);
+  const draw = (): string => renderToStaticMarkup(<DetectionsReview folder={FOLDER} store={current(store)} shell={keeper.shell} />);
+  await store.getState().open(FOLDER);
+
+  const first = draw();
+  store.getState().showChannel(1);
+  const second = draw();
+
+  assert.match(first, /<h1[^>]*>Review detections<\/h1>/);
+  assert.match(first, /href="#project\/%2Ffixture%2Fbrain"[^>]*>.*Project/);
+  assert.match(first, /1 \/ 3 detected · s1 · 2 cells · 3 in the section/);
+  assert.match(first, /<kbd>←<\/kbd><kbd>→<\/kbd>Section/);
+  assert.match(first, /<div class="stage">.*Previous.*Next.*Channel.*data-state="on"[^>]*>1</);
+  assert.match(first, /data-state="detected"[^>]*aria-pressed="true"[^>]*>.*DETECTED.*s1/);
+  assert.match(first, /data-state="waiting"[^>]*aria-disabled="true"[^>]*>.*NOT DETECTED.*s2/);
+  assert.match(second, /s1 · 1 cell · 3 in the section/);
 });

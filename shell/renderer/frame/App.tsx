@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactElement } from "react";
 
 import { AlignmentScreen } from "../screens/AlignmentScreen.js";
 import { CreditsScreen } from "../screens/CreditsScreen.js";
+import { DetectionsScreen } from "../screens/DetectionsScreen.js";
 import { GuideScreen } from "../screens/GuideScreen.js";
 import { ProjectFormScreen } from "../screens/ProjectFormScreen.js";
 import { PositionsScreen } from "../screens/PositionsScreen.js";
@@ -44,6 +45,8 @@ function ViewOf({ view, keeper }: AppProps & { readonly view: View }): ReactElem
       return <PositionsScreen folder={view.folder} keeper={keeper} />;
     case "alignment":
       return <AlignmentScreen folder={view.folder} keeper={keeper} />;
+    case "detections":
+      return <DetectionsScreen folder={view.folder} keeper={keeper} />;
     case "section":
       return <SectionScreen folder={view.folder} stem={view.stem} keeper={keeper} />;
     case "project":

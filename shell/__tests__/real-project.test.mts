@@ -16,6 +16,7 @@ import {
   reviewSummary,
   type ReviewSection,
 } from "../renderer/alignment-model.mjs";
+import { parseDetections } from "../renderer/detections-model.mjs";
 import { closed, editText, isDirty as editsDirty, parseLabelEdits, parseRegions, regionNamed, saveParams } from "../renderer/label-edits-model.mjs";
 import { redoOf } from "../renderer/new-project-model.mjs";
 import { acceptParams, isDirty, parsePositions, withAp } from "../renderer/positions-model.mjs";
@@ -268,4 +269,13 @@ test("a step setting saved through the real server makes the step due, as the pr
   assert.deepEqual([...((await status(project)).due.get("sharpen") ?? [])], ["s1", "s2", "s3"]);
   assert.ok(kept !== null);
   assert.deepEqual(changedSettings("sharpen", STARTING_FORMS, kept), ["Radius 5 px"]);
+});
+
+test("a section the detect step has not run for has no detections to review, in the words of the server", async () => {
+  const detections = await shell.api.invoke("review.detections.get", { project: aligned, section: "s1" });
+  const row = rowsOf(aligned, await status(aligned), null).find((candidate) => candidate.key === "detect");
+
+  assert.deepEqual(detections.ok ? null : [detections.error.code, detections.error.message], [-32602, "the section s1 has no detections"]);
+  assert.equal(parseDetections(detections.ok ? detections.result : null), null);
+  assert.equal(row?.review, null);
 });

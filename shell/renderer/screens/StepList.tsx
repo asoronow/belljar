@@ -47,8 +47,8 @@ function SettingsButton({ label, changed, onPress }: SettingsButtonProps): React
 
 /**
  * The steps of a project in the order they are run, each with its state, its
- * count and the one thing it offers, and beside that the quiet way to its
- * settings.
+ * count and the one thing it offers, and beside those the quiet ways to its
+ * settings and to what it made.
  */
 export function StepList({ rows, onRun, onSettings, changed }: StepListProps): ReactElement {
   return (
@@ -69,6 +69,11 @@ export function StepList({ rows, onRun, onSettings, changed }: StepListProps): R
             </span>
             <span className="step__line">
               <span className="step__count">{row.count}</span>
+              {row.review === null ? null : (
+                <Button variant="quiet" size="small" href={row.review} label={`Review: ${row.label}`}>
+                  Review
+                </Button>
+              )}
             </span>
             {action === null && settings === null ? null : (
               <span className="step__actions">
