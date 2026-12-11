@@ -6,7 +6,7 @@ import { Panel } from "../components/Panel.js";
 import { StatusMark } from "../components/StatusMark.js";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { formatBytes, viewOf, type Banner as SetupBanner, type FileRow, type Mark, type Tile } from "../setup-model.mjs";
-import { useSetup } from "../stores/context.js";
+import { useJobs, useSetup } from "../stores/context.js";
 import { atlasRowsOf } from "../stores/setup-store.mjs";
 import { AtlasesPanel } from "./AtlasesPanel.js";
 import { DefaultsPanel } from "./DefaultsPanel.js";
@@ -77,11 +77,14 @@ export function SetupScreen(): ReactElement {
   const stop = useSetup((state) => state.stop);
   const restartServer = useSetup((state) => state.restartServer);
   const atlasAction = useSetup((state) => state.atlasAction);
+  const runId = useSetup((state) => state.runId);
+  // A run is stopped from wherever it is shown: the banner tells of it whichever button was pressed.
+  const cancelling = useJobs((state) => runId !== null && state.jobs.some((job) => job.id === runId && job.cancelling));
   const heading = useRef<HTMLHeadingElement>(null);
 
   const view = useMemo(() => viewOf(setup), [setup]);
   const rows = useMemo(() => atlasRowsOf({ setup, atlases }), [setup, atlases]);
-  const { banner } = view;
+  const banner: SetupBanner | null = view.banner?.kind === "progress" && cancelling ? { ...view.banner, cancel: "stopping" } : view.banner;
   const key = bannerKey(banner);
   const offered = rows.map((row) => (row.action === null ? "" : row.range)).join();
 

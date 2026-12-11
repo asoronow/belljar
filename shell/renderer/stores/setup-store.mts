@@ -54,6 +54,8 @@ export interface SetupStoreState {
   readonly atlases: AtlasesState;
   /** Whether the server told its settings when it last became ready. */
   readonly settingsRead: boolean;
+  /** The id of the run under way, a fetch or the build of the environment; null while none runs. */
+  readonly runId: string | null;
   /**
    * Do everything that is missing, as one run: the environment, then the
    * atlas, then the models. A run that failed or was stopped is taken up
@@ -100,6 +102,7 @@ export function createSetupStore(shell: ShellApi, options: SetupOptions = {}): S
     setup: INITIAL_SETUP,
     atlases: INITIAL_ATLASES,
     settingsRead: false,
+    runId: null,
     setUp,
     retry() {
       again = true;
@@ -159,6 +162,7 @@ export function createSetupStore(shell: ShellApi, options: SetupOptions = {}): S
     try {
       job = shell.run(method, params);
       running = job;
+      store.setState({ runId: job.id });
       job.onProgress(onProgress);
       return await job.done;
     } catch {
@@ -166,6 +170,7 @@ export function createSetupStore(shell: ShellApi, options: SetupOptions = {}): S
     } finally {
       if (running === job) {
         running = null;
+        store.setState({ runId: null });
       }
     }
   }

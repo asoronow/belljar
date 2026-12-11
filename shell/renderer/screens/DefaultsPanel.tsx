@@ -98,6 +98,7 @@ function Setting({ field, value, changed, saved, hold, onChange }: SettingProps)
         <div className="setting__main">
           <Checkbox
             label={field.label}
+            describedBy={`${id}-note`}
             checked={typeof entered === "boolean" ? entered : value === true}
             onChange={(checked) => {
               onChange(field.key, false);
