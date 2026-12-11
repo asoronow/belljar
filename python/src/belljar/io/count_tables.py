@@ -1,48 +1,43 @@
 """The tables the count and collate steps write, and the count files they read.
 
-Tables
-------
 Every table is a CSV file whose first row names the columns and whose other
 rows each hold one observation. A number is written without a unit, a value
 that does not apply as an empty cell, and a truth value as ``true`` or
 ``false``.
 
-``count_results.csv``, columns ``COUNT_TABLE_COLUMNS``
-    One row per section, region, hemisphere and channel. ``hemisphere`` is
-    the side of the atlas the cells and the area map to, named as the
-    image shows it: ``left`` for the side on the left of the image and
-    ``right`` for the side on its right, as :mod:`belljar.atlas.sides`
-    tells them apart, and
-    ``unknown`` for what maps to no place in the atlas and for a section
-    whose labels say nothing of sides. A section whose labels state the
-    sides has a ``left`` and a ``right`` row for every region it lists, and
-    an ``unknown`` row where there is anything to put in it; the rows of a
-    region add up to the region. A row that holds a region whole has an
-    empty ``hemisphere``, as has every row of a table written before the
-    column was there. ``channel`` is the position of
-    the channel in the prediction file of the section, from 0. ``count`` and
-    ``area_px`` of a region include those of every region below it.
-    ``area_px`` is in pixels of the image the cells were detected on,
-    ``area_um2`` in square micrometres and ``density_per_mm2`` in cells per
-    square millimetre, empty for an area of zero. The cells outside the
-    tissue of a section have a row of their own per channel, with the region
-    id ``OUTSIDE_ID`` and the acronym ``OUTSIDE_ACRONYM``, and its
-    ``parent_acronym``, ``depth`` and ``is_leaf`` empty.
-``collated_results.csv``, columns ``COLLATED_COLUMNS``
-    One row per region, channel and ``rollup``, added up over the sections
-    that list the region; ``sections`` says how many did.
-``colocalization.csv``, columns ``COLOCALIZATION_COLUMNS``
-    One row per section and ordered pair of different channels.
+- ``count_results.csv``, columns ``COUNT_TABLE_COLUMNS``: one row per
+  section, region, hemisphere and channel. ``hemisphere`` is the side of the
+  atlas the cells and the area map to, named as the image shows it: ``left``
+  for the side on the left of the image and ``right`` for the side on its
+  right, as `belljar.atlas.sides` tells them apart, and ``unknown`` for what
+  maps to no place in the atlas and for a section whose labels say nothing
+  of sides. A section whose labels state the sides has a ``left`` and a
+  ``right`` row for every region it lists, and an ``unknown`` row where
+  there is anything to put in it; the rows of a region add up to the region.
+  A row that holds a region whole has an empty ``hemisphere``, as has every
+  row of a table that has no such column. ``channel`` is the position of the
+  channel in the prediction file of the section, from 0. ``count`` and
+  ``area_px`` of a region include those of every region below it.
+  ``area_px`` is in pixels of the image the cells were detected on,
+  ``area_um2`` in square micrometres and ``density_per_mm2`` in cells per
+  square millimetre, empty for an area of zero. The cells outside the tissue
+  of a section have a row of their own per channel, with the region id
+  ``OUTSIDE_ID`` and the acronym ``OUTSIDE_ACRONYM``, and its
+  ``parent_acronym``, ``depth`` and ``is_leaf`` empty.
+- ``collated_results.csv``, columns ``COLLATED_COLUMNS``: one row per
+  region, channel and ``rollup``, added up over the sections that list the
+  region; ``sections`` says how many did.
+- ``colocalization.csv``, columns ``COLOCALIZATION_COLUMNS``: one row per
+  section and ordered pair of different channels.
 
-The layout of earlier versions
-------------------------------
-Earlier versions wrote ``count_results.csv`` in blocks: for each section a
-row with its name, a row ``Region Acronym, Region Name, Area (px), Channel
-#0, ...`` and a row per region, closed by an empty row; then a ``Totals``
-block and a ``Colocalization Matrix (by Section)`` block. A region of such a
-file holds its own cells and, when layers were not counted, those of its
-layers, but not those of the regions further below it. :func:`read_count_table`
-reads the section blocks of such a file and says so in ``rollup``.
+**The layout of earlier versions.** A ``count_results.csv`` of an earlier
+version is in blocks: for each section a row with its name, a row ``Region
+Acronym, Region Name, Area (px), Channel #0, ...`` and a row per region,
+closed by an empty row; then a ``Totals`` block and a ``Colocalization
+Matrix (by Section)`` block. A region of such a file holds its own cells
+and, when layers were not counted, those of its layers, but not those of the
+regions further below it. `read_count_table` reads the section blocks of
+such a file and says so in ``rollup``.
 """
 
 from __future__ import annotations
@@ -90,6 +85,8 @@ COUNT_TABLE_COLUMNS = (
     "channel",
     *_MEASURE_COLUMNS,
 )
+"""The columns of ``count_results.csv``, in their order."""
+
 HEMISPHERES = ("left", "right", "unknown")
 """What ``hemisphere`` holds in ``count_results.csv``."""
 
@@ -97,6 +94,8 @@ ALL_HEMISPHERES = ""
 """The ``hemisphere`` of a row that holds a region whole."""
 
 COLLATED_COLUMNS = (*_REGION_COLUMNS, "channel", "sections", *_MEASURE_COLUMNS, "rollup")
+"""The columns of ``collated_results.csv``, in their order."""
+
 COLOCALIZATION_COLUMNS = (
     "section",
     "channel_a",
@@ -109,10 +108,12 @@ COLOCALIZATION_COLUMNS = (
     "share_of_a",
     "share_of_b",
 )
+"""The columns of ``colocalization.csv``, in their order."""
 
 OUTSIDE_ID = 0
 OUTSIDE_ACRONYM = "outside"
 OUTSIDE_NAME = "Outside tissue"
+"""The region id, acronym and name of the row that holds the cells outside the tissue."""
 
 Rollup = Literal["full", "one_level"]
 """How far the counts of a region reach down the atlas.
@@ -130,7 +131,7 @@ class CountTableError(ValueError):
 
 
 def density_per_mm2(count: float, area_um2: float | None) -> float | None:
-    """Cells per square millimetre; None without an area, or for an area of zero."""
+    """Return the cells per square millimetre; None without an area, or for an area of zero."""
     if not area_um2:
         return None
     return count / (area_um2 / 1e6)
@@ -177,6 +178,7 @@ class CountRow:
 
     @property
     def density_per_mm2(self) -> float | None:
+        """Cells per square millimetre; None without an area, or for an area of zero."""
         return density_per_mm2(self.count, self.area_um2)
 
 
@@ -219,6 +221,7 @@ class CollatedRow:
 
     @property
     def density_per_mm2(self) -> float | None:
+        """Cells per square millimetre; None without an area, or for an area of zero."""
         return density_per_mm2(self.count, self.area_um2)
 
 
@@ -265,7 +268,12 @@ class ColocalizationRow:
 
 @dataclass(frozen=True)
 class CountTable:
-    """The rows of a count file and how far their counts reach down the atlas."""
+    """The rows of a count file and how far their counts reach down the atlas.
+
+    Attributes:
+        rows: The rows, each holding a region whole.
+        rollup: How far the counts of a region reach down the atlas.
+    """
 
     rows: tuple[CountRow, ...]
     rollup: Rollup

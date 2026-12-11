@@ -4,94 +4,34 @@
 The fixtures are a folder of sections outside the repository, with a manifest
 that states for each section where it lies in the atlas and what the previous
 version scored on it, and the floors a run has to keep. Each selected section
-is written out as an image, taken through the align step with the real atlas
-and the real models, and scored: an Allen plate against its hand-drawn
-labels, a section of a brain inside the tissue mask stored with it. A torn
-plate is an Allen plate of which a piece was cut out and moved aside; it is
-scored against its hand-drawn labels as the Allen plates are, and by the
-share of its channel, the empty strip the tear left between the piece and
-the rest of the section, that carries a label after the alignment. The
-alignment keeps the labels of ventricles on gaps, so that share need not be
-zero. The Allen plates and the torn plates are then aligned a second time
-with the atlas cut switched off, for the floors that compare the two.
-
-The whole set takes over an hour. Nothing is downloaded: the atlas files and
-the weights are read from the Belljar home directory given, the decoded atlas
-is written under it, and everything else is written under the output
-directory.
+is aligned with the real atlas and the real models and scored: an Allen plate
+or a torn plate (an Allen plate with a piece cut out and moved aside) against
+its hand-drawn labels, a section of a brain inside the tissue mask stored
+with it. The plates are aligned a second time with the atlas cut switched
+off, for the floors that compare the two. Nothing is downloaded, and the
+whole set takes over an hour.
 
 Usage:
-    python scripts/run_registration_fixtures.py --home HOME --output OUT
-    python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
-    python scripts/run_registration_fixtures.py --output OUT --score-only
-    python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
-    python scripts/run_registration_fixtures.py --home HOME --sets torn --settings FILE
-    python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
 
-Output directory:
-    settings.json         what identifies the run, which a resume is held to
-    work/<group>/         the section images, hand-drawn labels and tissue masks handed over
-    aligned/<group>/      the files of the align step
-    scores/<group>/       sections.csv and summary.json of ``evaluate.py align``
-    sections.csv          one row per section: what it scored, what the previous version did
-    floors.json           every floor with its measured value, its bound and whether it holds
-    floors.md             the same as a table, with the check flags and the timing
+```
+python scripts/run_registration_fixtures.py --home HOME --output OUT
+python scripts/run_registration_fixtures.py --home HOME --output OUT --resume
+python scripts/run_registration_fixtures.py --output OUT --score-only
+python scripts/run_registration_fixtures.py --home HOME --sets allen --limit 2 --no-cut-pass
+python scripts/run_registration_fixtures.py --home HOME --sets torn --settings FILE
+python scripts/run_registration_fixtures.py --home HOME --sections allen_281 R309_R309_s004
+```
 
-The groups are ``allen``, ``brains``, ``torn``, ``allen_no_cut`` and
-``torn_no_cut``.
+The output directory holds, with the groups ``allen``, ``brains``, ``torn``,
+``allen_no_cut`` and ``torn_no_cut``:
 
-``--settings FILE`` names a JSON file of settings that take the place of the
-defaults of the package, nested as the configuration nests them::
-
-    {"atlas_cut": {"polish_both_candidates": true}}
-
-A setting there is none of is refused, and so is a value a setting cannot
-take. The home directory, the exact switch and the fetching of weights are
-set by the run itself and may not be named.
-
-A run is identified by the exact switch, the version of the package, its
-settings (the configuration of the registration without the home directory,
-with what a settings file put in the place of its defaults, and the
-polarity), the weight files and the atlas files it reads, and for
-each section its row of the manifest and its fixture file. ``--resume`` aligns the sections that are
-not in the output directory yet and refuses to go on when any of those differ
-from what ``settings.json`` records, or when the directory holds aligned
-sections the record does not cover. ``--score-only`` aligns nothing and
-compares nothing: it scores what the directory holds and names the selected
-sections it does not hold.
-
-The sections are scored from the ``.tif`` labels the align step writes, and
-from the ``.npy`` labels an earlier version of it wrote where a section has
-no ``.tif``. A
-``.pkl`` file found among the aligned files is not opened, since loading a
-pickle runs the code it holds; it is named in the output as a file that was
-not read. Aligned files of sections that are not selected, which an earlier
-run with another selection leaves behind, are not scored either: the scores
-of a pass hold the selected sections alone, and the others are listed once
-as present and not scored.
-
-The two floors that compare with the previous version state an allowance: the
-most by which the mean Dice of a plate, or the outline Dice of a section of a
-brain, may lie below what the previous version scored on it. What they
-measure is the largest shortfall, the score of the previous version less
-that of this run, which is above zero for a section that came out below.
-Neither they nor the floors of the untouched plates count a torn plate.
-
-The torn plates have three floors of their own: the most by which their mean
-Dice with the cut may lie below that without it, the number of them whose
-labels may come from another registration than one to the cut atlas, and the
-largest share of a channel that may carry a label.
-
-A floor fails when its value breaks its bound, and when a selected section
-that counts towards it has no value. Over the whole manifest a floor that
-could not be measured fails as well; over a part of it such a floor is shown
-as not measured. A run over the whole manifest with ``--no-cut-pass``
-therefore fails: the floors that compare the plates with the cut and without
-it have nothing to be measured on. A floor this script checks and the
-manifest does not state is measured and shown with its value, not judged;
-over the whole manifest it fails. The exit code is 0 when no floor fails and every selected
-section was aligned and scored, 1 when a floor fails or a section is missing,
-and 2 when the run could not start.
+- ``settings.json``: what identifies the run, which a resume is held to
+- ``work/<group>/``: the section images, hand-drawn labels and tissue masks handed over
+- ``aligned/<group>/``: the files of the align step
+- ``scores/<group>/``: ``sections.csv`` and ``summary.json`` of ``evaluate.py align``
+- ``sections.csv``: one row per section: what it scored, what the previous version did
+- ``floors.json``: every floor with its measured value, its bound and whether it holds
+- ``floors.md``: the same as a table, with the check flags and the timing
 """
 
 from __future__ import annotations
@@ -206,7 +146,7 @@ class FloorCheck:
 
 
 def default_fixtures_dir() -> Path:
-    """The registration fixtures: under ``$BELLJAR_FIXTURES``, or ``~/.belljar/fixtures``."""
+    """Return the fixtures folder: under ``$BELLJAR_FIXTURES``, or ``~/.belljar/fixtures``."""
     root = os.environ.get(FIXTURES_ENV)
     base = Path(root).expanduser() if root else Path.home() / ".belljar" / "fixtures"
     return base / "registration"
@@ -218,7 +158,7 @@ def select_sections(
     sections: Sequence[str] | None = None,
     limit: int | None = None,
 ) -> list[str]:
-    """The keys of the sections to run, in the order of the manifest.
+    """Return the keys of the sections to run, in the order of the manifest.
 
     Args:
         manifest: The fixture manifest.
@@ -334,12 +274,12 @@ def _is_a(value: Any, expected: str) -> bool:
 
 
 def _kind(value: Any) -> str:
-    """A value as a message names it: missing, or itself."""
+    """Name a value as a message does: missing, or itself."""
     return "missing" if value is None else repr(value)
 
 
 def alignment_of(key: str, row: Mapping[str, Any]) -> SliceAlignment:
-    """Where the manifest states a section lies in the atlas.
+    """Return where the manifest states a section lies in the atlas.
 
     The reference offset the manifest names is left out: the Nissl file of
     the atlas has it applied.
@@ -364,7 +304,7 @@ def section_row(
     mean_dice_no_cut: float | None = None,
     labels_on_channel_share: float | None = None,
 ) -> dict[str, Any]:
-    """One row of the table of sections, with the columns of ``SECTION_COLUMNS``.
+    """Build one row of the table of sections, with the columns of ``SECTION_COLUMNS``.
 
     Args:
         key: Key of the section in the manifest.
@@ -405,7 +345,7 @@ def section_row(
 
 
 def labelled_share_of_channel(labels: np.ndarray, channel: np.ndarray) -> float:
-    """The share of the pixels of a channel that carry a label.
+    """Return the share of the pixels of a channel that carry a label.
 
     The alignment keeps the labels of ventricles on gaps, so the share of a
     section whose channel was found whole is above zero where a ventricle
@@ -535,7 +475,7 @@ def check_floors(
     def with_and_without_cut(
         counting: Sequence[Mapping[str, Any]],
     ) -> tuple[int, float | None, float | None, str, list[str]]:
-        """The mean Dice with the cut and without it, over the rows scored in both passes.
+        """Return the mean Dice with the cut and without it, over the rows scored in both passes.
 
         Returns:
             The number of those rows; the two means, None without such a row;
@@ -696,12 +636,12 @@ def check_floors(
 
 
 def exit_code(checks: Sequence[FloorCheck], failed: Mapping[str, str]) -> int:
-    """0 when no floor fails and no section is missing, otherwise 1."""
+    """Return 0 when no floor fails and no section is missing, otherwise 1."""
     return 1 if failed or any(check.passed is False for check in checks) else 0
 
 
 def sections_table(rows: Sequence[Mapping[str, Any]]) -> list[list[str]]:
-    """The sections as rows of text under the names of ``SECTION_COLUMNS``."""
+    """Return the sections as rows of text under the names of ``SECTION_COLUMNS``."""
     return [
         list(SECTION_COLUMNS),
         *([_text(row[column]) for column in SECTION_COLUMNS] for row in rows),
@@ -709,7 +649,7 @@ def sections_table(rows: Sequence[Mapping[str, Any]]) -> list[list[str]]:
 
 
 def floors_table(checks: Sequence[FloorCheck]) -> list[list[str]]:
-    """The floors as rows of text under a row of headings."""
+    """Return the floors as rows of text under a row of headings."""
     table = [["floor", "measured", "bound", "outcome", "counted"]]
     for check in checks:
         measured = "-" if check.measured is None else f"{check.measured:.4f}"
@@ -723,7 +663,7 @@ def markdown(
     failed: Mapping[str, str],
     selection: str,
 ) -> str:
-    """The floors, the check flags, the timing and the sections of a run as a Markdown page."""
+    """Render the floors, check flags, timing and sections of a run as a Markdown page."""
     lines = ["# Registration fixtures", "", selection, "", "## Floors", ""]
     lines += _markdown_table(floors_table(checks))
     lines += ["", "## Check flags", ""]
@@ -750,7 +690,7 @@ def markdown(
 
 
 def refuse_output_dir(output: Path, fixtures: Path) -> str | None:
-    """Why a directory may not be written into, or None when it may.
+    """Return why a directory may not be written into, or None when it may.
 
     The run writes nothing into the Belljar home directory of the user or
     into the fixtures.
@@ -785,7 +725,7 @@ _FLOOR_KINDS = {
 
 
 def _is_of_kind(stated: Any, kind: str) -> bool:
-    """Whether a floor of the manifest is stated as its rule reads it.
+    """Return whether a floor of the manifest is stated as its rule reads it.
 
     True is no number here, though Python would count with it as 1.
     """
@@ -797,17 +737,17 @@ def _is_of_kind(stated: Any, kind: str) -> bool:
 
 
 def _lacking(counting: Sequence[Mapping[str, Any]], values: Mapping[str, float]) -> list[str]:
-    """Keys of the rows that count towards a floor and have no value for it."""
+    """Return the keys of the rows that count towards a floor and have no value for it."""
     return [row["key"] for row in counting if row["key"] not in values]
 
 
 def _values(rows: Sequence[Mapping[str, Any]], column: str) -> dict[str, float]:
-    """The value of a column per section key, for the rows that have one."""
+    """Return the value of a column per section key, for the rows that have one."""
     return {row["key"]: row[column] for row in rows if row[column] is not None}
 
 
 def _shortfalls(rows: Sequence[Mapping[str, Any]], column: str, recorded: str) -> dict[str, float]:
-    """How far a column lies below that of the previous version, per section key that has both.
+    """Return how far a column lies below the recorded one, per section key that has both.
 
     Above zero for a section that is below the previous version.
     """
@@ -854,12 +794,12 @@ def _aligned(table: Sequence[Sequence[str]]) -> str:
 
 
 def _named(key: str, group: str) -> str:
-    """A section as the list of missing sections names it: with the pass, for the second one."""
+    """Name a section as the list of missing sections does: with the pass, for the second one."""
     return f"{key} (without the cut)" if group.endswith(NO_CUT_SUFFIX) else key
 
 
 def _group_of(set_name: str) -> str:
-    """The group a set is aligned and scored in, in the passes with the cut."""
+    """Return the group a set is aligned and scored in, in the passes with the cut."""
     return set_name if set_name in HAND_LABELLED else BRAINS_GROUP
 
 
@@ -910,7 +850,7 @@ def _write_inputs(
 def _labels_on_channels(
     fixtures: Path, manifest: Mapping[str, Any], keys: Sequence[str], aligned: Path
 ) -> dict[str, float]:
-    """The share of its channel that carries a label, for each of some aligned torn plates.
+    """Return the share of its channel that carries a label, for each of some aligned torn plates.
 
     Raises:
         OSError: If a fixture file or the labels of a section cannot be read.
@@ -936,7 +876,7 @@ def _labels_on_channels(
 
 
 def read_json(path: Path) -> Any:
-    """The JSON value a file holds.
+    """Return the JSON value a file holds.
 
     Raises:
         ValueError: If the file cannot be read or does not hold JSON, as a
@@ -948,12 +888,12 @@ def read_json(path: Path) -> Any:
         raise ValueError(f"{path} could not be read: {error}") from error
 
 
-# The label file of the align step, then the array file an earlier version of it wrote.
+# The label file the align step writes, then the array file accepted where a section has none.
 LABEL_SUFFIXES = (".tif", ".npy")
 
 
 def labels_file(aligned: Path, key: str) -> Path | None:
-    """The file that holds the labels of a section in a directory of aligned files, if any."""
+    """Return the labels file of a section in a directory of aligned files, if any."""
     for suffix in LABEL_SUFFIXES:
         path = aligned / f"Annotation_{key}{suffix}"
         if path.is_file():
@@ -962,7 +902,7 @@ def labels_file(aligned: Path, key: str) -> Path | None:
 
 
 def aligned_report(aligned: Path, key: str) -> tuple[dict[str, Any] | None, str]:
-    """The report of a section that is aligned, or None with why it does not count as aligned.
+    """Return the report of an aligned section, or None with why it does not count as aligned.
 
     A section is aligned when its labels and its report are both there and
     the report can be read.
@@ -984,7 +924,7 @@ def _sha256(data: bytes) -> str:
 
 
 def read_overrides(path: Path) -> dict[str, Any]:
-    """The settings a file overrides, as `run_config` takes them.
+    """Return the settings a file overrides, as `run_config` takes them.
 
     Raises:
         ValueError: If the file cannot be read or does not hold a JSON
@@ -1001,7 +941,7 @@ def read_overrides(path: Path) -> dict[str, Any]:
 def run_config(
     home: Path, exact: bool, overrides: Mapping[str, Any] | None = None
 ) -> BelljarConfig:
-    """The settings of a run: the defaults of the package, with nothing fetched.
+    """Build the settings of a run: the defaults of the package, with nothing fetched.
 
     A run that cannot find its weights fails.
 
@@ -1036,7 +976,7 @@ def run_config(
 
 
 def _setting_problem(problem: Mapping[str, Any]) -> str:
-    """One problem the validation of the settings found, under the dotted name of its setting."""
+    """Describe a problem the validation of the settings found, under its dotted setting name."""
     name = ".".join(str(part) for part in problem["loc"])
     unknown = problem["type"] == "extra_forbidden"
     return f"{name}: {'there is no such setting' if unknown else problem['msg']}"
@@ -1045,7 +985,7 @@ def _setting_problem(problem: Mapping[str, Any]) -> str:
 def _named_in_both(
     overrides: Mapping[str, Any], own: Mapping[str, Any], prefix: str = ""
 ) -> list[str]:
-    """The settings of ``own``, by their dotted names, that ``overrides`` names as well."""
+    """Return the settings of ``own``, by their dotted names, that ``overrides`` names as well."""
     taken = []
     for name, value in own.items():
         if name not in overrides:
@@ -1058,7 +998,7 @@ def _named_in_both(
 
 
 def _merged(overrides: Mapping[str, Any], own: Mapping[str, Any]) -> dict[str, Any]:
-    """``overrides`` with the settings of ``own`` laid into it, mapping by mapping.
+    """Return ``overrides`` with the settings of ``own`` laid into it, mapping by mapping.
 
     A value of ``overrides`` that is no mapping where ``own`` holds one is
     kept, for the validation of the settings to name.
@@ -1073,14 +1013,14 @@ def _merged(overrides: Mapping[str, Any], own: Mapping[str, Any]) -> dict[str, A
 
 
 def without_cut(config: BelljarConfig) -> BelljarConfig:
-    """The settings of the second pass over the plates: the same, with the atlas cut off."""
+    """Return the settings of the second pass over the plates: the same, with the cut off."""
     return config.model_copy(
         update={"atlas_cut": config.atlas_cut.model_copy(update={"enabled": False})}
     )
 
 
 def run_settings(config: BelljarConfig) -> dict[str, Any]:
-    """Every setting of a run that can change what it gives, as JSON can hold it.
+    """Return every setting of a run that can change what it gives, as JSON can hold it.
 
     Returns:
         ``config``, the settings of the passes with the cut, and
@@ -1106,7 +1046,7 @@ def run_record(
     exact: bool,
     overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """What identifies a run, as ``settings.json`` holds it.
+    """Build what identifies a run, as ``settings.json`` holds it.
 
     The weight files and the atlas files are named with the hashes they are
     registered under: the align step refuses a file of the home directory
@@ -1196,7 +1136,7 @@ def _identity(file: Any) -> dict[str, str]:
 
 
 def _aligned_sections(aligned: Path) -> set[str]:
-    """Keys of the sections a pass has left labels of in its directory of aligned files."""
+    """Return the keys of the sections a pass has left labels of in its aligned directory."""
     return {
         path.stem[len("Annotation_") :]
         for suffix in LABEL_SUFFIXES
@@ -1205,7 +1145,7 @@ def _aligned_sections(aligned: Path) -> set[str]:
 
 
 def _aligned_in_any_pass(output: Path) -> set[str]:
-    """Keys of the sections any pass has left labels of under an output directory."""
+    """Return the keys of the sections any pass has left labels of under an output directory."""
     aligned = output / "aligned"
     passes = [path for path in aligned.iterdir() if path.is_dir()] if aligned.is_dir() else []
     return set().union(*(_aligned_sections(path) for path in passes))
@@ -1398,6 +1338,16 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the selected fixtures, write the tables and return the exit code.
+
+    Aligned files of sections that are not selected are not scored; they are
+    listed once as present and not scored.
+
+    Returns:
+        0 when no floor fails and every selected section is aligned and
+        scored, 1 when a floor fails or a section is missing, and 2 when the
+        run could not start.
+    """
     args = _parse(argv)
     started = time.perf_counter()
     try:

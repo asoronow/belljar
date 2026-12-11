@@ -1,17 +1,15 @@
 """Files that are fetched once and checked against a registered hash before they are used.
 
-    registry   Each file is described once: its name, the file it is stored as
-               in its directory, the URL it is downloaded from, its SHA-256,
-               its size and its licence.
-    checking   A file found in the directory is hashed before it is used. The
-               check is recorded in a manifest in that directory, and a file
-               whose size and modification time are those of its record is
-               not hashed again.
-    fetching   A missing file is downloaded beside its place under a name
-               ending in ``.part``, hashed as it arrives, and moved into place
-               only when its size and hash are the registered ones. A
-               download that starts on https stays on https through every
-               redirect.
+- Registry: each file is described once, by its name, the file it is stored
+  as in its directory, the URL it is downloaded from, its SHA-256, its size
+  and its licence.
+- Checking: a file found in the directory is hashed before it is used. The
+  check is recorded in a manifest in that directory, and a file whose size
+  and modification time are those of its record is not hashed again.
+- Fetching: a missing file is downloaded beside its place under a name ending
+  in ``.part``, hashed as it arrives, and moved into place only when its size
+  and hash are the registered ones. A download that starts on https stays on
+  https through every redirect.
 
 Each kind of file subclasses `RegisteredFile` to say what its files are
 called in messages and which command fetches them.
@@ -54,6 +52,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 MANIFEST_NAME = "manifest.json"
+"""Name of the file, in a directory of registered files, that records the checks made."""
 
 _CHUNK_BYTES = 1 << 20
 _TIMEOUT_SECONDS = 60.0
@@ -151,6 +150,7 @@ class RegisteredFile:
 
 
 FileState = Literal["verified", "unverified", "wrong_size", "missing"]
+"""How a registered file stands in its directory; `FileStatus` says what each means."""
 
 
 @dataclass(frozen=True)

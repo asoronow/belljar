@@ -1,17 +1,19 @@
 """The part of its atlas slice a person painted out for a section, before the section is aligned.
 
 The mask of a section is kept at a fixed path of the project,
-``review/masks/<stem>.json``::
+``review/masks/<stem>.json``:
 
-    {"version": 1,
-     "strokes": [{"radius_um": 60.0, "points": [[x, y], ...]}]}
+```
+{"version": 1,
+ "strokes": [{"radius_um": 60.0, "points": [[x, y], ...]}]}
+```
 
 A stroke is the path of a round brush. Its points and its radius are in
 micrometres, the points counted from the top left corner of the atlas slice
 of the section, so that a mask is the same whatever size the slice was shown
 at when it was painted. A section with no file has no mask.
 
-:func:`painted_pixels` is what the align step and the slice on screen both
+`painted_pixels` is what the align step and the slice on screen both
 read, so that what is shown erased is what is erased.
 """
 
@@ -45,7 +47,9 @@ __all__ = [
 ]
 
 STROKES_LIMIT = 200
+"""The most strokes a mask may have."""
 POINTS_LIMIT = 2000
+"""The most points a stroke may have."""
 _VERSION = 1
 
 _CLOSED_UM = 100.0
@@ -71,12 +75,12 @@ class Stroke(BaseModel):
 
 
 def painted_mask_path(project: Project, stem: str) -> Path:
-    """Where the painted mask of a section is kept."""
+    """Return where the painted mask of a section is kept."""
     return project.folder / "review" / "masks" / f"{stem}.json"
 
 
 def read_painted_mask(project: Project, stem: str) -> list[Stroke]:
-    """The strokes of the painted mask of a section; none without a file.
+    """Read the strokes of the painted mask of a section; none without a file.
 
     Raises:
         ProjectError: If the file is there and cannot be read as a mask.
@@ -126,7 +130,7 @@ def set_painted_mask(project: Project, stem: str, strokes: Sequence[Stroke]) -> 
 def painted_pixels(
     strokes: Sequence[Stroke], shape: tuple[int, int], pixel_um: float
 ) -> NDArray[np.bool_]:
-    """The pixels of an atlas slice that a mask paints out.
+    """Return the pixels of an atlas slice that a mask paints out.
 
     Gaps and holes between painted pixels are closed where they are up to
     200 micrometres wide, so that an area painted with a loose hand is erased

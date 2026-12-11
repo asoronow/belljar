@@ -37,13 +37,15 @@ def integrate_angles(
     neighbors.
 
     Args:
-        predictions: List of prediction dicts (must have 'x_angle' and 'y_angle').
-        window_size: Size of the rolling median window. Must be odd.
+        predictions: Prediction dicts (must have 'x_angle' and 'y_angle').
+        window_size: Size of the rolling window. An even size is raised by one.
         uncertainties: Per-section uncertainty values (higher = less certain).
-            When ``None``, the original rolling median is used.
+            When ``None``, the rolling median is used.
 
     Returns:
-        Updated predictions with smoothed angles.
+        Copies of the predictions with smoothed angles and the predicted ones
+        under 'x_angle_raw' and 'y_angle_raw'; the predictions themselves when
+        there are fewer than three.
     """
     if len(predictions) < 3:
         return predictions
@@ -115,18 +117,22 @@ def regularize_spacing(
     """Regularize AP positions based on expected section spacing.
 
     For uniformly-cut serial sections, the AP positions should be
-    approximately evenly spaced. This function adjusts positions to
-    follow a smooth monotonic trajectory.
+    approximately evenly spaced. Each position is moved halfway to a line
+    fitted through the positions in section order.
 
     Args:
-        predictions: List of prediction dicts (must have 'z_position').
-        section_spacing_um: Physical spacing between consecutive sections in micrometers.
-        atlas_resolution_um: Atlas voxel size in micrometers.
+        predictions: Prediction dicts (must have 'z_position').
+        section_spacing_um: Physical spacing between consecutive sections in
+            micrometers. Read only by the ``"ransac"`` method.
+        atlas_resolution_um: Atlas voxel size in micrometers. Read only by the
+            ``"ransac"`` method.
         method: Fitting method — ``"linear"`` (np.polyfit blend) or
             ``"ransac"`` (robust RANSAC fit that rejects outliers).
 
     Returns:
-        Updated predictions with regularized z_positions.
+        Copies of the predictions with regularized z_positions and the
+        predicted ones under 'z_position_raw'; the predictions themselves when
+        there are fewer than two.
     """
     if len(predictions) < 2:
         return predictions
@@ -138,18 +144,14 @@ def regularize_spacing(
 
     z_positions = np.array([p["z_position"] for p in predictions])
 
-    # Determine direction (ascending or descending)
     direction = np.sign(z_positions[-1] - z_positions[0])
     if direction == 0:
         direction = 1.0
 
-    # Fit a linear model to the predicted positions
     indices = np.arange(len(z_positions))
     coeffs = np.polyfit(indices, z_positions, deg=1)
     fitted = np.polyval(coeffs, indices)
 
-    # Blend between raw predictions and linear fit
-    # Weight toward the linear fit to enforce spacing regularity
     alpha = 0.5  # blending weight (0 = all raw, 1 = all linear)
     regularized = (1 - alpha) * z_positions + alpha * fitted
 
@@ -170,18 +172,21 @@ def regularize_spacing_ransac(
 ) -> list[dict[str, Any]]:
     """Regularize AP positions using RANSAC for robust outlier rejection.
 
-    Unlike the linear blend in :func:`regularize_spacing`, this fits a
-    robust linear model via ``RANSACRegressor``.  Inliers are blended
-    (alpha=0.5) with the robust fit while outliers are fully replaced by
-    the fitted value.
+    Unlike the linear blend in `belljar.estimation.postprocess.regularize_spacing`,
+    this fits a robust linear model via ``RANSACRegressor``.  Inliers are
+    blended (alpha=0.5) with the robust fit while outliers are fully replaced
+    by the fitted value. A position further from the fit than twice the
+    expected step between sections is an outlier.
 
     Args:
-        predictions: List of prediction dicts (must have 'z_position').
+        predictions: Prediction dicts (must have 'z_position').
         section_spacing_um: Physical spacing between consecutive sections in micrometers.
         atlas_resolution_um: Atlas voxel size in micrometers.
 
     Returns:
-        Updated predictions with regularized z_positions.
+        Copies of the predictions with regularized z_positions and the
+        predicted ones under 'z_position_raw'; the predictions themselves when
+        there are fewer than two.
     """
     from sklearn.linear_model import RANSACRegressor
 
@@ -207,7 +212,6 @@ def regularize_spacing_ransac(
         if inlier_mask[i]:
             regularized[i] = (1 - alpha) * z_positions[i] + alpha * fitted[i]
         else:
-            # Outliers get fully replaced by the robust fit
             regularized[i] = fitted[i]
 
     result = []
@@ -239,10 +243,10 @@ def enforce_orthogonality(
     floats as a fallback format.
 
     Args:
-        predictions: List of prediction dicts.
+        predictions: Prediction dicts.
 
     Returns:
-        Updated predictions with orthonormalized direction vectors.
+        Copies of the predictions with orthonormalized direction vectors.
     """
     result = []
     for pred in predictions:
@@ -301,12 +305,12 @@ def denormalize_predictions(
     """Convert normalized model outputs to physical values.
 
     Args:
-        predictions: List of prediction dicts with normalized values.
+        predictions: Prediction dicts with values normalized to [0, 1].
         ap_range: (min, max) for AP position.
         angle_range: (min, max) for angles.
 
     Returns:
-        Predictions with denormalized z_position, x_angle, y_angle.
+        Copies of the predictions with denormalized z_position, x_angle, y_angle.
     """
     result = []
     for pred in predictions:

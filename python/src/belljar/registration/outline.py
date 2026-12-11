@@ -100,13 +100,13 @@ def _checked_mask(mask: BoolImage, name: str) -> BoolImage:
 
 
 def _bounding_box(mask: BoolImage) -> tuple[int, int, int, int]:
-    """First column, one past the last column, first row and one past the last row of a mask."""
+    """Return a mask's first column, one past its last column, first row and one past its last."""
     rows, columns = np.where(mask)
     return int(columns.min()), int(columns.max()) + 1, int(rows.min()), int(rows.max()) + 1
 
 
 def _bounding_box_transform(tissue_mask: BoolImage, atlas_mask: BoolImage) -> sitk.AffineTransform:
-    """The stretch and shift that carries the tissue's bounding box onto the atlas's."""
+    """Return the stretch and shift that carries the tissue's bounding box onto the atlas's."""
     tissue_left, tissue_right, tissue_top, tissue_bottom = _bounding_box(tissue_mask)
     atlas_left, atlas_right, atlas_top, atlas_bottom = _bounding_box(atlas_mask)
     scale_x = (atlas_right - atlas_left) / (tissue_right - tissue_left)

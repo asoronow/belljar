@@ -3,15 +3,13 @@
 Three PNGs lie beside the labels of a section, each of the size of the image
 the section was aligned from:
 
-``Atlas_<section>.png``
-    The reference slice of the atlas as the registration laid it on the
-    section, in grey.
-``Label_<section>.png``
-    The labels, each region in the colour the atlas gives it and black where
-    two regions meet or there is no region.
-``Composite_<section>.png``
-    The image of the section, as it shows its tissue, with the label picture
-    over it: four parts of the image to one of the labels.
+- ``Atlas_<section>.png``: The reference slice of the atlas as the
+  registration laid it on the section, in grey.
+- ``Label_<section>.png``: The labels, each region in the colour the atlas
+  gives it and black where two regions meet or there is no region.
+- ``Composite_<section>.png``: The image of the section, as it shows its
+  tissue, with the label picture over it: four parts of the image to one of
+  the labels.
 
 The label and the composite picture show the labels as a person edited them,
 and are written again when the edits change.

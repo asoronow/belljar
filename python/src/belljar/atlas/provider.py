@@ -39,7 +39,11 @@ KNOWN_ATLAS_NAMES: tuple[str, ...] = get_args(AtlasName)
 
 
 def known_atlas_name(name: str) -> AtlasName:
-    """Narrow a configured atlas name to one BrainGlobe can serve."""
+    """Narrow a configured atlas name to one BrainGlobe can serve.
+
+    Raises:
+        ValueError: If BrainGlobe knows no atlas of this name.
+    """
     if name not in KNOWN_ATLAS_NAMES:
         raise ValueError(
             f"Unknown atlas {name!r}; BrainGlobe knows {len(KNOWN_ATLAS_NAMES)} atlases "
@@ -49,7 +53,7 @@ def known_atlas_name(name: str) -> AtlasName:
 
 
 def fetch_command(atlas_name: str) -> str:
-    """The command that downloads a BrainGlobe atlas, for a message."""
+    """Return the command that downloads a BrainGlobe atlas, for a message."""
     for age_range, atlas in AGE_RANGE_ATLASES.items():
         if age_range != ADULT and atlas.atlas_name == atlas_name:
             return f"belljar atlas fetch --age-range {age_range}"
@@ -57,10 +61,9 @@ def fetch_command(atlas_name: str) -> str:
 
 
 class AtlasProvider(AtlasSource):
-    """Wrapper around BrainGlobe Atlas API for belljar.
+    """Serves an atlas BrainGlobe distributes.
 
-    Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline. Only `prepare`
+    The atlas is loaded when it is first read. Only `prepare`
     downloads: an atlas that is not ready on this machine is downloaded by
     BrainGlobe, into BrainGlobe's own directory, when ``prepare`` is called
     with fetching on. Every other access loads what is on this machine or
@@ -230,9 +233,8 @@ class AtlasProvider(AtlasSource):
 
     @loaded_once
     def structure_map(self) -> dict[int, dict[str, Any]]:
-        """Build a belljar-compatible structure map from BrainGlobe structures.
+        """Structure id -> ``name``, ``acronym``, ``color`` (RGB) and ``id_path``, from BrainGlobe.
 
-        Returns a dict mapping region_id (int) -> {name, acronym, color, id_path}.
         Keys are plain ints so lookups work with values read from JSON or from
         uint32 annotation arrays alike.
         """
@@ -243,7 +245,6 @@ class AtlasProvider(AtlasSource):
             rgb = structure.get("rgb_triplet", [128, 128, 128])
             color = tuple(rgb[:3]) if isinstance(rgb, (list, tuple)) else (128, 128, 128)
 
-            # Build id_path from structure_id_path
             id_path = "/".join(str(x) for x in structure.get("structure_id_path", [structure_id]))
 
             smap[int(structure_id)] = {

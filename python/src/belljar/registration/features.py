@@ -4,17 +4,9 @@ A section and the atlas slice it shows differ in stain, contrast and noise, so
 their grey values cannot be compared pixel by pixel. A vision transformer
 trained without labels describes each patch of an image by what the patch
 shows, and those descriptions are alike where the two images show the same
-anatomy.
-
-    extraction  An image is scaled so that its long side spans a set number of
-                pixels, cut into patches of ``PATCH_SIZE`` pixels, and each
-                patch comes back as one feature vector: a feature map of
-                shape (1, channels, rows, columns).
-    reduction   The feature maps of a section and its atlas slice are
-                projected together onto the few directions along which their
-                pooled patches vary most, and each vector is scaled to unit
-                length, so that the dot product of two vectors is their
-                cosine similarity.
+anatomy. The feature maps of a section and its atlas slice are reduced
+together to unit vectors, so that the dot product of two vectors is their
+cosine similarity.
 """
 
 from __future__ import annotations

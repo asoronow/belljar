@@ -28,7 +28,11 @@ NISSL_URL = (
 
 
 def find_atlas_dir() -> Path:
-    """Locate the BrainGlobe allen_mouse_10um atlas directory."""
+    """Locate the BrainGlobe allen_mouse_10um atlas directory.
+
+    Raises:
+        FileNotFoundError: If no version of the atlas is under ``~/.brainglobe``.
+    """
     candidates = [
         Path.home() / ".brainglobe" / "allen_mouse_10um_v1.2",
         Path.home() / ".brainglobe" / "allen_mouse_10um_v1.1",
@@ -56,11 +60,18 @@ def download_with_progress(url: str, dest: Path) -> None:
             print(f"\r  Downloading: {mb:.0f}/{total_mb:.0f} MB ({pct}%)", end="", flush=True)
 
     urlretrieve(url, str(dest), reporthook=reporthook)
-    print()  # newline after progress
+    print()
 
 
 def nrrd_to_tiff(nrrd_path: Path, tiff_path: Path, expected_shape: tuple[int, int, int]) -> None:
-    """Convert an NRRD volume to TIFF, matching BrainGlobe's format."""
+    """Convert an NRRD volume to a uint16 TIFF with the axes of the BrainGlobe reference.
+
+    Args:
+        nrrd_path: The volume to read.
+        tiff_path: The file to write.
+        expected_shape: Shape of the reference volume of the atlas. A volume
+            that cannot be brought to it is written as it is, with a warning.
+    """
     import SimpleITK as sitk
     import tifffile
 
@@ -71,19 +82,15 @@ def nrrd_to_tiff(nrrd_path: Path, tiff_path: Path, expected_shape: tuple[int, in
     logger.info("NRRD shape: %s, dtype: %s", arr.shape, arr.dtype)
 
     # The Allen NRRD is in PIR orientation (Posterior-Inferior-Right).
-    # BrainGlobe allen_mouse_10um uses ASR (Anterior-Superior-Right).
-    # The axes need to be reoriented to match the existing reference.tiff.
-    # BrainGlobe stores volumes as (AP, DV, LR) = (z, y, x) in ASR.
-    #
-    # SimpleITK reads the NRRD with proper orientation metadata,
-    # but the raw array may need transposing. Check against expected shape.
+    # BrainGlobe allen_mouse_10um uses ASR (Anterior-Superior-Right) and
+    # stores volumes as (AP, DV, LR) = (z, y, x), so the array read may need
+    # its axes reordered to match the existing reference.tiff.
     if arr.shape != expected_shape:
         logger.info(
             "Shape mismatch: got %s, expected %s. Attempting reorientation...",
             arr.shape,
             expected_shape,
         )
-        # Try common axis permutations
         import numpy as np
 
         for axes in [(0, 1, 2), (2, 1, 0), (0, 2, 1), (1, 0, 2), (1, 2, 0), (2, 0, 1)]:
@@ -93,9 +100,7 @@ def nrrd_to_tiff(nrrd_path: Path, tiff_path: Path, expected_shape: tuple[int, in
                 logger.info("Reoriented with axes=%s -> shape %s", axes, arr.shape)
                 break
         else:
-            # If simple transposition doesn't work, use SimpleITK reorientation
             logger.info("Transposition insufficient, using SimpleITK DICOMOrient...")
-            # Resample to ASR orientation
             img_reoriented = sitk.DICOMOrient(img, "ASR")
             arr = sitk.GetArrayFromImage(img_reoriented)
             if arr.shape != expected_shape:
@@ -106,7 +111,7 @@ def nrrd_to_tiff(nrrd_path: Path, tiff_path: Path, expected_shape: tuple[int, in
                     expected_shape,
                 )
 
-    # Ensure uint16 (BrainGlobe reference volumes are typically uint16)
+    # BrainGlobe reference volumes are typically uint16.
     if arr.dtype != "uint16":
         import numpy as np
         if arr.max() > 65535:
@@ -136,6 +141,12 @@ def update_metadata(atlas_dir: Path, ref_name: str) -> None:
 
 
 def main() -> int:
+    """Install the Nissl volume as ``nissl.tiff`` in the atlas directory.
+
+    Returns:
+        The exit code: 1 when the atlas directory is not found, or the
+        download or the conversion fails, otherwise 0.
+    """
     parser = argparse.ArgumentParser(
         description="Download Allen Nissl volume and install as BrainGlobe additional reference.",
     )
@@ -157,7 +168,6 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
 
-    # Find atlas directory
     if args.atlas_dir:
         atlas_dir = args.atlas_dir
     else:
@@ -169,7 +179,6 @@ def main() -> int:
 
     logger.info("Atlas directory: %s", atlas_dir)
 
-    # Check if already installed
     tiff_path = atlas_dir / "nissl.tiff"
     if tiff_path.exists() and not args.force:
         logger.info("nissl.tiff already exists (%s). Use --force to re-download.", tiff_path)
@@ -177,14 +186,12 @@ def main() -> int:
         logger.info("Done.")
         return 0
 
-    # Read expected shape from metadata
     meta_path = atlas_dir / "metadata.json"
     with open(meta_path) as f:
         metadata = json.load(f)
     expected_shape = tuple(metadata["shape"])
     logger.info("Expected volume shape: %s", expected_shape)
 
-    # Download NRRD to temp file
     with tempfile.TemporaryDirectory() as tmpdir:
         nrrd_path = Path(tmpdir) / "ara_nissl_10.nrrd"
         logger.info("Downloading Nissl volume from Allen Institute...")
@@ -198,7 +205,6 @@ def main() -> int:
         nrrd_size_mb = nrrd_path.stat().st_size / (1024 * 1024)
         logger.info("Downloaded: %.0f MB", nrrd_size_mb)
 
-        # Convert NRRD -> TIFF
         try:
             nrrd_to_tiff(nrrd_path, tiff_path, expected_shape)
         except Exception as e:
@@ -208,7 +214,6 @@ def main() -> int:
     tiff_size_mb = tiff_path.stat().st_size / (1024 * 1024)
     logger.info("Installed: %s (%.0f MB)", tiff_path, tiff_size_mb)
 
-    # Update metadata.json
     update_metadata(atlas_dir, "nissl")
 
     logger.info("Done. You can now use --reference nissl with generate_training_data.py")

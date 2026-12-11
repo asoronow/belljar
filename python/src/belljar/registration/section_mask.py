@@ -3,15 +3,14 @@
 A slide image holds more than the section: debris, neighbouring sections,
 slide edges and uneven background. Isolation runs in three steps.
 
-    proposal    A promptable segmentation model is clicked on a grid of points
-                and each click returns candidate masks. The candidate shaped
-                most like the atlas slice wins, and further candidates are
-                merged into it when they are pieces of the same section.
-    hull        The proposal with the channels between its pieces bridged and
-                its holes filled: the area the section would cover if it were
-                intact.
-    gaps        The parts of the hull that are as dark and as smooth as the
-                slide background of the same image. What remains is tissue.
+- **proposal**: A promptable segmentation model is clicked on a grid of
+  points and each click returns candidate masks. The candidate shaped most
+  like the atlas slice wins, and further candidates are merged into it when
+  they are pieces of the same section.
+- **hull**: The proposal with the channels between its pieces bridged and
+  its holes filled: the area the section would cover if it were intact.
+- **gaps**: The parts of the hull that are as dark and as smooth as the
+  slide background of the same image. What remains is tissue.
 
 The gap test also checks the proposal. A proposal that took in slide
 background shows up as mostly gap, and the outline is then rebuilt from the
@@ -177,9 +176,8 @@ def isolate_section(
     Raises:
         SectionNotFoundError: If no candidate mask could be the section, or
             the outline holds no solid tissue.
-        ValueError: If ``image`` is not an 8-bit grayscale image,
-            ``atlas_mask`` is not a 2-D image or is empty, or the predictor
-            returns something other than its contract allows.
+        ValueError: If ``image`` is not an 8-bit grayscale image, or
+            ``atlas_mask`` is not a 2-D image or is empty.
     """
     outline = propose_section(image, atlas_mask, predictor)
     hull, solid = _hull_and_tissue(image, outline)
@@ -238,9 +236,8 @@ def propose_section(
     Raises:
         SectionNotFoundError: If no candidate qualifies. The message counts
             the masks seen and the ones each rule turned down.
-        ValueError: If ``image`` is not an 8-bit grayscale image,
-            ``atlas_mask`` is not a 2-D image or is empty, or the predictor
-            returns something other than its contract allows.
+        ValueError: If ``image`` is not an 8-bit grayscale image, or
+            ``atlas_mask`` is not a 2-D image or is empty.
     """
     if image.ndim != 2 or image.dtype != np.uint8:
         raise ValueError(
@@ -444,7 +441,7 @@ def _largest_piece(mask: BoolImage) -> BoolImage:
 
 
 def _normalised_shape(mask: BoolImage) -> BoolImage:
-    """The mask cropped to its bounding box and stretched to a fixed square."""
+    """Crop the mask to its bounding box and stretch it to a fixed square."""
     rows, columns = np.where(mask)
     crop = mask[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1]
     square = cv2.resize(
@@ -454,7 +451,7 @@ def _normalised_shape(mask: BoolImage) -> BoolImage:
 
 
 def _shape_agreement(mask: BoolImage, atlas_shape: BoolImage) -> float:
-    """Intersection over union of a mask's normalised shape with the atlas's."""
+    """Return the intersection over union of a mask's normalised shape with the atlas's."""
     shape = _normalised_shape(mask)
     return (shape & atlas_shape).sum() / (shape | atlas_shape).sum()
 
@@ -496,7 +493,7 @@ def _merge_pieces(
 
 
 def _brightness_and_texture(image: GreyImage) -> tuple[FloatImage, FloatImage]:
-    """Smoothed brightness and local texture strength of an image."""
+    """Return the smoothed brightness and the local texture strength of an image."""
     brightness = cv2.GaussianBlur(image, (0, 0), _BRIGHTNESS_SIGMA).astype(np.float32)
     values = image.astype(np.float32)
     detail = values - cv2.GaussianBlur(values, (0, 0), _DETAIL_SIGMA)

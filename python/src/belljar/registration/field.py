@@ -10,12 +10,11 @@ Positions and displacements are in normalised coordinates, x before y, and a
 displacement ``u`` at a section position ``p`` means the atlas is read at
 ``p + u``. The two functions here place the ends of that scale differently.
 
-    optimise_field          -1 and 1 are the centres of the first and last
-                            cell of the feature grid along an axis.
-    field_to_displacement   -1 and 1 are the centres of the first and last
-                            pixel of the image, so one unit is
-                            ``(width - 1) / 2`` pixels along x and
-                            ``(height - 1) / 2`` along y.
+- `optimise_field`: -1 and 1 are the centres of the first and last cell of
+  the feature grid along an axis.
+- `field_to_displacement`: -1 and 1 are the centres of the first and last
+  pixel of the image, so one unit is ``(width - 1) / 2`` pixels along x and
+  ``(height - 1) / 2`` along y.
 
 A feature cell covers several pixels, so the centre of the first cell is not
 the centre of the first pixel, and the two scales differ by a fraction of a
@@ -66,21 +65,19 @@ def optimise_field(
 
     The loss has three parts.
 
-        features    One minus the cosine similarity of the section's feature
-                    vector and the displaced atlas feature vector, averaged
-                    over the tissue mask.
-        outline     ``outline_weight`` times the mean squared difference of
-                    the displaced atlas mask and the tissue mask, both blurred
-                    over ``_OUTLINE_BLUR_CELLS`` cells. Features say little
-                    about where a section ends; this keeps the atlas outline
-                    on the section outline.
-        stiffness   ``bending_weight`` times the squared number of control
-                    points per side, times the mean squared second difference
-                    of the control points plus ``_GRADIENT_SHARE_OF_BENDING``
-                    of their mean squared first difference. Differences
-                    between neighbouring control points shrink as a grid gets
-                    finer, and the factor keeps the penalty comparable from
-                    one grid to the next.
+    - **features**: One minus the cosine similarity of the section's feature
+      vector and the displaced atlas feature vector, averaged over the tissue
+      mask.
+    - **outline**: ``outline_weight`` times the mean squared difference of the
+      displaced atlas mask and the tissue mask, both blurred over
+      ``_OUTLINE_BLUR_CELLS`` cells. Features say little about where a
+      section ends; this keeps the atlas outline on the section outline.
+    - **stiffness**: ``bending_weight`` times the squared number of control
+      points per side, times the mean squared second difference of the
+      control points plus ``_GRADIENT_SHARE_OF_BENDING`` of their mean
+      squared first difference. Differences between neighbouring control
+      points shrink as a grid gets finer, and the factor keeps the penalty
+      comparable from one grid to the next.
 
     Each grid of ``grids`` is fitted in turn with Adam for ``iterations``
     steps, starting from the previous grid's field interpolated bicubically.
@@ -214,7 +211,7 @@ def field_to_displacement(field: torch.Tensor, shape: tuple[int, int]) -> NDArra
 
 
 def _at_feature_resolution(mask: BoolImage, size: tuple[int, int]) -> torch.Tensor:
-    """A mask as weights between 0 and 1, of shape (1, 1, rows, columns)."""
+    """Return a mask as weights between 0 and 1, of shape (1, 1, rows, columns)."""
     weights = torch.from_numpy(np.asarray(mask, dtype=bool))[None, None].float()
     return functional.interpolate(weights, size, mode="bilinear")
 
@@ -224,7 +221,7 @@ def _blur(weights: torch.Tensor) -> torch.Tensor:
 
 
 def _bending(control: torch.Tensor) -> torch.Tensor | float:
-    """Mean squared second difference of the control points along both axes."""
+    """Return the mean squared second difference of the control points along both axes."""
     if control.shape[-1] <= _MIN_GRID:
         return 0.0
     along_y = control[:, :, 2:] - 2 * control[:, :, 1:-1] + control[:, :, :-2]
@@ -233,7 +230,7 @@ def _bending(control: torch.Tensor) -> torch.Tensor | float:
 
 
 def _gradient(control: torch.Tensor) -> torch.Tensor:
-    """Mean squared first difference of the control points along both axes."""
+    """Return the mean squared first difference of the control points along both axes."""
     along_y = control[:, :, 1:] - control[:, :, :-1]
     along_x = control[:, :, :, 1:] - control[:, :, :, :-1]
     return along_y.pow(2).mean() + along_x.pow(2).mean()

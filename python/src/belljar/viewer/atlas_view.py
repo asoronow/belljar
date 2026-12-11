@@ -53,6 +53,7 @@ class SliceRequest:
 
     @property
     def plane(self) -> tuple[float, float, float, str, str, str]:
+        """What of the request decides the cut: every field but ``max_size``."""
         return (
             self.ap,
             self.angle_x,
@@ -93,7 +94,7 @@ class AtlasView:
     def slice(
         self, request: SliceRequest, mask: Sequence[Stroke] | None = None
     ) -> dict[str, Any]:
-        """The reference and the region borders of a plane, as PNG images.
+        """Return the reference and the region borders of a plane, as PNG images.
 
         Args:
             request: The plane and the size it is shown at.
@@ -136,14 +137,14 @@ class AtlasView:
         return shown
 
     def region_at(self, request: SliceRequest, x: int, y: int) -> dict[str, Any]:
-        """The structure under a pixel of the images :meth:`slice` gives for ``request``.
+        """Return the structure under a pixel of the images `slice` gives for ``request``.
 
         Returns:
             ``{"id": int, "acronym": str | None, "name": str | None}``; the
             id is 0, without a name, outside the brain.
 
         Raises:
-            ValueError: As :meth:`slice`, or if the pixel is not in the image.
+            ValueError: As `slice`, or if the pixel is not in the image.
         """
         cut = self._cut(request)
         height, width = cut.labels.shape
@@ -179,7 +180,7 @@ class AtlasView:
 
 
 def region_borders(labels: NDArray[Any]) -> NDArray[np.bool_]:
-    """The pixels whose label differs from that of the pixel to their right or below.
+    """Mark the pixels whose label differs from that of the pixel to their right or below.
 
     A border is one pixel wide, on the upper and the left side of where two
     labels meet.
@@ -191,7 +192,7 @@ def region_borders(labels: NDArray[Any]) -> NDArray[np.bool_]:
 
 
 def outlines_png(labels: NDArray[Any], max_size: int) -> dict[str, Any]:
-    """The borders between the labels of an image, to lay over the image they label.
+    """Return the borders between the labels of an image, to lay over the image they label.
 
     Returns:
         ``{"width": int, "height": int, "outlines_png": str}``: a base64 PNG

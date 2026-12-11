@@ -6,20 +6,20 @@ across the image. That places the large structures and leaves small inner
 ones a little off. Here the section is looked at piece by piece, each piece
 magnified, so that the same model describes it several times more finely.
 
-    tiles     The section is cut into overlapping square tiles.
-    features  Each tile of the contrast-enhanced section and of the atlas
-              image under the registration is magnified before its features
-              are taken, and the two feature maps are reduced together.
-    fit       Inside a tile a small displacement is fitted on coarse control
-              grids, as the feature field of the whole section is: on the
-              features, on the outlines and with the same stiffness.
-    blend     The tile displacements are averaged under a window that falls
-              off towards the edges of each tile, so that no seam is left
-              where tiles meet.
-    cortex    The result is faded to zero over the cortex and a margin around
-              it, and smoothed. The cortex is left to
-              `belljar.registration.refine_laminar`, which moves it
-              along its depth alone.
+- **tiles**: The section is cut into overlapping square tiles.
+- **features**: Each tile of the contrast-enhanced section and of the atlas
+  image under the registration is magnified before its features are taken,
+  and the two feature maps are reduced together.
+- **fit**: Inside a tile a small displacement is fitted on coarse control
+  grids, as the feature field of the whole section is: on the features, on
+  the outlines and with the same stiffness.
+- **blend**: The tile displacements are averaged under a window that falls
+  off towards the edges of each tile, so that no seam is left where tiles
+  meet.
+- **cortex**: The result is faded to zero over the cortex and a margin
+  around it, and smoothed. The cortex is left to
+  `belljar.registration.refine_laminar`, which moves it along its depth
+  alone.
 
 The result is a residual in section pixels, x before y: a registration
 refined by a residual ``r`` sends the section pixel ``p`` to where it sent
@@ -153,7 +153,7 @@ def tile_boxes(shape: tuple[int, int], side: int, overlap: float) -> list[TileBo
 
 
 def tile_window(shape: tuple[int, int]) -> NDArray[np.float32]:
-    """Weight of a tile's displacement at each of its pixels.
+    """Return the weight of a tile's displacement at each of its pixels.
 
     A Hann window along each axis: largest in the middle of the tile and
     falling towards its edges, where the fit saw the least of what lies
@@ -313,10 +313,6 @@ def tile_residual(
     Returns:
         Array of shape (height, width, 2): the x and y displacement of each
         section pixel, in pixels.
-
-    Raises:
-        ValueError: If ``tissue`` or ``atlas_on_section`` is not an 8-bit
-            grayscale image, or the images, labels and mask differ in shape.
     """
     if settings is None:
         settings = RefinementConfig()

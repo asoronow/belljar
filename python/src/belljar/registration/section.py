@@ -1,42 +1,5 @@
 """Align one section to its atlas slice, from the slide image to the labels.
 
-    isolate     The section is found on the slide and told apart into tissue
-                and gaps.
-    first pass  The section outline is registered to the whole atlas slice.
-    damage      Atlas tissue that the first pass laid on empty slide is
-                measured as a share of the tissue. A section below the limit
-                is intact and keeps the first pass.
-    cut         On a damaged section the torn pixels are carried into the
-                atlas slice through the first pass without its polish, and
-                the atlas is erased along them. A cut that would erase every
-                labelled atlas pixel is not made. A cut handed in by the
-                caller takes the place of that search.
-    candidates  The solid tissue is registered to the cut atlas twice: once
-                from the affine of the first pass, once with the affine
-                fitted again, because pieces that moved far apart need
-                another pose and a section that did not move does not. Of
-                the two, the one whose labels explain more of the tissue's
-                brightness is taken, the one that kept the affine when they
-                explain alike: how well the labelled area fits the tissue
-                cannot tell them apart, because a wrong pose can cover the
-                tissue as well as the right one. The one taken replaces the
-                first pass unless it fits the tissue worse than the first
-                pass by more than a margin. The two are compared without
-                their polish, and against the first pass without its own;
-                the polish is then fitted for the one taken alone. The
-                settings of the cut can have both polished and compared as
-                polished instead.
-    labels      The labels of the chosen registration, refined if a refiner
-                is given, come off the gaps. Ventricle labels stay: a
-                ventricle is empty in the section and labelled in the atlas,
-                and both are right. A registration that fell back to its
-                affine is not refined: its fitted transform was dropped for
-                folding, and the refinement corrects a fitted transform.
-    final map   The atlas position of every section pixel, as the labels were
-                looked up: the refiner's map when one ran, otherwise the
-                chosen registration's. Its folding is measured inside the
-                tissue.
-
 The section image is 8-bit grayscale with bright tissue, as section isolation
 and the dense registration take it.
 """
@@ -285,6 +248,43 @@ def align_section(
 ) -> SectionAlignment:
     """Find a section on its slide image and carry the atlas labels onto it.
 
+    The alignment runs in these steps.
+
+    - **isolate**: The section is found on the slide and told apart into
+      tissue and gaps.
+    - **first pass**: The section outline is registered to the whole atlas
+      slice.
+    - **damage**: Atlas tissue that the first pass laid on empty slide is
+      measured as a share of the tissue. A section below the limit is intact
+      and keeps the first pass.
+    - **cut**: On a damaged section the torn pixels are carried into the
+      atlas slice through the first pass without its polish, and the atlas
+      is erased along them. A cut that would erase every labelled atlas
+      pixel is not made. A cut handed in by the caller takes the place of
+      that search.
+    - **candidates**: The solid tissue is registered to the cut atlas twice:
+      once from the affine of the first pass, once with the affine fitted
+      again, because pieces that moved far apart need another pose and a
+      section that did not move does not. Of the two, the one whose labels
+      explain more of the tissue's brightness is taken, the one that kept
+      the affine when they explain alike: how well the labelled area fits
+      the tissue cannot tell them apart, because a wrong pose can cover the
+      tissue as well as the right one. The one taken replaces the first pass
+      unless it fits the tissue worse than the first pass by more than a
+      margin. The two are compared without their polish, and against the
+      first pass without its own; the polish is then fitted for the one
+      taken alone. The settings of the cut can have both polished and
+      compared as polished instead.
+    - **labels**: The labels of the chosen registration, refined if a
+      refiner is given, come off the gaps. Ventricle labels stay: a
+      ventricle is empty in the section and labelled in the atlas, and both
+      are right. A registration that fell back to its affine is not refined:
+      its fitted transform was dropped for folding, and the refinement
+      corrects a fitted transform.
+    - **final map**: The atlas position of every section pixel, as the
+      labels were looked up: the refiner's map when one ran, otherwise the
+      chosen registration's. Its folding is measured inside the tissue.
+
     Args:
         tissue: 8-bit grayscale slide image, bright where there is tissue.
         atlas: 8-bit atlas reference slice chosen for the section.
@@ -323,12 +323,9 @@ def align_section(
     Raises:
         SectionNotFoundError: If section isolation finds no section.
         ValueError: If ``atlas_pixel_um`` is not a positive number, ``cut`` is
-            not a boolean image of the shape of
-            ``atlas`` or leaves no labelled atlas pixel, ``refine`` returns
-            something other than a `Refinement` whose labels are an
-            integer image of the shape of ``tissue`` that 32 unsigned bits
-            can hold and whose map is a float32 dense map of the section, or
-            section isolation or the dense registration refuse their inputs.
+            not a boolean image of the shape of ``atlas`` or leaves no
+            labelled atlas pixel, or section isolation or the dense
+            registration refuse their inputs.
     """
     if settings is None:
         settings = DenseRegistrationConfig()

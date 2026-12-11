@@ -14,12 +14,6 @@ Usage:
         --epochs 50 --batch-size 128 \
         --gcs-bucket gs://belljar-training-data/checkpoints \
         --wandb-project belljar-estimator
-
-    # Resume from checkpoint
-    python scripts/train_estimator.py \
-        --data-dir /data/training \
-        --output-dir /data/checkpoints \
-        --resume /data/checkpoints/checkpoint_epoch_20.pt
 """
 
 from __future__ import annotations
@@ -33,6 +27,7 @@ logger = logging.getLogger("belljar.train")
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the command line of the training."""
     parser = argparse.ArgumentParser(
         description="Train the belljar slice position estimator (ResNet50 → 9 anchoring values).",
     )
@@ -78,6 +73,12 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    """Check the data directory and train the estimator on it.
+
+    Returns:
+        The exit code: 1 when the data directory has no ``metadata.pkl`` or
+        no PNG, or the training fails, otherwise 0.
+    """
     args = parse_args()
 
     logging.basicConfig(
@@ -85,7 +86,6 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    # Validate data dir
     if not args.data_dir.exists():
         logger.error("Data directory does not exist: %s", args.data_dir)
         return 1
@@ -102,7 +102,6 @@ def main() -> int:
         logger.error("No PNG files found in data directory")
         return 1
 
-    # Build configs
     from belljar.config import EstimationConfig, TrainingConfig
 
     training_config = TrainingConfig(
@@ -121,7 +120,6 @@ def main() -> int:
     )
     estimation_config = EstimationConfig()
 
-    # Train
     from belljar.estimation.train import train
 
     try:

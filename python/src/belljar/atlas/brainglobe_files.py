@@ -51,7 +51,7 @@ class LocalAtlas(NamedTuple):
 
 
 def brainglobe_directory() -> Path:
-    """The directory BrainGlobe keeps its atlases in.
+    """Return the directory BrainGlobe keeps its atlases in.
 
     It is the ``brainglobe_dir`` of BrainGlobe's configuration file, which
     lies in ``~/.config/brainglobe`` or in the directory the environment

@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 
 def _structure_map(config: BelljarConfig) -> dict[int, dict[str, Any]]:
-    """The structures of the configured atlas.
+    """Return the structures of the configured atlas.
 
     The atlas kept as files has them in the package. A BrainGlobe atlas is
     loaded for them, and fetched first when it is not ready on this machine.
@@ -268,6 +268,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command named on the command line.
+
+    Returns:
+        The exit code: 1 when the configuration cannot be loaded, a file is
+        refused or no section could be scored, otherwise 0.
+    """
     args = _build_parser().parse_args(argv)
     logging.basicConfig(
         level=getattr(logging, args.log_level),

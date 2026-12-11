@@ -28,13 +28,14 @@ __all__ = [
 ]
 
 PART_SUFFIX = ".part"
+"""What follows the name of a file while it is being written."""
 
 _REPLACE_PAUSES = (0.005, 0.01, 0.02, 0.04)
 """Seconds waited after each refusal to move a file into place, before the last try."""
 
 
 def part_path(path: Path) -> Path:
-    """Where a file is written before it is moved into its place."""
+    """Return where a file is written before it is moved into its place."""
     return path.with_name(path.name + PART_SUFFIX)
 
 
@@ -45,7 +46,7 @@ def written_whole(path: Path) -> Iterator[Path]:
     When the block raises, the part file is removed and ``path`` is left as
     it was. A writer that chooses its format by the extension of the name it
     is given does not see the extension of ``path``; such a file is encoded
-    in memory and written with :func:`write_whole`.
+    in memory and written with `write_whole`.
 
     Args:
         path: Where the file goes; its directory exists.

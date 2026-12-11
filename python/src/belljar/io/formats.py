@@ -99,7 +99,7 @@ def is_supported_image(path: Path) -> bool:
 
 
 def is_tiff(path: Path) -> bool:
-    """True for any spelling of a .tif/.tiff file name, e.g. foo.TIFF."""
+    """Tell whether a file name ends in .tif or .tiff, in any case, e.g. foo.TIFF."""
     return path.suffix.lower() in TIFF_EXTENSIONS
 
 
@@ -119,14 +119,7 @@ def _list_matching(directory: Path, predicate: Callable[[Path], bool]) -> list[P
 
 
 def list_images(directory: Path) -> list[Path]:
-    """List all supported image files in a directory, sorted by name.
-
-    Args:
-        directory: Directory to scan.
-
-    Returns:
-        Sorted list of image file paths.
-    """
+    """List all supported image files in a directory, sorted by name."""
     return _list_matching(directory, is_supported_image)
 
 
@@ -136,16 +129,17 @@ def list_tiffs(directory: Path) -> list[Path]:
 
 
 def read_image(path: Path, grayscale: bool = False) -> NDArray:
-    """Read an image file, handling TIFF and standard formats.
+    """Read an image file, a TIFF or one of the other supported formats.
 
-    For 16-bit TIFFs, automatically converts to uint8.
+    A 16-bit TIFF is divided by 256 and a floating-point one multiplied by
+    255, both to 8 bits; a TIFF of any other depth is returned as stored.
 
     Args:
-        path: Path to the image file.
-        grayscale: If True, convert to grayscale.
+        path: The image file.
+        grayscale: Whether an image in colour is reduced to grey levels.
 
-    Returns:
-        Image as numpy array (uint8).
+    Raises:
+        FileNotFoundError: If a file that is not a TIFF cannot be read as an image.
     """
     ext = path.suffix.lower()
 

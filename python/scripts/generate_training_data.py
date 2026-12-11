@@ -32,6 +32,7 @@ logger = logging.getLogger("belljar.datagen")
 
 
 def parse_args() -> argparse.Namespace:
+    """Parse the command line of the generation."""
     parser = argparse.ArgumentParser(
         description=(
             "Generate belljar training data (synthetic atlas slices with anchoring labels)."
@@ -133,7 +134,6 @@ def _ensure_nissl_installed(atlas_name: str) -> None:
 
     logger.info("Nissl reference not found. Downloading from Allen Institute...")
 
-    # Read expected shape from atlas metadata
     meta_path = atlas_dir / "metadata.json"
     with open(meta_path) as f:
         metadata = json.load(f)
@@ -152,7 +152,6 @@ def _ensure_nissl_installed(atlas_name: str) -> None:
         nrrd_mb = nrrd_path.stat().st_size / (1024 * 1024)
         logger.info("Downloaded: %.0f MB", nrrd_mb)
 
-        # Convert NRRD -> TIFF with orientation matching
         import numpy as np
         import SimpleITK as sitk
         import tifffile
@@ -190,7 +189,6 @@ def _ensure_nissl_installed(atlas_name: str) -> None:
         logger.info("Writing TIFF: %s (shape=%s, dtype=%s)", tiff_path, arr.shape, arr.dtype)
         tifffile.imwrite(str(tiff_path), arr)
 
-    # Update metadata.json to register nissl as additional reference
     with open(meta_path) as f:
         metadata = json.load(f)
     refs = metadata.get("additional_references", [])
@@ -211,7 +209,6 @@ def ensure_atlas(atlas_name: str, reference_name: str = "default") -> None:
 
     logger.info("Pre-caching atlas: %s (reference: %s)", atlas_name, reference_name)
 
-    # First ensure the base atlas is downloaded
     base_provider = AtlasProvider(atlas_name)
     base_provider.prepare()
     _ = base_provider.reference
@@ -220,26 +217,35 @@ def ensure_atlas(atlas_name: str, reference_name: str = "default") -> None:
     if reference_name == "default":
         return
 
-    # If nissl is requested, auto-fetch it if not already installed
     if reference_name == "nissl":
         _ensure_nissl_installed(atlas_name)
 
-    # Re-create provider so BrainGlobe picks up the newly added
-    # nissl.tiff and updated metadata.json
+    # A new provider, so that BrainGlobe reads the installed nissl.tiff and the
+    # updated metadata.json.
     provider = AtlasProvider(atlas_name, reference_name=reference_name)
     _ = provider.reference
     logger.info("Atlas cached with reference '%s'. Shape: %s", reference_name, provider.shape)
 
 
 def get_dir_size_mb(path: Path) -> float:
-    """Get total size of a directory in MB."""
+    """Return the total size of the files under a directory, in MB."""
     total = sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
     return total / (1024 * 1024)
 
 
 def upload_to_gcs(local_path: Path, bucket: str, prefix: str, compress: bool) -> None:
-    """Upload output directory to GCS using gsutil."""
-    # Normalize bucket URI
+    """Upload the output directory to GCS using gsutil.
+
+    Args:
+        local_path: The directory to upload.
+        bucket: Bucket URI, as ``gs://my-bucket``.
+        prefix: Path within the bucket the upload goes under.
+        compress: Upload one ``.tar.gz`` archive, written beside the
+            directory, in place of the files.
+
+    Raises:
+        subprocess.CalledProcessError: If gsutil fails.
+    """
     bucket = bucket.rstrip("/")
     prefix = prefix.strip("/")
 
@@ -263,6 +269,12 @@ def upload_to_gcs(local_path: Path, bucket: str, prefix: str, compress: bool) ->
 
 
 def main() -> int:
+    """Cache the atlas, generate the dataset and upload it when a bucket is named.
+
+    Returns:
+        The exit code: 1 when the atlas cannot be loaded or the generation
+        fails, 2 when the upload fails, otherwise 0.
+    """
     args = parse_args()
 
     logging.basicConfig(
@@ -270,7 +282,6 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    # Auto-detect worker count if not specified
     if args.num_workers is None:
         cpu_count = os.cpu_count() or 4
         mem_gb = 0.0
@@ -295,7 +306,6 @@ def main() -> int:
         args.seed,
     )
 
-    # Step 1: Pre-cache atlas (single download, avoids worker races)
     try:
         ensure_atlas(args.atlas_name, reference_name=args.reference)
     except Exception as e:
@@ -304,7 +314,6 @@ def main() -> int:
         )
         return 1
 
-    # Step 2: Generate dataset
     from belljar.config import DataGenerationConfig
     from belljar.estimation.data_generation import generate_dataset
 
@@ -336,7 +345,6 @@ def main() -> int:
         png_count / elapsed if elapsed > 0 else 0,
     )
 
-    # Step 3: Upload to GCS if requested
     if args.gcs_bucket:
         try:
             upload_to_gcs(output_path, args.gcs_bucket, args.gcs_prefix, args.compress)
