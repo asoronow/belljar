@@ -1,5 +1,6 @@
 import { isRecord } from "./json.mjs";
 import type { Size } from "./pyramid.mjs";
+import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 import type { Point } from "./viewer-model.mjs";
 
@@ -11,6 +12,8 @@ export interface ReviewSection {
   /** Whether the align step has run for it; a section that is not aligned has nothing to review. */
   readonly aligned: boolean;
   readonly review: Verdict | null;
+  /** What of its atlas slice the section shows. */
+  readonly region: Region;
 }
 
 export type ReviewState = Verdict | "aligned" | "waiting";
@@ -49,6 +52,7 @@ export function parseReview(result: unknown): readonly ReviewSection[] | null {
       stem: told["section"],
       aligned: told["aligned"],
       review: review === "accepted" || review === "flagged" ? review : null,
+      region: isRegion(told["region"]) ? told["region"] : "A",
     });
   }
   return read;

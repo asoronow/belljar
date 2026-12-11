@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { isRecord } from "../api.mjs";
-import { syntheticOutlines, syntheticReference, writeSyntheticTiles, type SyntheticSection } from "./synthetic-pyramid.mjs";
+import { REGION_ROWS, syntheticOutlines, syntheticReference, writeSyntheticTiles, type SyntheticSection } from "./synthetic-pyramid.mjs";
 
 const env = process.env;
 const ignoresShutdown = env["FAKE_SERVER_IGNORE_SHUTDOWN"] === "1";
@@ -406,6 +406,7 @@ interface FakePosition {
   angle_x: number;
   angle_y: number;
   angles_linked: boolean;
+  region: string;
   hemisphere: string;
   tilt_model: string;
   source: string;
@@ -427,6 +428,7 @@ function positionsOf(project: FakeProject): FakePosition[] {
         angle_x: 2,
         angle_y: -1.5,
         angles_linked: true,
+        region: "A",
         hemisphere: "W",
         tilt_model: "rotation",
         source: "estimated",
@@ -722,13 +724,18 @@ const REGIONS = [
 const labelEdits = new Map<string, Record<string, unknown>[]>();
 
 /** The review of the alignment of a project: a section is aligned once the align step ran for it. */
-function reviewedSections(folder: string, project: FakeProject): { section: string; aligned: boolean; review: string | null }[] {
+function reviewedSections(
+  folder: string,
+  project: FakeProject,
+): { section: string; aligned: boolean; review: string | null; region: string }[] {
+  const placed = positions.get(project) ?? [];
   const sections = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
   const alignedTo = project.steps[STEPS.indexOf("align")]?.[0] ?? 0;
   return sections.map((stem, index) => ({
     section: stem,
     aligned: index < alignedTo || stepsDone.has(`${folder}\nalign\n${stem}`),
     review: verdicts.get(keyOf(folder, stem)) ?? null,
+    region: placed.find((position) => position.section === stem)?.region ?? "A",
   }));
 }
 
@@ -926,6 +933,9 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
             positions: {
               accepted: positionsOf(project).filter((position) => position.accepted).map((position) => position.section),
               total: positionsOf(project).length,
+              regions: Object.fromEntries(
+                positionsOf(project).flatMap((position) => (position.region === "A" ? [] : [[position.section, position.region]])),
+              ),
             },
             alignment: {
               sections: Object.fromEntries(
@@ -1079,14 +1089,16 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       }
       break;
     }
-    case "view.atlas_slice":
+    case "view.atlas_slice": {
+      const kept = REGION_ROWS[String(params["region"] ?? "A")];
       query(id, "view.atlas_slice", () => ({
         ...SLICE_SIZE,
-        reference_png: syntheticReference(SLICE_SIZE.width, SLICE_SIZE.height).toString("base64"),
-        outlines_png: syntheticOutlines(SLICE_SIZE.width, SLICE_SIZE.height).toString("base64"),
+        reference_png: syntheticReference(SLICE_SIZE.width, SLICE_SIZE.height, kept).toString("base64"),
+        outlines_png: syntheticOutlines(SLICE_SIZE.width, SLICE_SIZE.height, kept).toString("base64"),
         pixel_um: 50,
       }));
       break;
+    }
     case "view.region_at": {
       const x = Number(params["x"]);
       const y = Number(params["y"]);

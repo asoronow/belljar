@@ -287,13 +287,14 @@ def _counted(
     *,
     with_sides: bool = True,
     blank: int = 0,
+    cerebrum: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """Count cells on a section that is the atlas slice of an alignment, four times its size.
 
     The image has ``blank`` columns of the slice with no tissue on its left,
     so the section does not lie in its middle.
     """
-    cut = slice_for_alignment(atlas, alignment)
+    cut = slice_for_alignment(atlas, alignment, cerebrum)
     apart = np.pad(np.stack([cut.labels, cut.sides]), ((0, 0), (0, 0), (blank, 0)))
     height, width = (side * SCALE for side in apart.shape[1:])
     labels = resize_nearest_neighbor(apart[0], (width, height))
@@ -359,6 +360,21 @@ class TestWholeSections:
         assert (count["HIGH", "left"], count["HIGH", "right"]) == (0, 1)
         assert area["LOW", "right"] == 0 and area["HIGH", "left"] == 0
         assert area["LOW", "left"] == area["HIGH", "right"] == 10 * HEIGHT * SCALE * SCALE
+
+
+def test_structures_outside_the_region_of_a_section_hold_no_cell_and_no_area(
+    tmp_path: Path,
+) -> None:
+    cells = [_cell(5.5), _cell(15.5), _cell(45.5)]
+    partial = _alignment(region="NC")
+
+    rows = _counted(tmp_path, _atlas(), partial, cells, cerebrum=[str(OUTER)])
+
+    count, area = _of(rows, "count"), _of(rows, "area_px")
+    assert not any(acronym == "OUT" for acronym, _ in count)
+    assert count["LOW", "left"] == 1
+    assert count["outside", "left"] + count["outside", "right"] == 2
+    assert area["root", "left"] + area["root", "right"] == 30 * HEIGHT * SCALE * SCALE
 
 
 def _found(

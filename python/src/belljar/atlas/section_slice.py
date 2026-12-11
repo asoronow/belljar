@@ -112,7 +112,8 @@ def slice_for_alignment(
             not a finite number; if its position lies outside
             ``atlas.ap_range`` under the rotation model; or if the slice
             holds no labelled pixel,
-            before or after the region is cut out. The message names the
+            before or after the region is cut out; or if it names a region
+            and the atlas has no structure of the cerebrum. The message names the
             position and the range of the atlas.
     """
     name = alignment.section_name

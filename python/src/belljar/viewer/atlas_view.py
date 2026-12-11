@@ -33,6 +33,8 @@ class SliceRequest:
         angle_y: Tilt about the dorsal-ventral axis, in degrees.
         hemisphere: ``"W"`` for the whole slice, ``"L"`` for the half on its
             left as it is shown, ``"R"`` for the half on its right.
+        region: ``"A"`` for all of the slice, ``"C"`` for the cerebrum
+            alone, ``"NC"`` for all but the cerebrum.
         tilt_model: The model the position and the angles are stated in.
         max_size: The most pixels the longer side of the images has.
     """
@@ -41,12 +43,20 @@ class SliceRequest:
     angle_x: float
     angle_y: float
     hemisphere: str = "W"
+    region: str = "A"
     tilt_model: TiltModel = "rotation"
     max_size: int = 1024
 
     @property
-    def plane(self) -> tuple[float, float, float, str, str]:
-        return (self.ap, self.angle_x, self.angle_y, self.hemisphere, self.tilt_model)
+    def plane(self) -> tuple[float, float, float, str, str, str]:
+        return (
+            self.ap,
+            self.angle_x,
+            self.angle_y,
+            self.hemisphere,
+            self.region,
+            self.tilt_model,
+        )
 
 
 class AtlasView:
@@ -64,7 +74,7 @@ class AtlasView:
     def __init__(self, atlas: AtlasSource, cerebrum_parent_ids: list[str]) -> None:
         self.atlas = atlas
         self._cerebrum_parent_ids = cerebrum_parent_ids
-        self._last: tuple[tuple[float, float, float, str, str], AtlasSlice] | None = None
+        self._last: tuple[tuple[float, float, float, str, str, str], AtlasSlice] | None = None
 
     def load(self) -> None:
         """Read the volumes of the atlas, which takes a while the first time.
@@ -88,7 +98,8 @@ class AtlasView:
 
         Raises:
             ValueError: If the plane holds none of the atlas, or the request
-                names a hemisphere or a tilt model there is none of.
+                names a hemisphere, a region or a tilt model there is none
+                of, or a region of an atlas that does not name the cerebrum.
         """
         cut = self._cut(request)
         height, width = cut.labels.shape
@@ -142,6 +153,7 @@ class AtlasView:
             x_angle=request.angle_x,
             y_angle=request.angle_y,
             hemisphere=request.hemisphere,
+            region=request.region,
             tilt_model=request.tilt_model,
         )
         cut = slice_for_alignment(self.atlas, alignment, self._cerebrum_parent_ids)

@@ -195,6 +195,14 @@ class TestSliceForAlignment:
         assert everything.reference[outside].any() and not cut.reference[outside].any()
         assert cut.reference.dtype == np.uint8 and cut.labels.dtype == np.uint32
 
+    def test_region_of_a_half_is_that_half_of_the_region(self, atlas: ArrayAtlas) -> None:
+        whole = slice_for_alignment(atlas, _flat(region="NC"), CEREBRUM_PARENTS)
+
+        right = slice_for_alignment(atlas, _flat(region="NC", hemisphere="R"), CEREBRUM_PARENTS)
+
+        assert right.labels.any()
+        np.testing.assert_array_equal(right.labels, whole.labels[:, SHAPE[2] // 2 :])
+
     @pytest.mark.parametrize("position", [-1.0, 40.0])
     def test_position_outside_the_atlas_is_refused_in_the_rotation_model(
         self, atlas: ArrayAtlas, position: float

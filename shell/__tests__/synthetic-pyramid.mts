@@ -178,10 +178,19 @@ export async function writeSyntheticTiles(folder: string, stem: string, section:
   await rename(building, target);
 }
 
-/** The outline of the made-up tissue as an image: opaque lines one pixel wide on nothing. */
-export function syntheticOutlines(width: number, height: number): Buffer {
+/** The share of the height of the made-up tissue each region of a section keeps, from the top. */
+export const REGION_ROWS: Readonly<Record<string, readonly [from: number, to: number]>> = { A: [0, 1], C: [0, 0.45], NC: [0.45, 1] };
+
+/**
+ * The outline of the made-up tissue as an image: opaque lines one pixel wide
+ * on nothing. Only the rows of `kept`, a share of the height, hold tissue.
+ */
+export function syntheticOutlines(width: number, height: number, kept: readonly [number, number] = [0, 1]): Buffer {
   const pixels = new Uint8Array(width * height * 4);
   const within = (x: number, y: number): number => {
+    if (y < kept[0] * height || y >= kept[1] * height) {
+      return 0;
+    }
     const depth = inside((x + 0.5) / width - 0.5, (y + 0.5) / height - 0.5);
     return depth <= 0 ? 0 : 1 + Math.floor(depth * 4);
   };
@@ -196,13 +205,13 @@ export function syntheticOutlines(width: number, height: number): Buffer {
   return rgbaPng(width, height, pixels);
 }
 
-/** The made-up tissue as the reference image of the atlas would show it. */
-export function syntheticReference(width: number, height: number): Buffer {
+/** The made-up tissue as the reference image of the atlas would show it, black outside the rows of `kept`. */
+export function syntheticReference(width: number, height: number, kept: readonly [number, number] = [0, 1]): Buffer {
   const pixels = new Uint8Array(width * height);
   const section = { width, height, channels: 1 };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      pixels[y * width + x] = syntheticValue(2, x + 0.5, y + 0.5, section);
+      pixels[y * width + x] = y < kept[0] * height || y >= kept[1] * height ? 0 : syntheticValue(2, x + 0.5, y + 0.5, section);
     }
   }
   return grayPng(width, height, pixels);
