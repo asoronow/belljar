@@ -137,6 +137,7 @@ from belljar.io.positions import (
     accepted_positions,
     get_positions,
     partial_regions,
+    repredict_positions,
     set_positions,
 )
 from belljar.io.project import (
@@ -162,6 +163,7 @@ from belljar.pipeline.steps import (
     params_model,
     step_class,
 )
+from belljar.session_log import SessionLog
 from belljar.types import TiltModel
 from belljar.viewer.shared_atlas import SharedAtlas
 
@@ -471,6 +473,7 @@ class BelljarServer:
         self._views: dict[str, ViewHandler] = {}
         self._atlas = SharedAtlas()
         self._models = SharedModels()
+        self._log = SessionLog()
         # Only the worker thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
@@ -488,6 +491,7 @@ class BelljarServer:
         self.register_control("models.status", self._models_status)
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
+        self.register_control("log.get", self._log_get)
         self.register_control("project.open", self._project_open)
         self.register_control("projects.recent", self._projects_recent)
         self.register_control("projects.forget", self._projects_forget)
@@ -503,6 +507,7 @@ class BelljarServer:
         self.register_control("review.detections.get", _review_detections_get)
         self.register_control("review.positions.get", _positions_get)
         self.register_control("review.positions.set", _positions_set)
+        self.register_control("review.positions.repredict", _positions_repredict)
         self.register_job("models.fetch", self._models_fetch)
         self.register_job("atlas.fetch", self._atlas_fetch)
         self.register_job("project.create", self._project_create)
@@ -587,9 +592,14 @@ class BelljarServer:
                 block.
             frames: Where the responses and notifications are written.
         """
-        logger.info("Belljar server started")
-        _Session(self._controls, self._jobs, self._views, frames).serve(requests)
-        logger.info("Belljar server shut down")
+        root = logging.getLogger()
+        root.addHandler(self._log)
+        try:
+            logger.info("Belljar server started")
+            _Session(self._controls, self._jobs, self._views, frames).serve(requests)
+            logger.info("Belljar server shut down")
+        finally:
+            root.removeHandler(self._log)
 
     def _check_free(self, method: str) -> None:
         taken = (self._controls, self._jobs, self._views, _RESERVED_METHODS)
@@ -945,10 +955,14 @@ class BelljarServer:
         the edits. Params: ``{"project": str, "section": str}``.
 
         Answers ``{"section": str, "width": int, "height": int, "edits":
-        [{"kind": "erase" | "repaint", "polygon": [[x, y], ...], "region":
-        int}], "edits_limit": int, "vertices_limit": int}``, the size being
-        that of the label map the polygons are given in, and the region
-        there for a repainted area only.
+        [{"kind": "erase" | "repaint" | "layers_to_parents", "polygon":
+        [[x, y], ...], "region": int}], "edits_limit": int,
+        "vertices_limit": int}``, the size being that of the label map the
+        polygons are given in. An erased area is outside the brain and a
+        repainted one belongs to ``region``, which is there for it only.
+        ``{"kind": "layers_to_parents"}`` has no polygon: it turns every
+        cortical layer of the whole section into the region directly above
+        it in the atlas.
 
         Errors: -32602 for a project that cannot be read or a section that
         is not aligned.
@@ -961,7 +975,10 @@ class BelljarServer:
 
         Params: ``{"project": str, "section": str, "edits": [...]}``, the
         whole list that takes the place of the one kept, each edit as
-        ``review.labels.get`` gives it. ``view.label_outlines`` and
+        ``review.labels.get`` gives it and applied in the order listed.
+        Layers are converted to their parents by adding ``{"kind":
+        "layers_to_parents"}`` to the list, and the conversion is undone by
+        saving the list without it. ``view.label_outlines`` and
         ``view.label_at`` then answer of the labels with these edits
         applied, as the count step reads them, and the ``Label`` and the
         ``Composite`` picture of the section are written again to show
@@ -1073,6 +1090,7 @@ class BelljarServer:
             InvalidParams: If the project cannot be read or the section is
                 not aligned.
         """
+        from belljar.atlas.hierarchy import layer_parents
         from belljar.io.label_edits import effective_labels, label_edits_path
 
         with _project_errors():
@@ -1085,7 +1103,13 @@ class BelljarServer:
         key = (str(path), path.stat().st_mtime_ns, edited)
         if self._labels_read is None or self._labels_read[0] != key:
             with _project_errors():
-                self._labels_read = (key, effective_labels(project, request.section))
+                # The atlas is loaded only when an edit has to look a layer up in it.
+                labels = effective_labels(
+                    project,
+                    request.section,
+                    layer_parents=lambda: layer_parents(self._structures(project)),
+                )
+                self._labels_read = (key, labels)
         return project, self._labels_read[1]
 
     def _label_outlines(self, request: _LabelOutlinesParams) -> dict[str, Any]:
@@ -1229,6 +1253,30 @@ class BelljarServer:
         which no other request is read; no model is loaded.
         """
         return {"gpu": _gpu(), "disk": _free_disk(self.config.home_dir)}
+
+    def _log_get(self, params: Any = None) -> dict[str, Any]:
+        """Report what the server has logged since it started (``log.get``).
+
+        Params: ``{"after": int}``, the ``cursor`` of the answer before, so
+        that only the lines logged since then are given; 0 or left out for
+        every line still kept.
+
+        Answers ``{"lines": [{"level": str, "time": str, "message": str}],
+        "cursor": int}``, the lines oldest first. ``level`` is ``"DEBUG"``,
+        ``"INFO"``, ``"WARNING"``, ``"ERROR"`` or ``"CRITICAL"``, ``time`` is
+        in ISO 8601 with its offset, and ``message`` is the text of the
+        line, followed by the traceback when it reports an exception. The
+        server keeps the latest 5000 lines of the session; older ones are
+        not given.
+
+        Errors: -32602 for a cursor that is not a whole number of 0 or more.
+        """
+        try:
+            request = _LogGetParams.model_validate(params or {})
+        except ValidationError as e:
+            raise _invalid_params("log.get", e) from e
+        lines, cursor = self._log.since(request.after)
+        return {"lines": lines, "cursor": cursor}
 
     def _project_open(self, params: Any) -> dict[str, Any]:
         """Open a project and put it at the head of the recent projects (``project.open``).
@@ -1849,6 +1897,12 @@ class _SettingsResetParams(BaseModel):
     keys: list[str] | None = None
 
 
+class _LogGetParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    after: int = Field(default=0, ge=0)
+
+
 class _BuildTilesParams(_ProjectParams):
     sections: list[str] | None = None
 
@@ -2336,13 +2390,40 @@ def _positions_set(params: Any) -> dict[str, Any]:
         return set_positions(Project.open(request.folder), request.sections)
 
 
+def _positions_repredict(params: Any) -> dict[str, Any]:
+    """Predict the positions of the sections not yet accepted from the accepted ones.
+
+    The method is ``review.positions.repredict``. Params: ``{"folder":
+    str}``. The accepted sections, taken in the order of the project, give
+    a smooth trend of position along the series, and every section that is
+    not accepted is moved onto it. Accepted sections never move, the angles
+    and the region of a moved section stay as they were, and a moved
+    section is not marked accepted. With the ``section_spacing_um`` setting
+    of the project set, no section is moved nearer the front of the atlas
+    than a tenth of it, in planes. Nothing moves while fewer than two
+    sections are accepted. A section that moved is aligned again by the
+    next run of the align step.
+
+    Answers as ``review.positions.get``, and with ``"repredicted":
+    [str]``, the sections that moved.
+
+    Errors: -32602 for a project that cannot be read or has no estimates.
+    """
+    request = _project_request(_ProjectParams, "review.positions.repredict", params)
+    with _project_errors(), project_lock(request.folder):
+        return repredict_positions(Project.open(request.folder))
+
+
 def _project_set_settings(params: Any) -> dict[str, Any]:
     """Merge a partial update into the settings of a project (``project.set_settings``).
 
     Params: ``{"folder": str, "settings": {...}}``; nested objects merge
     field by field, as ``config.set`` merges the settings of the server.
-    The settings are those of `belljar.io.project.ProjectSettings`. Those
-    of the steps are nested under the name of each:
+    The settings are those of `belljar.io.project.ProjectSettings`.
+    ``section_spacing_um`` is the distance between one section and the
+    next in micrometres, a whole number from 10 to 200 or null, and null
+    unless set; ``review.positions.repredict`` reads it. The settings of
+    the steps are nested under the name of each:
 
     ``sharpen``
         ``{"equalize": bool, "radius": float, "amount": float}``, as

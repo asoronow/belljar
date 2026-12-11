@@ -6,13 +6,16 @@ beside them, per section, at a fixed path of the project,
 
     {"version": 1,
      "edits": [{"kind": "erase", "polygon": [[x, y], ...]},
-               {"kind": "repaint", "region": 315, "polygon": [[x, y], ...]}]}
+               {"kind": "repaint", "region": 315, "polygon": [[x, y], ...]},
+               {"kind": "layers_to_parents"}]}
 
 A polygon is given in pixels of the label map of the section, which are the
 pixels of the image it was aligned from. The edits are applied in the order
 they are listed: the pixels inside an erased polygon count as outside the
-brain, those inside a repainted one as the region it names. A section with no
-file has no edits.
+brain, those inside a repainted one as the region it names, and
+``layers_to_parents`` gives every pixel of a layer, over the whole section,
+to the region directly above that layer in the atlas. A section with no file
+has no edits.
 
 :func:`effective_labels` is what the count step and the review screen read,
 so that what is shown is what is counted.
@@ -29,7 +32,7 @@ from belljar.io.atomic import write_json
 from belljar.io.project import ProjectError, project_lock
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -60,27 +63,37 @@ class LabelEdit(BaseModel):
 
     Attributes:
         kind: ``"erase"`` puts the pixels of the polygon outside the brain;
-            ``"repaint"`` gives them to a region.
+            ``"repaint"`` gives them to a region; ``"layers_to_parents"``
+            gives the pixels of every layer of the section to the region
+            directly above the layer.
         polygon: The corners of the area, as ``[x, y]`` in pixels of the
-            label map.
-        region: The structure id a repainted area is given; None for an
-            erased one.
+            label map; None for ``"layers_to_parents"``, which takes the
+            whole section.
+        region: The structure id a repainted area is given; None for any
+            other edit.
     """
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    kind: Literal["erase", "repaint"]
-    polygon: list[_Point] = Field(min_length=3, max_length=VERTICES_LIMIT)
+    kind: Literal["erase", "repaint", "layers_to_parents"]
+    polygon: list[_Point] | None = Field(default=None, min_length=3, max_length=VERTICES_LIMIT)
     region: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
-    def _region_goes_with_repaint(self) -> LabelEdit:
+    def _fields_go_with_kind(self) -> LabelEdit:
         if (self.kind == "repaint") != (self.region is not None):
-            raise ValueError("a repainted area names a region, and an erased one names none")
+            raise ValueError("a repainted area names a region, and no other edit names one")
+        if (self.kind == "layers_to_parents") != (self.polygon is None):
+            raise ValueError(
+                "an erased or repainted area has a polygon, and layers_to_parents has none"
+            )
         return self
 
     def to_dict(self) -> dict[str, Any]:
-        described: dict[str, Any] = {"kind": self.kind, "polygon": self.polygon}
+        """Return the edit as the file and the server state it, without what it has not."""
+        described: dict[str, Any] = {"kind": self.kind}
+        if self.polygon is not None:
+            described["polygon"] = self.polygon
         if self.region is not None:
             described["region"] = self.region
         return described
@@ -140,7 +153,7 @@ def set_label_edits(
         raise ValueError(f"a section has at most {EDITS_LIMIT} edits")
     height, width = shape
     for index, edit in enumerate(edits):
-        if any(not (0 <= x <= width and 0 <= y <= height) for x, y in edit.polygon):
+        if any(not (0 <= x <= width and 0 <= y <= height) for x, y in edit.polygon or ()):
             raise ValueError(
                 f"edit {index} has a corner outside the labels, which are "
                 f"{width} by {height} pixels"
@@ -158,12 +171,25 @@ def set_label_edits(
 
 
 def apply_label_edits(
-    labels: NDArray[Any], edits: Sequence[LabelEdit], sides: NDArray[Any] | None = None
+    labels: NDArray[Any],
+    edits: Sequence[LabelEdit],
+    sides: NDArray[Any] | None = None,
+    *,
+    layer_parents: Callable[[], Mapping[int, int]],
 ) -> tuple[NDArray[Any], NDArray[Any] | None]:
     """The labels, and their sides if any, with the edits applied in order.
 
-    An erased pixel has no side; a repainted one keeps the side of where it
-    is. The arrays given are left as they are.
+    An erased pixel has no side; a repainted one, and one of a layer given
+    to the region above it, keeps the side of where it is. The arrays given
+    are left as they are.
+
+    Args:
+        labels: The label map of a section.
+        edits: The edits, in the order they apply.
+        sides: The side of each pixel, if the labels state sides.
+        layer_parents: Gives, for each layer of the atlas, the region
+            directly above it, as `belljar.atlas.hierarchy.layer_parents`
+            does. Called only when an edit is ``"layers_to_parents"``.
     """
     if not edits:
         return labels, sides
@@ -177,6 +203,14 @@ def apply_label_edits(
     sided = None if sides is None else sides.copy()
     height, width = edited.shape[:2]
     for edit in edits:
+        if edit.polygon is None:
+            parents = layer_parents()
+            present, inverse = np.unique(edited, return_inverse=True)
+            above = np.array(
+                [parents.get(int(label), int(label)) for label in present], dtype=edited.dtype
+            )
+            edited = above[inverse].reshape(edited.shape)
+            continue
         mask = Image.new("1", (width, height), 0)
         ImageDraw.Draw(mask).polygon([(x, y) for x, y in edit.polygon], fill=1, outline=1)
         inside = np.asarray(mask, dtype=bool)
@@ -186,10 +220,17 @@ def apply_label_edits(
     return edited, sided
 
 
-def effective_label_pages(project: Project, stem: str) -> tuple[NDArray[Any], NDArray[Any] | None]:
+def effective_label_pages(
+    project: Project, stem: str, *, layer_parents: Callable[[], Mapping[int, int]]
+) -> tuple[NDArray[Any], NDArray[Any] | None]:
     """The labels of a section and their sides as they are counted: those of the align step, edited.
 
     The sides are None for labels that state none.
+
+    Args:
+        project: The project.
+        stem: The section.
+        layer_parents: As `apply_label_edits` takes it.
 
     Raises:
         ProjectError: If the edits of the section cannot be read.
@@ -200,10 +241,15 @@ def effective_label_pages(project: Project, stem: str) -> tuple[NDArray[Any], ND
 
     path = project.output_path("align", stem)
     return apply_label_edits(
-        load_annotation(path), read_label_edits(project, stem), load_sides(path)
+        load_annotation(path),
+        read_label_edits(project, stem),
+        load_sides(path),
+        layer_parents=layer_parents,
     )
 
 
-def effective_labels(project: Project, stem: str) -> NDArray[Any]:
+def effective_labels(
+    project: Project, stem: str, *, layer_parents: Callable[[], Mapping[int, int]]
+) -> NDArray[Any]:
     """The labels of a section as they are counted and shown; see :func:`effective_label_pages`."""
-    return effective_label_pages(project, stem)[0]
+    return effective_label_pages(project, stem, layer_parents=layer_parents)[0]
