@@ -16,11 +16,14 @@ import {
   IMAGE_HINTS,
   IMAGE_TYPE_CHOICES,
   LEGACY_FOLDERS,
+  NAME_LIMIT,
   editParams,
   needOf,
   needText,
   notImportedText,
   redoText,
+  renameOf,
+  shownName,
 } from "../new-project-model.mjs";
 import { regionTag } from "../positions-model.mjs";
 import { projectHash, sectionsText } from "../projects-model.mjs";
@@ -109,7 +112,8 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
   const need = needOf(form);
   const busy = isBusy(state);
   const shown = shownPairing(state);
-  const changed = original !== null && JSON.stringify(editParams(original, form)) !== JSON.stringify(editParams(original, original));
+  const changed =
+    original !== null && (renameOf(original, form) !== null || JSON.stringify(editParams(original, form)) !== JSON.stringify(editParams(original, original)));
   // An edit is saved only once what it leads to is shown.
   const led = redo !== null && redo.of === form ? redo.steps : null;
   const unread = shown === null ? null : refusedText(shown.sections);
@@ -244,8 +248,21 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
           event.preventDefault();
         }}
       >
+        <fieldset className="field-panel form__name">
+          <legend className="field-panel__legend">01 NAME</legend>
+          <Field
+            label="Project name"
+            value={shownName(form)}
+            maxLength={NAME_LIMIT}
+            placeholder="The name of the project folder"
+            invalid={need === "name"}
+            onChange={(name) => {
+              change({ name });
+            }}
+          />
+        </fieldset>
         <FolderField
-          legend="01 ALIGNMENT IMAGES"
+          legend="02 ALIGNMENT IMAGES"
           label="Alignment images folder"
           empty="No folder chosen"
           needed={!busy && need === "images"}
@@ -255,7 +272,7 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
           {sizeHint}
         </FolderField>
         <FolderField
-          legend="02 DETECTION IMAGES"
+          legend="03 DETECTION IMAGES"
           label="Detection images folder"
           empty="Not used"
           hint={IMAGE_HINTS.detection}
@@ -277,13 +294,13 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
         </FolderField>
         {shown === null ? null : (
           <fieldset className="field-panel">
-            <legend className="field-panel__legend">03 SECTIONS</legend>
+            <legend className="field-panel__legend">04 SECTIONS</legend>
             <p className="panel__note">{sectionsText(shown.sections.length)}</p>
             <PairingList sections={shown.sections} detection={shown.detectionImages !== null} />
           </fieldset>
         )}
         <fieldset className="field-panel">
-          <legend className="field-panel__legend">04 ANIMAL AND IMAGING</legend>
+          <legend className="field-panel__legend">05 ANIMAL AND IMAGING</legend>
           <div className="field">
             <span className="field__label" id={`${id}-age`}>
               Age
@@ -354,7 +371,7 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
           </div>
         </fieldset>
         <FolderField
-          legend={editing ? "05 SAVED IN" : "05 SAVE TO"}
+          legend={editing ? "06 SAVED IN" : "06 SAVE TO"}
           label="Project folder"
           empty="No folder chosen"
           needed={!busy && need === "folder"}
@@ -362,7 +379,7 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
         />
         {legacy === null ? null : (
           <fieldset className="field-panel">
-            <legend className="field-panel__legend">06 OLDER VERSION FOLDERS</legend>
+            <legend className="field-panel__legend">07 OLDER VERSION FOLDERS</legend>
             {LEGACY_FOLDERS.map(({ source, label }) => {
               const chosen = legacy[source] ?? null;
               return (

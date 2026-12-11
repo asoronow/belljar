@@ -98,6 +98,24 @@ def test_a_changed_setting_makes_the_steps_that_read_it_due(
     assert after["steps"] == before["steps"]
 
 
+def test_another_name_makes_no_step_due(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png", "s2.png"])
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=stains)
+    _finish(project, config, "sharpen", "estimate", "align", "detect", "count")
+    at = str(folder)
+    before = _result(client, "project.status", folder=at)
+
+    _result(client, "project.rename", folder=at, name="Left hemispheres")
+    after = _result(client, "project.status", folder=at)
+
+    assert after["name"] == "Left hemispheres"
+    assert after["due"] == {} and after["steps"] == before["steps"]
+    assert _result(client, "project.preview_edit", folder=at)["redo"] == []
+
+
 def test_a_changed_step_setting_is_kept_and_makes_that_step_and_the_later_ones_due(
     tmp_path: Path, config: BelljarConfig, client: Client
 ) -> None:

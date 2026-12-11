@@ -1,4 +1,4 @@
-import { INVALID_PARAMS, type InvokeOutcome, isRecord } from "../api.mjs";
+import { INVALID_PARAMS, type DeletedProject, type InvokeOutcome, isRecord } from "../api.mjs";
 import { isAgeRange, type AgeRange } from "../shared/ages.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
@@ -334,6 +334,88 @@ export function standingAfter(outcome: InvokeOutcome): Exclude<Standing, null> {
     return outcome.error.kind === "failed" && outcome.error.code === INVALID_PARAMS ? "unreadable" : "unknown";
   }
   return parseStatus(outcome.result) ?? "unknown";
+}
+
+/** What the question before a deletion says goes to the trash. */
+export const DELETE_REMOVES = "Moved to the trash: the project and its results (positions, alignments, counts, pictures)";
+
+/** What the question before a deletion says stays. */
+export const DELETE_KEEPS = "Kept: the original images";
+
+/** Why a project cannot be deleted while one of its runs is under way. */
+export const PROJECT_RUNNING = "A run of this project is in progress";
+
+/** Why the question before a deletion cannot say what would go. */
+export const NOT_LISTED = "The files of the project could not be listed";
+
+/** What stands over the folders a deletion leaves in place. */
+export const KEPT_HEADING = "Left in place, they hold other files";
+
+const NOT_DELETED = "The project could not be deleted";
+
+function names(list: unknown): readonly string[] | null {
+  return Array.isArray(list) ? list.filter((name) => typeof name === "string") : null;
+}
+
+/** What a deletion would move to the trash and what it would leave, by name. */
+export interface OwnEntries {
+  /** True when the one entry is the folder of the project itself. */
+  readonly whole: boolean;
+  readonly entries: readonly string[];
+  /** The folders left in place because they hold files that are not the project's. */
+  readonly kept: readonly string[];
+}
+
+/** What `project.own_entries` answered, each path as its name; null when it is no such answer. */
+export function parseOwnEntries(result: unknown): OwnEntries | null {
+  const entries = isRecord(result) ? names(result["entries"]) : null;
+  const kept = isRecord(result) ? names(result["kept"]) : null;
+  if (!isRecord(result) || typeof result["folder"] !== "string" || entries === null || kept === null || entries.length === 0) {
+    return null;
+  }
+  const name = (path: string): string => path.split(/[\\/]/).findLast((part) => part !== "") ?? path;
+  return { whole: entries.length === 1 && entries[0] === result["folder"], entries: entries.map(name), kept: kept.map(name) };
+}
+
+/** What `shell.deleteProject` answered; null when it is no such answer. */
+export function parseDeleted(result: unknown): DeletedProject | null {
+  const failed = isRecord(result) ? names(result["failed"]) : null;
+  const kept = isRecord(result) ? names(result["kept"]) : null;
+  if (!isRecord(result) || typeof result["deleted"] !== "boolean" || failed === null || kept === null) {
+    return null;
+  }
+  return { deleted: result["deleted"], failed, kept };
+}
+
+/** What there is to tell of a deletion once it was asked for. */
+export interface Removal {
+  readonly folder: string;
+  /** True when the project is gone, and only folders that hold other files are left. */
+  readonly deleted: boolean;
+  /** The one line of the banner. */
+  readonly text: string;
+  /** The folders left in place because they hold files that are not the project's. */
+  readonly kept: readonly string[];
+}
+
+/**
+ * What a deletion leaves to tell; null when the project is gone and nothing of it is left.
+ *
+ * @remarks What the main process refuses a deletion with is written for the user.
+ */
+export function removalOf(folder: string, outcome: InvokeOutcome): Removal | null {
+  if (!outcome.ok) {
+    return { folder, deleted: false, text: outcome.error.kind === "refused" && outcome.error.message !== "" ? outcome.error.message : NOT_DELETED, kept: [] };
+  }
+  const told = parseDeleted(outcome.result);
+  if (told === null) {
+    return { folder, deleted: false, text: NOT_DELETED, kept: [] };
+  }
+  if (!told.deleted) {
+    return { folder, deleted: false, text: told.failed.length === 0 ? NOT_DELETED : `Not moved to the trash: ${told.failed.join(", ")}`, kept: told.kept };
+  }
+  const count = told.kept.length;
+  return count === 0 ? null : { folder, deleted: true, text: `Project deleted · ${String(count)} ${count === 1 ? "folder" : "folders"} left in place`, kept: told.kept };
 }
 
 /** How many projects are asked about at once. */

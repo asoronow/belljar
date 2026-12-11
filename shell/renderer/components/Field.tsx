@@ -15,12 +15,14 @@ export interface FieldProps {
   /** What is read out after the unit and not shown: the values the field takes. */
   readonly unitHint?: string;
   readonly placeholder?: string;
+  /** The most characters the field takes. */
+  readonly maxLength?: number;
   /** True while the value is one the screen cannot take. */
   readonly invalid?: boolean;
 }
 
 /** One typed value under its label. */
-export function Field({ label, value, onChange, kind = "text", unit, unitHint, placeholder, invalid = false }: FieldProps): ReactElement {
+export function Field({ label, value, onChange, kind = "text", unit, unitHint, placeholder, maxLength, invalid = false }: FieldProps): ReactElement {
   const id = useId();
   return (
     <div className="field">
@@ -36,6 +38,7 @@ export function Field({ label, value, onChange, kind = "text", unit, unitHint, p
           autoComplete="off"
           value={value}
           placeholder={placeholder}
+          maxLength={maxLength}
           aria-invalid={invalid}
           aria-describedby={unit === undefined ? undefined : `${id}-unit`}
           onChange={(event) => {

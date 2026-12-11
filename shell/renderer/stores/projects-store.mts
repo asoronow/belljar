@@ -6,11 +6,15 @@ import {
   STATUS_CALLS_AT_ONCE,
   eachLimited,
   freshStanding,
+  parseOwnEntries,
   parseRecent,
   parseStatus,
+  removalOf,
   standingAfter,
+  type OwnEntries,
   type ProjectStatus,
   type RecentProject,
+  type Removal,
   type Remembered,
 } from "../projects-model.mjs";
 
@@ -44,6 +48,19 @@ export interface ProjectsState {
   load(): Promise<void>;
   /** Take a project off the list. */
   forget(folder: string): Promise<void>;
+  /** What the last deletion left to tell: why it did not go through, or what it left in place. Null when nothing. */
+  readonly removal: Removal | null;
+  /** What deleting a project would move to the trash and what it would leave; null when it cannot be told. */
+  ownEntries(folder: string): Promise<OwnEntries | null>;
+  /**
+   * Delete a project: its own files are moved to the trash, its images stay.
+   * What there is to tell of it afterwards is held as `removal`.
+   *
+   * @returns Whether the project is gone.
+   */
+  remove(folder: string): Promise<boolean>;
+  /** Let go of what the last deletion left to tell. */
+  clearRemoval(): void;
   /** Hold the folder of a project created out of sight, or let go of it with null. */
   setCreated(folder: string | null): void;
   /** Read the project of a folder and hold it as the open one; `again` keeps what is held until the answer is there. */
@@ -70,6 +87,7 @@ export function createProjectsStore(shell: Pick<ShellApi, "invoke">, now: () => 
     standings: {},
     failure: null,
     created: null,
+    removal: null,
     open: null,
     async load() {
       const asking = ++listAsked;
@@ -102,6 +120,22 @@ export function createProjectsStore(shell: Pick<ShellApi, "invoke">, now: () => 
       const { [folder]: _forgotten, ...standings } = get().standings;
       set({ standings });
       await get().load();
+    },
+    async ownEntries(folder) {
+      const outcome = await shell.invoke("project.own_entries", { folder });
+      return outcome.ok ? parseOwnEntries(outcome.result) : null;
+    },
+    async remove(folder) {
+      set({ removal: null });
+      const removal = removalOf(folder, await shell.invoke("shell.deleteProject", { folder }));
+      // Listed again either way: a deletion that stopped midway has changed what the project holds.
+      const { [folder]: _removed, ...standings } = get().standings;
+      set({ standings, removal });
+      await get().load();
+      return removal === null || removal.deleted;
+    },
+    clearRemoval() {
+      set({ removal: null });
     },
     setCreated(folder) {
       set({ created: folder });

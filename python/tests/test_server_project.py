@@ -17,7 +17,7 @@ from belljar.atlas import factory
 from belljar.config import BelljarConfig
 from belljar.io.label_edits import label_edits_path
 from belljar.io.positions import estimate_file
-from belljar.io.project import HISTORY_FILE, PROJECT_FILE, Project
+from belljar.io.project import FOLDERS, HISTORY_FILE, PROJECT_FILE, Project
 from belljar.io.recent_projects import RECENT_FILE
 from belljar.io.user_settings import SETTINGS_FILE
 from belljar.pipeline.progress import NoProgress
@@ -334,6 +334,74 @@ def test_forgetting_takes_the_folder_off_the_list_and_touches_nothing_in_it(
     assert response["result"] == {"forgotten": True}
     assert [entry["name"] for entry in _recent(client)] == ["kept"]
     assert sorted(path.name for path in forgotten.iterdir()) == before
+
+
+def test_a_project_is_renamed_where_it_is_shown_and_its_folder_keeps_its_name(
+    client: Client, folder: Path
+) -> None:
+    asked = {"folder": str(folder)}
+    before = _result(client, "project.open", asked)["name"]
+
+    renamed = _result(client, "project.rename", {**asked, "name": "  Brain 6, left  "})
+    long = _refused(client, "project.rename", {**asked, "name": "x" * 101})
+
+    assert before == "project"
+    assert renamed == {"folder": str(folder), "name": "Brain 6, left"}
+    assert long["message"] == "A project name has 1 to 100 characters"
+    assert _result(client, "project.status", asked)["name"] == "Brain 6, left"
+    assert [(entry["name"], Path(entry["folder"]).name) for entry in _recent(client)] == [
+        ("Brain 6, left", "project")
+    ]
+
+
+OWN = [*FOLDERS, HISTORY_FILE, PROJECT_FILE]
+
+
+@pytest.mark.parametrize(
+    ("project", "own"),
+    [
+        ("brain", ["."]),
+        ("raw", OWN),
+        (".", [name for name in OWN if name != "max"]),
+    ],
+    ids=["beside the images", "in the folder of the images", "around the folders of the images"],
+)
+def test_the_own_entries_of_a_project_leave_out_its_images_wherever_they_are(
+    client: Client, tmp_path: Path, project: str, own: list[str]
+) -> None:
+    lab = tmp_path / "lab"
+    images = write_folder(lab / "raw", ["s1.png"])
+    cells = write_folder(lab / "max", ["c1.png"])
+    folder = lab / project
+    Project.create(folder, images, detection_images=cells)
+
+    told = _result(client, "project.own_entries", {"folder": str(folder)})
+
+    assert told["folder"] == str(folder)
+    assert [os.path.relpath(entry, folder) for entry in told["entries"]] == own
+    assert [Path(entry).name for entry in told["kept"]] == (["max"] if project == "." else [])
+
+
+def test_a_folder_of_the_projects_name_that_holds_other_files_is_kept(
+    client: Client, tmp_path: Path, images: Path
+) -> None:
+    folder = images
+    (folder / "logs").mkdir()
+    (folder / "logs" / "microscope.txt").write_text("the user's own")
+    project = Project.create(folder, images)
+    (folder / "counts" / "count_results.csv").write_text("")
+    (folder / "counts" / "by hand.xlsx").write_text("the user's own")
+    (folder / "tiles" / "s1" / "0" / "0").mkdir(parents=True)
+    (folder / "tiles" / "s1" / "0" / "0" / "0_0.png").write_bytes(b"")
+    (folder / "annotations" / "Annotation_s2.tif").write_bytes(b"")
+    project.mark("align", "s2", "done", {})
+
+    told = _result(client, "project.own_entries", {"folder": str(folder)})
+
+    assert sorted(Path(entry).name for entry in told["kept"]) == ["counts", "logs"]
+    assert [Path(entry).name for entry in told["entries"]] == [
+        name for name in OWN if name not in ("counts", "logs")
+    ]
 
 
 class TestSettings:

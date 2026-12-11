@@ -7,10 +7,11 @@ import "./Button.css";
 /** The props of {@link Button}. */
 export interface ButtonProps {
   /**
-   * Primary is the one action of a screen; quiet is every other; locked tells
-   * of an action that cannot be taken yet, and cannot be pressed.
+   * Primary is the one action of a screen; quiet is every other; danger is one
+   * that removes something, asked for in a dialog; locked tells of an action
+   * that cannot be taken yet, and cannot be pressed.
    */
-  readonly variant: "primary" | "quiet" | "locked";
+  readonly variant: "primary" | "quiet" | "danger" | "locked";
   readonly children: ReactNode;
   readonly icon?: IconName;
   readonly size?: "small";

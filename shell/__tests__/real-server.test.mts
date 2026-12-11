@@ -211,8 +211,44 @@ test("a build that fails tells the error of the server for the section, and one 
   assert.deepEqual(failureOf(unknown), ["failed", -32602, "the project has no section 'nothing'"]);
 });
 
+test("a project is given another name, and listed by it in the folder it had", async () => {
+  const renamed = await shell.api.invoke("project.rename", { folder, name: "  Left hemispheres " });
+  const empty = await shell.api.invoke("project.rename", { folder, name: " " });
+
+  assert.deepEqual(renamed, { ok: true, result: { folder, name: "Left hemispheres" } });
+  assert.deepEqual(failureOf(empty), ["failed", -32602, "A project name has 1 to 100 characters"]);
+  assert.equal(parseStatus(resultOf(await shell.api.invoke("project.status", { folder }), "project.status"))?.name, "Left hemispheres");
+  const recent = parseRecent(resultOf(await shell.api.invoke("projects.recent"), "projects.recent"));
+  assert.deepEqual(recent?.map((project) => [project.folder, project.name]), [[folder, "Left hemispheres"]]);
+});
+
 test("a project that is forgotten is listed no more", async () => {
   assert.deepEqual(await shell.api.invoke("projects.forget", { folder }), { ok: true, result: { forgotten: true } });
 
+  assert.deepEqual(parseRecent(resultOf(await shell.api.invoke("projects.recent"), "projects.recent")), []);
+});
+
+test("a deleted project is moved to the trash whole when its folder holds nothing else, and its images stay", async () => {
+  const images = await readdir(made.images);
+
+  const deleted = await shell.api.invoke("shell.deleteProject", { folder });
+
+  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [], kept: [] } });
+  assert.deepEqual(await readdir(made.images), images);
+  assert.deepEqual(await readdir(shell.trash), ["1-project"]);
+  assert.equal((await readdir(shell.scratch)).includes("project"), false);
+  assert.ok((await readdir(join(shell.trash, "1-project"))).includes("project.json"));
+});
+
+test("a project made in the folder of its images is deleted entry by entry, and listed no more", async () => {
+  const inside = await shell.fixture({ stage: "images" });
+  resultOf(await shell.api.run("project.create", { folder: inside.images, images: inside.images }).done, "project.create");
+  const images = await readdir(inside.images).then((names) => names.filter((name) => name.endsWith(".tif")));
+
+  const deleted = await shell.api.invoke("shell.deleteProject", { folder: inside.images });
+
+  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [], kept: [] } });
+  assert.ok(images.length > 0);
+  assert.deepEqual(await readdir(inside.images), images);
   assert.deepEqual(parseRecent(resultOf(await shell.api.invoke("projects.recent"), "projects.recent")), []);
 });

@@ -1,0 +1,59 @@
+.delete-project__name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.delete-project__folder {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.delete-project__fate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.delete-project__fate li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.delete-project__details > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.delete-project__details[open] {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.entry-list__heading {
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.entry-list {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.delete-project__fate .icon {
+  margin-top: 3px;
+  color: var(--tone);
+}

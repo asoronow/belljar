@@ -71,6 +71,8 @@ export const SERVER_METHODS = [
   "project.preview_edit",
   "project.set_settings",
   "project.set_detection_images",
+  "project.rename",
+  "project.own_entries",
   "project.create",
   "project.import_legacy",
   "view.build_tiles",
@@ -122,7 +124,8 @@ export type LegacySource = (typeof LEGACY_SOURCES)[number];
  * tiles of that section stand; `shell.update` looks for a newer version first
  * when `{check: true}` is given; `shell.applyUpdate` restarts into an update
  * that is ready, or opens where a newer version is downloaded, and is refused
- * while a job runs.
+ * while a job runs; `shell.deleteProject` takes `{folder}` and answers as
+ * {@link DeletedProject} tells.
  */
 export const SHELL_METHODS = [
   "shell.restartServer",
@@ -131,7 +134,25 @@ export const SHELL_METHODS = [
   "shell.environment",
   "shell.update",
   "shell.applyUpdate",
+  "shell.deleteProject",
 ] as const;
+
+/**
+ * What `shell.deleteProject` answers. The project's own files, as
+ * `project.own_entries` lists them, are moved to the trash of the system and
+ * the project is taken off the recent ones; the images it was made of are
+ * left where they are.
+ *
+ * @remarks It is refused while a run of the project is under way.
+ */
+export interface DeletedProject {
+  /** True once everything of the project is in the trash. */
+  readonly deleted: boolean;
+  /** The names of the entries that could not be moved to the trash; the project stays listed while there are any. */
+  readonly failed: readonly string[];
+  /** The names of the folders left in place because they hold files that are not the project's. */
+  readonly kept: readonly string[];
+}
 
 /** The build of the environment the server runs from: a run of the main process itself. */
 export const BUILD_ENVIRONMENT = "shell.buildEnvironment";

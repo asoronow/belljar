@@ -5,6 +5,11 @@
   max-width: 760px;
 }
 
+.form__name .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* What an import did not bring in, behind the Details of the banner that counts it. */
 .note-list {
   margin: 0;

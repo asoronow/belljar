@@ -8,7 +8,7 @@
 
 .project-row {
   display: grid;
-  grid-template-columns: 150px minmax(0, 1.4fr) minmax(0, 1fr) 110px;
+  grid-template-columns: 150px minmax(0, 1.4fr) minmax(0, 1fr) 136px;
   gap: 16px;
   align-items: center;
   min-height: 72px;
@@ -43,6 +43,27 @@
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* Read from its end, so that a long path is cut at its start and the folder itself stays in sight. */
+.project-row__folder {
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-row__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.project-row__actions > .button:first-child {
+  flex: 1 1 auto;
 }
 
 .track {

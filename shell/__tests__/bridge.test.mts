@@ -25,6 +25,8 @@ test("the window reaches the status, fetch, project and viewer methods and the s
       "project.preview_edit",
       "project.set_settings",
       "project.set_detection_images",
+      "project.rename",
+      "project.own_entries",
       "project.create",
       "project.import_legacy",
       "view.build_tiles",
