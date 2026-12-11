@@ -71,9 +71,14 @@ function same(one: readonly Stroke[], other: readonly Stroke[]): boolean {
   return one === other || (one.length === other.length && one.every((stroke, index) => sameStroke(stroke, other[index])));
 }
 
+/** Whether the mask of a section has other strokes on screen than the saved one. */
+export function isMaskUnsaved(state: Pick<MaskState, "saved" | "now">, section: string): boolean {
+  return !same(maskOf(state.now, section), maskOf(state.saved, section));
+}
+
 /** The sections whose mask on screen has other strokes than the saved one. */
 export function unsavedMasks(state: Pick<MaskState, "saved" | "now">): readonly string[] {
-  return Object.keys(state.now).filter((section) => !same(maskOf(state.now, section), maskOf(state.saved, section)));
+  return Object.keys(state.now).filter((section) => isMaskUnsaved(state, section));
 }
 
 /** Whether the mask of a section takes no further stroke, as far as is known. */

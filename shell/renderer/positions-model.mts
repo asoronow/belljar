@@ -186,7 +186,8 @@ export function isDirty(saved: Positions, now: Positions): boolean {
 const ESTIMATED: Mark = { tone: "plain", icon: "ring", word: "ESTIMATED" };
 const ACCEPTED: Mark = { tone: "good", icon: "check", word: "ACCEPTED" };
 const EDITED: Mark = { tone: "good", icon: "check", word: "EDITED" };
-const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
+/** The mark of what was changed on screen and waits to be saved. */
+export const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
 
 /** The mark of a section in the list: how its position came about, or that it waits to be saved. */
 export function positionMark(saved: Positions, now: Positions, index: number): Mark {

@@ -96,13 +96,15 @@ test("the mask tool takes the place of the dials, offers its brush and one way t
   await settled();
 
   store.mask.getState().setTool(true);
+  const unpainted = drawn();
   store.mask.getState().begin("s1", [250, 125]);
   const read = drawn();
 
   assert.match(read, /aria-pressed="true"[^>]*><span>Mask</);
   assert.match(read, /aria-label="Brush radius in micrometres"/);
   assert.match(read, />60 µm</);
-  assert.match(read, /Undo<.*Clear<.*Save</);
+  assert.match(read, /Undo<.*Clear<.*Save<\/span><\/button><span class="mark mark--bare" data-tone="warn">.*UNSAVED/);
+  assert.doesNotMatch(unpainted, /Save<\/span><\/button><span class="mark/);
   assert.match(read, /Mask full\. Undo or clear to paint\./);
   assert.doesNotMatch(read, /Unsaved changes|Save mask|Front to back/);
   assert.match(read, /s2<\/span><span class="region-tag">MASK/);
