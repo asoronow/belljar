@@ -48,7 +48,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
-from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 import numpy as np
 from pydantic import ConfigDict, Field
@@ -122,7 +122,7 @@ class LabelDescription:
     atlas_version: str | None
     source_width: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
     source_height: Annotated[int, Field(ge=1, le=_MAX_SIDE)]
-    hemisphere: Literal["W", "L", "R"]
+    hemisphere: Annotated[str, Field(pattern="^[WLR]$")]
     # A whole number stays one, so that the file states the size as it was given.
     pixel_size_um: Annotated[int | float, Field(gt=0, le=_MAX_PIXEL_UM)] | None = None
     schema: int = Field(default=LABEL_SCHEMA, ge=LABEL_SCHEMA, le=LABEL_SCHEMA_WITH_SIDES)
