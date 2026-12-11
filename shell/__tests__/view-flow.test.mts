@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 
-import { isRecord, type Progress } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import { isRecord } from "../api.mjs";
+import type { Progress } from "./flow-bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { parseTileUrl, readTileMeta, tileFile } from "../main/tiles.mjs";
 import { buildFailure, isSuperseded, parseSections, tilesAnswer } from "../renderer/section-model.mjs";
@@ -28,7 +29,7 @@ async function shell(env: Record<string, string> = {}): Promise<{ bridge: Bridge
     env: { ...process.env, ...IMAGE, FAKE_SERVER_PROJECT_DIR: folder, ...env },
   });
   started.push(client);
-  const bridge: Bridge = createBridge({
+  const bridge: Bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -61,9 +62,9 @@ function size(png: Buffer): { width: number; height: number; depth: number; colo
 }
 
 test("a section has no tiles until they are built, and then every tile of its pyramid is served", async () => {
-  const { bridge, client, folder } = await shell();
+  const { bridge, folder } = await shell();
   const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
+  bridge.on("progress", (told) => progress.push(told));
   const opened = await bridge("project.open", { folder });
   assert.ok(opened.ok);
   assert.equal(parseSections(opened.result)[0]?.alignment.size, "1100 × 600");
@@ -171,9 +172,9 @@ test("a build that fails tells the error of the server for the section", async (
 });
 
 test("a build the window stops is answered as cancelled and leaves no tiles", async () => {
-  const { bridge, client, folder } = await shell({ FAKE_SERVER_BUILD_STEP_MS: "50" });
+  const { bridge, folder } = await shell({ FAKE_SERVER_BUILD_STEP_MS: "50" });
   const first = new Promise<void>((resolve) => {
-    client.once("progress", () => {
+    bridge.once("progress", () => {
       resolve();
     });
   });

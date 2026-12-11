@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import type { InvokeOutcome, Progress, ShellApi } from "../api.mjs";
+import type { InvokeOutcome, JobProgress, ShellApi } from "../api.mjs";
 import type { AgeRange } from "../shared/ages.mjs";
 import { createSetupController, type SetupController } from "../renderer/setup-controller.mjs";
 import { STALL_MS, viewOf } from "../renderer/setup-model.mjs";
+import { answeringShell } from "./scripted-shell.mjs";
 import { harness, watcher, type Harness } from "./setup-harness.mjs";
 
 const open: Harness[] = [];
@@ -168,8 +169,8 @@ function scripted(fetch: (method: string, range: unknown) => Promise<InvokeOutco
     files: [{ name: "averaged_nissl_10", state: present.has("adult") ? "verified" : "missing", size: 1, cache_built: present.has("adult") }],
     age_ranges: ["adult", "p4_6", "p7_10"].map((range) => ({ age_range: range, on_disk: present.has(range) })),
   });
-  return {
-    async invoke(method, params) {
+  return answeringShell(
+    async (method, params) => {
       if (method === "atlas.fetch" || method === "models.fetch") {
         const range = params?.["age_range"];
         const outcome = await fetch(method, range);
@@ -186,12 +187,13 @@ function scripted(fetch: (method: string, range: unknown) => Promise<InvokeOutco
       };
       return { ok: true, result: results[method] ?? null };
     },
-    onProgress: () => () => undefined,
-    onServerState(listener) {
-      listener("ready");
-      return () => undefined;
+    {
+      onServerState(listener) {
+        listener("ready");
+        return () => undefined;
+      },
     },
-  };
+  );
 }
 
 test("a fetch whose request is rejected fails its row, and the one that waits is fetched all the same", async () => {
@@ -239,7 +241,7 @@ function unbuilt(): {
 } {
   const asked: string[] = [];
   const missing = new Set(["averaged_nissl_10", "sam_vit_b"]);
-  let report: (progress: Progress) => void = () => undefined;
+  let report: (progress: JobProgress) => void = () => undefined;
   let serve: (status: "ready") => void = () => undefined;
   let end: (outcome: InvokeOutcome) => void = () => undefined;
   let environment: Record<string, unknown> = { state: "needed", problem: null };
@@ -250,11 +252,11 @@ function unbuilt(): {
   });
   return {
     asked,
-    shell: {
-      invoke(method) {
+    shell: answeringShell(
+      (method) => {
         asked.push(method);
         if (method === "shell.buildEnvironment") {
-          return new Promise((resolve) => {
+          return new Promise<InvokeOutcome>((resolve) => {
             end = resolve;
           });
         }
@@ -272,18 +274,23 @@ function unbuilt(): {
         };
         return Promise.resolve({ ok: true, result: results[method] ?? null });
       },
-      onProgress(listener) {
-        report = listener;
-        return () => undefined;
+      {
+        onProgress(_method, listener) {
+          report = listener;
+          return () => undefined;
+        },
+        onCancel() {
+          asked.push("shell.cancelled");
+        },
+        onServerState(listener) {
+          listener("failed");
+          serve = listener;
+          return () => undefined;
+        },
       },
-      onServerState(listener) {
-        listener("failed");
-        serve = listener;
-        return () => undefined;
-      },
-    },
+    ),
     report(message, current) {
-      report({ id: 0, method: "shell.buildEnvironment", current, total: 1000, message, section: null, etaSeconds: null, started: false });
+      report({ current, total: 1000, message, section: null, started: false });
     },
     end(state, reason) {
       environment = { state, problem: state === "failed" ? "build" : null, ...(reason === undefined ? {} : { reason }) };
@@ -354,7 +361,7 @@ test("a build that tells nothing for too long has stalled, and a retry stops it 
   await settled();
 
   assert.equal(controller.state().environment?.state, "building");
-  assert.deepEqual(made.asked.filter((method) => method.startsWith("shell.")), ["shell.environment", "shell.buildEnvironment", "shell.stopEnvironment", "shell.buildEnvironment"]);
+  assert.deepEqual(made.asked.filter((method) => method.startsWith("shell.")), ["shell.environment", "shell.buildEnvironment", "shell.cancelled", "shell.buildEnvironment"]);
 });
 
 test("a build that fails ends the setup with its reason, and one that is stopped leaves it to be asked for again", async () => {
@@ -380,6 +387,6 @@ test("a build that fails ends the setup with its reason, and one that is stopped
   await settled();
   assert.deepEqual(viewOf(controller.state()).banner, { kind: "action", text: "Setup is needed", action: "setup", label: "Set up", waiting: false });
   assert.deepEqual([controller.state().run, controller.state().stopping], [null, false]);
-  assert.equal(made.asked.filter((method) => method === "shell.stopEnvironment").length, 1);
+  assert.equal(made.asked.filter((method) => method === "shell.cancelled").length, 1);
   assert.equal(made.asked.some((method) => method.endsWith(".fetch")), false);
 });

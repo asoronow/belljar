@@ -1,4 +1,4 @@
-import type { InvokeOutcome, Method, Params, ShellApi } from "../api.mjs";
+import type { CallMethod, InvokeOutcome, JobHandle, JobProgress, Params, RunMethod, ShellApi } from "../api.mjs";
 import {
   INITIAL_ATLASES,
   atlasRows,
@@ -31,7 +31,8 @@ import {
 
 const FETCH_METHODS = { models: "models.fetch", atlas: "atlas.fetch" } as const;
 const FETCH_ORDER: readonly FileGroup[] = ["atlas", "models"];
-const BUILD_METHOD = "shell.buildEnvironment";
+const BUILD_ENVIRONMENT = "shell.buildEnvironment";
+const NOT_MADE: InvokeOutcome = { ok: false, error: { kind: "unavailable", code: null, message: "The request could not be made" } };
 
 export interface SetupHooks {
   /** Called each time what the screen shows may have changed. */
@@ -65,16 +66,17 @@ export interface SetupController {
 
 /**
  * What the Setup screen asks of the server, and what it knows from the
- * answers. The server runs one job at a time, and a progress report names
- * its method and not its request. So one fetch is sent at a time from here:
- * the files the banner asks for first, then the atlases asked for in their
- * rows, in the order they were asked for.
+ * answers. The server runs one job at a time, so one fetch is sent at a time
+ * from here: the files the banner asks for first, then the atlases asked for
+ * in their rows, in the order they were asked for.
  */
 export function createSetupController(shell: ShellApi, hooks: SetupHooks): SetupController {
   let state: SetupState = INITIAL_SETUP;
   let atlases: AtlasesState = INITIAL_ATLASES;
   let fetching = false;
   let again = false;
+  /** The one run under way: a fetch, or the build of the environment. */
+  let running: JobHandle | null = null;
   const now = hooks.now ?? Date.now;
 
   function set(change: Partial<SetupState>): void {
@@ -88,11 +90,28 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
   }
 
   /** A request that could not even be made is answered as one the server was not there for. */
-  async function invoke(method: Method, params?: Params): Promise<InvokeOutcome> {
+  async function invoke(method: CallMethod, params?: Params): Promise<InvokeOutcome> {
     try {
       return await shell.invoke(method, params);
     } catch {
-      return { ok: false, error: { kind: "unavailable", code: null, message: "The request could not be made" } };
+      return NOT_MADE;
+    }
+  }
+
+  /** Start a run and wait for its end; `onProgress` is told each of its reports. */
+  async function runJob(method: RunMethod, params: Params | undefined, onProgress: (progress: JobProgress) => void): Promise<InvokeOutcome> {
+    let job: JobHandle | null = null;
+    try {
+      job = shell.run(method, params);
+      running = job;
+      job.onProgress(onProgress);
+      return await job.done;
+    } catch {
+      return NOT_MADE;
+    } finally {
+      if (running === job) {
+        running = null;
+      }
     }
   }
 
@@ -145,7 +164,9 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     tell({ type: "started", range });
     let end: DownloadEnd = "failed";
     try {
-      const outcome = await invoke("atlas.fetch", { age_range: range });
+      const outcome = await runJob("atlas.fetch", { age_range: range }, (progress) => {
+        tell({ type: "progress", fraction: fractionOf(progress.current, progress.total) });
+      });
       end = outcome.ok ? (fetchSucceeded(outcome.result) ? "done" : "failed") : isSuperseded(outcome) ? "stopped" : "failed";
     } finally {
       tell({ type: "ended", range, end });
@@ -163,7 +184,12 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
           continue;
         }
         set({ activity: { group, reported: false, fraction: null }, fetchQueued: false, fetchFailed: false, heard: now(), since: now(), now: now() });
-        const outcome = await invoke(FETCH_METHODS[group]);
+        const outcome = await runJob(FETCH_METHODS[group], undefined, (progress) => {
+          if (state.activity !== null) {
+            const at = now();
+            set({ activity: { group, reported: true, fraction: fractionOf(progress.current, progress.total) }, heard: at, now: at });
+          }
+        });
         if (!outcome.ok) {
           failed = !isSuperseded(outcome);
           break;
@@ -226,15 +252,24 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     return { serverReady: state.server === "ready", adult };
   }
 
-  async function askEnvironment(method: "shell.environment" | "shell.buildEnvironment"): Promise<void> {
-    const outcome = await invoke(method);
+  function environmentTold(outcome: InvokeOutcome): void {
     const told = outcome.ok ? parseEnvironment(outcome.result) : null;
     if (told !== null) {
       set({ environment: told, ...(told.state === "building" ? {} : { build: null, stopping: state.activity !== null && state.stopping }) });
     }
-    if (method !== BUILD_METHOD) {
-      return;
-    }
+  }
+
+  async function buildEnvironment(): Promise<void> {
+    environmentTold(
+      await runJob(BUILD_ENVIRONMENT, undefined, (progress) => {
+        const build = parseBuild(progress);
+        if (state.environment?.state === "building" && build !== null) {
+          const at = now();
+          const moved = build.stage !== state.build?.stage;
+          set({ build, heard: at, now: at, ...(moved ? { since: at } : {}) });
+        }
+      }),
+    );
     if (state.environment?.state !== "ready") {
       set({ run: null });
       ended();
@@ -252,7 +287,7 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     const at = now();
     if (run.includes("environment")) {
       set({ run, environment: { state: "building", problem: null }, build: null, stopping: false, fetchFailed: false, heard: at, since: at, now: at });
-      void askEnvironment(BUILD_METHOD);
+      void buildEnvironment();
     } else if (run.length > 0) {
       set({ run, fetchQueued: true, stopping: false, heard: at, since: at, now: at });
       pump();
@@ -263,23 +298,21 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
     if (state.stopping) {
       return;
     }
-    if (state.environment?.state === "building") {
+    if (state.environment?.state === "building" || state.activity !== null) {
       set({ stopping: true });
-      void invoke("shell.stopEnvironment");
-    } else if (state.activity !== null) {
-      set({ stopping: true });
-      void invoke("shell.cancel", { method: FETCH_METHODS[state.activity.group] });
+      running?.cancel();
     } else if (state.run !== null) {
       set({ run: null, fetchQueued: false });
     }
   }
 
   // A build that already runs is followed to its end: one asked for while it runs is that one.
-  void askEnvironment("shell.environment").then(() => {
+  void invoke("shell.environment").then((outcome) => {
+    environmentTold(outcome);
     if (state.environment?.state === "building") {
       const at = now();
       set({ heard: at, since: at, now: at });
-      void askEnvironment(BUILD_METHOD);
+      void buildEnvironment();
     }
   });
   shell.onServerState((server) => {
@@ -290,23 +323,6 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
       set({ run: null, fetchQueued: false });
     }
   });
-  shell.onProgress((progress) => {
-    const activity = state.activity;
-    if (progress.method === BUILD_METHOD) {
-      const build = parseBuild(progress);
-      if (state.environment?.state === "building" && build !== null) {
-        const at = now();
-        const moved = build.stage !== state.build?.stage;
-        set({ build, heard: at, now: at, ...(moved ? { since: at } : {}) });
-      }
-    } else if (activity !== null && progress.method === FETCH_METHODS[activity.group]) {
-      const at = now();
-      set({ activity: { group: activity.group, reported: true, fraction: fractionOf(progress.current, progress.total) }, heard: at, now: at });
-    } else if (activity === null && atlases.running !== null && progress.method === FETCH_METHODS.atlas) {
-      tell({ type: "progress", fraction: fractionOf(progress.current, progress.total) });
-    }
-  });
-
   return {
     state: () => state,
     atlases: () => atlases,
@@ -333,7 +349,7 @@ export function createSetupController(shell: ShellApi, hooks: SetupHooks): Setup
         tell({ type: "ask", range });
         pump();
       } else if (atlases.running?.range === range) {
-        void invoke("shell.cancel", { method: "atlas.fetch" });
+        running?.cancel();
       } else {
         tell({ type: "withdraw", range });
       }

@@ -1,0 +1,32 @@
+/* Panel */
+
+.panel {
+  border: 1px solid var(--panel-line);
+  border-radius: var(--corner);
+  background: var(--panel);
+  box-shadow: var(--raised);
+}
+
+.panel__heading {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--panel-line);
+  background: var(--band);
+  color: var(--band-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+}
+
+.panel__note {
+  margin: 0;
+  padding: 10px 16px 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.panel__note[hidden] {
+  display: none;
+}

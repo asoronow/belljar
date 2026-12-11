@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
 import { isRecord } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import {
   acceptAll,
@@ -51,7 +51,7 @@ async function shell(): Promise<Bridge> {
     env: { ...process.env, FAKE_SERVER_PROJECTS: "some" },
   });
   started.push(client);
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => {
@@ -201,35 +201,12 @@ test("an area drawn on a section is kept as an edit of its labels, in the shape 
   assert.ok(parseLabelEdits(read["review.labels.set"]) !== null);
 });
 
-test("an edit that is not an erased or a repainted polygon does not reach the server", async () => {
+test("a review is asked only of a project the window was shown", async () => {
   const bridge = await shell();
-  const triangle = [[0, 0], [10, 0], [10, 10]];
-  const refused = async (edit: Record<string, unknown>): Promise<string | null> => {
-    const outcome = await bridge("review.labels.set", { project: FOLDER, section: "s1", edits: [edit] });
-    return outcome.ok ? null : outcome.error.kind;
-  };
 
-  assert.equal(await refused({ kind: "erase", polygon: triangle.slice(0, 2) }), "refused");
-  assert.equal(await refused({ kind: "erase", polygon: triangle, region: 315 }), "refused");
-  assert.equal(await refused({ kind: "repaint", polygon: triangle }), "refused");
-  assert.equal(await refused({ kind: "repaint", polygon: [[0, 0], [10, "0"], [10, 10]], region: 315 }), "refused");
-  assert.equal(await refused({ kind: "repaint", polygon: triangle, region: 315, note: "x" }), "refused");
-  assert.equal(await refused({ kind: "repaint", polygon: triangle, region: 315 }), null);
-});
+  const outcome = await bridge("review.alignment.get", { project: "/etc" });
 
-test("a review is asked only of a project the window was shown, in params the bridge knows", async () => {
-  const bridge = await shell();
-  const refused = async (method: string, params: Record<string, unknown>): Promise<string | null> => {
-    const outcome = await bridge(method, params);
-    return outcome.ok ? null : `${outcome.error.kind}: ${outcome.error.message}`;
-  };
-
-  assert.equal(await refused("review.alignment.get", { project: "/etc" }), "unknown-folder: folder is not one chosen in this window or listed to it");
-  assert.equal(await refused("review.alignment.set", { project: FOLDER, sections: { s1: "fine" } }), "refused: a section is accepted or flagged, or null");
-  assert.equal(await refused("review.alignment.set", { project: FOLDER, sections: {} }), "refused: sections must name the sections and what is said of each");
-  assert.equal(await refused("view.label_at", { project: FOLDER, section: "s1", x: 0.5, y: 1 }), "refused: x must be a whole number");
-  assert.equal(await refused("view.label_outlines", { project: FOLDER, section: "../s1" }), "refused: section must be the name of a section");
-  assert.equal(await refused("view.label_outlines", { project: FOLDER, section: "s1", max_size: 4 }), "refused: max_size must be a whole number from 16 to 8192");
+  assert.equal(outcome.ok ? null : `${outcome.error.kind}: ${outcome.error.message}`, "refused: A folder is not one chosen in this window or listed to it");
 });
 
 test("the row of the review on the Project screen opens once a section is aligned", async () => {

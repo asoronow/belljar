@@ -1,4 +1,4 @@
-import { type InvokeOutcome, isRecord, type Method, type Params, type ShellApi, type Unsubscribe } from "../api.mjs";
+import { type InvokeOutcome, isRecord, type Params, type RunMethod, type ShellApi, type Unsubscribe } from "../api.mjs";
 
 const BUILD = "view.build_tiles";
 const STATUS = "view.tiles_status";
@@ -114,8 +114,21 @@ export function createTileKeeper(base: ShellApi): TileKeeper {
   async function build(folder: string): Promise<void> {
     const entry = of(folder);
     const asked = [...entry.wanting];
-    building = { folder, section: null };
-    const outcome = await base.invoke(BUILD, asked.length > NAMED_LIMIT ? { folder } : { folder, sections: asked });
+    const built: { readonly folder: string; section: string | null } = { folder, section: null };
+    building = built;
+    const job = base.run(BUILD, asked.length > NAMED_LIMIT ? { folder } : { folder, sections: asked });
+    job.onProgress((progress) => {
+      if (progress.section === null || progress.section === built.section) {
+        return;
+      }
+      const before = built.section;
+      built.section = progress.section;
+      // The server names a section as it takes it up, so the one named before it is done.
+      if (before !== null && entry.wanting.includes(before)) {
+        settle(folder, [before]);
+      }
+    });
+    const outcome = await job.done;
     building = null;
     for (const stem of notBuilt(outcome, asked)) {
       entry.failed.add(stem);
@@ -162,7 +175,7 @@ export function createTileKeeper(base: ShellApi): TileKeeper {
     return entry.asking;
   }
 
-  function stepEnded(method: Method, params: Params | undefined): void {
+  function stepEnded(method: RunMethod, params: Params | undefined): void {
     steps -= 1;
     const folder = params?.["project"];
     if (typeof folder === "string" && BETTER_IMAGE.includes(method)) {
@@ -175,31 +188,19 @@ export function createTileKeeper(base: ShellApi): TileKeeper {
     next();
   }
 
-  base.onProgress((progress) => {
-    if (building === null || progress.method !== BUILD || progress.section === null || progress.section === building.section) {
-      return;
-    }
-    const before = building.section;
-    building.section = progress.section;
-    // The server names a section as it takes it up, so the one named before it is done.
-    if (before !== null && of(building.folder).wanting.includes(before)) {
-      settle(building.folder, [before]);
-    }
-  });
-
   return {
     shell: {
-      invoke(method, params) {
-        const asked = base.invoke(method, params);
+      invoke: (method, params) => base.invoke(method, params),
+      run(method, params) {
+        const job = base.run(method, params);
         if (method.startsWith("pipeline.")) {
           steps += 1;
-          void asked.finally(() => {
+          void job.done.finally(() => {
             stepEnded(method, params);
           });
         }
-        return asked;
+        return job;
       },
-      onProgress: (listener) => base.onProgress(listener),
       onServerState: (listener) => base.onServerState(listener),
     },
     keep,

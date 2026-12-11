@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import type { Progress } from "../api.mjs";
-import { createBridge, type Bridge } from "../main/bridge.mjs";
+import type { Progress } from "./flow-bridge.mjs";
+import { flowBridge, type FlowBridge as Bridge } from "./flow-bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { atlasRows, atlasesAfter, INITIAL_ATLASES, parseAgeRanges } from "../renderer/atlases-model.mjs";
 import { isChanged, parseDefaults, refusalFor, resetParams, setParams } from "../renderer/defaults-model.mjs";
@@ -18,14 +18,14 @@ function shell(env: Record<string, string> = {}): { bridge: Bridge; client: RpcC
   const client = new RpcClient({ command: process.execPath, args: [FAKE_SERVER], env: { ...process.env, ...env } });
   clients.push(client);
   const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
-  const bridge = createBridge({
+  const bridge = flowBridge({
     request: (method, params, options) => client.request(method, params, options),
     cancel: (id) => client.call("cancel", { id }, { timeoutMs: 5_000 }),
     restartServer: () => undefined,
     chooseFolder: () => Promise.resolve(null),
     readTileMeta: () => Promise.resolve({ tiles: "none" as const }),
   });
+  bridge.on("progress", (told) => progress.push(told));
   client.start();
   return { bridge, client, progress };
 }
@@ -74,9 +74,9 @@ test("an atlas whose download fails answers without success, and its row offers 
 });
 
 test("a download of an atlas the window stops is answered as cancelled and leaves it missing", async () => {
-  const { bridge, client } = shell({ FAKE_SERVER_FETCH_STEP_MS: "50", FAKE_SERVER_ATLAS_PROGRESS: "1" });
+  const { bridge } = shell({ FAKE_SERVER_FETCH_STEP_MS: "50", FAKE_SERVER_ATLAS_PROGRESS: "1" });
   const first = new Promise<void>((resolve) => {
-    client.once("progress", () => {
+    bridge.once("progress", () => {
       resolve();
     });
   });

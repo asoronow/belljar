@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 
-import { isRecord, type Params, type Progress, type ServerStatus } from "../api.mjs";
+import { isRecord, type JobProgress, type Params, type ServerStatus } from "../api.mjs";
 
 export interface RpcClientOptions {
   readonly command: string;
@@ -65,6 +65,8 @@ export interface CallOptions {
    * and is given none.
    */
   readonly timeoutMs?: number;
+  /** Told each report the server sends of this request while it is not answered. */
+  readonly onProgress?: (progress: JobProgress) => void;
 }
 
 export interface RpcRequest {
@@ -77,10 +79,10 @@ interface Pending {
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly timer: NodeJS.Timeout | null;
+  readonly onProgress: ((progress: JobProgress) => void) | undefined;
 }
 
 interface RpcClientEvents {
-  progress: [progress: Progress];
   status: [status: ServerStatus];
   log: [line: string];
 }
@@ -196,7 +198,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     if (child === null || this.#stopping !== null || !child.stdin.writable) {
       return { id, result: Promise.reject(new ServerGoneError("The server is not running")) };
     }
-    const { timeoutMs } = options;
+    const { timeoutMs, onProgress } = options;
     const result = new Promise<unknown>((resolve, reject) => {
       const timer =
         timeoutMs === undefined
@@ -204,7 +206,7 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
           : setTimeout(() => {
               this.#take(id)?.reject(new RpcTimeoutError(method, timeoutMs));
             }, timeoutMs);
-      this.#pending.set(id, { method, resolve, reject, timer });
+      this.#pending.set(id, { method, resolve, reject, timer, onProgress });
     });
     const frame = params === undefined ? { jsonrpc: "2.0", id, method } : { jsonrpc: "2.0", id, method, params };
     child.stdin.write(`${JSON.stringify(frame)}\n`, (error) => {
@@ -415,14 +417,11 @@ export class RpcClient extends EventEmitter<RpcClientEvents> {
     if (typeof id !== "number" || pending === undefined || !isNumber(current) || !isNumber(total)) {
       return;
     }
-    this.emit("progress", {
-      id,
-      method: pending.method,
+    pending.onProgress?.({
       current,
       total,
       message: isString(params["message"]) ? params["message"] : "",
       section: nullable(params["section"], isString),
-      etaSeconds: nullable(params["eta_seconds"], isNumber),
       started: params["started"] === true,
     });
   }

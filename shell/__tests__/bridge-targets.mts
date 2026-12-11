@@ -1,5 +1,6 @@
-import type { FolderPurpose, InvokeOutcome, Params, RequestId } from "../api.mjs";
-import { createBridge, type Bridge, type BridgeTargets } from "../main/bridge.mjs";
+import type { FolderPurpose, InvokeOutcome, Params, ProgressFrame } from "../api.mjs";
+import type { BridgeTargets, RequestId } from "../main/bridge.mjs";
+import { flowBridge, type FlowBridge } from "./flow-bridge.mjs";
 import type { CallOptions } from "../main/rpc-client.mjs";
 import type { TileMeta } from "../main/tiles.mjs";
 
@@ -7,6 +8,8 @@ export interface Recorded {
   readonly calls: [string, Params | undefined][];
   readonly limits: Map<string, CallOptions>;
   readonly cancelled: RequestId[];
+  /** The reports sent to the window. */
+  readonly reports: ProgressFrame[];
   readonly dialogs: FolderPurpose[];
   restarts: number;
   /** What the folder dialog answers with. */
@@ -25,6 +28,7 @@ export function targets(
     calls: [],
     limits: new Map(),
     cancelled: [],
+    reports: [],
     dialogs: [],
     restarts: 0,
     chosen: null,
@@ -38,6 +42,9 @@ export function targets(
     cancel(id) {
       recorded.cancelled.push(id);
       return Promise.resolve({ cancelled: true });
+    },
+    report(frame) {
+      recorded.reports.push(frame);
     },
     restartServer() {
       recorded.restarts += 1;
@@ -56,12 +63,12 @@ export function targets(
 
 /** Carry out one request through a bridge of its own. */
 export function invoke(server: BridgeTargets, method: unknown, params: unknown): Promise<InvokeOutcome> {
-  return createBridge(server)(method, params);
+  return flowBridge(server)(method, params);
 }
 
 /** A bridge through which the user has chosen each of the folders in a dialog. */
-export async function bridgeWithChosen(server: BridgeTargets & Recorded, folders: readonly string[]): Promise<Bridge> {
-  const bridge = createBridge(server);
+export async function bridgeWithChosen(server: BridgeTargets & Recorded, folders: readonly string[]): Promise<FlowBridge> {
+  const bridge = flowBridge(server);
   const before = server.chosen;
   for (const folder of folders) {
     server.chosen = folder;

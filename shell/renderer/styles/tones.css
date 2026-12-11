@@ -1,0 +1,36 @@
+/* Tones: an element with data-tone takes its colour, tint and surface from here. */
+
+[data-tone="good"] {
+  --tone: var(--teal);
+  --tone-tint: var(--teal-tint);
+  --tone-surface: var(--teal-surface);
+  --tone-line: var(--teal-line);
+}
+
+[data-tone="warn"] {
+  --tone: var(--amber);
+  --tone-tint: var(--amber-tint);
+  --tone-surface: var(--amber-surface);
+  --tone-line: var(--amber);
+}
+
+[data-tone="fail"] {
+  --tone: var(--coral);
+  --tone-tint: var(--coral-tint);
+  --tone-surface: var(--coral-surface);
+  --tone-line: var(--coral);
+}
+
+[data-tone="run"] {
+  --tone: var(--blue);
+  --tone-tint: var(--blue-tint);
+  --tone-surface: var(--blue-surface);
+  --tone-line: var(--blue);
+}
+
+[data-tone="plain"] {
+  --tone: var(--cream);
+  --tone-tint: transparent;
+  --tone-surface: var(--panel);
+  --tone-line: var(--panel-line);
+}

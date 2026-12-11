@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import type { Progress, ServerStatus } from "../api.mjs";
+import type { JobProgress, ServerStatus } from "../api.mjs";
 import {
   RpcClient,
   RpcError,
@@ -123,18 +123,17 @@ test("an error response rejects the call with its code, message and data", async
   assert.equal(await rpc.call("ping"), "pong");
 });
 
-test("progress notifications are emitted with the method of their request, before its result", async () => {
+test("the progress of a request is told to that request, before its result", async () => {
   const rpc = client();
-  const events: (Progress | string)[] = [];
-  rpc.on("progress", (progress) => events.push(progress));
+  const events: (JobProgress | string)[] = [];
   rpc.start();
 
-  const request = rpc.request("test.progress");
+  const request = rpc.request("test.progress", undefined, { onProgress: (progress) => events.push(progress) });
   events.push(String(await request.result));
 
   assert.deepEqual(events, [
-    { id: request.id, method: "test.progress", current: 0, total: 2, message: "first", section: null, etaSeconds: null, started: false },
-    { id: request.id, method: "test.progress", current: 1, total: 2, message: "second", section: "s01", etaSeconds: 1.5, started: false },
+    { current: 0, total: 2, message: "first", section: null, started: false },
+    { current: 1, total: 2, message: "second", section: "s01", started: false },
     "done",
   ]);
 });

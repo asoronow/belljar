@@ -1,0 +1,44 @@
+/* The frame is as high as the window: the rail stays in sight, and a view that is higher
+   scrolls inside the main area. */
+.frame {
+  height: 100%;
+  display: flex;
+  background-color: var(--ground);
+  background-image:
+    linear-gradient(var(--ground-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--ground-line) 1px, transparent 1px),
+    radial-gradient(1100px 620px at 72% -8%, var(--ground-glow) 0%, transparent 70%);
+  background-size:
+    var(--grid) var(--grid),
+    var(--grid) var(--grid),
+    100% 100%;
+  background-repeat: repeat, repeat, no-repeat;
+}
+
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 28px 32px;
+  overflow-y: auto;
+  /* What a view places out of the flow scrolls with the view, and not with the page. */
+  position: relative;
+}
+
+/* The host of a hand-written screen takes no box of its own, so the screen is laid
+   out as the view itself. */
+
+.legacy-screen {
+  display: contents;
+}
+
+@media (max-width: 760px) {
+  .frame {
+    flex-direction: column;
+    height: auto;
+    min-height: 100%;
+  }
+
+  .main {
+    overflow-y: visible;
+  }
+}

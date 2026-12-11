@@ -70,7 +70,6 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   let legacy: LegacyFolders | null = null;
   let imported: { readonly folder: string; readonly left: NotImported } | null = null;
   let creating: ProgressBanner | null = null;
-  let running: "project.create" | "project.import_legacy" = "project.create";
   let stopping = false;
   let failure: string | null = null;
   let told: string | null = null;
@@ -577,9 +576,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     if (params === null || creating !== null || imported !== null || lacking) {
       return;
     }
-    running = method;
     stopping = false;
     failure = null;
+    const job = shell.run(method, params);
     creating = progressBanner({
       label: "Cancel",
       variant: "quiet",
@@ -587,13 +586,22 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
         if (!stopping) {
           stopping = true;
           creating?.update("Cancelling", null);
-          void shell.invoke("shell.cancel", { method });
+          job.cancel();
         }
       },
     });
     creating.update(creatingText(0, 0), null);
     render();
-    const outcome = await shell.invoke(method, params);
+    job.onProgress((progress) => {
+      if (creating !== null && !stopping) {
+        const text =
+          method === "project.create"
+            ? creatingText(progress.current, progress.total)
+            : importingText(progress.current, progress.total, progress.message);
+        creating.update(text, fractionOf(progress.current, progress.total));
+      }
+    });
+    const outcome = await job.done;
     creating = null;
     if (outcome.ok) {
       const made = isRecord(outcome.result) ? outcome.result["folder"] : null;
@@ -613,15 +621,6 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
 
   create.addEventListener("click", () => {
     void (editing ? save() : createProject());
-  });
-  shell.onProgress((progress) => {
-    if (creating !== null && !stopping && progress.method === running) {
-      const text =
-        running === "project.create"
-          ? creatingText(progress.current, progress.total)
-          : importingText(progress.current, progress.total, progress.message);
-      creating.update(text, fractionOf(progress.current, progress.total));
-    }
   });
   render();
 

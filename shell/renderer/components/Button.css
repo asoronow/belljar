@@ -1,0 +1,75 @@
+/* Buttons */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: var(--control);
+  padding: 0 18px;
+  border-radius: var(--corner);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button--primary {
+  border: 1px solid var(--amber);
+  background: var(--amber);
+  color: var(--on-amber);
+}
+
+.button--primary:hover {
+  border-color: var(--amber-hover);
+  background: var(--amber-hover);
+}
+
+.button--quiet {
+  border: 1px solid var(--quiet-line);
+  background: var(--quiet);
+  color: var(--cream);
+  font-weight: 500;
+}
+
+.button--quiet:hover {
+  border-color: var(--muted);
+}
+
+.button--locked {
+  border: 1px dashed var(--quiet-line);
+  background: transparent;
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  .nav__link {
+    transition:
+      background-color 120ms ease-out,
+      border-color 120ms ease-out,
+      color 120ms ease-out;
+  }
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.button--small {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.button[hidden] {
+  display: none;
+}
+
+.button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
+}

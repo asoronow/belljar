@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { isRecord, type Progress } from "../api.mjs";
+import { isRecord, type JobProgress } from "../api.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import { creatingText, notImportedOf } from "../renderer/new-project-model.mjs";
 import { parseRecent, parseSettings, parseStatus, projectMeta, rowOf } from "../renderer/projects-model.mjs";
@@ -132,18 +132,17 @@ test("the stand-in server creates a project as the real one does, frame for fram
   const read = await answers();
   const client = new RpcClient({ command: process.execPath, args: [join(import.meta.dirname, "fake-server.mjs")], env: process.env });
   started.push(client);
-  const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
+  const progress: JobProgress[] = [];
   client.start();
 
-  const created = await client.call("project.create", { folder: "/fixture/made", images: "/fixture/raw" });
+  const created = await client.call("project.create", { folder: "/fixture/made", images: "/fixture/raw" }, { onProgress: (told) => progress.push(told) });
 
   assert.deepEqual(shapeOf(created), shapeOf(read["project.create"]));
   const real = read["project.create progress"];
   assert.ok(Array.isArray(real));
   assert.deepEqual(
-    progress.map((told) => [told.current, told.total, told.section, told.etaSeconds === null]),
-    real.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"], told["eta_seconds"] === null] : null)),
+    progress.map((told) => [told.current, told.total, told.section]),
+    real.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"]] : null)),
   );
 });
 
@@ -154,10 +153,9 @@ test("the stand-in server runs a step in a project as the real one does, frame f
   started.push(client);
   client.start();
   await client.call("project.create", { folder: "/fixture/stacks", images: "/fixture/stacks-raw" });
-  const progress: Progress[] = [];
-  client.on("progress", (told) => progress.push(told));
+  const progress: JobProgress[] = [];
 
-  const ran = await client.call("pipeline.max_projection", { project: "/fixture/stacks" });
+  const ran = await client.call("pipeline.max_projection", { project: "/fixture/stacks" }, { onProgress: (told) => progress.push(told) });
   const again = await client.call("pipeline.max_projection", { project: "/fixture/stacks", sections: ["s1"] });
 
   const real = read["pipeline.max_projection in a project"];
@@ -165,8 +163,8 @@ test("the stand-in server runs a step in a project as the real one does, frame f
   const frames = read["pipeline.max_projection in a project progress"];
   assert.ok(Array.isArray(frames));
   assert.deepEqual(
-    progress.slice(0, frames.length).map((told) => [told.current, told.total, told.section, told.etaSeconds === null]),
-    frames.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"], told["eta_seconds"] === null] : null)),
+    progress.slice(0, frames.length).map((told) => [told.current, told.total, told.section]),
+    frames.map((told: unknown) => (isRecord(told) ? [told["current"], told["total"], told["section"]] : null)),
   );
   assert.ok(isRecord(again) && Array.isArray(again["sections"]));
   assert.deepEqual(again["sections"], [{ section: "s1", outcome: "skipped", reason: null, error: null }]);

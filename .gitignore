@@ -146,6 +146,9 @@ shell/**/*.mjs
 shell/**/*.cjs
 shell/renderer/generated/
 shell/renderer/app.js
+shell/renderer/app.css
+shell/renderer/__tests__/window-check.js
+shell/renderer/__tests__/window-check.css
 
 # Fetched by scripts/vendor-uv.mjs and scripts/vendor-python.mjs when the app is started or packaged
 /vendor/

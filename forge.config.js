@@ -42,6 +42,7 @@ module.exports = {
 			/^\/vendor($|\/)/,
 			/^\/docs($|\/)/,
 			/^\/shell\/__tests__($|\/)/,
+			/^\/shell\/renderer\/__tests__($|\/)/,
 			/^\/shell\/tools($|\/)/,
 			/^\/forge\.config\.js$/,
 			/^\/package-lock\.json$/,

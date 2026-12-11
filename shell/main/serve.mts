@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { CONTENT_SECURITY_POLICY, resolveAsset } from "./assets.mjs";
+import { CONTENT_SECURITY_POLICY, STYLE_NONCE_META, contentSecurityPolicy, resolveAsset } from "./assets.mjs";
 import { isTileUrl, parseTileUrl, tileFile } from "./tiles.mjs";
 
 /**
@@ -47,8 +48,25 @@ async function tileResponse(url: string, knows: (folder: string) => boolean): Pr
   return fileResponse(named === null ? null : await tileFile(named, knows), headers("image/png", { "cache-control": "no-store" }));
 }
 
+/** A page is served with a nonce made for this one load, written into it and into its policy. */
+async function pageResponse(path: string, contentType: string): Promise<Response> {
+  let page: string;
+  try {
+    page = await readFile(path, "utf8");
+  } catch {
+    return new Response(null, { status: NOT_FOUND });
+  }
+  const nonce = randomBytes(16).toString("base64");
+  return new Response(page.replace(STYLE_NONCE_META, STYLE_NONCE_META.replace('content=""', `content="${nonce}"`)), {
+    headers: headers(contentType, { "content-security-policy": contentSecurityPolicy(nonce) }),
+  });
+}
+
 function assetResponse(root: string, url: string): Promise<Response> {
   const asset = resolveAsset(root, url);
+  if (asset?.contentType.startsWith("text/html") === true) {
+    return pageResponse(asset.path, asset.contentType);
+  }
   return fileResponse(asset?.path ?? null, headers(asset?.contentType ?? "application/octet-stream"));
 }
 

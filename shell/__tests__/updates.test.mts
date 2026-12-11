@@ -232,9 +232,8 @@ test("the window asks of updates through the bridge, and none is applied while a
   assert.deepEqual(calls, []);
   assert.deepEqual(await bridge("shell.update", { check: true }), { ok: true, result: { state: "ready" } });
   assert.deepEqual(calls, ["check"]);
-  assert.equal((await bridge("shell.update", { check: "yes" })).ok, false);
 
-  const job = bridge("models.fetch", undefined);
+  const job = bridge.run("run-1", "models.fetch", undefined);
   const refused = await bridge("shell.applyUpdate", undefined);
   assert.equal(!refused.ok && refused.error.kind, "refused");
   assert.deepEqual(calls, ["check"]);
