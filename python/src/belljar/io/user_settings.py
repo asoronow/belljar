@@ -10,17 +10,8 @@ is laid over the defaults when the server starts: a setting the user never
 touched follows the default of the version that runs, whatever it was when
 the file was written.
 
-The settings kept are those of the app: of the alignment (``registration``,
-``dense_registration``, ``atlas_cut``, ``refinement``, ``align``), of the
-detection, of the atlas and of the estimate of where a section lies.
-``home_dir`` is not one: it says where the file is. Neither is what
-configures the training of a model or the generation of its training data,
-which name an experiment tracker and cloud storage and are given to the
-scripts that do those, by a configuration file.
-
-The settings of a project (pixel size, age, image type, hemispheres) are not
-kept here. They are in its ``project.json`` and are the ones that count for
-that project.
+The settings kept are those of :data:`SECTIONS`. ``home_dir`` is not one: it
+says where the file is. The settings of a project are in its ``project.json``.
 
 The file is written whole, flushed to the disk and moved into place, as
 ``project.json`` is. A problem in reading it never keeps the server from

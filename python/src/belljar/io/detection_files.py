@@ -30,13 +30,8 @@ counts a cell whose centre is off the image as outside every region. A file
 is at most 512 MiB, of at most 64 channels and 5,000,000 cells in each, and
 the name of a model is text of at most 200 characters.
 
-Every value is held to the type its key states before it is used: a number
-is a number and no text or truth value, a whole number has no fraction, and
-nothing is converted to text.
-
-JSON is chosen over a table of one row per cell because a channel without a
-cell still has to state the size of its image and the settings of its run,
-which a table of cells has no row for.
+Every value is held to the type its key states: a number is a number and no
+text or truth value, and a whole number has no fraction.
 """
 
 from __future__ import annotations

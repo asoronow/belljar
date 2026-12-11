@@ -1,20 +1,13 @@
-"""Slice position estimator using pretrained ResNet50 backbone.
+"""The networks that estimate where a section lies in the atlas, and reading an estimate.
 
-Upgraded from the custom ResNet-101 in model.py:
-- Pretrained ImageNet backbone (ResNet50) for better feature extraction
-- 9 output values (3 anchoring points x 3D coordinates) for QuickNII/QUINT
-  interoperability, following the DeepSlice approach (Nature Comms 2023)
-- MC Dropout for uncertainty estimation
-- Configurable via EstimationConfig
+A network gives either three values, the position along the anterior-posterior
+axis and two tilt angles, or nine: three 3-D vectors that define the cutting
+plane, as QuickNII and DeepSlice (Nature Communications, 2023) state it::
 
-The 9 outputs represent three 3D points that define the cutting plane:
-  [ox, oy, oz, ux, uy, uz, vx, vy, vz]
-  - o = origin point of the section in atlas space
-  - u = unit vector along the section width
-  - v = unit vector along the section height
+    [ox, oy, oz, ux, uy, uz, vx, vy, vz]
 
-These can be converted back to (z_position, x_angle, y_angle) for
-backward compatibility with v1 alignment format.
+``o`` is the origin of the section in atlas space, ``u`` the unit vector
+along its width and ``v`` the one along its height.
 """
 
 from __future__ import annotations
@@ -64,10 +57,8 @@ def gram_schmidt_6d(raw: torch.Tensor) -> torch.Tensor:
     u_raw = raw[:, :3]
     v_raw = raw[:, 3:]
 
-    # Normalize u
     u = F.normalize(u_raw, dim=-1)
 
-    # Remove the component of v along u, then normalize
     v_proj = (v_raw * u).sum(dim=-1, keepdim=True) * u
     v = F.normalize(v_raw - v_proj, dim=-1)
 
@@ -75,11 +66,7 @@ def gram_schmidt_6d(raw: torch.Tensor) -> torch.Tensor:
 
 
 class SliceEstimator(nn.Module):
-    """Pretrained ResNet50 backbone for slice position estimation.
-
-    Replaces the custom ResNet-101 TissuePredictor with a pretrained backbone.
-    Uses MC Dropout for uncertainty estimation during inference.
-    """
+    """ResNet50 with a head of anchoring vectors, and dropout for MC Dropout uncertainty."""
 
     def __init__(
         self,
@@ -96,9 +83,8 @@ class SliceEstimator(nn.Module):
             weights=models.ResNet50_Weights.IMAGENET1K_V2 if pretrained else None
         )
 
-        # Replace first conv to accept 1-channel grayscale input
         self.conv1 = nn.Conv2d(1, 64, kernel_size=7, stride=2, padding=3, bias=False)
-        # Initialize from the pretrained 3-channel weights (average across channels)
+        # One grey channel in place of three: the mean of the pretrained weights over them.
         with torch.no_grad():
             self.conv1.weight.copy_(backbone.conv1.weight.mean(dim=1, keepdim=True))
 
@@ -111,10 +97,8 @@ class SliceEstimator(nn.Module):
         self.layer4 = backbone.layer4
         self.avgpool = backbone.avgpool
 
-        # Dropout for MC Dropout uncertainty estimation
         self.dropout = nn.Dropout(p=dropout_rate)
 
-        # Prediction head: 2048 -> num_outputs
         self.fc = nn.Linear(2048, num_outputs)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -185,7 +169,6 @@ class DINOv2Estimator(nn.Module):
             pretrained=True,
             num_classes=0,
         )
-        # Freeze all backbone parameters
         for param in self.backbone.parameters():
             param.requires_grad = False
 
@@ -224,15 +207,13 @@ class DINOv2Estimator(nn.Module):
 
 
 class LegacySliceEstimator(nn.Module):
-    """Backward-compatible wrapper for v1 TissuePredictor weights.
+    """The 3-output ResNet-101 the desktop app installs as ``predictor.pt``.
 
-    Loads the original 3-output ResNet-101 model and wraps predictions
-    in the v2 interface (returning z_pos, x_angle, y_angle).
+    The layers are named as that file names them, so that its state dict loads.
     """
 
     def __init__(self) -> None:
         super().__init__()
-        # Replicate the original architecture
         self.conv1 = nn.Sequential(
             nn.Conv2d(1, 64, kernel_size=7, stride=2),
             nn.BatchNorm2d(64),
@@ -345,7 +326,6 @@ def _preprocess_image(
     Applies the configured preprocessing (CLAHE, Sobel, or none) followed
     by normalization.
     """
-    # Ensure grayscale uint8
     if image.dtype != np.uint8:
         if image.dtype == np.uint16:
             image = (image / 256).astype(np.uint8)
@@ -355,10 +335,8 @@ def _preprocess_image(
     if len(image.shape) == 3:
         image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
-    # Resize
     image = cv2.resize(image, (config.input_size, config.input_size))
 
-    # Apply configured preprocessing
     mode = config.preprocessing
     if mode == "clahe":
         from belljar.estimation.data_generation import clahe_normalize
@@ -373,7 +351,6 @@ def _preprocess_image(
         image = cv2.addWeighted(gx, 0.5, gy, 0.5, 0)
     # else: "none" — use raw grayscale
 
-    # Apply transforms
     tx = _get_transforms(config)
     return tx(image).unsqueeze(0)  # Add batch dim
 
@@ -410,19 +387,16 @@ def predict_slice_position(
     result: dict[str, Any] = {"raw_output": output.tolist()}
 
     if len(output) == 9:
-        # V2 anchoring vector format
         result["anchoring_vectors"] = {
             "ox": output[0], "oy": output[1], "oz": output[2],
             "ux": output[3], "uy": output[4], "uz": output[5],
             "vx": output[6], "vy": output[7], "vz": output[8],
         }
-        # Convert to legacy format for backward compatibility
         z_pos, x_angle, y_angle = anchoring_to_legacy(output)
         result["z_position"] = z_pos
         result["x_angle"] = x_angle
         result["y_angle"] = y_angle
     elif len(output) == 3:
-        # Legacy 3-value format (normalized)
         ap_span = DEFAULT_AP_RANGE[1] - DEFAULT_AP_RANGE[0]
         angle_span = DEFAULT_ANGLE_RANGE[1] - DEFAULT_ANGLE_RANGE[0]
         result["z_position"] = float(output[0] * ap_span + DEFAULT_AP_RANGE[0])
@@ -518,10 +492,8 @@ def anchoring_to_legacy(
     u = a[3:6]  # Width vector
     v = a[6:9]  # Height vector
 
-    # AP position from origin z-coordinate
     z_pos = o[2] * (ap_range[1] - ap_range[0]) + ap_range[0]
 
-    # Plane normal from cross product of u and v
     normal = np.cross(u, v)
     norm = np.linalg.norm(normal)
     if norm > 1e-8:
@@ -553,13 +525,10 @@ def legacy_to_anchoring(
     Returns:
         List of 9 values [ox,oy,oz, ux,uy,uz, vx,vy,vz].
     """
-    # Normalize z_position
     z_norm = (z_position - ap_range[0]) / (ap_range[1] - ap_range[0])
 
-    # Origin at center of the section plane
     o = [0.5, 0.5, z_norm]
 
-    # Compute rotation from angles
     x_rad = np.radians(x_angle)
     y_rad = np.radians(y_angle)
 

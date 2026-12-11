@@ -124,11 +124,9 @@ class DetectStep(PipelineStep[DetectParams]):
                     channel_results.append(result)
                     total_detections += result.count
 
-                # Save results
                 detections_path = output_dir / f"{file_path.stem}.{DETECTIONS_EXTENSION}"
                 write_whole(detections_path, encode_detections(channel_results))
 
-                # Optionally save visualization
                 if save_visualizations and channel_results:
                     for ch_idx, result in enumerate(channel_results):
                         if result.boxes:

@@ -1,8 +1,4 @@
-"""Image format handling utilities.
-
-Centralized image I/O supporting TIFF (8/16-bit), PNG, JPG, and
-multi-channel formats.
-"""
+"""Which image files the steps take, how a TIFF lays out its channels, and reading one as 8 bits."""
 
 from __future__ import annotations
 
@@ -143,7 +139,6 @@ def read_image(path: Path, grayscale: bool = False) -> NDArray:
 
     if ext in (".tif", ".tiff"):
         img = read_tiff(path)
-        # Handle 16-bit
         if img.dtype == np.uint16:
             img = (img / 256).astype(np.uint8)
         elif img.dtype in (np.float32, np.float64):

@@ -225,7 +225,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
         except (FileNotFoundError, RegisteredFileError) as e:
             return StepResult(success=False, errors=[str(e)])
 
-        # Load model
         estimation_config = self.config.estimation
         # The checkpoint is read into a model built with or without the layer that
         # makes the direction vectors orthogonal.
@@ -239,7 +238,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
         )
         logger.info("Model loaded from %s", model_path)
 
-        # List input images
         files = list_images(input_dir)
         if not files:
             return StepResult(
@@ -248,7 +246,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         progress.report(0, len(files), "Starting estimation")
 
-        # Run inference on each section
         predictions: list[dict[str, Any]] = []
         warnings: list[str] = []
 
@@ -281,7 +278,6 @@ class EstimateStep(PipelineStep[EstimateParams]):
 
         alignments = _alignments_for(model, predictions, use_uncertainty, params.hemisphere)
 
-        # Save output
         output_file = output_dir / "estimates.json"
         output_data = _table(
             alignments, model_path, _preprocessing_of(model, estimation_config), use_uncertainty

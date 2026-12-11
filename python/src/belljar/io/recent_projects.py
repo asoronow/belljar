@@ -9,14 +9,9 @@ A project is one entry however its folder is spelled: the folder is kept as
 its real path, with links followed, and two spellings that name the same
 folder on disk are the same project.
 
-The list is never lost to a problem in reading it. A file that is not there
-is an empty list. A file that cannot be read is left alone and nothing is
-written over it. A file that is not JSON, or holds no list, is moved aside
-under the name ``recent_projects.json.bad`` before a new list is written. An
-entry that cannot be made sense of is passed over, and the others kept.
-Fields this version does not know, in the file or in an entry, are kept as
-they are, so a list written by a newer version is read and written back
-whole.
+A file that is not there, is not JSON or holds no list is an empty list, and
+the next project recorded writes over it. A file that cannot be read is left
+alone. An entry that cannot be made sense of is passed over.
 """
 
 from __future__ import annotations
