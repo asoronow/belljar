@@ -50,7 +50,6 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
-from belljar.evaluation.measures import variance_explained
 from belljar.io.strict_json import strict
 from belljar.pipeline.progress import may_stop, stage
 from belljar.registration.atlas_cut import (
@@ -71,6 +70,7 @@ from belljar.registration.dense import (
     register_dense,
 )
 from belljar.registration.labels import dense_map, map_folding_share
+from belljar.registration.measures import variance_explained
 from belljar.registration.section_mask import isolate_section
 
 if TYPE_CHECKING:

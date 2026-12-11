@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
-from belljar.evaluation.measures import SectionMeasures, coverage, outline_dice, section_measures
-from belljar.evaluation.structures import StructureGroups
+from belljar.registration.measures import SectionMeasures, coverage, outline_dice, section_measures
 from belljar_dev.align_run import (
     GROUND_TRUTH_COLUMNS,
     SECTION_COLUMNS,

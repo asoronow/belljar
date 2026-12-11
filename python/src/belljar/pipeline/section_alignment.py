@@ -101,7 +101,7 @@ one changes its meaning or goes away.
     classical registration; null for the dense one.
 ``measures``
     The label-free measures of the final labels, as
-    :meth:`belljar.evaluation.measures.SectionMeasures.to_dict` gives them.
+    :meth:`belljar.registration.measures.SectionMeasures.to_dict` gives them.
     They are taken on the prepared tissue inside the mask ``measures_mask``
     names, for either registration. ``coverage`` is therefore the share of
     all the tissue on the image that carries a label, where
@@ -111,7 +111,7 @@ one changes its meaning or goes away.
 ``measures_mask``
     Name of the tissue mask the measures were taken inside:
     ``"tissue_reference_mask"``, the mask
-    :func:`belljar.evaluation.measures.tissue_reference_mask` thresholds
+    :func:`belljar.registration.measures.tissue_reference_mask` thresholds
     from the prepared tissue.
 ``check_folding``
     Whether the registration, or the map the labels came through, folds on
@@ -159,17 +159,17 @@ import torch
 import belljar
 from belljar.atlas.section_slice import slice_for_alignment
 from belljar.atlas.structures import colorize_annotation
-from belljar.evaluation.measures import (
-    LAYER4_SHIFTS_PERCENT,
-    section_measures,
-    tissue_reference_mask,
-)
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
 from belljar.io.atomic import part_path
 from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
 from belljar.io.strict_json import strict
 from belljar.registration.classical import register_to_atlas
 from belljar.registration.labels import sample_labels
+from belljar.registration.measures import (
+    LAYER4_SHIFTS_PERCENT,
+    section_measures,
+    tissue_reference_mask,
+)
 from belljar.registration.refine import label_refiner, sample_image
 from belljar.registration.section import align_section
 
@@ -181,12 +181,12 @@ if TYPE_CHECKING:
 
     from belljar.atlas.section_slice import AtlasSlice
     from belljar.atlas.source import AtlasSource
+    from belljar.atlas.structure_groups import StructureGroups
     from belljar.config import BelljarConfig, RegistrationConfig
-    from belljar.evaluation.measures import SectionMeasures
-    from belljar.evaluation.structures import StructureGroups
     from belljar.imaging.polarity import Polarity, PolarityDecision
     from belljar.io.verified_files import RegisteredFile
     from belljar.registration.features import FeatureExtractor
+    from belljar.registration.measures import SectionMeasures
     from belljar.registration.section import SectionAlignment
     from belljar.registration.section_mask import PointPromptPredictor
     from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
@@ -452,7 +452,7 @@ class AlignedSection:
         tissue: The prepared section image.
         registered: The labels and what came with them.
         measures: The label-free measures of the labels, inside the tissue
-            :func:`belljar.evaluation.measures.tissue_reference_mask` finds
+            :func:`belljar.registration.measures.tissue_reference_mask` finds
             on the prepared image.
         check_folding: Whether the registration folds on more of the section
             than passes unremarked; None when its folding is not measured.

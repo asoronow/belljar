@@ -112,8 +112,7 @@ import numpy as np
 import tifffile
 
 import belljar
-from belljar.evaluation.measures import SectionMeasures, section_measures, tissue_reference_mask
-from belljar.evaluation.structures import DICE_GROUP_ROOTS, LAYER_NAMES
+from belljar.atlas.structure_groups import DICE_GROUP_ROOTS, LAYER_NAMES
 from belljar.io.formats import is_tiff, list_images
 from belljar.io.strict_json import strict
 from belljar.pipeline.count import load_annotation
@@ -125,6 +124,7 @@ from belljar.pipeline.section_alignment import (
     prepare_tissue,
     section_summary,
 )
+from belljar.registration.measures import SectionMeasures, section_measures, tissue_reference_mask
 from belljar.registration.preprocessing import resize_nearest_neighbor
 from belljar_dev.metrics import (
     BRAIN_OUTLINE,
@@ -145,7 +145,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
     from belljar.imaging.polarity import Polarity
 
     BoolImage = NDArray[np.bool_]

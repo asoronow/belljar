@@ -10,7 +10,6 @@ import cv2
 import numpy as np
 import pytest
 
-from belljar.evaluation.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
 from belljar.io.detection_files import encode_detections
 from belljar.io.label_files import LabelDescription, read_label_description, read_labels
 from belljar.pipeline import section_alignment
@@ -25,6 +24,7 @@ from belljar.pipeline.section_alignment import (
 )
 from belljar.pipeline.shared_models import SharedModels
 from belljar.registration.classical import register_to_atlas
+from belljar.registration.measures import LAYER4_SHIFTS_PERCENT, SectionMeasures
 from belljar.types import DetectionResult
 from tests import alignment_synthetic as world
 from tests import registration_synthetic as synthetic

@@ -8,8 +8,8 @@ import cv2
 import numpy as np
 import pytest
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import RefinementConfig
-from belljar.evaluation.structures import StructureGroups
 from belljar.registration.refine import SectionRefiner
 from tests import registration_synthetic as synthetic
 

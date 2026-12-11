@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     import SimpleITK as sitk
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
     from belljar.registration.features import FeatureExtractor
 
     BoolImage = NDArray[np.bool_]

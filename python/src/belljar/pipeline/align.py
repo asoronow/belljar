@@ -39,8 +39,8 @@ import torch
 
 from belljar.atlas.file_provider import FileAtlasProvider
 from belljar.atlas.provider import AtlasProvider
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import ADULT
-from belljar.evaluation.structures import StructureGroups
 from belljar.io import model_files
 from belljar.io.formats import list_images, section_stem
 from belljar.io.verified_files import (

@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from belljar.evaluation._geometry import (
+from belljar.registration._geometry import (
     LabelMasks,
     cortical_borders,
     dilate,
@@ -55,12 +55,12 @@ from belljar.evaluation._geometry import (
     distance_to,
     require_images,
 )
-from belljar.evaluation._plain import plain_fields
+from belljar.registration._plain import plain_fields
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
 
     BoolImage = NDArray[np.bool_]
     FloatImage = NDArray[np.float32]

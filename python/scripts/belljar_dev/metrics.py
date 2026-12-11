@@ -29,22 +29,22 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from belljar.evaluation._geometry import (
+from belljar.atlas.structure_groups import LAYER_NAMES
+from belljar.registration._geometry import (
     LabelMasks,
     cortical_borders,
     dilate,
     distance_to,
     require_images,
 )
-from belljar.evaluation._plain import plain_fields, plain_number
-from belljar.evaluation.structures import LAYER_NAMES
+from belljar.registration._plain import plain_fields, plain_number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
 
     BoolImage = NDArray[np.bool_]
     LabelImage = NDArray[np.integer]

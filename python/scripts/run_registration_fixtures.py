@@ -116,8 +116,8 @@ from pydantic import ValidationError
 
 import belljar
 from belljar.atlas.factory import create_atlas_provider
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
-from belljar.evaluation.structures import StructureGroups
 from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import load_annotation
