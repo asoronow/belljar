@@ -14,6 +14,7 @@ import numpy as np
 import tifffile as tiff
 import torch
 from sahi import AutoDetectionModel
+from sahi.postprocess.backends import set_postprocess_backend
 from sahi.predict import get_sliced_prediction
 from skimage.exposure import equalize_adapthist
 
@@ -30,6 +31,10 @@ if TYPE_CHECKING:
     from belljar.config import DetectionConfig
 
 logger = logging.getLogger(__name__)
+
+# Left to itself sahi merges on the GPU where there is one and on the CPU elsewhere; one
+# backend keeps the merged boxes the same on every machine.
+set_postprocess_backend("numpy")
 
 
 def _normalize_image(img: NDArray) -> NDArray:
@@ -97,6 +102,11 @@ def detect_neurons(
         slice_width=config.tile_size,
         overlap_height_ratio=config.overlap_ratio,
         overlap_width_ratio=config.overlap_ratio,
+        postprocess_type="GREEDYNMM",
+        postprocess_match_metric="IOS",
+        postprocess_match_threshold=0.5,
+        # Without this sahi swaps the merge for NMS when the confidence threshold is under 0.1.
+        force_postprocess_type=True,
     )
 
     filtered = screen_predictions(
