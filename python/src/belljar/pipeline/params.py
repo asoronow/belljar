@@ -37,9 +37,8 @@ COLOCALIZATION_THRESHOLDS: dict[ColocalizationMethod, float] = {
 """The threshold of each rule that has one, when a request gives none.
 
 Micrometres between the centres for ``centroid_distance``; the overlap of the
-boxes over the area both cover for ``iou``, the value of earlier versions.
-That overlap says nothing of a distance without the size of the
-boxes, so the distance is not derived from it.
+boxes over the area both cover for ``iou``. That overlap says nothing of a
+distance without the size of the boxes, so the distance is not derived from it.
 """
 
 IOU_THRESHOLD_FLOOR = 0.05
