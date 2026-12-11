@@ -40,7 +40,9 @@ if (kept !== VERSION) {
   try {
     await writeFile(join(work, asset.file), archive);
     await mkdir(join(work, "out"));
-    execFileSync("tar", ["-xf", join(work, asset.file), "-C", join(work, "out")]);
+    // Named in full on Windows, where a tar earlier on the path may be one that reads no zip.
+    const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+    execFileSync(tar, ["-xf", join(work, asset.file), "-C", join(work, "out")]);
     const found = (await readdir(join(work, "out"), { recursive: true })).find((entry) => entry === binary || entry.endsWith(`/${binary}`) || entry.endsWith(`\\${binary}`));
     if (found === undefined) {
       throw new Error(`${asset.file} holds no ${binary}`);
