@@ -1,14 +1,12 @@
 """Where the sections of a project lie in the atlas, as estimated and as corrected by hand.
 
-The positions are those of the files the estimate step writes for a project
-and the align step reads: one ``estimates/<stem>.json`` for each section,
-holding its ``alignment`` and the ``positions_atlas`` its plane counts. A
-correction is written into the file of its section, so that the next
-alignment of that section uses it, and ``estimates/estimates.json``, the
-table of all of them, is written again from the same positions.
-``estimates/review.json`` says which sections were corrected, which were
-accepted, corrected or as estimated, and when the positions were last saved
-from a review.
+This module owns the ``estimates`` folder of a project. It holds one
+``<stem>.json`` for each section, with its ``alignment`` and the
+``positions_atlas`` its plane counts, which the align step reads;
+``estimates.json``, the table of all of them; and ``review.json``, which
+says which sections a review corrected and which it accepted, and when the
+positions were last saved from one. A correction is written into the file
+of its section, so that the next alignment of that section uses it.
 """
 
 from __future__ import annotations
@@ -23,10 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from belljar.io.atomic import write_json
 from belljar.io.project import Project, ProjectError
-from belljar.pipeline.project_run import estimate_file
 from belljar.types import ADULT_POSITION_ATLAS, PositionAtlas, SliceAlignment
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
 ANGLE_LIMIT_DEGREES = 30.0
@@ -49,6 +47,11 @@ class SectionPosition(BaseModel):
     region: Literal["A", "C", "NC"]
 
 
+def estimate_file(project: Project, stem: str) -> Path:
+    """Return where the position of one section is kept."""
+    return project.folder / "estimates" / f"{stem}.json"
+
+
 def _table_file(project: Project) -> Path:
     return project.folder / "estimates" / "estimates.json"
 
@@ -62,11 +65,8 @@ def _json(path: Path) -> Any:
         return json.load(file)
 
 
-def _read(
-    project: Project,
-) -> tuple[dict[str, dict[str, Any]], list[SliceAlignment], PositionAtlas]:
-    """The file of each estimated section, the alignments in project order, and their atlas."""
-    files: dict[str, dict[str, Any]] = {}
+def _read(project: Project) -> tuple[list[SliceAlignment], PositionAtlas]:
+    """Read the alignments of the estimated sections, in project order, and their atlas."""
     alignments: list[SliceAlignment] = []
     atlas: PositionAtlas | None = None
     for section in project.state.sections:
@@ -96,11 +96,10 @@ def _read(
                 f"{path} counts its planes in another atlas than the sections before it"
             )
         atlas = of_file
-        files[section.stem] = data
         alignments.append(alignment)
     if atlas is None:
         raise ProjectError("The positions of this project have not been estimated")
-    return files, alignments, atlas
+    return alignments, atlas
 
 
 def _review(project: Project) -> dict[str, Any] | None:
@@ -143,8 +142,103 @@ def _answer(
     }
 
 
+def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
+    """Return the alignment of each section a review corrected or accepted, as its file holds it."""
+    review = _review(project)
+    held: dict[str, dict[str, Any]] = {}
+    for stem in sorted(_named(review, "edited") | _named(review, "accepted")):
+        try:
+            alignment = _json(estimate_file(project, stem))["alignment"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(alignment, dict):
+            held[stem] = alignment
+    return held
+
+
+def write_estimates(
+    project: Project,
+    alignments: Sequence[Mapping[str, Any]],
+    atlas: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    only: Collection[str] | None = None,
+    default: Callable[[Any], Any] | None = None,
+) -> Path:
+    """Write the file of each section and the table of all of them.
+
+    A position that is not a number is written as NaN and read back as one.
+
+    Args:
+        project: The project.
+        alignments: The alignment of every section that has one, as the
+            fields of `belljar.types.SliceAlignment`.
+        atlas: The atlas whose planes the positions count, as the fields of
+            `belljar.types.PositionAtlas`.
+        metadata: What the table says of how the positions were made; what
+            the table in place says when None.
+        only: The sections whose own file is written; all of them when
+            None. The align step takes a section up again when its file
+            changes, so a file that would hold what it holds is left alone.
+        default: Converts a value JSON has no form for.
+
+    Returns:
+        The path of the table.
+    """
+    table_file = _table_file(project)
+    if metadata is None:
+        try:
+            metadata = _json(table_file).get("metadata")
+        except (OSError, ValueError, AttributeError):
+            metadata = None
+    for alignment in alignments:
+        stem = alignment["section_name"]
+        if only is None or stem in only:
+            write_json(
+                estimate_file(project, stem),
+                {"alignment": alignment, "positions_atlas": atlas},
+                default=default,
+                allow_nan=True,
+            )
+    return write_estimates_table(table_file, alignments, atlas, metadata, default=default)
+
+
+def write_estimates_table(
+    table_file: Path,
+    alignments: Sequence[Mapping[str, Any]],
+    atlas: Mapping[str, Any],
+    metadata: Mapping[str, Any] | None = None,
+    *,
+    default: Callable[[Any], Any] | None = None,
+) -> Path:
+    """Write the table of the positions of a set of sections, as ``estimates.json`` holds it.
+
+    A position that is not a number is written as NaN and read back as one.
+
+    Args:
+        table_file: Where the table goes; its directory is made when it is
+            not there.
+        alignments: The alignment of every section that has one, as the
+            fields of `belljar.types.SliceAlignment`.
+        atlas: The atlas whose planes the positions count, as the fields of
+            `belljar.types.PositionAtlas`.
+        metadata: What the table says of how the positions were made; left
+            out when None.
+        default: Converts a value JSON has no form for.
+
+    Returns:
+        ``table_file``.
+    """
+    table_file.parent.mkdir(parents=True, exist_ok=True)
+    table = {"alignments": list(alignments), "positions_atlas": atlas}
+    if metadata is not None:
+        table["metadata"] = metadata
+    write_json(table_file, table, default=default, allow_nan=True)
+    return table_file
+
+
 def accepted_positions(project: Project) -> list[str]:
-    """The sections whose position a review accepted, by the marks alone."""
+    """Return the sections whose position a review accepted, by the marks alone."""
     review = _review(project)
     accepted = _named(review, "accepted") | _named(review, "edited")
     return [
@@ -157,7 +251,7 @@ def accepted_positions(project: Project) -> list[str]:
 
 
 def partial_regions(project: Project) -> dict[str, str]:
-    """The region of each estimated section that shows less than its whole slice."""
+    """Return the region of each estimated section that shows less than its whole slice."""
     regions: dict[str, str] = {}
     for section in project.state.sections:
         try:
@@ -170,7 +264,7 @@ def partial_regions(project: Project) -> dict[str, str]:
 
 
 def get_positions(project: Project) -> dict[str, Any]:
-    """The position of every section that has one, in the order of the project.
+    """Return the position of every section that has one, in the order of the project.
 
     Returns:
         ``sections``, each with its plane ``ap``, its angles in degrees,
@@ -187,7 +281,7 @@ def get_positions(project: Project) -> dict[str, Any]:
     Raises:
         ProjectError: If there are no estimates, or they cannot be read.
     """
-    _files, alignments, atlas = _read(project)
+    alignments, atlas = _read(project)
     return _answer(alignments, atlas, _review(project))
 
 
@@ -206,7 +300,7 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
         ProjectError: If a section is named twice or has no estimate, or a
             position or an angle is out of range; nothing is written then.
     """
-    files, alignments, atlas = _read(project)
+    alignments, atlas = _read(project)
     by_stem = {alignment.section_name: alignment for alignment in alignments}
     seen: set[str] = set()
     for position in positions:
@@ -244,18 +338,11 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
         if moved or (alignment.linked, alignment.region) != stated_apart:
             alignment.linked, alignment.region = stated_apart
             changed.append(alignment)
-    for alignment in changed:
-        stem = alignment.section_name
-        write_json(estimate_file(project, stem), {**files[stem], "alignment": asdict(alignment)})
-    try:
-        table = _json(_table_file(project))
-    except (OSError, ValueError):
-        table = None
-    if not isinstance(table, dict):
-        table = {"positions_atlas": asdict(atlas)}
-    write_json(
-        _table_file(project),
-        {**table, "alignments": [asdict(alignment) for alignment in alignments]},
+    write_estimates(
+        project,
+        [asdict(alignment) for alignment in alignments],
+        asdict(atlas),
+        only={alignment.section_name for alignment in changed},
     )
     review = {
         "edited": sorted(edited),

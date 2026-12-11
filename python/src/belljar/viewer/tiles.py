@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
-from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
+from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, axis_roles, is_tiff
 from belljar.io.tiff_files import read_tiff, tiff_header
 from belljar.viewer.tile_status import (
     META_FILE,
@@ -100,7 +100,7 @@ _STRIP_ROWS = 256
 
 
 def level_sizes(width: int, height: int) -> list[tuple[int, int]]:
-    """The width and height of every level of an image, level 0 first."""
+    """Return the width and height of every level of an image, level 0 first."""
     sizes = [(width, height)]
     while max(sizes[-1]) > TILE_SIZE:
         last_width, last_height = sizes[-1]
@@ -133,7 +133,7 @@ def read_channels(path: Path) -> list[NDArray[Any]]:
 
 
 def _read_tiff(path: Path) -> NDArray[Any]:
-    """The channels of a TIFF, as an array with the channels along its first axis."""
+    """Return the channels of a TIFF, as an array with the channels along its first axis."""
     header = tiff_header(path)
     axes = header.axes
     if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
@@ -148,16 +148,15 @@ def _read_tiff(path: Path) -> NDArray[Any]:
         )
     image = read_tiff(path)
 
-    if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
-        channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
-        stack = tuple(
-            index for index, axis in enumerate(axes) if axis not in ("Y", "X", channel_axis)
-        )
+    roles = axis_roles(axes)
+    if roles is not None:
+        channel_axis, stack = roles
         if stack:
             image = image.max(axis=stack)
-        kept = [axis for axis in axes if axis in ("Y", "X", channel_axis)]
-        order = [kept.index(axis) for axis in (channel_axis, "Y", "X") if axis is not None]
-        image = image.transpose(order)
+        kept = [index for index in range(len(axes)) if index not in stack]
+        named = [axes[index] for index in kept]
+        first = () if channel_axis is None else (kept.index(channel_axis),)
+        image = image.transpose(*first, named.index("Y"), named.index("X"))
         if channel_axis is None:
             image = image[None]
     elif image.ndim == 2:
@@ -191,7 +190,7 @@ def _read_colour(path: Path) -> NDArray[Any]:
 
 
 def display_range(channel: NDArray[Any]) -> tuple[float, float]:
-    """The values of a channel shown as black and as white.
+    """Return the values of a channel shown as black and as white.
 
     Returns:
         The 0.5 and the 99.8 percentile of the pixels that are not zero, of

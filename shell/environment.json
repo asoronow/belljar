@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "1",
+  "version": "2",
   "published": true,
   "platforms": {
     "darwin-arm64": {
@@ -11,7 +11,7 @@
       "locks": {
         "default": {
           "file": "default.txt",
-          "sha256": "794ce0dcabd40869bf24537743a9d30c96d0b1bf9b472d9c038f204d8206f905",
+          "sha256": "68541f5e3769a7f0840a769d7b7b0b1492101e3e049ac6c8eedc8078c3dd8619",
           "index": null
         }
       }
@@ -24,7 +24,7 @@
       "locks": {
         "default": {
           "file": "default.txt",
-          "sha256": "794ce0dcabd40869bf24537743a9d30c96d0b1bf9b472d9c038f204d8206f905",
+          "sha256": "68541f5e3769a7f0840a769d7b7b0b1492101e3e049ac6c8eedc8078c3dd8619",
           "index": null
         }
       }
@@ -37,7 +37,7 @@
       "locks": {
         "default": {
           "file": "default.txt",
-          "sha256": "794ce0dcabd40869bf24537743a9d30c96d0b1bf9b472d9c038f204d8206f905",
+          "sha256": "68541f5e3769a7f0840a769d7b7b0b1492101e3e049ac6c8eedc8078c3dd8619",
           "index": null
         }
       }
@@ -50,12 +50,12 @@
       "locks": {
         "default": {
           "file": "default.txt",
-          "sha256": "794ce0dcabd40869bf24537743a9d30c96d0b1bf9b472d9c038f204d8206f905",
+          "sha256": "68541f5e3769a7f0840a769d7b7b0b1492101e3e049ac6c8eedc8078c3dd8619",
           "index": null
         },
         "cuda": {
           "file": "cuda-windows.txt",
-          "sha256": "f6689055499b6cf3405a2fa2770b6a567b48f891be559091be85730c07bb5b44",
+          "sha256": "e8d1404daefa65736f4380566ab8c76831ef0138c672816fbab14ed3bc865fda",
           "index": "https://download.pytorch.org/whl/cu132"
         }
       }

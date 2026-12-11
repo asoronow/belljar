@@ -18,7 +18,7 @@ magnified, so that the same model describes it several times more finely.
               where tiles meet.
     cortex    The result is faded to zero over the cortex and a margin around
               it, and smoothed. The cortex is left to
-              :mod:`belljar.registration.refine_laminar`, which moves it
+              `belljar.registration.refine_laminar`, which moves it
               along its depth alone.
 
 The result is a residual in section pixels, x before y: a registration
@@ -28,20 +28,19 @@ refined by a residual ``r`` sends the section pixel ``p`` to where it sent
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple, Protocol
+from typing import TYPE_CHECKING, NamedTuple
 
 import cv2
 import numpy as np
 from torch.nn import functional
 
 from belljar.config import RefinementConfig
-from belljar.registration._section_grid import require_section_grid
-from belljar.registration.dense import CONTRAST_CLIP_LIMIT, CONTRAST_TILES
+from belljar.registration._images import contrast_enhanced, disc
 from belljar.registration.features import reduce_pair
 from belljar.registration.field import covers_feature_grid, optimise_field
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     import torch
     from numpy.typing import NDArray
@@ -50,10 +49,10 @@ if TYPE_CHECKING:
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
+    TilePairFeatures = Callable[[GreyImage, GreyImage], tuple[torch.Tensor, torch.Tensor]]
 
 __all__ = [
     "TileBox",
-    "TilePairFeatures",
     "blend_tiles",
     "fit_tile",
     "magnified_pair_features",
@@ -84,26 +83,6 @@ class TileBox(NamedTuple):
     def shape(self) -> tuple[int, int]:
         """Height and width of the tile."""
         return self.bottom - self.top, self.right - self.left
-
-
-class TilePairFeatures(Protocol):
-    """Describes a section tile and the atlas tile under it by comparable features."""
-
-    def __call__(
-        self, tissue_tile: GreyImage, atlas_tile: GreyImage
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Take the features of both tiles and reduce them together.
-
-        Args:
-            tissue_tile: Tile of the contrast-enhanced section image.
-            atlas_tile: The same tile of the atlas image on the section grid.
-
-        Returns:
-            The feature maps of the section tile and of the atlas tile, each
-            of shape (1, channels, rows, columns) with unit vectors, as
-            :func:`belljar.registration.features.reduce_pair` returns them.
-        """
-        ...
 
 
 def magnified_pair_features(
@@ -202,7 +181,7 @@ def fit_tile(
 ) -> torch.Tensor:
     """Fit the displacement inside one tile at which the atlas features match the section's.
 
-    The fit is that of :func:`belljar.registration.field.optimise_field`, on
+    The fit is that of `belljar.registration.field.optimise_field`, on
     the control grids, steps and weights the settings give for a tile.
 
     Args:
@@ -219,7 +198,7 @@ def fit_tile(
 
     Raises:
         ValueError: If the tissue mask reaches no cell of the feature grid:
-            :func:`belljar.registration.field.covers_feature_grid` tells
+            `belljar.registration.field.covers_feature_grid` tells
             beforehand.
     """
     if settings is None:
@@ -245,12 +224,12 @@ def blend_tiles(
     Each control-point field is interpolated bicubically to the pixels of its
     tile and scaled to pixels, one normalised unit being half the tile's
     extent between its first and last pixel centre. Where tiles overlap, a
-    pixel takes their average weighted by :func:`tile_window`.
+    pixel takes their average weighted by `tile_window`.
 
     Args:
         shape: Shape of the image.
         tiles: Each fitted tile with its control-point displacements, of
-            shape (1, 2, points, points), as :func:`fit_tile` returns them.
+            shape (1, 2, points, points), as `fit_tile` returns them.
 
     Returns:
         Array of shape (height, width, 2): the x and y displacement of each
@@ -297,8 +276,7 @@ def spare_cortex(
         it.
     """
     cortex = np.isin(labels_on_section, isocortex_ids).astype(np.uint8)
-    reach = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (growth_px, growth_px))
-    grown = cv2.dilate(cortex, reach).astype(np.float32)
+    grown = cv2.dilate(cortex, disc(growth_px)).astype(np.float32)
     return residual * (1 - cv2.GaussianBlur(grown, (0, 0), fade_sigma)[..., None])
 
 
@@ -327,7 +305,7 @@ def tile_residual(
             registration.
         tissue_mask: The section's solid tissue.
         pair_features: Gives the reduced features of a section tile and an
-            atlas tile; :func:`magnified_pair_features` builds it from a
+            atlas tile; `magnified_pair_features` builds it from a
             feature extractor.
         isocortex_ids: Structure ids of the isocortex and everything in it.
         settings: Refinement settings; the defaults when omitted.
@@ -342,11 +320,8 @@ def tile_residual(
     """
     if settings is None:
         settings = RefinementConfig()
-    require_section_grid(tissue, atlas_on_section, labels_on_section, tissue_mask)
     shape = (tissue.shape[0], tissue.shape[1])
-    contrast_tissue = np.asarray(
-        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
-    )
+    contrast_tissue = contrast_enhanced(tissue)
     atlas_mask = labels_on_section > 0
     side = max(int(round(settings.tile_side_share * max(shape))), 1)
 

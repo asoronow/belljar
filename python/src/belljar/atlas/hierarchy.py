@@ -1,7 +1,7 @@
 """The regions of an atlas as a tree, for counts that are added up along it.
 
 A structure map gives every region the ids from the root of the atlas down to
-the region itself. :class:`RegionHierarchy` reads the tree off those paths:
+the region itself. `RegionHierarchy` reads the tree off those paths:
 which regions a label counts for, how deep each region lies and which of them
 have nothing below them.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from belljar.atlas.source import LOST_IN_WARP_ID
+from belljar.atlas.source import LOST_IN_WARP_ID, id_path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -58,10 +58,10 @@ class RegionHierarchy:
 
     Args:
         structure_map: Structure id -> entry with ``name``, ``acronym`` and
-            ``id_path``, as :attr:`belljar.atlas.source.AtlasSource.structure_map`
+            ``id_path``, as `belljar.atlas.source.AtlasSource.structure_map`
             gives it.
         include_layers: Whether layers are regions of their own. When False,
-            a region that :func:`is_layer` is reported under the nearest
+            a region that `is_layer` is reported under the nearest
             region above it that is not a layer; a layer with no such region
             above it stays a region.
     """
@@ -75,7 +75,7 @@ class RegionHierarchy:
             if int(structure_id) != LOST_IN_WARP_ID
         }
         id_paths = {
-            structure_id: tuple(int(part) for part in str(entry["id_path"]).split("/") if part)
+            structure_id: id_path(entry)
             for structure_id, entry in entries.items()
         }
         ancestors = {

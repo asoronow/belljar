@@ -11,6 +11,7 @@ import SimpleITK as sitk
 import torch
 from torch.nn import functional
 
+from belljar.config import DenseRegistrationConfig
 from belljar.registration.features import reduce_pair
 from belljar.registration.field import optimise_field
 from belljar.registration.labels import (
@@ -47,6 +48,15 @@ FULL = np.ones((ROWS, COLUMNS), bool)
 
 CELL = 2 / (COLUMNS - 1)
 THIRD_OF_A_CELL = CELL / 3
+
+_SETTINGS = DenseRegistrationConfig()
+FIT = {
+    "grids": _SETTINGS.control_grids,
+    "iterations": _SETTINGS.field_iterations,
+    "bending_weight": _SETTINGS.bending_weight,
+    "outline_weight": _SETTINGS.outline_weight,
+    "learning_rate": _SETTINGS.field_learning_rate,
+}
 
 
 def _positions(rows: int = ROWS, columns: int = COLUMNS) -> torch.Tensor:
@@ -89,7 +99,7 @@ def test_known_smooth_displacement_is_recovered() -> None:
     atlas = _pattern(positions)
     tissue = _pattern(positions + true)
 
-    field = optimise_field(tissue, atlas, FULL, FULL, outline_weight=0.0)
+    field = optimise_field(tissue, atlas, FULL, FULL, **{**FIT, "outline_weight": 0.0})
 
     assert field.shape == (1, 2, 17, 17)
     assert not field.requires_grad
@@ -101,7 +111,7 @@ def test_known_smooth_displacement_is_recovered() -> None:
 def test_identical_feature_maps_need_no_displacement() -> None:
     features = _pattern(_positions())
 
-    field = optimise_field(features, features, FULL, FULL)
+    field = optimise_field(features, features, FULL, FULL, **FIT)
 
     assert field.abs().max() < CELL / 10
 
@@ -198,55 +208,3 @@ def test_sampling_rounds_to_the_nearest_atlas_pixel_and_zeroes_what_falls_outsid
     sampled = sample_labels(labels, positions)
 
     np.testing.assert_array_equal(sampled, [[11, 23, 23], [0, 0, 0]])
-
-
-def _blob_image(size: int) -> np.ndarray:
-    """Blurred discs of varying intensity, enough structure to anchor registration."""
-    import cv2
-
-    yy, xx = np.mgrid[0:size, 0:size]
-    image = np.zeros((size, size), dtype=np.float32)
-    scale = size / 128
-    for cx, cy, radius, value in [
-        (64, 64, 30, 200),
-        (50, 60, 8, 60),
-        (78, 70, 6, 120),
-        (64, 40, 5, 250),
-        (40, 80, 7, 180),
-    ]:
-        disc = (xx - cx * scale) ** 2 + (yy - cy * scale) ** 2 < (radius * scale) ** 2
-        image[disc] = value
-    return cv2.GaussianBlur(image, (5, 5), 1.5)
-
-
-def _shift(image: np.ndarray, dx: int, dy: int) -> np.ndarray:
-    shifted = np.zeros_like(image)
-    h, w = image.shape
-    shifted[dy:, dx:] = image[: h - dy, : w - dx]
-    return shifted
-
-
-class TestMultimodalRegistrationKnownAnswer:
-    """The rigid stage must recover a known translation."""
-
-    @pytest.mark.parametrize("dx,dy", [(10, 0), (6, -8)])
-    def test_recovers_translation(self, dx: int, dy: int) -> None:
-        import SimpleITK as sitk
-
-        from belljar.config import RegistrationConfig
-        from belljar.registration.classical import multimodal_registration
-
-        array = _blob_image(128)
-        moving = _shift(array, max(dx, 0), max(dy, 0))
-        fixed_array = _shift(array, max(-dx, 0), max(-dy, 0))
-        fixed = sitk.GetImageFromArray(fixed_array)
-        moving_image = sitk.GetImageFromArray(moving)
-
-        config = RegistrationConfig(bspline_iterations=5)
-        composite = multimodal_registration(fixed, moving_image, config)
-
-        rigid = sitk.Euler2DTransform(composite.GetNthTransform(0).Downcast())
-        tx, ty = rigid.GetTranslation()
-        assert tx == pytest.approx(dx, abs=1.0)
-        assert ty == pytest.approx(dy, abs=1.0)
-        assert abs(rigid.GetAngle()) < np.radians(1.0)

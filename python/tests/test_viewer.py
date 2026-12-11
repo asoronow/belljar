@@ -17,6 +17,7 @@ from PIL import Image
 
 from belljar.atlas import factory
 from belljar.atlas.section_slice import slice_for_alignment
+from belljar.atlas.source import loaded_once
 from belljar.config import BelljarConfig
 from belljar.io.project import Project
 from belljar.pipeline.align import AlignStep
@@ -56,16 +57,13 @@ class CountingAtlas(ArrayAtlas):
         self.loads = 0
         self.loading = threading.Event()
         self.made: list[BelljarConfig] = []
-        self._loaded: NDArray[Any] | None = None
 
-    @property
+    @loaded_once
     def annotation(self) -> NDArray[Any]:
-        if self._loaded is None:
-            self.loads += 1
-            self.loading.set()
-            time.sleep(0.2)
-            self._loaded = self._annotation
-        return self._loaded
+        self.loads += 1
+        self.loading.set()
+        time.sleep(0.2)
+        return self._annotation
 
 
 @pytest.fixture
@@ -309,21 +307,19 @@ class TestAtlasThroughTheServer:
     ) -> None:
         read: list[Any] = []
 
-        def run(step: AlignStep, progress: object, params: object) -> StepResult:
+        def run(step: AlignStep, progress: object, params: object, run: object) -> StepResult:
             read.append(step.atlas_provider)
             read.append(step.atlas_provider.annotation)
             return StepResult(success=True)
 
         monkeypatch.setattr(AlignStep, "run", run)
-        (tmp_path / "in").mkdir()
+        image = tmp_path / "s1.png"
+        Image.fromarray(np.zeros((6, 8), dtype=np.uint8)).save(image)
+        Project.create(tmp_path / "brain", [image])
+        placed = {"section_name": "s1", "ap_position": 50, "x_angle": 0, "y_angle": 0}
 
         job = client.request(
-            "pipeline.align",
-            {
-                "input_dir": str(tmp_path / "in"),
-                "output_dir": str(tmp_path / "out"),
-                "alignments": [],
-            },
+            "pipeline.align", {"project": str(tmp_path / "brain"), "alignments": [placed]}
         )
         assert atlas.loading.wait(TIME_LIMIT)
         view = client.request("view.atlas_slice", {"ap": 50, "angle_x": 0, "angle_y": 0})

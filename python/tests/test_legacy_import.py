@@ -20,7 +20,7 @@ from belljar.io.project import Project, ProjectSettings
 from belljar.pipeline.legacy_import import REPORT_FILE, LegacySources, import_legacy
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import plan
-from belljar.pipeline.steps import project_params_model
+from belljar.pipeline.steps import params_model
 from tests.project_images import write_png, write_tiff
 
 WIDTH, HEIGHT = 40, 32
@@ -111,7 +111,7 @@ def _import(tmp_path: Path, sources: LegacySources, progress: Any = None) -> tup
 
 
 def _planned(project: Project, step: str) -> list[str]:
-    params = project_params_model(step).model_validate({"project": project.folder})
+    params = params_model(step).model_validate({"project": project.folder})
     return [planned.stem for planned in plan(step, project, BelljarConfig(), params).planned]
 
 

@@ -3,9 +3,7 @@
     tissue    The image is read as it is stored, its polarity is decided, and
               it is reduced to 8-bit grayscale with bright tissue.
     slice     The atlas is cut along the plane the alignment states.
-    register  By the registrar of the run: the dense registration, or the
-              classical one when the weights of the dense one could not be
-              had.
+    register  By the dense registration of the run.
     measure   The label-free measures of the labels on the prepared tissue,
               and from them whether the section wants looking at. They are
               taken inside a tissue mask thresholded from the image, which
@@ -13,14 +11,13 @@
               registration made: where the registration missed a piece, its
               own mask misses it too, and the two would agree that nothing
               is wrong.
-    write     The files below, each named by its section.
+    write     The two files below, each named by its section.
 
-The files of a section are all there and all of one run, or none is there.
-Whatever an earlier run left of a section is removed before the section is
-aligned. Each file is then written under its name followed by ``.part`` and
-moved into place once all are written, the labels last, so that labels in
-the output directory mean the rest of the section is beside them. A section
-that fails at any point leaves no file behind.
+The files of a section are both there and of one run, or neither is there.
+Each is written under its name followed by ``.part`` and moved into place,
+the labels last, so that labels in the output directory mean the report is
+beside them. A section that fails leaves no file behind, and what an
+earlier version left of it under other names is removed with them.
 
 Files
 -----
@@ -29,21 +26,7 @@ Files
     tiled and compressed TIFF that names its atlas, the size of the image,
     the hemisphere and, when it was given, the size of a pixel. A second
     image in it holds the side of the atlas each pixel maps to.
-    :mod:`belljar.io.label_files` describes it.
-``Atlas_<section>.png``
-    The atlas reference slice laid on the image as the labels were: for the
-    dense registration through its final map, so that the two match pixel
-    for pixel.
-``Label_<section>.png``
-    The labels in the colours of the atlas.
-``Composite_<section>.png``
-    The image as it is stored, in grey, with the coloured labels laid over
-    it: a brightfield section keeps its dark tissue on a bright slide.
-``Masks_<section>.npz``
-    Boolean images on the grid of the image: ``outline``, the section as it
-    was found on the slide; ``tissue``, its solid tissue; ``gaps``, its tears
-    and holes. With ``cut``, on the grid of the atlas slice, when the atlas
-    was cut. Written for the dense registration only.
+    `belljar.io.label_files` describes it.
 ``Report_<section>.json``
     What was done to the section and how it came out, as strict JSON.
 
@@ -54,69 +37,57 @@ no number is NaN or infinite. Keys may be added; ``schema`` is raised when
 one changes its meaning or goes away.
 
 ``schema``
-    Version of this layout, ``REPORT_SCHEMA``: 2. A report of version 1 has
-    no ``measures_mask``, and the ``measures`` and ``check_position`` of a
-    section the dense registration aligned were taken inside the tissue the
-    registration itself found.
-``section``
-    Name of the section.
-``belljar_version``
-    Version of the package that wrote the report.
+    Version of this layout, ``REPORT_SCHEMA``.
+``section``, ``belljar_version``
+    Name of the section, and the version of the package that wrote the report.
 ``seconds``
     Time the section took, from reading its image until its files were ready
     to be written, to the millisecond.
 ``method``
-    ``name`` is ``"dense"`` or ``"classical"``. ``fallback_reason`` says why
-    the classical registration ran in place of the dense one, and is null
-    when the dense one ran.
+    ``name`` is ``"dense"`` and ``fallback_reason`` null: the keys of reports
+    written when there was a second registration.
 ``slice``
     The alignment the atlas slice was cut by: ``ap_position``, ``x_angle``,
     ``y_angle``, ``z_angle``, ``tilt_model``, ``hemisphere`` and ``region``.
     ``positions_atlas`` is the atlas of the run as the position counts it:
     its ``name``, the number of its ``planes``, and the ``first_plane`` and
-    the ``last_plane`` of its brain.
-    ``converted_from`` is null when the position was stated in planes of the
-    atlas the section was aligned to, or of one whose brain lies between the
-    same planes. Otherwise it holds the ``atlas`` the position was stated in,
-    the number of its ``planes``, the ``first_plane`` and the ``last_plane``
-    of its brain and the ``ap_position`` stated, and the ``ap_position`` of
-    the slice is that position at the same share of the way through the brain
-    of the atlas of the run, as
-    :meth:`belljar.types.PositionAtlas.plane_in` gives it.
+    the ``last_plane`` of its brain. ``converted_from`` is null when the
+    position was stated in planes of the atlas the section was aligned to,
+    or of one whose brain lies between the same planes. Otherwise it holds
+    the ``atlas`` the position was stated in, its ``planes``,
+    ``first_plane`` and ``last_plane`` and the ``ap_position`` stated, and
+    the ``ap_position`` of the slice is that position at the same share of
+    the way through the brain of the atlas of the run, as
+    `belljar.types.PositionAtlas.plane_in` gives it.
 ``polarity``
     The polarity the image was read in and what decided it, as
-    :meth:`belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
+    `belljar.imaging.polarity.PolarityDecision.to_dict` gives it.
 ``alignment``
-    What the dense registration measured and decided, as
-    :meth:`belljar.registration.section.AlignmentReport.to_dict` gives it;
-    null for the classical registration. Its ``polished_before_choice`` says
-    when the registrations of a cut section were compared. True: they were
-    compared after their polish, and ``fit_first``, ``fit_cut``,
+    What the registration measured and decided, as
+    `belljar.registration.section.AlignmentReport.to_dict` gives it. Its
+    ``polished_before_choice`` says when the registrations of a cut section
+    were compared. True: after their polish, and ``fit_first``, ``fit_cut``,
     ``fit_cut_refit``, ``explained_cut`` and ``explained_cut_refit`` are of
-    polished registrations. False: they were compared before their polish,
-    or the polish is off, and those five measures are of registrations
-    without a polish. Null: the atlas was not cut.
+    polished registrations. False: before their polish, or the polish is
+    off. Null: the atlas was not cut.
 ``classical``
-    ``mutual_information`` and ``normalized_cross_correlation`` of the
-    classical registration; null for the dense one.
+    Null; a key of reports written when there was a second registration.
 ``measures``
     The label-free measures of the final labels, as
-    :meth:`belljar.evaluation.measures.SectionMeasures.to_dict` gives them.
-    They are taken on the prepared tissue inside the mask ``measures_mask``
-    names, for either registration. ``coverage`` is therefore the share of
-    all the tissue on the image that carries a label, where
-    ``tissue_coverage`` under ``alignment`` is the share of the tissue the
-    registration found: a section of which a piece was missed has a high
-    ``tissue_coverage`` and a low ``coverage``.
+    `belljar.registration.measures.SectionMeasures.to_dict` gives them,
+    taken on the prepared tissue inside the mask ``measures_mask`` names.
+    ``coverage`` is therefore the share of all the tissue on the image that
+    carries a label, where ``tissue_coverage`` under ``alignment`` is the
+    share of the tissue the registration found: a section of which a piece
+    was missed has a high ``tissue_coverage`` and a low ``coverage``.
 ``measures_mask``
     Name of the tissue mask the measures were taken inside:
     ``"tissue_reference_mask"``, the mask
-    :func:`belljar.evaluation.measures.tissue_reference_mask` thresholds
-    from the prepared tissue.
+    `belljar.registration.measures.tissue_reference_mask` thresholds from
+    the prepared tissue.
 ``check_folding``
     Whether the registration, or the map the labels came through, folds on
-    more of the section than passes unremarked. Null for the classical
-    registration, whose folding is not measured.
+    more of the section than passes unremarked.
 ``check_position``
     Whether the labels may sit in the wrong place: the layer 4 label lies at
     either end of the depth range its offset is searched over, the labelled
@@ -126,15 +97,14 @@ one changes its meaning or goes away.
 ``atlas``
     ``name`` and ``reference`` of the atlas, its ``version`` as its
     distributor states it (null for an atlas that states none), the
-    ``age_range`` of the settings that selected it (``"adult"`` when the
-    atlas was named), its ``files`` (``name``,
-    ``file_name`` and ``sha256`` of each, none for an atlas that is not kept
-    as registered files), and ``missing_structure_groups``, the structure
-    groups the atlas has no structure for: the measures that read one of
-    them are null.
+    ``age_range`` of the settings that selected it, its ``files``
+    (``name``, ``file_name`` and ``sha256`` of each, none for an atlas that
+    is not kept as registered files), and ``missing_structure_groups``, the
+    structure groups the atlas has no structure for: the measures that read
+    one of them are null.
 ``weights``
     ``name``, ``file_name`` and ``sha256`` of each weight file the
-    registration ran on; none for the classical registration.
+    registration ran on.
 ``torch_threads``
     Number of threads torch computed on while the section was aligned. The
     last bits of every fit depend on it, so two runs agree to the pixel only
@@ -143,53 +113,47 @@ one changes its meaning or goes away.
 
 from __future__ import annotations
 
-import io
 import json
-import os
 import time
 from dataclasses import asdict, dataclass, replace
-from enum import Enum
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
-import cv2
-import numpy as np
 import torch
 
 import belljar
 from belljar.atlas.section_slice import slice_for_alignment
-from belljar.atlas.structures import colorize_annotation
-from belljar.evaluation.measures import (
+from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
+from belljar.io.atomic import part_path, write_whole
+from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
+from belljar.io.strict_json import strict
+from belljar.registration.labels import sample_labels
+from belljar.registration.measures import (
     LAYER4_SHIFTS_PERCENT,
     section_measures,
     tissue_reference_mask,
 )
-from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
-from belljar.io.atomic import part_path
-from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
-from belljar.io.strict_json import strict
-from belljar.registration.classical import register_to_atlas
-from belljar.registration.labels import sample_labels
-from belljar.registration.refine import label_refiner, sample_image
+from belljar.registration.refine import label_refiner
 from belljar.registration.section import align_section
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
+    import numpy as np
     from numpy.typing import NDArray
 
     from belljar.atlas.section_slice import AtlasSlice
     from belljar.atlas.source import AtlasSource
-    from belljar.config import BelljarConfig, RegistrationConfig
-    from belljar.evaluation.measures import SectionMeasures
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
+    from belljar.config import BelljarConfig
     from belljar.imaging.polarity import Polarity, PolarityDecision
     from belljar.io.verified_files import RegisteredFile
     from belljar.registration.features import FeatureExtractor
+    from belljar.registration.measures import SectionMeasures
     from belljar.registration.section import SectionAlignment
     from belljar.registration.section_mask import PointPromptPredictor
-    from belljar.types import PositionAtlas, RegistrationMetrics, SliceAlignment
+    from belljar.types import PositionAtlas, SliceAlignment
 
     BoolImage = NDArray[np.bool_]
     GreyImage = NDArray[np.uint8]
@@ -199,13 +163,10 @@ __all__ = [
     "MIN_OUTLINE_DICE",
     "REPORT_SCHEMA",
     "AlignedSection",
-    "ClassicalRegistrar",
     "ConvertedPosition",
     "DenseRegistrar",
-    "Method",
     "PreparedTissue",
     "Registered",
-    "Registrar",
     "SectionAligner",
     "SectionFiles",
     "check_warning",
@@ -219,26 +180,8 @@ REPORT_SCHEMA = 2
 MIN_OUTLINE_DICE = 0.9
 MEASURES_MASK = "tissue_reference_mask"
 
-_TISSUE_WEIGHT = 0.8
-_LABEL_WEIGHT = 0.2
-
-_LABELS = "Annotation"
-# Kind and extension of every file of a section, in the order they are moved into place.
-_FILE_KINDS = {
-    "Atlas": "png",
-    "Label": "png",
-    "Composite": "png",
-    "Masks": "npz",
-    "Report": "json",
-    _LABELS: LABEL_FILE_EXTENSION,
-}
-
-
-class Method(str, Enum):
-    """The registration a section's labels came from."""
-
-    DENSE = "dense"
-    CLASSICAL = "classical"
+# Files beside the labels that only earlier versions wrote; a section aligned again loses them.
+_EARLIER_KINDS = (("Atlas", "png"), ("Label", "png"), ("Composite", "png"), ("Masks", "npz"))
 
 
 @dataclass(frozen=True, eq=False)
@@ -247,73 +190,31 @@ class PreparedTissue:
 
     Attributes:
         image: 8-bit grayscale, bright where there is tissue.
-        as_stored: The image in 8-bit grayscale as its file shows it: dark
-            tissue on a bright slide for a brightfield image. The same as
-            ``image`` for a fluorescence image.
         polarity: The polarity the image was read in, with what decided it.
     """
 
     image: GreyImage
-    as_stored: GreyImage
     polarity: PolarityDecision
 
 
 @dataclass(frozen=True, eq=False)
 class Registered:
-    """A section registered to its atlas slice, by either method.
+    """A section registered to its atlas slice.
 
     Attributes:
         labels: Atlas labels on the grid of the section image.
-        atlas_on_section: The atlas reference slice on the same grid.
         sides: The side of the atlas each pixel of the section maps to, as
-            :mod:`belljar.io.label_files` names the sides.
-        dense: The outcome of the dense registration; None for the classical
-            one.
-        classical: The quality measures of the classical registration; None
-            for the dense one.
+            `belljar.io.label_files` names the sides.
+        dense: The outcome of the registration.
     """
 
     labels: NDArray[np.uint32]
-    atlas_on_section: GreyImage
     sides: NDArray[np.uint8]
-    dense: SectionAlignment | None = None
-    classical: RegistrationMetrics | None = None
-
-
-class Registrar(Protocol):
-    """Registers the sections of one run to their atlas slices."""
-
-    @property
-    def method(self) -> Method:
-        """The registration it runs."""
-        ...
-
-    @property
-    def fallback_reason(self) -> str | None:
-        """Why it runs in place of the dense registration; None for the dense one itself."""
-        ...
-
-    @property
-    def weights(self) -> Sequence[RegisteredFile]:
-        """The weight files it runs on."""
-        ...
-
-    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
-        """Carry the labels of an atlas slice onto a section image.
-
-        Args:
-            tissue: 8-bit grayscale section image, bright where there is
-                tissue.
-            atlas_slice: The atlas along the plane of the section.
-        """
-        ...
+    dense: SectionAlignment
 
 
 class DenseRegistrar:
     """The dense registration, with its models and its refinement set up once."""
-
-    method = Method.DENSE
-    fallback_reason = None
 
     def __init__(
         self,
@@ -370,54 +271,10 @@ class DenseRegistrar:
             )
         return Registered(
             labels=alignment.labels,
-            # The map points into the atlas slice of the chosen registration, the cut one when
-            # the atlas was cut, which is the slice the labels were looked up in.
-            atlas_on_section=sample_image(alignment.registration.atlas, alignment.positions),
             # A cut erases a part of the slice and leaves the rest where it was, so the
             # sides of the slice are those of the slice the map points into.
             sides=sample_labels(atlas_slice.sides, alignment.positions),
             dense=alignment,
-        )
-
-
-class ClassicalRegistrar:
-    """The classical registration, which runs when the dense one cannot."""
-
-    method = Method.CLASSICAL
-    weights = ()
-
-    def __init__(
-        self,
-        structure_map: dict[int, dict[str, Any]],
-        settings: RegistrationConfig,
-        fallback_reason: str,
-    ) -> None:
-        """Set the registration up.
-
-        Args:
-            structure_map: Structure id -> entry of the atlas.
-            settings: Settings of the classical registration.
-            fallback_reason: Why the dense registration does not run.
-        """
-        self.fallback_reason = fallback_reason
-        self._structure_map = structure_map
-        self._settings = settings
-
-    def register(self, tissue: GreyImage, atlas_slice: AtlasSlice) -> Registered:
-        """Register the whole image to the atlas slice by its grey values."""
-        labels, atlas_on_section, _, metrics, sides = register_to_atlas(
-            tissue,
-            atlas_slice.reference,
-            atlas_slice.labels,
-            self._structure_map,
-            self._settings,
-            atlas_slice.sides,
-        )
-        return Registered(
-            labels=np.asarray(labels, dtype=np.uint32),
-            atlas_on_section=np.asarray(atlas_on_section, dtype=np.uint8),
-            sides=np.asarray(sides, dtype=np.uint8),
-            classical=metrics,
         )
 
 
@@ -452,7 +309,7 @@ class AlignedSection:
         tissue: The prepared section image.
         registered: The labels and what came with them.
         measures: The label-free measures of the labels, inside the tissue
-            :func:`belljar.evaluation.measures.tissue_reference_mask` finds
+            `belljar.registration.measures.tissue_reference_mask` finds
             on the prepared image.
         check_folding: Whether the registration folds on more of the section
             than passes unremarked; None when its folding is not measured.
@@ -477,8 +334,8 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
             and its pixels when omitted.
 
     Returns:
-        The image as 8-bit grayscale, with bright tissue and as it is stored,
-        and the polarity it was read in.
+        The image as 8-bit grayscale with bright tissue, and the polarity it
+        was read in.
 
     Raises:
         FileNotFoundError: If there is no file at ``path``.
@@ -489,9 +346,7 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
     stored = load_image(path)
     decision = decide(path, stored, user=polarity)
     grey = to_grey_uint8(stored)
-    return PreparedTissue(
-        image=to_bright_tissue(grey, decision.polarity), as_stored=grey, polarity=decision
-    )
+    return PreparedTissue(image=to_bright_tissue(grey, decision.polarity), polarity=decision)
 
 
 def checked_section_name(name: str) -> str:
@@ -539,73 +394,49 @@ def position_wants_checking(measures: SectionMeasures) -> bool:
 
 
 class SectionFiles:
-    """The files of one section in an output directory, written all or none.
+    """The label file and the report of one section in an output directory.
 
     Attributes:
-        paths: Where each file of the section goes, by its kind: the word
-            its name starts with.
+        labels: Where the labels go. Their presence marks the section aligned.
+        report: Where the report goes.
     """
 
     def __init__(self, output_dir: Path, section_name: str) -> None:
         """Name the files.
 
-        Args:
-            output_dir: Directory the files are in.
-            section_name: Name of the section.
-
         Raises:
             ValueError: If the name cannot name files, as
-                :func:`checked_section_name` tells.
+                `checked_section_name` tells.
         """
         name = checked_section_name(section_name)
-        self.paths = {
-            kind: output_dir / f"{kind}_{name}.{extension}"
-            for kind, extension in _FILE_KINDS.items()
-        }
+        self.labels = output_dir / f"Annotation_{name}.{LABEL_FILE_EXTENSION}"
+        self.report = output_dir / f"Report_{name}.json"
+        self._earlier = [
+            output_dir / f"{kind}_{name}.{extension}" for kind, extension in _EARLIER_KINDS
+        ]
 
     def remove(self) -> None:
-        """Remove every file of the section, whichever run wrote it, and every part file.
+        """Remove every file of the section, also those only earlier versions wrote.
 
         Raises:
             OSError: If a file is there and cannot be removed.
         """
-        for path in self.paths.values():
+        for path in (self.labels, self.report, *self._earlier):
             path.unlink(missing_ok=True)
             part_path(path).unlink(missing_ok=True)
 
-    def write(self, contents: dict[str, bytes]) -> None:
-        """Put the files of the section in place, or none of them.
-
-        Every file is written beside its place first. The files are then
-        moved into place, the labels last. If anything fails on the way,
-        every file of the section is removed again.
-
-        Args:
-            contents: What each file holds, by its kind. The kinds a section
-                has no file of are left out, the labels never.
+    def write(self, labels: bytes, report: bytes) -> None:
+        """Put both files in place, the labels last, or neither.
 
         Raises:
-            ValueError: If ``contents`` names a kind a section has no file
-                of, or holds no labels.
             OSError: If a file cannot be written or moved.
         """
-        unknown = sorted(set(contents) - set(self.paths))
-        if unknown or _LABELS not in contents:
-            raise ValueError(
-                f"the files of a section are {', '.join(self.paths)}, the labels among them; "
-                f"got {', '.join(contents)}"
-            )
-        kinds = [kind for kind in self.paths if kind in contents]
-        complete = False
         try:
-            for kind in kinds:
-                part_path(self.paths[kind]).write_bytes(contents[kind])
-            for kind in kinds:
-                os.replace(part_path(self.paths[kind]), self.paths[kind])
-            complete = True
-        finally:
-            if not complete:
-                self.remove()
+            write_whole(self.report, report)
+            write_whole(self.labels, labels)
+        except BaseException:
+            self.remove()
+            raise
 
 
 class SectionAligner:
@@ -615,7 +446,7 @@ class SectionAligner:
         self,
         atlas: AtlasSource,
         groups: StructureGroups,
-        registrar: Registrar,
+        registrar: DenseRegistrar,
         config: BelljarConfig,
         positions_atlas: PositionAtlas | None = None,
     ) -> None:
@@ -687,14 +518,13 @@ class SectionAligner:
         measures = section_measures(
             tissue.image, registered.labels, tissue_reference_mask(tissue.image), self._groups
         )
-        dense = registered.dense
         return AlignedSection(
             alignment=alignment,
             converted_from=converted_from,
             tissue=tissue,
             registered=registered,
             measures=measures,
-            check_folding=None if dense is None else dense.report.check_folding,
+            check_folding=registered.dense.report.check_folding,
             check_position=converted_from is not None or position_wants_checking(measures),
         )
 
@@ -710,17 +540,13 @@ class SectionAligner:
             JSON can hold.
         """
         alignment, registered = aligned.alignment, aligned.registered
-        dense, classical = registered.dense, registered.classical
         return strict(
             {
                 "schema": REPORT_SCHEMA,
                 "section": alignment.section_name,
                 "belljar_version": belljar.__version__,
                 "seconds": round(seconds, 3),
-                "method": {
-                    "name": self._registrar.method.value,
-                    "fallback_reason": self._registrar.fallback_reason,
-                },
+                "method": {"name": "dense", "fallback_reason": None},
                 "slice": {
                     "ap_position": alignment.ap_position,
                     "x_angle": alignment.x_angle,
@@ -735,8 +561,8 @@ class SectionAligner:
                     ),
                 },
                 "polarity": aligned.tissue.polarity.to_dict(),
-                "alignment": None if dense is None else dense.report.to_dict(),
-                "classical": None if classical is None else asdict(classical),
+                "alignment": registered.dense.report.to_dict(),
+                "classical": None,
                 "measures": aligned.measures.to_dict(),
                 "measures_mask": MEASURES_MASK,
                 "check_folding": aligned.check_folding,
@@ -754,36 +580,15 @@ class SectionAligner:
             }
         )
 
-    def contents(
-        self, aligned: AlignedSection, seconds: float, pixel_size_um: float | None = None
-    ) -> dict[str, bytes]:
-        """Encode every file of an aligned section, its report among them.
+    def label_file(self, aligned: AlignedSection, pixel_size_um: float | None = None) -> bytes:
+        """Encode the label file of an aligned section.
 
         Args:
             aligned: The section.
-            seconds: Time the section took before this call; the time the
-                images take to encode is added in the report.
             pixel_size_um: Size of a pixel of the section image in
                 micrometres, which the label file then states.
-
-        Returns:
-            What each file holds, by its kind, for :meth:`SectionFiles.write`.
-            There are masks for the dense registration only.
         """
-        started = time.perf_counter()
-        registered = aligned.registered
-        # The colours of the structure map are red first, and an image is encoded blue first.
-        colours = cv2.cvtColor(
-            colorize_annotation(registered.labels, self._atlas.structure_map), cv2.COLOR_RGB2BGR
-        )
-        composite = cv2.addWeighted(
-            cv2.cvtColor(aligned.tissue.as_stored, cv2.COLOR_GRAY2BGR),
-            _TISSUE_WEIGHT,
-            colours,
-            _LABEL_WEIGHT,
-            0,
-        )
-        height, width = aligned.tissue.as_stored.shape[:2]
+        height, width = aligned.tissue.image.shape[:2]
         described = LabelDescription(
             atlas_name=self._atlas.atlas_name,
             atlas_version=self._atlas.version,
@@ -792,27 +597,8 @@ class SectionAligner:
             hemisphere=aligned.alignment.hemisphere,
             pixel_size_um=pixel_size_um,
         )
-        contents = {
-            _LABELS: encode_label_file(registered.labels, described, registered.sides),
-            "Atlas": _png(registered.atlas_on_section),
-            "Label": _png(colours),
-            "Composite": _png(composite),
-        }
-        dense = registered.dense
-        if dense is not None:
-            masks: dict[str, BoolImage] = {
-                "outline": dense.masks.outline,
-                "tissue": dense.masks.tissue,
-                "gaps": dense.masks.gaps,
-            }
-            if dense.cut is not None:
-                masks["cut"] = dense.cut
-            packed = io.BytesIO()
-            np.savez_compressed(packed, **masks)
-            contents["Masks"] = packed.getvalue()
-        report = self.report(aligned, seconds + time.perf_counter() - started)
-        contents["Report"] = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
-        return contents
+        registered = aligned.registered
+        return encode_label_file(registered.labels, described, registered.sides)
 
     def align_file(
         self,
@@ -826,13 +612,13 @@ class SectionAligner:
 
         The files an earlier run left of the section are removed once the
         section is aligned, or could not be, and the section's own are
-        written all or none, as :meth:`SectionFiles.write` does it: when
+        written all or none, as `SectionFiles.write` does it: when
         this raises, the output directory holds no file of the section. A
         run that is cancelled on the way leaves the files as they were.
 
         Args:
             image_path: The section image.
-            alignment: Where the section lies, as :meth:`align` takes it; its
+            alignment: Where the section lies, as `align` takes it; its
                 ``section_name`` names the files written.
             output_dir: Directory the files are written into; it exists.
             polarity: Polarity set by the user; decided from the image when
@@ -856,13 +642,15 @@ class SectionAligner:
         started = time.perf_counter()
         try:
             aligned = self.align(prepare_tissue(image_path, polarity), alignment)
-            contents = self.contents(aligned, time.perf_counter() - started, pixel_size_um)
+            labels = self.label_file(aligned, pixel_size_um)
+            report = self.report(aligned, time.perf_counter() - started)
+            text = json.dumps(report, indent=2, allow_nan=False) + "\n"
         except Exception:
             files.remove()
             raise
         files.remove()
-        files.write(contents)
-        return json.loads(contents["Report"])
+        files.write(labels, text.encode("utf-8"))
+        return json.loads(text)
 
 
 def section_summary(report: dict[str, Any]) -> dict[str, Any]:
@@ -870,15 +658,14 @@ def section_summary(report: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         ``section``, ``method``, ``candidate`` (the registration the labels
-        were taken from; None for the classical registration),
-        ``check_folding``, ``check_position``, ``outline_dice`` and
-        ``seconds``.
+        were taken from), ``check_folding``, ``check_position``,
+        ``outline_dice`` and ``seconds``.
     """
     dense = report["alignment"]
     return {
         "section": report["section"],
         "method": report["method"]["name"],
-        "candidate": None if dense is None else dense["candidate"],
+        "candidate": dense["candidate"],
         "check_folding": report["check_folding"],
         "check_position": report["check_position"],
         "outline_dice": report["measures"]["outline"],
@@ -890,7 +677,7 @@ def check_warning(report: dict[str, Any]) -> str | None:
     """Say why a section wants looking at, from its report; None when nothing asks for it."""
     reasons: list[str] = []
     dense, measures = report["alignment"], report["measures"]
-    if report["check_folding"] and dense is not None:
+    if report["check_folding"]:
         if dense["used_affine_fallback"]:
             reasons.append(
                 f"its registration folded on {dense['folding']:.1%} of the section and the "
@@ -925,10 +712,3 @@ def check_warning(report: dict[str, Any]) -> str | None:
 
 def _file_identity(file: RegisteredFile) -> dict[str, str]:
     return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
-
-
-def _png(image: NDArray) -> bytes:
-    encoded, data = cv2.imencode(".png", image)
-    if not encoded:
-        raise ValueError(f"an image of {image.dtype} with shape {image.shape} has no PNG form")
-    return data.tobytes()

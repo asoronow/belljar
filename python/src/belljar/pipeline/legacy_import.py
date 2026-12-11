@@ -16,7 +16,7 @@ files, in the formats this version writes:
 
 The desktop app detected cells in a second folder of images where it had
 one. Given as ``detection_images``, they are paired with the images in
-sorted order as :meth:`Project.create` pairs them, and the detections of a
+sorted order as `Project.create` pairs them, and the detections of a
 section are then those named by its detection image and of its size, and
 its sharpened image is the one named by its detection image.
 
@@ -27,7 +27,7 @@ is listed once and nothing below it is looked at; nothing in it is changed.
 
 A step is marked done for a section only when the section's output of it
 was brought in. No run made such an output, so its state holds what
-:func:`belljar.pipeline.project_run.imported_summary` says, and a later run
+`belljar.pipeline.project_run.imported_summary` says, and a later run
 of the step leaves it be until an input of the section changes.
 
 Labels brought in say nothing of sides, since the desktop app kept none: a
@@ -57,6 +57,7 @@ from belljar.io.count_tables import CountTableError, read_count_table, write_cou
 from belljar.io.detection_files import encode_detections, read_desktop_detection_pickle
 from belljar.io.formats import TIFF_EXTENSIONS, section_stem
 from belljar.io.label_files import LabelDescription, encode_label_file
+from belljar.io.positions import estimate_file, write_estimates
 from belljar.io.project import (
     FOLDERS,
     HISTORY_FILE,
@@ -69,7 +70,7 @@ from belljar.io.project import (
     migrate_pickle_alignment,
 )
 from belljar.pipeline.count import load_annotation, one_image, output_stem
-from belljar.pipeline.project_run import estimate_file, imported_summary
+from belljar.pipeline.project_run import imported_summary
 from belljar.types import ADULT_POSITION_ATLAS, SliceAlignment
 
 if TYPE_CHECKING:
@@ -183,7 +184,7 @@ def import_legacy(
         "reason"}]}``, as ``logs/import-report.json`` holds it.
 
     Raises:
-        ProjectError: As :meth:`Project.create` raises it.
+        ProjectError: As `Project.create` raises it.
         StepCancelled: If the progress cancelled the import.
     """
     was_there = folder.exists()
@@ -301,7 +302,7 @@ def _by_section(
     stems: set[str],
     wanted: Callable[[Path], bool],
 ) -> dict[str, Path]:
-    """The file of each section among those of one kind in a folder, listed once."""
+    """Return the file of each section among those of one kind in a folder, listed once."""
     if folder is None:
         return {}
     try:
@@ -349,7 +350,7 @@ class _Positions:
 
 
 def _positions(work: _Import, sources: LegacySources) -> _Positions | None:
-    """The alignment of each section the desktop app kept; None when there is none to read."""
+    """Return the alignment of each section the desktop app kept; None when it kept none."""
     if sources.alignment is None:
         return None
     file = next(
@@ -397,14 +398,12 @@ def _estimates_table(work: _Import, positions: _Positions | None) -> None:
     placed = work.done.get("estimate", [])
     if positions is None or not placed:
         return
-    table = work.project.output_path("estimate", placed[0])
-    write_json(
-        table,
-        {
-            "alignments": [asdict(positions.of[stem]) for stem in placed],
-            "positions_atlas": asdict(ADULT_POSITION_ATLAS),
-            "metadata": {"total_sections": len(placed), "imported": True},
-        },
+    table = write_estimates(
+        work.project,
+        [asdict(positions.of[stem]) for stem in placed],
+        asdict(ADULT_POSITION_ATLAS),
+        {"total_sections": len(placed), "imported": True},
+        only=(),
     )
     work.written.append(table)
 

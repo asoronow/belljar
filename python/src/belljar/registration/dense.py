@@ -38,8 +38,8 @@ from the affine already found, shares the rest::
     )
 
 The registration itself splits at the polish, its costliest fit:
-:func:`transform_before_polish` fits what comes before it and
-:func:`finish_registration` does the rest. A registration carries the
+`transform_before_polish` fits what comes before it and
+`finish_registration` does the rest. A registration carries the
 transform it was given to polish, so that one fitted without the polish can
 be finished with it and no fit is repeated::
 
@@ -53,12 +53,11 @@ import logging
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-import cv2
 import numpy as np
 import SimpleITK as sitk
-import torch
 
 from belljar.config import DenseRegistrationConfig
+from belljar.registration._images import contrast_enhanced
 from belljar.registration.features import reduce_pair
 from belljar.registration.field import field_to_displacement, optimise_field
 from belljar.registration.labels import folding_share, resample_labels, smooth_labels
@@ -66,6 +65,7 @@ from belljar.registration.outline import outline_affine
 from belljar.registration.polish import polish_transform
 
 if TYPE_CHECKING:
+    import torch
     from numpy.typing import NDArray
 
     from belljar.registration.features import FeatureExtractor
@@ -74,8 +74,6 @@ if TYPE_CHECKING:
     GreyImage = NDArray[np.uint8]
 
 __all__ = [
-    "CONTRAST_CLIP_LIMIT",
-    "CONTRAST_TILES",
     "DenseResult",
     "Prepared",
     "SectionInput",
@@ -87,9 +85,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-CONTRAST_CLIP_LIMIT = 2.0
-CONTRAST_TILES = (8, 8)
 
 
 @dataclass(frozen=True, eq=False)
@@ -119,7 +114,7 @@ class SectionInput:
             ValueError: If ``mask`` does not have the shape of the section or
                 is empty.
         """
-        return replace(self, mask=_checked_section_mask(mask, self.tissue))
+        return replace(self, mask=np.asarray(mask, dtype=bool))
 
 
 @dataclass(frozen=True, eq=False)
@@ -209,16 +204,13 @@ def prepare_section(
     """
     if settings is None:
         settings = DenseRegistrationConfig()
-    _require_grey(tissue, "section")
-    mask = _checked_section_mask(mask, tissue)
-    contrast_tissue = np.asarray(
-        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
-    )
+    mask = np.asarray(mask, dtype=bool)
+    contrast_tissue = contrast_enhanced(tissue)
     raw_features = None
     if settings.feature_field:
         if extractor is None:
             raise ValueError("the feature field needs a feature extractor")
-        raw_features = _features(extractor, contrast_tissue, "section")
+        raw_features = extractor(contrast_tissue)
     return SectionInput(
         tissue=tissue, mask=mask, contrast_tissue=contrast_tissue, raw_features=raw_features
     )
@@ -242,7 +234,7 @@ def prepare(
     with the section's.
 
     Args:
-        section: What :func:`prepare_section` returned, or the same under
+        section: What `prepare_section` returned, or the same under
             another mask.
         atlas: 8-bit atlas reference slice chosen for the section.
         atlas_labels: Atlas label slice matching ``atlas``; zero outside the
@@ -269,7 +261,6 @@ def prepare(
     """
     if settings is None:
         settings = DenseRegistrationConfig()
-    _require_grey(atlas, "atlas slice")
     if atlas_labels.shape != atlas.shape:
         raise ValueError(
             f"the atlas labels have shape {atlas_labels.shape} but the atlas slice has shape "
@@ -309,7 +300,7 @@ def prepare(
         raw_tissue_features, atlas_extractor = feature_inputs
         tissue_features, atlas_features = reduce_pair(
             raw_tissue_features,
-            _features(atlas_extractor, atlas_on_section, "atlas slice"),
+            atlas_extractor(atlas_on_section),
             settings.feature_components,
         )
     return Prepared(
@@ -328,13 +319,13 @@ def register_dense(
 ) -> DenseResult:
     """Fit the feature field and the polish on a preparation and carry the labels over.
 
-    Runs :func:`transform_before_polish` and :func:`finish_registration` in a
+    Runs `transform_before_polish` and `finish_registration` in a
     row. ``settings.feature_field`` and ``settings.polish`` switch the two
     stages on and off independently; with both off the transform is the
     affine of the preparation.
 
     Args:
-        prepared: What :func:`prepare` returned.
+        prepared: What `prepare` returned.
         settings: Registration settings; the defaults when omitted. The
             settings of the feature field, the polish, the vote and the two
             folding shares are read here.
@@ -370,8 +361,8 @@ def finish_registration(
     share, which the result carries either way.
 
     Args:
-        prepared: What :func:`prepare` returned.
-        before_polish: What :func:`transform_before_polish` returned for
+        prepared: What `prepare` returned.
+        before_polish: What `transform_before_polish` returned for
             ``prepared``, or the ``before_polish`` of a registration of it.
             It is left as it is.
         settings: Registration settings; the defaults when omitted. The
@@ -443,7 +434,7 @@ def transform_before_polish(
     ``settings.feature_field`` is on.
 
     Args:
-        prepared: What :func:`prepare` returned.
+        prepared: What `prepare` returned.
         settings: Registration settings; the defaults when omitted. The
             settings of the feature field are read here.
 
@@ -467,26 +458,6 @@ def _shape(image: NDArray) -> tuple[int, int]:
     return image.shape[0], image.shape[1]
 
 
-def _require_grey(image: NDArray, name: str) -> None:
-    if image.ndim != 2 or image.dtype != np.uint8:
-        raise ValueError(
-            f"the {name} must be an 8-bit grayscale image, "
-            f"got {image.dtype} with shape {image.shape}"
-        )
-
-
-def _checked_section_mask(mask: BoolImage, tissue: GreyImage) -> BoolImage:
-    mask = np.asarray(mask)
-    if mask.shape != tissue.shape:
-        raise ValueError(
-            f"the section mask has shape {mask.shape} but the section has shape {tissue.shape}"
-        )
-    mask = mask.astype(bool)
-    if not mask.any():
-        raise ValueError("the section mask is empty")
-    return mask
-
-
 def _feature_inputs(
     section: SectionInput, extractor: FeatureExtractor | None, settings: DenseRegistrationConfig
 ) -> tuple[torch.Tensor, FeatureExtractor] | None:
@@ -498,21 +469,6 @@ def _feature_inputs(
     if extractor is None:
         raise ValueError("the feature field needs a feature extractor")
     return section.raw_features, extractor
-
-
-def _features(extractor: FeatureExtractor, image: GreyImage, name: str) -> torch.Tensor:
-    """Run the extractor and hold its result to the extractor's contract."""
-    features = extractor(image)
-    if not isinstance(features, torch.Tensor):
-        returned = type(features).__name__
-    elif features.ndim != 4 or features.shape[0] != 1 or features.dtype != torch.float32:
-        returned = f"a {features.dtype} tensor of shape {tuple(features.shape)}"
-    else:
-        return features
-    raise ValueError(
-        "the feature extractor must return a float32 tensor of shape "
-        f"(1, channels, rows, columns); for the {name} it returned {returned}"
-    )
 
 
 def _feature_field_transform(

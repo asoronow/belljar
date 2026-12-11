@@ -31,7 +31,7 @@ A file of schema 2 holds a second image of the same size, of unsigned 8-bit
 integers and stored the same way: the side of the atlas each pixel maps to,
 and ``UNKNOWN_SIDE`` for a pixel that maps to no place in the atlas.
 ``LEFT_SIDE`` is the side on the left of an atlas slice as it is shown and
-``RIGHT_SIDE`` the side on its right, as :mod:`belljar.atlas.sides` tells
+``RIGHT_SIDE`` the side on its right, as `belljar.atlas.sides` tells
 them apart: the sides of the image, not of the animal. A file of schema 1
 holds the structure ids alone, and says nothing of sides.
 

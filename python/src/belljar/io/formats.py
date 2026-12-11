@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import cv2
@@ -10,7 +11,7 @@ import numpy as np
 from belljar.io.tiff_files import read_tiff
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -25,10 +26,41 @@ KNOWN_AXES = frozenset("ZCSYX")
 UNLABELED_AXES = frozenset("QI")
 
 
+def axis_roles(axes: str) -> tuple[int | None, tuple[int, ...]] | None:
+    """Tell which of the named axes of a TIFF holds its channels and which hold its planes.
+
+    The channels are along the axis C, or without one along the samples of
+    a pixel, S; every other axis beside Y and X holds planes.
+
+    Returns:
+        The index of the channel axis, None when there is none, and the
+        indexes of the axes of planes; None when the axes are not all named
+        among Z, C, S, Y and X.
+    """
+    if not (set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes):
+        return None
+    channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
+    stack = tuple(index for index, axis in enumerate(axes) if axis not in ("Y", "X", channel_axis))
+    return (None if channel_axis is None else axes.index(channel_axis)), stack
+
+
+def to_uint8_by_depth(image: NDArray) -> NDArray[np.uint8]:
+    """Bring an image to 8 bits by the depth it is stored in.
+
+    A 16-bit image is divided by 256 and a floating-point one, taken to lie
+    between 0 and 1, multiplied by 255; any other is cast as it is.
+    """
+    if image.dtype == np.uint16:
+        return (image / 256).astype(np.uint8)
+    if image.dtype in (np.float32, np.float64):
+        return (image * 255).astype(np.uint8)
+    return image.astype(np.uint8)
+
+
 def tiff_layout(
     axes: str, shape: Sequence[int], multichannel: bool = False
 ) -> tuple[int, int] | None:
-    """The channels of a TIFF and the planes of each, from the axes and shape of its series.
+    """Return the channels of a TIFF and the planes of each, from the axes and shape of its series.
 
     The channels are those of the axis C, or without one the samples of a
     pixel, and every other axis beside Y and X counts planes, which are
@@ -43,14 +75,11 @@ def tiff_layout(
         that is not read this way: an axis that is none of these, such as
         time, or dimensions without names that are not a stack of planes.
     """
-    if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
-        channel_axis = "C" if "C" in axes else "S" if "S" in axes else None
-        channels = 1 if channel_axis is None else shape[axes.index(channel_axis)]
-        planes = 1
-        for axis, size in zip(axes, shape, strict=True):
-            if axis not in ("Y", "X", channel_axis):
-                planes *= size
-        return channels, planes
+    roles = axis_roles(axes)
+    if roles is not None:
+        channel_axis, stack = roles
+        channels = 1 if channel_axis is None else shape[channel_axis]
+        return channels, math.prod(shape[index] for index in stack)
     if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
         return None
     if len(shape) == 2:
@@ -75,7 +104,7 @@ def is_tiff(path: Path) -> bool:
 
 
 def section_stem(path: Path) -> str:
-    """The file name up to its first dot: the key every pipeline step names its output by."""
+    """Return the file name up to its first dot: the key every pipeline step names its output by."""
     return path.name.split(".")[0]
 
 
@@ -104,23 +133,6 @@ def list_images(directory: Path) -> list[Path]:
 def list_tiffs(directory: Path) -> list[Path]:
     """List the TIFF files in a directory, sorted by name."""
     return _list_matching(directory, is_tiff)
-
-
-def check_unique_stems(paths: Iterable[Path]) -> None:
-    """Raise ValueError when two inputs share a section stem.
-
-    Both would be written to the same <stem>.tif and the second would silently
-    replace the first.
-    """
-    by_stem: dict[str, list[str]] = {}
-    for path in paths:
-        by_stem.setdefault(section_stem(path), []).append(path.name)
-    collisions = {stem: names for stem, names in by_stem.items() if len(names) > 1}
-    if collisions:
-        lines = ["Input files would overwrite each other's output:"]
-        for stem in sorted(collisions):
-            lines.append(f"  {stem}.tif <- " + ", ".join(collisions[stem]))
-        raise ValueError("\n".join(lines))
 
 
 def read_image(path: Path, grayscale: bool = False) -> NDArray:

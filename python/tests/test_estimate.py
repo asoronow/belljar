@@ -14,9 +14,12 @@ from belljar.estimation.predictor import (
     predict_slice_position,
 )
 from belljar.io.model_files import PREDICTOR, model_file
+from belljar.io.project import Project
 from belljar.pipeline.estimate import EstimateStep
 from belljar.pipeline.params import EstimateParams
 from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.project_run import run_in_project
+from belljar.types import SliceAlignment
 
 
 class _FixedFirstVersion(LegacySliceEstimator):
@@ -110,66 +113,38 @@ def test_estimator_is_the_installed_one_whatever_else_is_in_the_folder(tmp_path)
 
 
 class TestEstimateStep:
-    def test_run_produces_estimates(self, section_images, fake_model, tmp_path):
-        config = BelljarConfig()
-        step = EstimateStep(config)
-        output_dir = tmp_path / "estimates_out"
+    def test_run_writes_a_table_and_a_file_of_each_section_that_align_reads(
+        self, section_images, fake_model, tmp_path
+    ):
+        images = sorted(section_images.iterdir())
+        Project.create(tmp_path / "brain", images)
 
-        result = step.run(
+        result = run_in_project(
+            "estimate",
+            BelljarConfig(home_dir=tmp_path / "home"),
+            EstimateParams(project=tmp_path / "brain", model_path=fake_model),
             NoProgress(),
-            EstimateParams(
-                input_dir=section_images, output_dir=output_dir, model_path=fake_model
-            ),
+            EstimateStep,
         )
 
         assert result.success
-        assert result.output_path is not None
-        assert Path(result.output_path).exists()
-
-        # Check output JSON structure
-        with open(result.output_path) as f:
-            data = json.load(f)
-
-        assert "alignments" in data
-        assert "metadata" in data
+        assert result.output_path == str(tmp_path / "brain" / "estimates" / "estimates.json")
+        data = json.loads(Path(result.output_path).read_text())
         assert data["positions_atlas"] == {
             "name": "allen_ccfv3_2022_10um",
             "planes": 1320,
             "first_plane": 1,
             "last_plane": 1319,
         }
-        assert len(data["alignments"]) == 5
+        assert [alignment["section_name"] for alignment in data["alignments"]] == [
+            image.stem for image in images
+        ]
         assert data["metadata"]["total_sections"] == 5
-
-        # Check alignment fields
-        alignment = data["alignments"][0]
-        assert "section_name" in alignment
-        assert "ap_position" in alignment
-        assert "x_angle" in alignment
-        assert "y_angle" in alignment
-
-    def test_output_usable_by_align(self, section_images, fake_model, tmp_path):
-        """Estimates output should be parseable as AlignStep input."""
-        from belljar.types import SliceAlignment
-
-        config = BelljarConfig()
-        step = EstimateStep(config)
-        output_dir = tmp_path / "est_out"
-
-        result = step.run(
-            NoProgress(),
-            EstimateParams(
-                input_dir=section_images, output_dir=output_dir, model_path=fake_model
-            ),
-        )
-
-        with open(result.output_path) as f:
-            data = json.load(f)
-
-        # Each alignment should be constructable as SliceAlignment
-        for alignment_data in data["alignments"]:
-            # Remove anchoring_vectors since it's not in SliceAlignment
-            a = {k: v for k, v in alignment_data.items() if k != "anchoring_vectors"}
-            sa = SliceAlignment(**a)
-            assert isinstance(sa.ap_position, float)
-            assert isinstance(sa.x_angle, float)
+        for alignment in data["alignments"]:
+            own = json.loads(
+                (tmp_path / "brain" / "estimates" / f"{alignment['section_name']}.json").read_text()
+            )
+            assert own == {"alignment": alignment, "positions_atlas": data["positions_atlas"]}
+            stated = SliceAlignment(**own["alignment"])
+            assert isinstance(stated.ap_position, float)
+            assert isinstance(stated.x_angle, float)

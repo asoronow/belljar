@@ -38,8 +38,7 @@ import torch
 from torch.nn import functional
 
 from belljar.config import RefinementConfig
-from belljar.registration._section_grid import require_section_grid
-from belljar.registration.dense import CONTRAST_CLIP_LIMIT, CONTRAST_TILES
+from belljar.registration._images import contrast_enhanced
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -217,7 +216,6 @@ def laminar_residual(
     """
     if settings is None:
         settings = RefinementConfig()
-    require_section_grid(tissue, atlas_on_section, labels_on_section, tissue_mask)
     height, width = tissue.shape
     still = np.zeros((height, width, 2), np.float32)
     cortex = cortex_depth(
@@ -240,9 +238,7 @@ def laminar_residual(
     def brightness(image: GreyImage) -> torch.Tensor:
         return _as_batch(cv2.GaussianBlur(reduced(image), (0, 0), _BRIGHTNESS_BLUR_SIGMA) / 255.0)
 
-    contrast_tissue = np.asarray(
-        cv2.createCLAHE(CONTRAST_CLIP_LIMIT, CONTRAST_TILES).apply(tissue), dtype=np.uint8
-    )
+    contrast_tissue = contrast_enhanced(tissue)
     tissue_brightness = brightness(contrast_tissue)
     atlas_brightness = brightness(atlas_on_section)
     depth = _as_batch(reduced(cortex.depth, cv2.INTER_LINEAR))

@@ -129,7 +129,7 @@ def displacement_field(transform: sitk.Transform, shape: tuple[int, int]) -> NDA
     """Tabulate a transform as shifts: atlas position minus section position, per section pixel.
 
     The shifts are in double precision, as the transform computes them;
-    :func:`dense_map` holds the positions themselves, rounded to single
+    `dense_map` holds the positions themselves, rounded to single
     precision for an image remap.
 
     Args:
@@ -164,7 +164,7 @@ def sample_labels(
     Args:
         atlas_labels: Atlas label slice.
         positions: Atlas x and y of each section pixel, of shape
-            (height, width, 2), as :func:`dense_map` returns.
+            (height, width, 2), as `dense_map` returns.
 
     Returns:
         The label at the atlas pixel nearest to each position, of the dtype of
@@ -174,7 +174,7 @@ def sample_labels(
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
     """
-    _require_map(positions)
+    require_map(positions)
     x = np.rint(positions[..., 0]).astype(np.int64)
     y = np.rint(positions[..., 1]).astype(np.int64)
     height, width = atlas_labels.shape
@@ -214,7 +214,7 @@ def folding_share(
 def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = None) -> float:
     """Share of section pixels at which a dense map folds the section over itself.
 
-    The measure of :func:`folding_share` for a map that no transform stands
+    The measure of `folding_share` for a map that no transform stands
     behind, such as one corrected pixel by pixel. The Jacobian is taken from
     the differences between neighbouring pixels of the map: central ones
     inside the image, one-sided ones on its edge. A pixel at which the
@@ -222,7 +222,7 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
 
     Args:
         positions: Atlas x and y of each section pixel, of shape
-            (height, width, 2), as :func:`dense_map` returns.
+            (height, width, 2), as `dense_map` returns.
         mask: Pixels to measure over; the whole image when omitted.
 
     Returns:
@@ -233,14 +233,14 @@ def map_folding_share(positions: NDArray[np.floating], mask: BoolImage | None = 
             at least two pixels a side, or ``mask`` is given and does not
             have the shape of the image or is empty.
     """
-    _require_map(positions)
+    require_map(positions)
     if min(positions.shape[:2]) < 2:
         raise ValueError(
             f"folding needs a dense map of at least two pixels a side, got {positions.shape[:2]}"
         )
     x_along_y, x_along_x = np.gradient(positions[..., 0].astype(np.float64))
     y_along_y, y_along_x = np.gradient(positions[..., 1].astype(np.float64))
-    determinant = x_along_x * y_along_y - x_along_y * y_along_x
+    determinant = np.asarray(x_along_x * y_along_y - x_along_y * y_along_x, dtype=np.float64)
     return _folded_share(determinant, mask)
 
 
@@ -261,7 +261,7 @@ def _folded_share(determinant: NDArray[np.floating], mask: BoolImage | None) -> 
     return float(folded[mask].mean())
 
 
-def _require_map(positions: NDArray) -> None:
+def require_map(positions: NDArray) -> None:
     if positions.ndim != 3 or positions.shape[2] != 2:
         raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")
 

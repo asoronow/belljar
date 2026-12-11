@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from belljar.atlas.source import id_path
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
@@ -148,7 +150,7 @@ class StructureGroups:
         names: dict[int, str] = {}
         for structure_id, entry in structure_map.items():
             key = int(structure_id)
-            paths[key] = frozenset(int(part) for part in str(entry["id_path"]).split("/") if part)
+            paths[key] = frozenset(id_path(entry))
             names[key] = str(entry["name"]).lower()
 
         def select(keep: Callable[[int], bool]) -> IdArray:

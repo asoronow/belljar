@@ -15,9 +15,7 @@
                            a short stretch, in pixels. Needs no hand-drawn
                            labels.
 
-Label images hold one atlas structure id per pixel, 0 for unlabelled. Every
-function raises ``ValueError`` before computing anything when an image is not
-two-dimensional or when two images differ in shape.
+Label images hold one atlas structure id per pixel, 0 for unlabelled.
 """
 
 from __future__ import annotations
@@ -29,22 +27,21 @@ import cv2
 import numpy as np
 from scipy import ndimage, stats
 
-from belljar.evaluation._geometry import (
+from belljar.atlas.structure_groups import LAYER_NAMES
+from belljar.registration._geometry import (
     LabelMasks,
     cortical_borders,
     dilate,
     distance_to,
-    require_images,
 )
-from belljar.evaluation._plain import plain_fields, plain_number
-from belljar.evaluation.structures import LAYER_NAMES
+from belljar.registration._plain import plain_fields, plain_number
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
 
     BoolImage = NDArray[np.bool_]
     LabelImage = NDArray[np.integer]
@@ -183,7 +180,6 @@ def dice_per_structure(
         None marks a structure too small in the reference, and an outline with
         no labelled pixel on either side.
     """
-    require_images(predicted=predicted, reference=reference)
     predicted_masks = LabelMasks(predicted)
     reference_masks = LabelMasks(reference)
     table: dict[str, float | None] = {}
@@ -224,7 +220,6 @@ def hausdorff95_per_structure(
         the same order. None marks a structure too small in either image,
         and one that fills an image and so has no boundary in it.
     """
-    require_images(predicted=predicted, reference=reference)
     predicted_masks = LabelMasks(predicted)
     reference_masks = LabelMasks(reference)
     table: dict[str, float | None] = {}
@@ -255,7 +250,6 @@ def layer_code_map(labels: LabelImage, groups: StructureGroups) -> NDArray[np.ui
         Image of codes: 1 to 5 for cortical layers 1, 2/3, 4, 5 and 6, 6 for
         any other labelled tissue, 0 for unlabelled pixels.
     """
-    require_images(labels=labels)
     masks = LabelMasks(labels)
     codes = np.zeros(labels.shape, np.uint8)
     for code, ids in enumerate(groups.layers, start=1):
@@ -277,7 +271,6 @@ def layer_accuracy(
     Returns:
         Fraction in [0, 1], or None when the reference has no cortical layer.
     """
-    require_images(predicted=predicted, reference=reference)
     predicted_codes = layer_code_map(predicted, groups)
     reference_codes = layer_code_map(reference, groups)
     cortex = (reference_codes >= 1) & (reference_codes < _BELOW_CORTEX)
@@ -308,7 +301,6 @@ def layer_boundary_distances(
     Returns:
         Distance summaries per interface and pooled over all of them.
     """
-    require_images(predicted=predicted, reference=reference)
     predicted_codes = layer_code_map(predicted, groups)
     reference_codes = layer_code_map(reference, groups)
     scale = 1.0 if um_per_px is None else um_per_px
@@ -353,7 +345,6 @@ def jaggedness(labels: LabelImage, groups: StructureGroups, sigma: float = 3.0) 
     Returns:
         Amplitude in pixels, or None when no region is large enough.
     """
-    require_images(labels=labels)
     masks = LabelMasks(labels)
     amplitudes = [
         _boundary_amplitude(region, sigma) for region in _cortex_down_to_each_layer(masks, groups)
@@ -381,7 +372,6 @@ def waviness(labels: LabelImage, groups: StructureGroups, window: int = 61) -> f
         of it. None when the section has too little cortex, no labelled pia
         or white matter border, or no measurable interface.
     """
-    require_images(labels=labels)
     masks = LabelMasks(labels)
     borders = cortical_borders(masks, groups, min_cortex_px=2000)
     if borders is None:

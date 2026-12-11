@@ -10,12 +10,12 @@ is laid over the defaults when the server starts: a setting the user never
 touched follows the default of the version that runs, whatever it was when
 the file was written.
 
-The settings kept are those of :data:`SECTIONS`. ``home_dir`` is not one: it
+The settings kept are those of `SECTIONS`. ``home_dir`` is not one: it
 says where the file is. The settings of a project are in its ``project.json``.
 
 The file is written whole, flushed to the disk and moved into place, as
 ``project.json`` is. A problem in reading it never keeps the server from
-starting: the defaults are used and :attr:`UserSettings.status` says what
+starting: the defaults are used and `UserSettings.status` says what
 was found.
 
     ok             The file was read and every value in it is in force.
@@ -63,7 +63,6 @@ SCHEMA_VERSION = 1
 
 SECTIONS = frozenset(
     {
-        "registration",
         "dense_registration",
         "atlas_cut",
         "refinement",

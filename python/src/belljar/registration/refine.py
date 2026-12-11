@@ -5,9 +5,9 @@ section pixel, and the map is corrected in two steps, each fitted on the
 atlas as the map before it lays it on the section.
 
     tiles    A residual fitted tile by tile on magnified features, everywhere
-             but over the cortex: :mod:`belljar.registration.refine_tiles`.
+             but over the cortex: `belljar.registration.refine_tiles`.
     laminar  A shift along cortical depth fitted on brightness, inside the
-             cortex only: :mod:`belljar.registration.refine_laminar`.
+             cortex only: `belljar.registration.refine_laminar`.
 
 A step yields a residual ``r`` in section pixels, and the corrected map sends
 the section pixel ``p`` to where the map before it sent ``p + r(p)``. The
@@ -15,9 +15,9 @@ labels are then looked up through the corrected map and smoothed by the vote
 that smooths the labels of a registration. The corrected map is handed back
 with them.
 
-:func:`label_refiner` builds the refinement once, for the feature extractor
+`label_refiner` builds the refinement once, for the feature extractor
 and the atlas at hand, in the form
-:func:`belljar.registration.section.align_section` takes it.
+`belljar.registration.section.align_section` takes it.
 """
 
 from __future__ import annotations
@@ -28,8 +28,7 @@ import cv2
 import numpy as np
 
 from belljar.config import RefinementConfig
-from belljar.registration._section_grid import require_grey
-from belljar.registration.labels import dense_map, sample_labels, smooth_labels
+from belljar.registration.labels import dense_map, require_map, sample_labels, smooth_labels
 from belljar.registration.refine_laminar import laminar_residual
 from belljar.registration.refine_tiles import magnified_pair_features, tile_residual
 from belljar.registration.section import Refinement
@@ -38,7 +37,7 @@ if TYPE_CHECKING:
     import SimpleITK as sitk
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
     from belljar.registration.features import FeatureExtractor
 
     BoolImage = NDArray[np.bool_]
@@ -56,7 +55,7 @@ def shift_map(positions: NDArray[np.float32], residual: NDArray[np.float32]) -> 
     Args:
         positions: Atlas x and y of each section pixel, of shape
             (height, width, 2), as
-            :func:`belljar.registration.labels.dense_map` returns.
+            `belljar.registration.labels.dense_map` returns.
         residual: The x and y shift of each section pixel in pixels, of the
             same shape.
 
@@ -67,7 +66,7 @@ def shift_map(positions: NDArray[np.float32], residual: NDArray[np.float32]) -> 
         ValueError: If ``positions`` is not of shape (height, width, 2) or
             ``residual`` is of another shape.
     """
-    _require_map(positions)
+    require_map(positions)
     if residual.shape != positions.shape:
         raise ValueError(
             f"the residual has shape {residual.shape} but the dense map has shape {positions.shape}"
@@ -98,7 +97,7 @@ def sample_image(atlas: GreyImage, positions: NDArray[np.float32]) -> GreyImage:
     Raises:
         ValueError: If ``positions`` is not of shape (height, width, 2).
     """
-    _require_map(positions)
+    require_map(positions)
     sampled = cv2.remap(atlas, positions[..., 0], positions[..., 1], cv2.INTER_LINEAR)
     return np.asarray(sampled, dtype=np.uint8)
 
@@ -108,7 +107,7 @@ class SectionRefiner:
 
     Calling it refines the registration chosen for a section and returns the
     section's labels with the corrected map, as
-    :class:`belljar.registration.section.LabelRefiner` asks.
+    `belljar.registration.section.LabelRefiner` asks.
     """
 
     def __init__(
@@ -128,7 +127,7 @@ class SectionRefiner:
                 told apart: tiles are fitted everywhere and no laminar shift
                 is.
             settings: Refinement settings; the defaults when omitted.
-                ``enabled`` is not read here: :func:`label_refiner` builds no
+                ``enabled`` is not read here: `label_refiner` builds no
                 refiner when it is off.
         """
         self._settings = RefinementConfig() if settings is None else settings
@@ -165,9 +164,8 @@ class SectionRefiner:
             with the corrected map they were looked up through.
 
         Raises:
-            ValueError: As :meth:`refine_map` raises.
+            ValueError: As `refine_map` raises.
         """
-        require_grey(tissue, "section")
         positions = dense_map(transform, (tissue.shape[0], tissue.shape[1]))
         refined = self.refine_map(tissue, atlas, atlas_labels, positions, tissue_mask)
         return Refinement(
@@ -204,8 +202,6 @@ class SectionRefiner:
                 of the section, or ``tissue_mask`` is not a boolean image of
                 the section's shape.
         """
-        require_grey(tissue, "section")
-        require_grey(atlas, "atlas slice")
         if atlas_labels.shape != atlas.shape:
             raise ValueError(
                 f"the atlas labels have shape {atlas_labels.shape} but the atlas slice has "
@@ -266,8 +262,3 @@ def label_refiner(
     if not settings.enabled:
         return None
     return SectionRefiner(extractor, groups, settings)
-
-
-def _require_map(positions: NDArray) -> None:
-    if positions.ndim != 3 or positions.shape[2] != 2:
-        raise ValueError(f"the dense map must have shape (height, width, 2), got {positions.shape}")

@@ -1,7 +1,7 @@
 """Max projection pipeline step.
 
-Collapses z-stack images to a single YX plane per file, using the TIFF's
-axis metadata to decide which dimensions are stack dimensions.
+Collapses a stack to a single YX plane, or to one per channel, using the axes
+the TIFF names to tell which dimensions hold planes.
 """
 
 from __future__ import annotations
@@ -12,26 +12,19 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from belljar.io.atomic import written_whole
-from belljar.io.formats import (
-    KNOWN_AXES,
-    UNLABELED_AXES,
-    check_unique_stems,
-    list_tiffs,
-    section_stem,
-)
+from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES
 from belljar.io.tiff_files import read_tiff, tiff_header, write_tiff
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import MaxProjectionParams
-from belljar.types import StepResult
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from numpy.typing import NDArray
 
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import Planned, ProjectRun
+    from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +68,13 @@ def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False
 
 
 def max_project_file(path: Path, *, per_channel: bool = False) -> NDArray:
-    """Read a TIFF and collapse it as :func:`max_project` does, keeping its dtype."""
+    """Read a TIFF and collapse it as `max_project` does, keeping its dtype."""
     axes = tiff_header(path).axes
     return max_project(read_tiff(path), axes, path.name, per_channel=per_channel)
 
 
 def _holds(path: Path, image: NDArray) -> bool:
-    """Whether the TIFF at ``path`` holds exactly ``image``."""
+    """Tell whether the TIFF at ``path`` holds exactly ``image``."""
     try:
         held = read_tiff(path)
     except Exception:
@@ -92,53 +85,8 @@ def _holds(path: Path, image: NDArray) -> bool:
 class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
     """Collapse z-stack images via max-intensity projection."""
 
-    @property
-    def name(self) -> str:
-        return "Max Projection"
-
-    def run(self, progress: Progress, params: MaxProjectionParams) -> StepResult:
-        input_dir = params.input_dir
-        output_dir = params.output_dir
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        files = list_tiffs(input_dir)
-        if not files:
-            return StepResult(
-                success=False,
-                errors=["No TIFF files found in input directory"],
-            )
-        try:
-            check_unique_stems(files)
-        except ValueError as e:
-            return StepResult(success=False, errors=[str(e)])
-
-        warnings: list[str] = []
-        processed = 0
-
-        for i, file_path in enumerate(files):
-            progress.raise_if_cancelled()
-            section = section_stem(file_path)
-            progress.report(i, len(files), f"Processing {file_path.name}", section=section)
-            try:
-                projected = max_project_file(file_path)
-                with written_whole(output_dir / f"{section}.tif") as part:
-                    write_tiff(part, projected)
-                processed += 1
-            except Exception as e:
-                warnings.append(f"Failed to process {file_path.name}: {e}")
-                logger.warning("Failed to process %s: %s", file_path.name, e)
-
-        progress.report(len(files), len(files), "Done")
-
-        return StepResult(
-            success=processed > 0,
-            output_path=str(output_dir),
-            metrics={"files_processed": processed, "files_total": len(files)},
-            warnings=warnings,
-        )
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
+    def run_sections(
+        self, progress: Progress, params: MaxProjectionParams, run: ProjectRun
     ) -> StepResult:
         outputs = {
             "image": lambda stem: run.project.output_path("max_projection", stem),

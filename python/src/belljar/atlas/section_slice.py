@@ -14,7 +14,7 @@ shows. The slice is cut in four steps, in this order:
                 both when the alignment restricts the section to one of them.
 
 The slice also says on which side of the atlas each of its pixels lies, as
-:mod:`belljar.atlas.sides` tells the sides apart: the side of the column of
+`belljar.atlas.sides` tells the sides apart: the side of the column of
 the volume the pixel was read from, whatever the region.
 
 The stretch comes before the region mask: the range is that of the whole
@@ -52,7 +52,7 @@ HEMISPHERES = ("W", "L", "R")
 """What an alignment can name: the whole slice, the half on its left, or the half on its right.
 
 Left and right are those of the slice as it is shown, as
-:mod:`belljar.atlas.sides` tells them apart.
+`belljar.atlas.sides` tells them apart.
 """
 
 REGIONS = ("A", "C", "NC")
@@ -71,7 +71,7 @@ class AtlasSlice:
             the brain and outside the region the alignment names.
         pixel_um: Size of a pixel of the slice, in micrometres.
         sides: The side of the atlas every pixel of ``reference`` lies on,
-            as :mod:`belljar.io.label_files` names the sides; unknown where
+            as `belljar.io.label_files` names the sides; unknown where
             the plane leaves the volume.
     """
 
@@ -84,7 +84,7 @@ class AtlasSlice:
 def slice_for_alignment(
     atlas: AtlasSource,
     alignment: SliceAlignment,
-    cerebrum_parent_ids: Sequence[str] | None = None,
+    cerebrum_parent_ids: Sequence[str] = (),
 ) -> AtlasSlice:
     """Cut the atlas slice an alignment states.
 
@@ -98,9 +98,7 @@ def slice_for_alignment(
         alignment: The position, the angles, the tilt model they are stated
             in, the hemisphere and the region.
         cerebrum_parent_ids: Structure ids whose descendants make up the
-            cerebrum, read when the alignment names a region; the defaults of
-            :func:`belljar.atlas.structures.mask_slice_by_region` when
-            omitted.
+            cerebrum, read when the alignment names a region.
 
     Returns:
         The reference slice and its labels.
@@ -175,7 +173,7 @@ def slice_for_alignment(
             labels,
             atlas.structure_map,
             alignment.region,
-            None if cerebrum_parent_ids is None else list(cerebrum_parent_ids),
+            cerebrum_parent_ids,
         )
         if not labels.any():
             raise ValueError(

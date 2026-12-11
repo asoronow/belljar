@@ -13,7 +13,7 @@ from belljar.io.project import Project
 from belljar.io.review import alignment_review_path
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import run_in_project
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import params_model, step_class
 from belljar.server import BelljarServer
 from tests import count_synthetic as synthetic
 from tests.project_images import write_png
@@ -90,7 +90,7 @@ def test_count_leaves_a_flagged_section_out_and_says_so(client: Client, aligned:
     project = {"project": str(aligned)}
 
     def count() -> Any:
-        params = project_params_model("count").model_validate(
+        params = params_model("count").model_validate(
             {"project": aligned, "pixel_size_um": synthetic.PIXEL_SIZE_UM}
         )
         return run_in_project(

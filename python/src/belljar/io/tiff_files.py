@@ -20,11 +20,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "TiffHeader",
-    "TiffMetadata",
     "read_tiff",
     "read_tiff_page",
     "tiff_header",
-    "tiff_metadata",
     "write_tiff",
     "write_tiled_tiff",
 ]
@@ -69,32 +67,6 @@ class TiffHeader:
         return self.photometric == "MINISWHITE"
 
 
-@dataclass(frozen=True)
-class TiffMetadata:
-    """What the software that wrote a TIFF says in it about the image.
-
-    Attributes:
-        ome: The OME-XML of the file, empty when it has none.
-        imagej: The ImageJ metadata of the file, None when it has none.
-        description: The image description of the first page, None when it
-            is the OME-XML or the ImageJ metadata.
-        photometric: How the first page says its samples are shown, as the
-            TIFF tag names it.
-        samples_per_pixel: Samples in a pixel of the first page.
-    """
-
-    ome: str
-    imagej: dict[str, Any] | None
-    description: str | None
-    photometric: str
-    samples_per_pixel: int
-
-    @property
-    def min_is_white(self) -> bool:
-        """Whether the file stores white as zero."""
-        return self.photometric == "MINISWHITE"
-
-
 def _photometric(page: tifffile.TiffPage) -> str:
     return getattr(page.photometric, "name", str(page.photometric))
 
@@ -127,19 +99,6 @@ def tiff_header(path: Path) -> TiffHeader:
     """
     with tifffile.TiffFile(path) as file:
         return _header(file)
-
-
-def tiff_metadata(path: Path) -> TiffMetadata:
-    """Read what the writing software left in a TIFF."""
-    with tifffile.TiffFile(path) as file:
-        page = file.pages.first
-        return TiffMetadata(
-            ome=file.ome_metadata or "",
-            imagej=file.imagej_metadata,
-            description=None if page.is_ome or page.is_imagej else page.description or "",
-            photometric=_photometric(page),
-            samples_per_pixel=page.samplesperpixel,
-        )
 
 
 def read_tiff(path: Path) -> NDArray[Any]:

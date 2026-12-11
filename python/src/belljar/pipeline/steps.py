@@ -1,93 +1,435 @@
-"""The steps of the pipeline by name.
+"""The steps of the pipeline, each declared once.
 
-Each step is registered with the params model its requests are checked
-against and with where its class is. The module of a step is imported when
-the class is first asked for: the steps bring in torch, OpenCV and the other
-libraries they compute with, which a caller that only checks params has no
-use for.
+A step is declared with what a run needs to know of it before any of its
+code is loaded: the model its requests are checked against, the files it
+reads for a section, the settings that decide what it writes, and where its
+class is. The module of a step is imported when the class is first asked
+for: the steps bring in torch, OpenCV and the other libraries they compute
+with, which a caller that plans a run or checks a request has no use for.
+
+The steps depend on one another through the files they read::
+
+    max_projection  the image as it was read, where it has more planes than one
+    sharpen         the detection image: its max projection when it is a stack
+    estimate        the alignment image: its max projection when it is a stack
+    align           the same image, and the estimate of the section
+    detect          the sharpened detection image, else the image sharpen reads
+    count           the detections and the annotation of every section that the
+                    review of the alignment has not flagged
+
+A stack is read by no step but ``max_projection``: a step that reads an image
+is refused for a section whose image is a stack with no max projection. No
+step waits on ``sharpen``.
 """
 
 from __future__ import annotations
 
 import importlib
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from belljar.io.label_edits import label_edits_path
+from belljar.io.positions import estimate_file
+from belljar.io.review import read_alignment_review
+from belljar.io.verified_files import file_identity
 from belljar.pipeline.params import (
     AlignParams,
-    AlignProjectParams,
-    CollateParams,
-    CollateProjectParams,
     CountParams,
-    CountProjectParams,
     DetectParams,
-    DetectProjectParams,
     EstimateParams,
-    EstimateProjectParams,
     MaxProjectionParams,
-    MaxProjectionProjectParams,
-    ProjectStepParams,
     SharpenParams,
-    SharpenProjectParams,
     StepParams,
 )
+from belljar.pipeline.progress import (
+    INPUT_MISSING,
+    NO_DETECTION_IMAGE,
+    NOT_A_STACK,
+    NOT_PROJECTED,
+    StepError,
+)
+from belljar.viewer.tile_status import best_image
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from belljar.config import BelljarConfig
+    from belljar.io.project import Project, Section
     from belljar.pipeline.base import PipelineStep
 
-__all__ = ["STEP_NAMES", "params_model", "project_params_model", "step_class"]
+__all__ = ["STEP_NAMES", "StepSpec", "detection_model", "params_model", "step_class", "step_spec"]
+
+
+def _source_image(project: Project, section: Section) -> dict[str, Path]:
+    return {"image": Path(section.source)}
+
+
+def _no_settings(config: BelljarConfig, project: Project, params: Any) -> dict[str, Any]:
+    return {}
+
+
+def _fixed_output(project: Project, section: Section, inputs: dict[str, Path]) -> Path | None:
+    return None
+
+
+def _nothing_else(project: Project, stem: str) -> list[Path]:
+    return []
+
+
+def _nothing_left_out(project: Project) -> dict[str, str]:
+    return {}
 
 
 @dataclass(frozen=True)
-class _Registered:
+class StepSpec:
+    """What a run knows of a step without loading it.
+
+    Attributes:
+        name: The name of the step, in requests and in the state of a
+            project.
+        params: The model its requests are checked against.
+        module: The module of its class.
+        class_name: The name of its class.
+        inputs: Gives the files it reads for a section, by what each is; it
+            raises `StepError` when one is known not to be there.
+        reads: The steps whose output it reads; a section they do again is
+            one it has to do again.
+        version: Raised when what the step writes changes, so that every
+            section is done again.
+        whole_project: Whether it works on the sections of a project
+            together: when one of them is to do, all are.
+        for_detection_images: Whether it is refused in a project that has no
+            detection image.
+        not_for: The reason code and the sentence of a section it is not
+            for.
+        settings: Gives the parameters and settings that decide what it
+            writes.
+        output: Gives where it leaves its output for a section, when that
+            is not the fixed path of the step.
+        also_reads: Gives the files that decide its output for a section
+            and may be absent.
+        left_out: Gives the sections it passes over, each with the sentence
+            that says why.
+        imported_inputs: Gives the files an output that was brought in, not
+            made by a run, stands for.
+    """
+
+    name: str
     params: type[StepParams]
     module: str
     class_name: str
-    in_project: type[ProjectStepParams]
+    inputs: Callable[[Project, Section, Any], dict[str, Path]]
+    reads: tuple[str, ...] = ()
+    version: int = 1
+    whole_project: bool = False
+    for_detection_images: bool = False
+    not_for: tuple[str, str] = (NO_DETECTION_IMAGE, "The section has no detection image.")
+    settings: Callable[[BelljarConfig, Project, Any], dict[str, Any]] = _no_settings
+    output: Callable[[Project, Section, dict[str, Path]], Path | None] = _fixed_output
+    also_reads: Callable[[Project, str], list[Path]] = _nothing_else
+    left_out: Callable[[Project], dict[str, str]] = _nothing_left_out
+    imported_inputs: Callable[[Project, Section], dict[str, Path]] = _source_image
 
 
-_STEPS = {
-    "max_projection": _Registered(
+def _stacks(project: Project, section: Section, params: MaxProjectionParams) -> dict[str, Path]:
+    inputs = {}
+    if section.planes > 1:
+        inputs["image"] = Path(section.source)
+    if section.detection is not None and section.detection.planes > 1:
+        inputs["detection"] = Path(section.detection.source)
+    return inputs
+
+
+def _projection_settings(
+    config: BelljarConfig, project: Project, params: MaxProjectionParams
+) -> dict[str, Any]:
+    if project.state.settings.detection_multichannel:
+        # Stated only when set, so that a projection made before the setting was there stands.
+        return {"detection_multichannel": True}
+    return {}
+
+
+def _projection_output(
+    project: Project, section: Section, inputs: dict[str, Path]
+) -> Path | None:
+    return None if "image" in inputs else project.detection_max_path(section.stem)
+
+
+def _detection_image(project: Project, section: Section, params: StepParams) -> dict[str, Path]:
+    """Return the flat detection image of a section.
+
+    Raises:
+        StepError: If it is a stack that has no max projection.
+    """
+    if section.detection is None:
+        raise StepError("The section has no detection image.", NO_DETECTION_IMAGE, skip=True)
+    source = Path(section.detection.source)
+    flat = project.detection_max(section.stem)
+    if section.detection.planes > 1 and flat is None:
+        raise StepError(f"Run max projection first: {source.name} is a stack", NOT_PROJECTED)
+    return {"image": flat or source}
+
+
+def _image_to_detect_in(
+    project: Project, section: Section, params: DetectParams
+) -> dict[str, Path]:
+    inputs = _detection_image(project, section, params)
+    if project.is_done("sharpen", section.stem):
+        return {"image": project.output_path("sharpen", section.stem)}
+    return inputs
+
+
+def _alignment_image(project: Project, section: Section, params: StepParams) -> dict[str, Path]:
+    """Return the flat alignment image of a section.
+
+    Raises:
+        StepError: If it is a stack that has no max projection, or is not
+            there.
+    """
+    source = Path(section.source)
+    if section.planes > 1 and not project.is_done("max_projection", section.stem):
+        raise StepError(f"Run max projection first: {source.name} is a stack", NOT_PROJECTED)
+    try:
+        return {"image": best_image(project, section).path}
+    except FileNotFoundError:
+        raise StepError("The image of the section is not there.", INPUT_MISSING) from None
+
+
+def _image_and_estimate(
+    project: Project, section: Section, params: AlignParams
+) -> dict[str, Path]:
+    inputs = _alignment_image(project, section, params)
+    given = {alignment.section_name for alignment in params.alignments or []}
+    if section.stem not in given:
+        inputs["estimate"] = estimate_file(project, section.stem)
+    return inputs
+
+
+def _detections_and_annotation(
+    project: Project, section: Section, params: CountParams
+) -> dict[str, Path]:
+    return {
+        "detections": project.output_path("detect", section.stem),
+        "annotation": project.output_path("align", section.stem),
+    }
+
+
+def _sharpen_settings(
+    config: BelljarConfig, project: Project, params: SharpenParams
+) -> dict[str, Any]:
+    return params.model_dump(include={"equalize", "radius", "amount"})
+
+
+def _estimate_settings(
+    config: BelljarConfig, project: Project, params: EstimateParams
+) -> dict[str, Any]:
+    return {
+        "estimation": config.estimation.model_dump(mode="json"),
+        "hemispheres": project.state.settings.hemispheres,
+        "uncertainty": params.uncertainty,
+        "model": file_identity(params.model_path),
+        # Part of the digest of estimates that projects hold: without the key they would all
+        # read as out of date.
+        "gcs_model_uri": None,
+    }
+
+
+# Settings that are gone, at the one value each can have had in a project whose sections
+# stand: the digests of those sections hold them, and without them every section would read
+# as out of date.
+_CLASSICAL_REGISTRATION = {
+    "affine_iterations": 100,
+    "affine_step_length": 1.0,
+    "bspline_grid_size": 10,
+    "bspline_iterations": 200,
+    "bspline_learning_rate": 0.0001,
+    "histogram_levels": 1024,
+    "histogram_match_points": 10,
+    "processing_resolution": 512,
+    "rigid_iterations": 200,
+    "rigid_step_length": 2.0,
+}
+
+
+def _atlas_settings(config: BelljarConfig) -> dict[str, Any]:
+    return {**config.atlas.model_dump(mode="json"), "use_legacy": False}
+
+
+def _align_settings(
+    config: BelljarConfig, project: Project, params: AlignParams
+) -> dict[str, Any]:
+    # Imported here: the registry of weight files is of no use to a request that plans no
+    # alignment.
+    from belljar.io.model_files import REGISTRATION_WEIGHTS
+
+    given = params.alignments or []
+    return {
+        "atlas": _atlas_settings(config),
+        "registration": _CLASSICAL_REGISTRATION,
+        "dense_registration": config.dense_registration.model_dump(mode="json"),
+        "atlas_cut": config.atlas_cut.model_dump(mode="json"),
+        "align": {**config.align.model_dump(mode="json"), "classical_fallback": True},
+        "polarity": params.polarity or project.state.settings.image_type,
+        "positions_atlas": params.positions_atlas,
+        "alignments": {alignment.section_name: alignment for alignment in given},
+        "weights": [
+            file_identity(config.models_dir / weight.file_name) for weight in REGISTRATION_WEIGHTS
+        ],
+    }
+
+
+def detection_model(config: BelljarConfig, params: DetectParams) -> Path:
+    """Return the weights a detection uses: those given, else those of the settings."""
+    if params.model_path is not None:
+        return params.model_path
+    return config.models_dir / config.detection.model_name
+
+
+def _detect_settings(
+    config: BelljarConfig, project: Project, params: DetectParams
+) -> dict[str, Any]:
+    return {
+        "detection": config.detection.model_dump(mode="json"),
+        "model": file_identity(detection_model(config, params)),
+    }
+
+
+def _count_settings(
+    config: BelljarConfig, project: Project, params: CountParams
+) -> dict[str, Any]:
+    of_the_project = project.state.settings
+    return {
+        "atlas": _atlas_settings(config),
+        "pixel_size_um": params.pixel_size_um or of_the_project.pixel_size_um,
+        "detection_pixel_size_um": of_the_project.detection_pixel_size_um,
+        "include_layers": params.include_layers,
+        "colocalization_method": params.colocalization_method,
+        "colocalization_threshold": params.colocalization_threshold_in_use,
+        "tables": "counts",
+    }
+
+
+def _label_edits(project: Project, stem: str) -> list[Path]:
+    return [label_edits_path(project, stem)]
+
+
+def _flagged(project: Project) -> dict[str, str]:
+    return {
+        stem: "The section is flagged in the review of the alignment."
+        for stem, mark in read_alignment_review(project).items()
+        if mark == "flagged"
+    }
+
+
+def _raw_detection_image(project: Project, section: Section) -> dict[str, Path]:
+    if section.detection is not None:
+        return {"image": Path(section.detection.source)}
+    return _source_image(project, section)
+
+
+def _image_and_estimate_brought_in(project: Project, section: Section) -> dict[str, Path]:
+    return {**_source_image(project, section), "estimate": estimate_file(project, section.stem)}
+
+
+def _counted_files_brought_in(project: Project, section: Section) -> dict[str, Path]:
+    return {
+        **_source_image(project, section),
+        "detections": project.output_path("detect", section.stem),
+        "annotation": project.output_path("align", section.stem),
+    }
+
+
+_SPECS = (
+    StepSpec(
+        "max_projection",
         MaxProjectionParams,
         "belljar.pipeline.max_projection",
         "MaxProjectionStep",
-        MaxProjectionProjectParams,
+        not_for=(NOT_A_STACK, "The section has no planes to project."),
+        inputs=_stacks,
+        settings=_projection_settings,
+        output=_projection_output,
     ),
-    "sharpen": _Registered(
-        SharpenParams, "belljar.pipeline.sharpen", "SharpenStep", SharpenProjectParams
+    StepSpec(
+        "sharpen",
+        SharpenParams,
+        "belljar.pipeline.sharpen",
+        "SharpenStep",
+        reads=("max_projection",),
+        for_detection_images=True,
+        inputs=_detection_image,
+        settings=_sharpen_settings,
+        imported_inputs=_raw_detection_image,
     ),
-    "estimate": _Registered(
-        EstimateParams, "belljar.pipeline.estimate", "EstimateStep", EstimateProjectParams
+    StepSpec(
+        "estimate",
+        EstimateParams,
+        "belljar.pipeline.estimate",
+        "EstimateStep",
+        reads=("max_projection",),
+        whole_project=True,
+        inputs=_alignment_image,
+        settings=_estimate_settings,
     ),
-    "align": _Registered(AlignParams, "belljar.pipeline.align", "AlignStep", AlignProjectParams),
-    "detect": _Registered(
-        DetectParams, "belljar.pipeline.detect", "DetectStep", DetectProjectParams
+    StepSpec(
+        "align",
+        AlignParams,
+        "belljar.pipeline.align",
+        "AlignStep",
+        reads=("max_projection", "estimate"),
+        inputs=_image_and_estimate,
+        settings=_align_settings,
+        imported_inputs=_image_and_estimate_brought_in,
     ),
-    "count": _Registered(CountParams, "belljar.pipeline.count", "CountStep", CountProjectParams),
-    "collate": _Registered(
-        CollateParams, "belljar.pipeline.collate", "CollateStep", CollateProjectParams
+    StepSpec(
+        "detect",
+        DetectParams,
+        "belljar.pipeline.detect",
+        "DetectStep",
+        reads=("max_projection", "sharpen"),
+        for_detection_images=True,
+        inputs=_image_to_detect_in,
+        settings=_detect_settings,
+        imported_inputs=_raw_detection_image,
     ),
-}
+    StepSpec(
+        "count",
+        CountParams,
+        "belljar.pipeline.count",
+        "CountStep",
+        reads=("align", "detect"),
+        whole_project=True,
+        for_detection_images=True,
+        inputs=_detections_and_annotation,
+        settings=_count_settings,
+        also_reads=_label_edits,
+        left_out=_flagged,
+        imported_inputs=_counted_files_brought_in,
+    ),
+)
+_BY_NAME = {spec.name: spec for spec in _SPECS}
 
-STEP_NAMES = tuple(_STEPS)
+STEP_NAMES = tuple(_BY_NAME)
+"""The steps in the order they run, which is that of `belljar.io.project.STEPS`."""
+
+
+def step_spec(step_name: str) -> StepSpec:
+    """Return what is declared of a step, without importing the step.
+
+    Raises:
+        KeyError: If there is no step of that name.
+    """
+    return _BY_NAME[step_name]
 
 
 def params_model(step_name: str) -> type[StepParams]:
-    """Return the params model of a step, without importing the step.
+    """Return the model the requests of a step are checked against, without importing the step.
 
     Raises:
         KeyError: If there is no step of that name.
     """
-    return _STEPS[step_name].params
-
-
-def project_params_model(step_name: str) -> type[ProjectStepParams]:
-    """Return the params model of a step run in a project, without importing the step.
-
-    Raises:
-        KeyError: If there is no step of that name.
-    """
-    return _STEPS[step_name].in_project
+    return _BY_NAME[step_name].params
 
 
 def step_class(step_name: str) -> type[PipelineStep[Any]]:
@@ -96,5 +438,5 @@ def step_class(step_name: str) -> type[PipelineStep[Any]]:
     Raises:
         KeyError: If there is no step of that name.
     """
-    registered = _STEPS[step_name]
-    return getattr(importlib.import_module(registered.module), registered.class_name)
+    spec = _BY_NAME[step_name]
+    return getattr(importlib.import_module(spec.module), spec.class_name)

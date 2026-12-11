@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import cv2
 import numpy as np
 
-from belljar.registration.device import preferred_device
+from belljar.device import to_preferred_device
 
 if TYPE_CHECKING:
     import torch
@@ -36,8 +36,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DINOV2_MODEL",
-    "FEATURE_COMPONENTS",
-    "FEATURE_LONG_SIDE",
     "PATCH_SIZE",
     "WEIGHTS_SUFFIX",
     "FeatureExtractor",
@@ -50,8 +48,6 @@ logger = logging.getLogger(__name__)
 DINOV2_MODEL = "vit_small_patch14_dinov2.lvd142m"
 WEIGHTS_SUFFIX = ".safetensors"
 PATCH_SIZE = 14
-FEATURE_LONG_SIDE = 1260
-FEATURE_COMPONENTS = 24
 
 _IMAGENET_MEAN = (0.485, 0.456, 0.406)
 _IMAGENET_STD = (0.229, 0.224, 0.225)
@@ -137,7 +133,8 @@ class _Dinov2Extractor:
 def load_dinov2_extractor(
     weights_path: Path | str,
     device: str | torch.device | None = None,
-    long_side: int = FEATURE_LONG_SIDE,
+    *,
+    long_side: int,
 ) -> FeatureExtractor:
     """Load the DINOv2 ViT-S/14 model ``DINOV2_MODEL`` from local weights.
 
@@ -152,7 +149,7 @@ def load_dinov2_extractor(
 
     Args:
         weights_path: The weights of ``DINOV2_MODEL`` as a safetensors file,
-            the one :data:`belljar.io.model_files.DINOV2_VIT_S14`
+            the one `belljar.io.model_files.DINOV2_VIT_S14`
             describes.
         device: Device to run the model on. When omitted, the Apple GPU is
             preferred, then CUDA, then the CPU, and a model that cannot be
@@ -202,25 +199,12 @@ def load_dinov2_extractor(
     if device is not None:
         return _extractor(model.to(device), device, long_side)
 
-    preferred: str = preferred_device()
-    try:
-        model = model.to(preferred)
-    # Moving a model fails in backend-specific ways (a dtype the accelerator lacks, no memory
-    # left on it), and none of them should stop the model from running on the CPU.
-    except Exception as error:
-        logger.warning(
-            "DINOv2 could not be moved to %s (%s: %s); running it on the CPU",
-            preferred,
-            type(error).__name__,
-            error,
-        )
-        preferred = "cpu"
-        model = model.to(preferred)
+    model, preferred = to_preferred_device(model, "DINOv2")
     return _extractor(model, preferred, long_side)
 
 
 def reduce_pair(
-    first: torch.Tensor, second: torch.Tensor, components: int = FEATURE_COMPONENTS
+    first: torch.Tensor, second: torch.Tensor, components: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Project two feature maps onto the principal components of their pooled vectors.
 

@@ -17,6 +17,7 @@ from belljar.atlas.files import ATLAS_FILES
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.io import model_files
 from belljar.io.model_files import ANKOU, CHAOSDRUID, PREDICTOR, REGISTRATION_WEIGHTS
+from belljar.io.project import Project
 from belljar.pipeline import max_projection
 from belljar.server import BelljarServer
 from tests.server_client import TIME_LIMIT, Client, HeldJob
@@ -105,18 +106,26 @@ class TestProtocol:
             "message": "Method not found: pipeline.nonsense",
         }
 
+    def test_collating_is_no_method_of_the_server(self, client: Client, tmp_path: Path) -> None:
+        response = client.call("pipeline.collate", {"project": str(tmp_path)})
+
+        assert response["error"] == {
+            "code": -32601,
+            "message": "Method not found: pipeline.collate",
+        }
+
     def test_params_that_do_not_fit_are_invalid_params_with_a_line_per_problem(
         self, client: Client
     ) -> None:
-        response = client.call("pipeline.sharpen", {"input_dir": "/i", "radius": "wide"})
+        response = client.call("pipeline.sharpen", {"radius": "wide"})
 
         assert response["error"]["code"] == -32602
         assert response["error"]["message"] == (
-            "Invalid params for pipeline.sharpen: output_dir: Field required; radius: Input "
+            "Invalid params for pipeline.sharpen: project: Field required; radius: Input "
             "should be a valid number, unable to parse string as a number"
         )
         assert response["error"]["data"].splitlines() == [
-            "output_dir: Field required",
+            "project: Field required",
             "radius: Input should be a valid number, unable to parse string as a number",
         ]
 
@@ -143,13 +152,13 @@ class TestProtocol:
 
 class TestConfig:
     def test_set_partial_update(self, server: BelljarServer, client: Client) -> None:
-        response = client.call("config.set", {"registration": {"rigid_iterations": 7}})
-        assert response["result"]["registration"]["rigid_iterations"] == 7
-        assert server.config.registration.rigid_iterations == 7
-        assert server.config.registration.affine_iterations == 100
+        response = client.call("config.set", {"dense_registration": {"field_iterations": 7}})
+        assert response["result"]["dense_registration"]["field_iterations"] == 7
+        assert server.config.dense_registration.field_iterations == 7
+        assert server.config.dense_registration.polish_iterations == 40
 
     def test_set_unknown_key_is_invalid_params(self, client: Client) -> None:
-        response = client.call("config.set", {"registration": {"rigid_learning_rate": 1.0}})
+        response = client.call("config.set", {"dense_registration": {"rigid_learning_rate": 1.0}})
         assert response["error"]["code"] == -32602
         assert "rigid_learning_rate" in response["error"]["message"]
 
@@ -157,24 +166,25 @@ class TestConfig:
 class TestJobs:
     @pytest.fixture
     def stacks(self, tmp_path: Path) -> Path:
-        folder = tmp_path / "stacks"
-        folder.mkdir()
+        """A project of three stacks of two planes."""
+        raw = tmp_path / "raw"
+        raw.mkdir()
+        images = []
         for name in ("s1", "s2", "s3"):
-            tiff.imwrite(folder / f"{name}.tif", np.ones((2, 8, 8), dtype=np.uint8))
-        return folder
+            images.append(raw / f"{name}.tif")
+            tiff.imwrite(images[-1], np.ones((2, 8, 8), dtype=np.uint8))
+        return Project.create(tmp_path / "stacks", images).folder
 
     def test_step_reports_each_section_by_name_with_the_time_left_once_one_has_finished(
-        self, client: Client, tmp_path: Path
+        self, client: Client, stacks: Path
     ) -> None:
-        for name in ("s1", "s2", "s3"):
-            tiff.imwrite(tmp_path / f"{name}.tif", np.zeros((2, 8, 8), dtype=np.uint8))
+        response = client.call("pipeline.max_projection", {"project": str(stacks)})
 
-        response = client.call(
-            "pipeline.max_projection",
-            {"input_dir": str(tmp_path), "output_dir": str(tmp_path / "out")},
-        )
-
-        assert response["result"]["metrics"] == {"files_processed": 3, "files_total": 3}
+        assert response["result"]["metrics"] == {
+            "sections_done": 3,
+            "sections_skipped": 0,
+            "sections_failed": 0,
+        }
         sent = client.progress(response["id"])
         assert [(report["current"], report["total"], report["section"]) for report in sent] == [
             (0, 3, "s1"),
@@ -183,9 +193,9 @@ class TestJobs:
             (3, 3, None),
         ]
         assert [report["message"] for report in sent] == [
-            "Processing s1.tif",
-            "Processing s2.tif",
-            "Processing s3.tif",
+            "Processing s1",
+            "Processing s2",
+            "Processing s3",
             "Done",
         ]
         assert sent[0]["eta_seconds"] is None
@@ -202,17 +212,15 @@ class TestJobs:
         go_on = threading.Event()
         project = max_projection.max_project_file
 
-        def stopping_in_the_second(path: Path) -> Any:
+        def stopping_in_the_second(path: Path, **how: Any) -> Any:
             if path.name == "s2.tif":
                 in_the_second.set()
                 assert go_on.wait(TIME_LIMIT)
-            return project(path)
+            return project(path, **how)
 
         monkeypatch.setattr(max_projection, "max_project_file", stopping_in_the_second)
-        out = tmp_path / "out"
-        job_id = client.request(
-            "pipeline.max_projection", {"input_dir": str(stacks), "output_dir": str(out)}
-        )
+        out = stacks / "max"
+        job_id = client.request("pipeline.max_projection", {"project": str(stacks)})
         assert in_the_second.wait(TIME_LIMIT)
 
         cancel_id = client.request("cancel", {"id": job_id})
@@ -221,6 +229,8 @@ class TestJobs:
         stopped = client.response()
 
         assert cancelled == _result(cancel_id, {"cancelled": True})
+        outcomes = [told["outcome"] for told in stopped["error"].pop("data")["sections"]]
+        assert outcomes == ["done", "done", "cancelled"]
         assert stopped == _error(job_id, CANCELLED)
         assert [report["section"] for report in client.progress(job_id)] == ["s1", "s2"]
         assert sorted(path.name for path in out.iterdir()) == ["s1.tif", "s2.tif"]

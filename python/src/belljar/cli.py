@@ -1,19 +1,24 @@
-"""Command-line interface for the belljar pipeline.
+"""Command-line interface of belljar.
 
-Provides subcommands for each pipeline step, a full pipeline run,
-and the JSON-RPC server. Every subcommand builds the same params model
-the JSON-RPC server builds, so the two entry points validate identically.
+A step runs on plain folders through the command of its name, and the steps
+of a project run through ``belljar run --project``. The folder commands build
+the models of `belljar.pipeline.folders`, which check a request before
+anything is loaded.
 
 Usage:
+    belljar max_projection --input-dir STACKS --output-dir OUT
+    belljar sharpen --input-dir SECTIONS --output-dir OUT [--equalize]
     belljar estimate --input-dir SECTIONS --output-dir OUT --model-path model.pt
     belljar align --input-dir SECTIONS --output-dir OUT --estimates OUT/estimates.json \\
-        [--polarity brightfield] [--age-range p11_17] [--no-fetch] [--no-fallback]
+        [--polarity brightfield] [--age-range p11_17] [--no-fetch]
     belljar detect --input-dir SECTIONS --output-dir OUT --model-path yolo.pt
     belljar count --predictions-dir DETECTIONS --annotations-dir ALIGNED --output-dir OUT \\
         --pixel-size-um UM [--colocalization iou] [--colocalization-threshold 0.5]
     belljar collate --input-csv OUT/count_results.csv [MORE.csv ...] --output-dir OUT
     belljar run --input-dir SECTIONS --output-dir OUT --model-path model.pt \\
         --detection-model yolo.pt --pixel-size-um UM
+    belljar run --project FOLDER [--model-path model.pt] [--detection-model yolo.pt]
+        [--polarity brightfield] [--age-range p11_17] [--no-fetch]
     belljar server
     belljar models status
     belljar models fetch
@@ -35,28 +40,31 @@ from pydantic import ValidationError
 from belljar.config import AGE_RANGE_ATLASES, BelljarConfig
 from belljar.io.model_files import model_files
 from belljar.io.verified_files import ensure_files, file_status
+from belljar.pipeline.folders import (
+    AlignFolder,
+    CollateFolder,
+    CountFolder,
+    DetectFolder,
+    EstimateFolder,
+    FolderParams,
+    MaxProjectionFolder,
+    SharpenFolder,
+    run_folder,
+)
 from belljar.pipeline.params import (
     COLOCALIZATION_THRESHOLDS,
     IOU_THRESHOLD_FLOOR,
-    AlignParams,
-    CollateParams,
     ColocalizationMethod,
     CountParams,
-    DetectParams,
-    EstimateParams,
-    MaxProjectionParams,
     PolaritySetting,
-    SharpenParams,
-    StepParams,
 )
 from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import params_model, step_class
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from belljar.io.verified_files import RegisteredFile
-    from belljar.pipeline.base import PipelineStep
     from belljar.types import StepResult
 
 logger = logging.getLogger(__name__)
@@ -86,11 +94,14 @@ class InputError(Exception):
 
 
 def _load_estimates(estimates_path: Path) -> dict[str, Any]:
-    """Read from an estimates file what the align step takes from it.
+    """Read from an estimates file what the align command takes from it.
 
     Returns:
         Its ``alignments`` and, when the file names it, the
         ``positions_atlas`` their positions are stated in.
+
+    Raises:
+        InputError: If the file cannot be read or holds no alignments.
     """
     try:
         with open(estimates_path) as f:
@@ -102,12 +113,12 @@ def _load_estimates(estimates_path: Path) -> dict[str, Any]:
     return {key: data[key] for key in ("alignments", "positions_atlas") if key in data}
 
 
-def _max_projection_params(args: argparse.Namespace) -> StepParams:
-    return MaxProjectionParams(input_dir=args.input_dir, output_dir=args.output_dir)
+def _max_projection_params(args: argparse.Namespace) -> FolderParams:
+    return MaxProjectionFolder(input_dir=args.input_dir, output_dir=args.output_dir)
 
 
-def _sharpen_params(args: argparse.Namespace) -> StepParams:
-    return SharpenParams(
+def _sharpen_params(args: argparse.Namespace) -> FolderParams:
+    return SharpenFolder(
         input_dir=args.input_dir,
         output_dir=args.output_dir,
         equalize=args.equalize,
@@ -116,8 +127,8 @@ def _sharpen_params(args: argparse.Namespace) -> StepParams:
     )
 
 
-def _estimate_params(args: argparse.Namespace) -> StepParams:
-    return EstimateParams(
+def _estimate_params(args: argparse.Namespace) -> FolderParams:
+    return EstimateFolder(
         input_dir=args.input_dir,
         output_dir=args.output_dir,
         model_path=args.model_path,
@@ -126,7 +137,7 @@ def _estimate_params(args: argparse.Namespace) -> StepParams:
     )
 
 
-def _align_params(args: argparse.Namespace) -> StepParams:
+def _align_params(args: argparse.Namespace) -> FolderParams:
     return _align_params_from(
         args.input_dir, args.output_dir, args.estimates, args.polarity, args.pixel_size_um
     )
@@ -134,8 +145,8 @@ def _align_params(args: argparse.Namespace) -> StepParams:
 
 def _align_params_from(
     input_dir: Path, output_dir: Path, estimates: Path, polarity: str, pixel_size_um: float | None
-) -> AlignParams:
-    return AlignParams.model_validate(
+) -> AlignFolder:
+    return AlignFolder.model_validate(
         {
             "input_dir": input_dir,
             "output_dir": output_dir,
@@ -146,8 +157,8 @@ def _align_params_from(
     )
 
 
-def _detect_params(args: argparse.Namespace) -> StepParams:
-    return DetectParams(
+def _detect_params(args: argparse.Namespace) -> FolderParams:
+    return DetectFolder(
         input_dir=args.input_dir,
         output_dir=args.output_dir,
         model_path=args.model_path,
@@ -155,13 +166,13 @@ def _detect_params(args: argparse.Namespace) -> StepParams:
     )
 
 
-def _count_params(args: argparse.Namespace) -> StepParams:
+def _count_params(args: argparse.Namespace) -> FolderParams:
     return _count_params_from(args.predictions_dir, args.annotations_dir, args.output_dir, args)
 
 
 def _count_params_from(
     predictions_dir: Path, annotations_dir: Path, output_dir: Path, args: argparse.Namespace
-) -> CountParams:
+) -> CountFolder:
     # An option that was not given is left out, so that the model reports a pixel size as
     # missing and takes its own colocalization rule and threshold.
     options = {
@@ -169,7 +180,7 @@ def _count_params_from(
         "colocalization_method": args.colocalization,
         "colocalization_threshold": args.colocalization_threshold,
     }
-    return CountParams.model_validate(
+    return CountFolder.model_validate(
         {
             "predictions_dir": predictions_dir,
             "annotations_dir": annotations_dir,
@@ -180,15 +191,15 @@ def _count_params_from(
     )
 
 
-def _collate_params(args: argparse.Namespace) -> StepParams:
-    return CollateParams(
+def _collate_params(args: argparse.Namespace) -> FolderParams:
+    return CollateFolder(
         input_csv=args.input_csv,
         output_dir=args.output_dir,
         include_layers=args.include_layers,
     )
 
 
-_PARAM_BUILDERS: dict[str, Callable[[argparse.Namespace], StepParams]] = {
+_PARAM_BUILDERS: dict[str, Callable[[argparse.Namespace], FolderParams]] = {
     "max_projection": _max_projection_params,
     "sharpen": _sharpen_params,
     "estimate": _estimate_params,
@@ -199,24 +210,39 @@ _PARAM_BUILDERS: dict[str, Callable[[argparse.Namespace], StepParams]] = {
 }
 
 
-def build_step_params(args: argparse.Namespace) -> StepParams:
-    """Build the params model for the subcommand in ``args``."""
+def build_folder_params(args: argparse.Namespace) -> FolderParams:
+    """Build the request of the folder command in ``args``.
+
+    Raises:
+        pydantic.ValidationError: If an option has a value the command does
+            not take.
+        InputError: If a file the request is read from cannot be used.
+    """
     return _PARAM_BUILDERS[args.command](args)
 
 
-def _make_step(step_name: str, config: BelljarConfig) -> PipelineStep[Any]:
-    return step_class(step_name)(config)
-
-
-def _execute(step: PipelineStep[Any], params: StepParams) -> bool:
-    """Validate then run one step, logging the outcome."""
+def _execute(config: BelljarConfig, params: FolderParams) -> bool:
+    """Check then run one folder command, logging the outcome; whether it succeeded."""
     errors = params.input_errors()
     if errors:
         for err in errors:
             logger.error("Validation error: %s", err)
         return False
 
-    return _logged(step.name, step.run(_progress, params))
+    return _logged(params.title, run_folder(config, _progress, params))
+
+
+def _run_step(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Run the folder command of ``args``; 0 when it succeeded and 1 otherwise."""
+    try:
+        params = build_folder_params(args)
+    except ValidationError as e:
+        logger.error("Invalid arguments: %s", e)
+        return 1
+    except InputError as e:
+        logger.error("%s", e)
+        return 1
+    return 0 if _execute(config, params) else 1
 
 
 def _logged(name: str, result: StepResult) -> bool:
@@ -238,37 +264,93 @@ def _logged(name: str, result: StepResult) -> bool:
     return result.success
 
 
-def _run_step(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Run a single pipeline step from CLI args."""
-    try:
-        params = build_step_params(args)
-    except ValidationError as e:
-        logger.error("Invalid arguments: %s", e)
-        return 1
-    except InputError as e:
-        logger.error("%s", e)
-        return 1
-    return 0 if _execute(_make_step(args.command, config), params) else 1
-
-
 def _run_full_pipeline(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """Run estimate -> align -> detect -> count -> collate; 1 on any failure."""
+    """Run the steps in a project, or on a folder of sections; 1 on any failure."""
+    if args.project is not None:
+        return _run_project_steps(args, config)
+    if args.detection_model is None and args.detections_dir is None:
+        logger.error("one of --detection-model and --detections-dir is required")
+        return 1
     try:
-        if args.project is not None:
-            return _run_project_steps(args, config)
-        if args.input_dir is None or args.output_dir is None:
-            logger.error("run takes --project, or --input-dir with --output-dir")
-            return 1
-        if args.detection_model is None and args.detections_dir is None:
-            logger.error("one of --detection-model and --detections-dir is required")
-            return 1
-        return _run_pipeline_steps(args, config)
+        return _run_folder_steps(args, config)
     except ValidationError as e:
         logger.error("Invalid arguments: %s", e)
         return 1
     except InputError as e:
         logger.error("%s", e)
         return 1
+
+
+def _run_folder_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
+    """Run estimate -> align -> detect -> count -> collate on a folder of sections.
+
+    Each step writes into a folder of its own under the output directory:
+    ``estimates``, ``aligned``, ``detections``, ``counts`` and ``results``.
+    With ``--detections-dir`` the detection files of that folder are counted
+    and no cells are detected.
+
+    Raises:
+        pydantic.ValidationError: If an option has a value a step does not
+            take.
+        InputError: If the estimates cannot be read back.
+    """
+    input_dir: Path = args.input_dir
+    output_dir: Path = args.output_dir
+
+    estimates_dir = output_dir / "estimates"
+    aligned_dir = output_dir / "aligned"
+    detections_dir: Path = args.detections_dir or output_dir / "detections"
+    counts_dir = output_dir / "counts"
+    results_dir = output_dir / "results"
+    # Built before anything is written, so that a run without a pixel size leaves no trace.
+    count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    logger.info("=== Step 1/5: Estimate ===")
+    estimate = EstimateFolder(
+        input_dir=input_dir,
+        output_dir=estimates_dir,
+        model_path=args.model_path,
+        uncertainty=args.uncertainty,
+    )
+    if not _execute(config, estimate):
+        return 1
+
+    logger.info("=== Step 2/5: Align ===")
+    align = _align_params_from(
+        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity, args.pixel_size_um
+    )
+    if not _execute(config, align):
+        return 1
+
+    if args.detections_dir is None:
+        logger.info("=== Step 3/5: Detect ===")
+        detect = DetectFolder(
+            input_dir=input_dir,
+            output_dir=detections_dir,
+            model_path=args.detection_model,
+        )
+        if not _execute(config, detect):
+            return 1
+    else:
+        logger.info("=== Step 3/5: Detect (using %s) ===", detections_dir)
+
+    logger.info("=== Step 4/5: Count ===")
+    if not _execute(config, count):
+        return 1
+
+    logger.info("=== Step 5/5: Collate ===")
+    collate = CollateFolder(
+        input_csv=counts_dir / "count_results.csv",
+        output_dir=results_dir,
+        include_layers=args.include_layers,
+    )
+    if not _execute(config, collate):
+        return 1
+
+    logger.info("=== Pipeline complete ===")
+    logger.info("Results: %s", results_dir)
+    return 0
 
 
 def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
@@ -277,6 +359,7 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
     Detection runs when a detection model is given, and the cells of an
     earlier run are counted otherwise.
     """
+    # Imported here: the other commands have no use for the project model.
     from belljar.io.project import ProjectError
     from belljar.pipeline.project_run import run_in_project
 
@@ -297,21 +380,18 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
             "include_layers": args.include_layers,
             **{name: value for name, value in count.items() if value is not None},
         },
-        "collate": {"include_layers": args.include_layers},
     }
     if args.detection_model is None:
         del steps["detect"]
     for name, options in steps.items():
-        params = project_params_model(name).model_validate({"project": args.project, **options})
+        try:
+            params = params_model(name).model_validate({"project": args.project, **options})
+        except ValidationError as e:
+            logger.error("Invalid arguments: %s", e)
+            return 1
         logger.info("=== %s ===", name)
         try:
-            result = run_in_project(
-                name,
-                config,
-                params,
-                _progress,
-                lambda settings, name=name: _make_step(name, settings),
-            )
+            result = run_in_project(name, config, params, _progress, step_class(name))
         except ProjectError as e:
             logger.error("%s", e)
             return 1
@@ -319,67 +399,6 @@ def _run_project_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
             logger.info("  %s: %s", told["section"], told["outcome"])
         if not _logged(name, result):
             return 1
-    return 0
-
-
-def _run_pipeline_steps(args: argparse.Namespace, config: BelljarConfig) -> int:
-    """``--detections-dir`` reuses existing detection results in place of detect."""
-    input_dir: Path = args.input_dir
-    output_dir: Path = args.output_dir
-
-    estimates_dir = output_dir / "estimates"
-    aligned_dir = output_dir / "aligned"
-    detections_dir: Path = args.detections_dir or output_dir / "detections"
-    counts_dir = output_dir / "counts"
-    results_dir = output_dir / "results"
-    # Built before anything is written, so that a run without a pixel size leaves no trace.
-    count = _count_params_from(detections_dir, aligned_dir, counts_dir, args)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    logger.info("=== Step 1/5: Estimate ===")
-    estimate = EstimateParams(
-        input_dir=input_dir,
-        output_dir=estimates_dir,
-        model_path=args.model_path,
-        uncertainty=args.uncertainty,
-    )
-    if not _execute(_make_step("estimate", config), estimate):
-        return 1
-
-    logger.info("=== Step 2/5: Align ===")
-    align = _align_params_from(
-        input_dir, aligned_dir, estimates_dir / "estimates.json", args.polarity, args.pixel_size_um
-    )
-    if not _execute(_make_step("align", config), align):
-        return 1
-
-    if args.detections_dir is None:
-        logger.info("=== Step 3/5: Detect ===")
-        detect = DetectParams(
-            input_dir=input_dir,
-            output_dir=detections_dir,
-            model_path=args.detection_model,
-        )
-        if not _execute(_make_step("detect", config), detect):
-            return 1
-    else:
-        logger.info("=== Step 3/5: Detect (using %s) ===", detections_dir)
-
-    logger.info("=== Step 4/5: Count ===")
-    if not _execute(_make_step("count", config), count):
-        return 1
-
-    logger.info("=== Step 5/5: Collate ===")
-    collate = CollateParams(
-        input_csv=counts_dir / "count_results.csv",
-        output_dir=results_dir,
-        include_layers=args.include_layers,
-    )
-    if not _execute(_make_step("collate", config), collate):
-        return 1
-
-    logger.info("=== Pipeline complete ===")
-    logger.info("Results: %s", results_dir)
     return 0
 
 
@@ -530,11 +549,6 @@ def _add_count_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: str) -> None:
-    parser.add_argument("--input-dir", type=Path, required=True, help=input_help)
-    parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
-
-
 def _add_age_range_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--age-range",
@@ -557,19 +571,24 @@ def _add_align_options(parser: argparse.ArgumentParser) -> None:
         "--no-fetch",
         action="store_true",
         help=(
-            "Do not download the registration's weights when they are missing; the sections "
-            "are then registered by the classical registration. A BrainGlobe atlas that is "
-            "missing is not downloaded either, and the step fails."
+            "Do not download the registration's weights or a BrainGlobe atlas when they are "
+            "missing; the step then fails and says what is not ready."
         ),
     )
     parser.add_argument(
         "--no-fallback",
         action="store_true",
         help=(
-            "Fail when the registration's weights are unavailable, where the sections would "
-            "otherwise be registered by the classical registration."
+            "Has no effect: a run fails whenever the registration's weights are unavailable. "
+            "The option is accepted so that command lines written for earlier versions still "
+            "run."
         ),
     )
+
+
+def _add_io_dirs(parser: argparse.ArgumentParser, input_help: str, output_help: str) -> None:
+    parser.add_argument("--input-dir", type=Path, required=True, help=input_help)
+    parser.add_argument("--output-dir", type=Path, required=True, help=output_help)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -688,7 +707,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     run = subparsers.add_parser(
-        "run", help="Run the full pipeline (estimate -> align -> detect -> count -> collate)."
+        "run",
+        help=(
+            "Run the full pipeline on a folder of sections (estimate -> align -> detect -> "
+            "count -> collate), or the steps of a project (estimate -> align -> detect -> "
+            "count)."
+        ),
     )
     run.add_argument(
         "--project",
@@ -711,10 +735,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     detection_source = run.add_mutually_exclusive_group()
     detection_source.add_argument(
-        "--detection-model", type=Path, help="Path to the YOLO detection model."
+        "--detection-model",
+        type=Path,
+        help=(
+            "Path to the YOLO detection model. In a project no cells are detected without "
+            "it, and the cells of an earlier run are counted."
+        ),
     )
     detection_source.add_argument(
-        "--detections-dir", type=Path, help="Existing detection files; skips the detect step."
+        "--detections-dir",
+        type=Path,
+        help=(
+            "Existing detection files; skips the detect step. Read with --input-dir only: a "
+            "project counts its own detection files."
+        ),
     )
     run.add_argument(
         "--include-layers", action="store_true", help="Count cortical layers separately."
@@ -779,6 +813,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
 
+    if (
+        args.command == "run"
+        and args.project is None
+        and (args.input_dir is None or args.output_dir is None)
+    ):
+        logger.error("run takes --project, or --input-dir with --output-dir")
+        return 1
+
     if args.command == "server":
         return _run_server(args)
 
@@ -798,8 +840,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "no_fetch", False):
         config.align.fetch_weights = False
-    if getattr(args, "no_fallback", False):
-        config.align.classical_fallback = False
 
     if args.command == "run":
         return _run_full_pipeline(args, config)

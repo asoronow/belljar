@@ -30,15 +30,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MASK_BLEND",
-    "POLISH_ITERATIONS",
-    "POLISH_LEVELS",
-    "POLISH_MESH",
     "polish_transform",
 ]
 
-POLISH_MESH = 4
-POLISH_LEVELS = 2
-POLISH_ITERATIONS = 40
 MASK_BLEND = 0.3
 
 _MASK_SIGMA = 2.0
@@ -59,9 +53,9 @@ def polish_transform(
     *,
     sampling: Sequence[float],
     threads: int,
-    mesh: int = POLISH_MESH,
-    levels: int = POLISH_LEVELS,
-    iterations: int = POLISH_ITERATIONS,
+    mesh: int,
+    levels: int,
+    iterations: int,
 ) -> sitk.Transform:
     """Fit a B-spline correction to apply before a transform already found.
 

@@ -1,6 +1,6 @@
 """How a running step tells how far it is, and how it learns that it was asked to stop.
 
-A step is handed one :class:`Progress` for the length of a run. It reports
+A step is handed one `Progress` for the length of a run. It reports
 through it, and asks it at every point where stopping leaves nothing half
 done whether to go on. This module imports none of the libraries the steps
 compute with, so that a caller can hold a progress without loading them.
@@ -18,9 +18,16 @@ if TYPE_CHECKING:
     from belljar.io.verified_files import RegisteredFile
 
 __all__ = [
+    "FAILED",
+    "FLAGGED",
+    "INPUT_MISSING",
+    "NOT_A_STACK",
+    "NOT_PROJECTED",
+    "NO_DETECTION_IMAGE",
     "NoProgress",
     "Progress",
     "StepCancelled",
+    "StepError",
     "decode_progress",
     "download_progress",
     "may_stop",
@@ -36,7 +43,7 @@ _stage_listener: ContextVar[Callable[[str | None], None] | None] = ContextVar(
 def stage(name: str) -> None:
     """Tell which stage the work of one section has come to, in a few fixed words.
 
-    Whoever runs the work listens through :func:`stages_told_to`; where
+    Whoever runs the work listens through `stages_told_to`; where
     nobody does, nothing is told. A run that was cancelled stops here: the
     work of the section has written nothing yet.
 
@@ -82,6 +89,33 @@ class StepCancelled(BaseException):
     """
 
     sections: list[dict[str, Any]] | None = None
+
+
+FAILED = "failed"
+INPUT_MISSING = "input_missing"
+FLAGGED = "flagged"
+NOT_A_STACK = "not_a_stack"
+NO_DETECTION_IMAGE = "no_detection_image"
+NOT_PROJECTED = "not_projected"
+
+
+class StepError(Exception):
+    """A step cannot be run, for a section or for all of them.
+
+    The message is the one sentence told of it, in the window and on the
+    command line alike.
+
+    Attributes:
+        reason: A code for a program to act on, kept in the state of a
+            section that failed for it.
+        skip: Whether the section is passed over and not failed: the step
+            is not for it.
+    """
+
+    def __init__(self, message: str, reason: str = FAILED, *, skip: bool = False) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.skip = skip
 
 
 class Progress(Protocol):

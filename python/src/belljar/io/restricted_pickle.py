@@ -7,7 +7,7 @@ number back together under each pickle protocol, and it answers those names
 with functions of its own, which build nothing but arrays of numbers.
 Lists, tuples, dictionaries, numbers, strings and bytes need no name and are
 read as they are. Any other name stops the reading with
-:class:`ForbiddenPickle` before anything is called.
+`ForbiddenPickle` before anything is called.
 
 What an array may be
 --------------------
@@ -151,7 +151,11 @@ def _numpy_names() -> dict[tuple[str, str], Resolved]:
             if not isinstance(raw, bytes) or type(fortran) is not bool:
                 raise ForbiddenPickle("a pickle states an array without the bytes of its numbers")
             checked, dtype = _checked(shape, kind, len(raw))
-            super().__setstate__((1, checked, dtype, fortran, raw))
+            # numpy's stub (``numpy/__init__.pyi``, ``ndarray.__setstate__``) types the fourth
+            # item, F-continuity, as ``numpy.bool_``. At run time ndarray takes the Python
+            # bool that ``__reduce__`` writes and raises TypeError for a ``numpy.bool_``.
+            state = (1, checked, dtype, fortran, raw)
+            super().__setstate__(state)  # pyright: ignore[reportArgumentType]
 
     def rebuild_array(cls: object, shape: object, code: object) -> ReadArray:
         if cls is not ArrayClass or shape != (0,) or code != b"b":

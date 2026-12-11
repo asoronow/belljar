@@ -15,7 +15,7 @@ from pydantic import ConfigDict, Field
 from belljar.config import ALLEN_CCFV3_2022_ATLAS
 
 TiltModel = Literal["rotation", "linear"]
-"""The tilt models of :mod:`belljar.atlas.slicer` that an alignment can be stated in."""
+"""The tilt models of `belljar.atlas.slicer` that an alignment can be stated in."""
 
 
 ADULT_PLANES = 1320
@@ -92,7 +92,7 @@ class PositionAtlas:
 
         Returns:
             The position in planes of the other atlas; ``ap_position`` itself
-            when :meth:`lies_as` holds.
+            when `lies_as` holds.
         """
         if self.lies_as(other):
             return ap_position
@@ -153,14 +153,6 @@ class DetectionResult:
 
 
 @dataclass
-class RegistrationMetrics:
-    """Quality metrics for a registration result."""
-
-    mutual_information: float = 0.0
-    normalized_cross_correlation: float = 0.0
-
-
-@dataclass
 class StepResult:
     """Result returned by every pipeline step."""
 
@@ -172,7 +164,5 @@ class StepResult:
     # Of a run in a project: what became of every section asked for, each as
     # {"section", "outcome": "done" | "skipped" | "failed" | "cancelled", "reason", "error"}.
     sections: list[dict[str, Any]] | None = None
-    # Why a run could do nothing, as a code, and in a sentence that names no command; ``errors``
-    # keep the wording of the command line.
+    # Why a run could do nothing, as a code; ``errors`` hold the sentence.
     reason: str | None = None
-    shown: str | None = None

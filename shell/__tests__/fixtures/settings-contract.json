@@ -3,18 +3,6 @@
     "result": {
       "values": {},
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -75,7 +63,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -99,8 +86,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,
@@ -125,18 +111,6 @@
         }
       },
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -197,7 +171,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -221,8 +194,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,
@@ -247,18 +219,6 @@
         }
       },
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -319,7 +279,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -343,8 +302,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,
@@ -365,18 +323,6 @@
     "result": {
       "values": {},
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -437,7 +383,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -461,8 +406,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,
@@ -504,18 +448,6 @@
     "result": {
       "values": {},
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -576,7 +508,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -600,8 +531,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,
@@ -626,18 +556,6 @@
         }
       },
       "defaults": {
-        "registration": {
-          "processing_resolution": 512,
-          "rigid_iterations": 200,
-          "rigid_step_length": 2.0,
-          "affine_iterations": 100,
-          "affine_step_length": 1.0,
-          "bspline_iterations": 200,
-          "bspline_learning_rate": 0.0001,
-          "bspline_grid_size": 10,
-          "histogram_levels": 1024,
-          "histogram_match_points": 10
-        },
         "dense_registration": {
           "feature_long_side": 1260,
           "feature_components": 24,
@@ -698,7 +616,6 @@
         },
         "align": {
           "fetch_weights": true,
-          "classical_fallback": true,
           "torch_threads": 4
         },
         "detection": {
@@ -722,8 +639,7 @@
             "579",
             "484682520",
             "484682512"
-          ],
-          "use_legacy": false
+          ]
         },
         "estimation": {
           "input_size": 256,

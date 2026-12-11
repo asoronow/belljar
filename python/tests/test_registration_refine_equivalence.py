@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 import torch
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import DenseRegistrationConfig, RefinementConfig
-from belljar.evaluation.structures import StructureGroups
 from belljar.registration.refine import SectionRefiner, label_refiner
 from belljar.registration.section import SectionAlignment, align_section
 from tests import registration_fixtures as fixtures

@@ -39,21 +39,11 @@ if TYPE_CHECKING:
     BoolImage = NDArray[np.bool_]
 
 __all__ = [
-    "BENDING_WEIGHT",
-    "CONTROL_GRIDS",
-    "FIELD_ITERATIONS",
-    "FIELD_LEARNING_RATE",
-    "OUTLINE_WEIGHT",
     "covers_feature_grid",
     "field_to_displacement",
     "optimise_field",
 ]
 
-CONTROL_GRIDS = (5, 9, 17)
-FIELD_ITERATIONS = 150
-FIELD_LEARNING_RATE = 0.01
-BENDING_WEIGHT = 0.2
-OUTLINE_WEIGHT = 4.0
 
 _MIN_GRID = 2
 _OUTLINE_BLUR_CELLS = 5
@@ -66,11 +56,11 @@ def optimise_field(
     tissue_mask: BoolImage,
     atlas_mask_on_section: BoolImage,
     *,
-    grids: Sequence[int] = CONTROL_GRIDS,
-    iterations: int = FIELD_ITERATIONS,
-    bending_weight: float = BENDING_WEIGHT,
-    outline_weight: float = OUTLINE_WEIGHT,
-    learning_rate: float = FIELD_LEARNING_RATE,
+    grids: Sequence[int],
+    iterations: int,
+    bending_weight: float,
+    outline_weight: float,
+    learning_rate: float,
 ) -> torch.Tensor:
     """Fit the displacement at which the atlas features match the section features.
 
@@ -184,7 +174,7 @@ def covers_feature_grid(tissue_mask: BoolImage, grid_shape: tuple[int, int]) -> 
     The mask is brought to the feature grid by reading it at the centre of
     every cell, between the pixels around that centre. Tissue that lies
     between the cell centres, a line a pixel or two wide for one, reaches no
-    cell, and neither does an empty mask. :func:`optimise_field` averages its
+    cell, and neither does an empty mask. `optimise_field` averages its
     feature loss over the cells the mask reaches and refuses a mask that
     reaches none.
 
@@ -193,7 +183,7 @@ def covers_feature_grid(tissue_mask: BoolImage, grid_shape: tuple[int, int]) -> 
         grid_shape: Rows and columns of the feature grid.
 
     Returns:
-        Whether :func:`optimise_field` can be fitted under the mask on
+        Whether `optimise_field` can be fitted under the mask on
         features of that grid.
     """
     return bool(_at_feature_resolution(tissue_mask, grid_shape).sum() > 0)
@@ -208,7 +198,7 @@ def field_to_displacement(field: torch.Tensor, shape: tuple[int, int]) -> NDArra
 
     Args:
         field: Control-point displacements in normalised coordinates, of shape
-            (1, 2, points, points), as :func:`optimise_field` returns.
+            (1, 2, points, points), as `optimise_field` returns.
         shape: Shape (height, width) of the image the field spans.
 
     Returns:

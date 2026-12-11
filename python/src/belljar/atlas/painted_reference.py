@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any
 import cv2
 import numpy as np
 
+from belljar.atlas.source import id_path
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -71,7 +73,7 @@ def paint_reference(
 
     Returns:
         The painted slice, of the shape of ``labels``, on the scale of the
-        intensities; :func:`belljar.atlas.intensity.rescale_slice` stretches
+        intensities; `belljar.atlas.intensity.rescale_slice` stretches
         it as it does any other reference slice.
     """
     present, position = np.unique(labels, return_inverse=True)
@@ -93,7 +95,7 @@ def _intensity(structure_id: int, structure_map: Mapping[int, Mapping[str, Any]]
     entry = structure_map.get(structure_id)
     lineage = [structure_id]
     if entry is not None:
-        lineage += [int(part) for part in reversed(str(entry["id_path"]).split("/")) if part]
+        lineage += reversed(id_path(entry))
     for candidate in lineage:
         if candidate in intensities:
             return intensities[candidate]

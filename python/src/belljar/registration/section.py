@@ -50,7 +50,6 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from belljar.config import AtlasCutConfig, DenseRegistrationConfig
-from belljar.evaluation.measures import variance_explained
 from belljar.io.strict_json import strict
 from belljar.pipeline.progress import may_stop, stage
 from belljar.registration.atlas_cut import (
@@ -71,6 +70,7 @@ from belljar.registration.dense import (
     register_dense,
 )
 from belljar.registration.labels import dense_map, map_folding_share
+from belljar.registration.measures import variance_explained
 from belljar.registration.section_mask import isolate_section
 
 if TYPE_CHECKING:
@@ -93,7 +93,6 @@ __all__ = [
     "align_section",
 ]
 
-_LARGEST_LABEL = int(np.iinfo(np.uint32).max)
 
 
 @dataclass(frozen=True, eq=False)
@@ -107,7 +106,7 @@ class Refinement:
         positions: The refined dense map the labels were looked up through:
             atlas x and y of each section pixel, float32 of shape
             (height, width, 2), as
-            :func:`belljar.registration.labels.dense_map` lays a map out.
+            `belljar.registration.labels.dense_map` lays a map out.
     """
 
     labels: NDArray[np.integer]
@@ -292,7 +291,7 @@ def align_section(
             brain.
         atlas_pixel_um: Size of a pixel of ``atlas``, in micrometres. The
             atlas cut takes its limits in pixels from it, as
-            :class:`belljar.registration.atlas_cut.CutLengths` holds them.
+            `belljar.registration.atlas_cut.CutLengths` holds them.
         predictor: Segmentation model that section isolation prompts.
         extractor: Feature extractor of the dense registration. May be None
             when ``settings.feature_field`` is off.
@@ -311,7 +310,7 @@ def align_section(
             labels and map, before the labels come off the gaps. Without it
             the labels and the map are those of the registration, as they are
             for a registration that fell back to its affine.
-            :func:`belljar.registration.refine.label_refiner` builds the
+            `belljar.registration.refine.label_refiner` builds the
             refinement of the settings.
 
     Returns:
@@ -323,7 +322,7 @@ def align_section(
         ValueError: If ``atlas_pixel_um`` is not a positive number, ``cut`` is
             not a boolean image of the shape of
             ``atlas`` or leaves no labelled atlas pixel, ``refine`` returns
-            something other than a :class:`Refinement` whose labels are an
+            something other than a `Refinement` whose labels are an
             integer image of the shape of ``tissue`` that 32 unsigned bits
             can hold and whose map is a float32 dense map of the section, or
             section isolation or the dense registration refuse their inputs.
@@ -412,17 +411,15 @@ def align_section(
         positions = dense_map(chosen.transform, (tissue.shape[0], tissue.shape[1]))
     else:
         stage("Refining")
-        labels, positions = _checked_refinement(
-            refine(
-                tissue,
-                chosen.atlas,
-                chosen.atlas_labels,
-                chosen.transform,
-                masks.tissue,
-                settings.label_vote_sigma,
-            ),
+        refinement = refine(
             tissue,
+            chosen.atlas,
+            chosen.atlas_labels,
+            chosen.transform,
+            masks.tissue,
+            settings.label_vote_sigma,
         )
+        labels, positions = refinement.labels.astype(np.uint32), refinement.positions
     labels = clear_gaps(labels, masks.gaps, ventricle_ids)
     final_folding = map_folding_share(positions, masks.tissue)
 
@@ -470,37 +467,3 @@ def _checked_cut(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> BoolImage
 
 def _leaves_labelled_atlas(cut: BoolImage, atlas_labels: NDArray[np.integer]) -> bool:
     return bool(((atlas_labels > 0) & ~cut).any())
-
-
-def _checked_refinement(
-    refinement: object, tissue: GreyImage
-) -> tuple[NDArray[np.uint32], NDArray[np.float32]]:
-    """Hold what a refiner returned to the refiner's contract."""
-    if not isinstance(refinement, Refinement):
-        raise ValueError(
-            f"the label refiner must return a Refinement; it returned {type(refinement).__name__}"
-        )
-    labels, positions = refinement.labels, refinement.positions
-    if not isinstance(labels, np.ndarray):
-        returned = type(labels).__name__
-    elif labels.shape != tissue.shape or not np.issubdtype(labels.dtype, np.integer):
-        returned = f"{labels.dtype} with shape {labels.shape}"
-    elif labels.min() < 0 or labels.max() > _LARGEST_LABEL:
-        returned = f"{labels.dtype} labels from {labels.min()} to {labels.max()}"
-    else:
-        returned = None
-    if returned is not None:
-        raise ValueError(
-            f"the label refiner must return its labels as an integer image of the section's "
-            f"shape {tissue.shape} with labels from 0 to {_LARGEST_LABEL}; it returned {returned}"
-        )
-    if not isinstance(positions, np.ndarray):
-        returned = type(positions).__name__
-    elif positions.shape != (*tissue.shape, 2) or positions.dtype != np.float32:
-        returned = f"{positions.dtype} with shape {positions.shape}"
-    if returned is not None:
-        raise ValueError(
-            f"the label refiner must return its dense map as float32 of shape "
-            f"{(*tissue.shape, 2)}; it returned {returned}"
-        )
-    return labels.astype(np.uint32), positions

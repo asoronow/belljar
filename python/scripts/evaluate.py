@@ -18,8 +18,8 @@ from typing import TYPE_CHECKING, Any, get_args
 
 from pydantic import ValidationError
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
-from belljar.evaluation.structures import StructureGroups
 from belljar.pipeline.params import PolaritySetting
 from belljar_dev.align_run import evaluate_align, format_evaluation, write_evaluation
 from belljar_dev.counts import compare_counts, format_count_comparison, write_count_comparison

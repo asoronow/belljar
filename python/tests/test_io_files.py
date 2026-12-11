@@ -8,10 +8,13 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+import tifffile
 
 from belljar.config import BelljarConfig
+from belljar.detection.detector import detection_planes
 from belljar.io.atomic import written_whole
 from belljar.io.detection_files import encode_detections, read_detections
+from belljar.io.formats import to_uint8_by_depth
 from belljar.io.label_files import (
     LEFT_SIDE,
     RIGHT_SIDE,
@@ -132,7 +135,7 @@ def _run(what: str) -> str:
 
 
 class Carrier:
-    """Pickles as a call of :func:`_run`, as a file made to run code does."""
+    """Pickles as a call of `_run`, as a file made to run code does."""
 
     def __reduce__(self) -> tuple[Any, tuple[str]]:
         return (_run, ("carried",))
@@ -284,3 +287,22 @@ def test_file_is_in_place_once_the_block_has_ended(tmp_path: Path) -> None:
 
     assert _names(tmp_path) == ["s1.json"]
     assert path.read_text() == "{}"
+
+
+def test_image_is_brought_to_eight_bits_by_its_depth() -> None:
+    assert to_uint8_by_depth(np.array([[0, 256, 65535]], dtype=np.uint16)).tolist() == [[0, 1, 255]]
+    assert to_uint8_by_depth(np.array([[0.0, 0.5, 1.0]], dtype=np.float32)).tolist() == [
+        [0, 127, 255]
+    ]
+    assert to_uint8_by_depth(np.array([[3, 200]], dtype=np.uint8)).tolist() == [[3, 200]]
+
+
+def test_cells_are_detected_on_each_plane_of_a_tiff_of_three_dimensions(tmp_path: Path) -> None:
+    planes = np.arange(2 * 4 * 6, dtype=np.uint16).reshape(2, 4, 6)
+    tifffile.imwrite(tmp_path / "two.tif", planes)
+    tifffile.imwrite(tmp_path / "one.tif", planes[0])
+
+    two = detection_planes(tmp_path / "two.tif")
+
+    assert len(two) == 2 and np.array_equal(two[1], planes[1])
+    assert [plane.shape for plane in detection_planes(tmp_path / "one.tif")] == [(4, 6)]

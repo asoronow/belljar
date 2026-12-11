@@ -24,7 +24,7 @@ along the tear lets the atlas slice come apart where the section did.
 Masks are boolean images, section masks on the section grid and the cut on
 the atlas grid. Positions are (x, y) in pixels and shapes (height, width).
 The module constants are the limits the docstrings refer to by name. Those
-that measure the atlas slice are in micrometres, and :class:`CutLengths` holds
+that measure the atlas slice are in micrometres, and `CutLengths` holds
 them in pixels of one atlas slice, so that the cut of a coarser atlas is as
 wide in the brain as that of a finer one. A section image states no pixel
 size, so the one limit applied on the section grid is in its pixels.
@@ -43,6 +43,7 @@ from scipy import ndimage as ndi
 from skimage.graph import route_through_array
 from skimage.morphology import skeletonize
 
+from belljar.registration._images import disc
 from belljar.registration.labels import displacement_field
 
 if TYPE_CHECKING:
@@ -174,14 +175,14 @@ def near_ventricles(
         ventricle_ids: Structure ids of the ventricular system.
         margin: Width of the margin in pixels of ``labels``:
             ``VENTRICLE_MARGIN_PX`` on the section grid, the
-            ``ventricle_margin`` of :class:`CutLengths` on the atlas grid.
+            ``ventricle_margin`` of `CutLengths` on the atlas grid.
 
     Returns:
         The pixels inside a disc ``margin`` pixels across centred on any
         ventricle label.
     """
     ventricles = np.isin(labels, ventricle_ids).astype(np.uint8)
-    return cv2.dilate(ventricles, _disc(margin)).astype(bool)
+    return cv2.dilate(ventricles, disc(margin)).astype(bool)
 
 
 def torn_tissue(
@@ -191,7 +192,7 @@ def torn_tissue(
 
     A pixel is torn when it is a gap of the section, lies inside the section
     outline with its holes filled, carries a label, and is not near a
-    ventricle label as :func:`near_ventricles` marks them with a margin of
+    ventricle label as `near_ventricles` marks them with a margin of
     ``VENTRICLE_MARGIN_PX``. A channel between
     pieces that the outline does not enclose is not counted.
 
@@ -213,7 +214,7 @@ def damage_share(torn: BoolImage, tissue: BoolImage) -> float:
     """Express torn pixels as a share of the tissue area.
 
     Args:
-        torn: What :func:`torn_tissue` returned.
+        torn: What `torn_tissue` returned.
         tissue: The section's tissue mask.
 
     Returns:
@@ -260,12 +261,12 @@ def cut_band(
 
     The hits are closed with a square ``lengths.closing`` pixels across. Only
     labelled atlas pixels are kept, and none near an atlas ventricle as
-    :func:`near_ventricles` marks them with a margin of
+    `near_ventricles` marks them with a margin of
     ``lengths.ventricle_margin``: a gap that lands on a ventricle is anatomy,
     and the atlas already holds no tissue there.
 
     Args:
-        hits: What :func:`map_to_atlas` returned.
+        hits: What `map_to_atlas` returned.
         atlas_labels: Atlas label slice.
         ventricle_ids: Structure ids of the ventricular system.
         lengths: The limits of the cut in pixels of the atlas slice.
@@ -321,7 +322,7 @@ def thin_cut(band: BoolImage, atlas: GreyImage, lengths: CutLengths) -> BoolImag
         path, _ = route_through_array(cost, tuple(start), tuple(end), fully_connected=True)
         line = np.zeros(band.shape, np.uint8)
         line[tuple(np.transpose(path))] = 1
-        cut |= cv2.dilate(line, _disc(lengths.width)).astype(bool) & piece
+        cut |= cv2.dilate(line, disc(lengths.width)).astype(bool) & piece
     return cut
 
 
@@ -335,10 +336,10 @@ def locate_cut(
 ) -> BoolImage:
     """Find the cut of the atlas slice that the torn pixels of a section call for.
 
-    Runs :func:`map_to_atlas`, :func:`cut_band` and :func:`thin_cut` in a row.
+    Runs `map_to_atlas`, `cut_band` and `thin_cut` in a row.
 
     Args:
-        torn: What :func:`torn_tissue` returned.
+        torn: What `torn_tissue` returned.
         transform: Section point -> atlas point.
         atlas: 8-bit atlas reference slice.
         atlas_labels: Atlas label slice matching ``atlas``.
@@ -408,7 +409,7 @@ def pick_candidate(
     of the other registration to the cut atlas plays no part in that.
 
     Args:
-        fit_first: :func:`tissue_fit` of the registration to the whole atlas.
+        fit_first: `tissue_fit` of the registration to the whole atlas.
         fit_cut: Fit of the registration to the cut atlas that kept the affine.
         fit_cut_refit: Fit of the one that fitted the affine again.
         explained_cut: Share of the tissue's brightness variance explained by
@@ -454,8 +455,3 @@ def _without(labels: NDArray[_LabelT], mask: BoolImage) -> NDArray[_LabelT]:
     cleared = labels.copy()
     cleared[mask] = 0
     return cleared
-
-
-def _disc(size: int) -> NDArray[np.uint8]:
-    """Elliptical structuring element ``size`` pixels across."""
-    return np.asarray(cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), dtype=np.uint8)

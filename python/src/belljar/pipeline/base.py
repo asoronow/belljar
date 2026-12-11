@@ -1,9 +1,4 @@
-"""Base classes for the Belljar processing pipeline.
-
-Each processing step (max projection, sharpen, align, detect, count, collate)
-inherits from PipelineStep, providing a uniform interface for execution,
-progress reporting and cancellation.
-"""
+"""The base class of the pipeline steps."""
 
 from __future__ import annotations
 
@@ -12,12 +7,11 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 
 from belljar.atlas.factory import create_atlas_provider
 from belljar.pipeline.params import StepParams
-from belljar.pipeline.shared_models import SharedModels
+from belljar.pipeline.shared_models import HeldModel, SharedModels, released_on_failure
 
 if TYPE_CHECKING:
     from belljar.atlas.source import AtlasSource
     from belljar.config import BelljarConfig
-    from belljar.pipeline.params import ProjectStepParams
     from belljar.pipeline.progress import Progress
     from belljar.pipeline.project_run import ProjectRun
     from belljar.types import StepResult
@@ -26,11 +20,10 @@ P = TypeVar("P", bound=StepParams)
 
 
 class PipelineStep(ABC, Generic[P]):
-    """Abstract base class for all pipeline steps.
+    """A step of the pipeline, run for the sections of a project that a run has planned.
 
-    ``P`` is the model that callers build from CLI arguments or RPC params;
-    :mod:`belljar.pipeline.steps` registers it beside the step, and ``run``
-    receives an instance of it.
+    ``P`` is the model of what the step is asked for, which
+    `belljar.pipeline.steps` declares beside the step.
     """
 
     def __init__(
@@ -53,12 +46,6 @@ class PipelineStep(ABC, Generic[P]):
         self.models = models if models is not None else SharedModels()
 
     @property
-    @abstractmethod
-    def name(self) -> str:
-        """Human-readable name of this step."""
-        ...
-
-    @property
     def atlas_provider(self) -> AtlasSource:
         """Atlas configured in ``config.atlas``, created on first use.
 
@@ -70,41 +57,42 @@ class PipelineStep(ABC, Generic[P]):
             self._atlas_provider = create_atlas_provider(self.config)
         return self._atlas_provider
 
-    @abstractmethod
-    def run(self, progress: Progress, params: P) -> StepResult:
-        """Execute this pipeline step.
+    def run(self, progress: Progress, params: P, run: ProjectRun) -> StepResult:
+        """Run the step for the planned sections and let go of its models when it fails.
 
-        A step asks ``progress`` before each section whether the run was
-        cancelled, and lets the :class:`belljar.pipeline.progress.StepCancelled`
-        it raises pass through. What it wrote for the sections before stays,
-        and no file is left half written under its final name.
+        A run that raised, or did no section, lets go of the models
+        `held_models` names; a cancelled run keeps them.
 
         Args:
             progress: Takes the reports of the run and tells when it was
                 cancelled.
-            params: Validated step parameters.
-
-        Returns:
-            StepResult with success/failure, metrics, and any warnings.
-        """
-        ...
-
-    def run_in_project(
-        self, progress: Progress, params: ProjectStepParams, run: ProjectRun
-    ) -> StepResult:
-        """Run the step for the sections of a project that ``run`` has planned.
-
-        Each section is read from the files ``run`` names for it, its output
-        written whole at the path ``run`` names, and its state recorded
-        through ``run``. Cancelling is as in :meth:`run`.
-
-        Args:
-            progress: Takes the reports of the run and tells when it was
-                cancelled.
-            params: What the step is asked for, of its own project model.
+            params: What the step is asked for.
             run: The sections to do, and where the outcome of each goes.
 
         Returns:
             The result ``run`` gives, with the outcome of every section.
+
+        Raises:
+            belljar.pipeline.progress.StepError: If no section can be done,
+                for a reason that holds for all of them.
+            belljar.pipeline.progress.StepCancelled: If the run was
+                cancelled. What it wrote for the sections before stays, and
+                no file is left half written under its final name.
         """
-        raise NotImplementedError(f"{self.name} does not run in a project")
+        return released_on_failure(
+            lambda: self.run_sections(progress, params, run), *self.held_models()
+        )
+
+    def held_models(self) -> tuple[HeldModel[object], ...]:
+        """Return the holders of the models a run of the step uses."""
+        return ()
+
+    @abstractmethod
+    def run_sections(self, progress: Progress, params: P, run: ProjectRun) -> StepResult:
+        """Do the planned sections.
+
+        Each section is read from the files ``run`` names for it, its output
+        written whole at the path ``run`` names, and its state recorded
+        through ``run``. The step asks ``progress`` before each section
+        whether the run was cancelled.
+        """

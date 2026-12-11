@@ -25,7 +25,7 @@ Both files are UTF-8 with ``\\n`` at the end of a line on every platform.
 No file of the project is indexed. An output has a fixed name made from the
 stem of its section, so it is found by its path, and what an image is (its
 size, its channels) is read once, when the project is created. Opening a
-project reads ``project.json`` and nothing else. :meth:`Project.check` alone
+project reads ``project.json`` and nothing else. `Project.check` alone
 lists folders, each of them once.
 
 This module imports none of the libraries that read images until a project
@@ -150,7 +150,7 @@ STEPS: tuple[StepName, ...] = (
 
 
 def applies(step: str, section: Section) -> bool:
-    """Whether a step is run for a section: the one rule the runs and the counts go by.
+    """Tell whether a step is run for a section: the one rule the runs and the counts go by.
 
     A max projection is for a section that has a stack; sharpening,
     detection and counting are for one that has a detection image.
@@ -240,7 +240,7 @@ class StepState(_Model):
 class DetectionImage(_Model):
     """The image of a section that its cells are detected in, as read when it was paired.
 
-    Its fields are those :class:`Section` holds of the alignment image.
+    Its fields are those `Section` holds of the alignment image.
     """
 
     source: str
@@ -269,7 +269,7 @@ class Section(_Model):
         width: Width of the image in pixels.
         height: Height of the image in pixels.
         channels: Channels of the image, as the display tiles show them
-            (:mod:`belljar.viewer.tiles`): those of the channel axis of a
+            (`belljar.viewer.tiles`): those of the channel axis of a
             TIFF, whether they are kept as pages or not, or without one the
             samples of a pixel; one for a grey PNG or JPEG, and three for
             any other, its alpha left out.
@@ -295,6 +295,14 @@ class Section(_Model):
     size_bytes: int = Field(ge=0)
     detection: DetectionImage | None = None
     steps: dict[StepName, StepState] = Field(default_factory=dict)
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def _steps_kept(cls, steps: object) -> object:
+        """Leave out the state of a step this version keeps none of."""
+        if isinstance(steps, dict):
+            return {name: state for name, state in steps.items() if name in _OUTPUTS}
+        return steps
 
     @property
     def has_stack(self) -> bool:
@@ -360,7 +368,7 @@ class Mismatch:
 
 
 def _stem_key(stem: str) -> str:
-    """What two stems share when their outputs would be one file on some filesystem.
+    """Return what two stems share when their outputs would be one file on some filesystem.
 
     macOS and Windows keep one file for two names that differ in case, and
     macOS for two that spell an accented letter differently.
@@ -385,10 +393,10 @@ _LOCKS_GUARD = threading.Lock()
 
 
 def project_lock(folder: Path) -> threading.RLock:
-    """The lock of a project folder: one for the folder, however it is spelled, in this process.
+    """Return the lock of a project folder: one in this process, however the folder is spelled.
 
     Whoever reads a project in order to change it holds the lock from the
-    reading to the writing. The methods of :class:`Project` that change the
+    reading to the writing. The methods of `Project` that change the
     state take it themselves; a thread that holds it may take it again.
     """
     key = os.path.realpath(folder)
@@ -403,7 +411,7 @@ class Project:
     """A project folder and its state, as read from or just written to ``project.json``.
 
     Every method that changes the state reads ``project.json`` again under
-    :func:`project_lock`, changes what it read, writes the file and appends
+    `project_lock`, changes what it read, writes the file and appends
     to the history before it returns, so no object writes over what another
     one changed; when the writing fails, the object holds the state as it
     was. An object that only reads sees the state as of its own last reading
@@ -431,7 +439,7 @@ class Project:
         progress: Progress | None = None,
         multichannel: bool = False,
     ) -> list[Section]:
-        """The sections :meth:`create` would make of the images given, and nothing made.
+        """Return the sections `create` would make of the images given, and nothing made.
 
         ``multichannel`` is the setting ``detection_multichannel`` the
         detection images are read by.
@@ -550,20 +558,20 @@ class Project:
         return cls(folder, _load(folder))
 
     def output_path(self, step: StepName, stem: str) -> Path:
-        """Where ``step`` leaves its output for the section ``stem``."""
+        """Tell where ``step`` leaves its output for the section ``stem``."""
         output = _output(step)
         return self.folder / output.folder / output.name.format(stem=stem)
 
     def detection_max_path(self, stem: str) -> Path:
-        """Where the max projection of the detection image of the section ``stem`` is kept."""
+        """Tell where the max projection of the detection image of the section ``stem`` is kept."""
         return self.folder / "max_detection" / f"{stem}.tif"
 
     def detection_tiles_folder(self, stem: str) -> Path:
-        """Where the display tiles of the detection image of the section ``stem`` are kept."""
+        """Tell where the display tiles of the detection image of the section ``stem`` are kept."""
         return self.folder / "tiles_detection" / stem
 
     def tiles_folder(self, stem: str) -> Path:
-        """Where the display tiles of the section ``stem`` are kept.
+        """Tell where the display tiles of the section ``stem`` are kept.
 
         A project made before it kept tiles has no ``tiles`` folder until
         the first tiles are built.
@@ -571,7 +579,7 @@ class Project:
         return self.folder / "tiles" / stem
 
     def is_done(self, step: StepName, stem: str) -> bool:
-        """Whether a step need not be run again for a section.
+        """Tell whether a step need not be run again for a section.
 
         It need not when its status says done and its output is in place.
 
@@ -640,7 +648,7 @@ class Project:
             marks: The status and the summary of each section, by its stem.
 
         Raises:
-            ProjectError: As :meth:`mark` raises it; nothing is recorded then.
+            ProjectError: As `mark` raises it; nothing is recorded then.
         """
         from belljar.io.strict_json import strict
 
@@ -698,7 +706,7 @@ class Project:
         """Replace the settings; the history takes the fields that changed.
 
         The detection images are read again when ``detection_multichannel``
-        changes, as :meth:`with_multichannel` reads them.
+        changes, as `with_multichannel` reads them.
         """
         after = settings.model_dump(mode="json")
 
@@ -721,7 +729,7 @@ class Project:
         self._change("settings", apply)
 
     def with_multichannel(self, multichannel: bool) -> list[Section]:
-        """The sections with their detection images read as the setting has them; nothing is made.
+        """Return the sections with their detection images read as the setting has them.
 
         A TIFF without axes is read as other channels and planes when the
         setting changes. What sharpening and the max projection made of such
@@ -737,16 +745,16 @@ class Project:
     def with_detection_images(
         self, detection_images: Path | Sequence[Path] | None, multichannel: bool | None = None
     ) -> list[Section]:
-        """The sections as they would be with other detection images, or none; nothing is made.
+        """Return the sections as they would be with other detection images, or none.
 
-        The images are paired with the sections as :meth:`create` pairs them,
+        The images are paired with the sections as `create` pairs them,
         and read by ``multichannel``, or when it is None by the setting of
         the project.
         What sharpening and the max projection made of the images before is
         not theirs, so both steps are forgotten for every section.
 
         Raises:
-            ProjectError: As :meth:`preview` raises it of detection images.
+            ProjectError: As `preview` raises it of detection images.
         """
         if multichannel is None:
             multichannel = self.state.settings.detection_multichannel
@@ -755,11 +763,11 @@ class Project:
     def set_detection_images(self, detection_images: Path | Sequence[Path] | None) -> None:
         """Give the sections other detection images, or none, writing ``project.json`` once.
 
-        The sections become those of :meth:`with_detection_images`. No file
+        The sections become those of `with_detection_images`. No file
         is removed.
 
         Raises:
-            ProjectError: As :meth:`preview` raises it of detection images.
+            ProjectError: As `preview` raises it of detection images.
         """
 
         def apply(state: ProjectFile) -> dict[str, Any]:
@@ -777,7 +785,7 @@ class Project:
         self._change("detection_images", apply)
 
     def detection_max(self, stem: str) -> Path | None:
-        """The max projection of the detection image a section has now; None when none was made.
+        """Return the max projection of a section's detection image; None when none was made.
 
         The file alone does not tell: one made of an image the section had
         before stays where it was.
@@ -789,7 +797,7 @@ class Project:
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone.
 
-        Only the sections a step applies to are counted, as :func:`applies` tells.
+        Only the sections a step applies to are counted, as `applies` tells.
         """
         counts: dict[StepName, dict[StepStatus, int]] = {
             step: {"pending": 0, "done": 0, "failed": 0} for step in STEPS
@@ -847,7 +855,7 @@ class Project:
         return found
 
     def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
-        """The sections of the stems given, in their order; every section for None.
+        """Return the sections of the stems given, in their order; every section for None.
 
         Raises:
             ProjectError: If the project has no section of a stem given.
@@ -914,7 +922,7 @@ def _refuse_project(folder: Path) -> None:
 
 
 def _encoded(state: ProjectFile) -> bytes:
-    """The state as ``project.json`` holds it: its head, then one section a line."""
+    """Return the state as ``project.json`` holds it: its head, then one section a line."""
     head = state.model_dump_json(exclude={"sections"})
     sections = ",\n".join(section.model_dump_json() for section in state.sections)
     return f'{head[:-1]},"sections":[\n{sections}\n]}}\n'.encode()
@@ -928,7 +936,7 @@ def _section_of(state: ProjectFile, stem: str) -> Section:
 
 
 def _with_multichannel(sections: Sequence[Section], multichannel: bool) -> list[Section]:
-    """The sections with their detection images read as the setting has them."""
+    """Return the sections with their detection images read as the setting has them."""
     read_anew: list[Section] = []
     for section in sections:
         source = None if section.detection is None else Path(section.detection.source)
@@ -949,7 +957,7 @@ def _with_detection_images(
     detection_images: Path | Sequence[Path] | None,
     multichannel: bool,
 ) -> list[Section]:
-    """The sections with other detection images, or none, read by the setting given."""
+    """Return the sections with other detection images, or none, read by the setting given."""
     paired = _paired(len(sections), detection_images)
     return [
         section.model_copy(
@@ -1027,7 +1035,7 @@ def _unreadable(path: Path, content: bytes, error: ValidationError) -> ProjectEr
 
 
 def _sources(images: Path | Sequence[Path]) -> list[Path]:
-    """The images of a new project, as absolute paths in natural order of their names."""
+    """Return the images of a new project, as absolute paths in natural order of their names."""
     from belljar.io.formats import is_supported_image, list_images, section_stem
 
     if isinstance(images, Path):
@@ -1060,7 +1068,7 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
 
 
 def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Sequence[Path | None]:
-    """The detection image of each of ``count`` sections, in natural order of their names.
+    """Return the detection image of each of ``count`` sections, in natural order of their names.
 
     Raises:
         ProjectError: If there are not as many as the sections.
@@ -1160,7 +1168,7 @@ def _read_detection(source: Path | None, multichannel: bool) -> DetectionImage |
 def _read_section(source: Path, multichannel: bool = False) -> Section:
     """Describe an image from its header; no pixel is decoded.
 
-    ``multichannel`` is passed on to :func:`belljar.io.formats.tiff_layout`.
+    ``multichannel`` is passed on to `belljar.io.formats.tiff_layout`.
 
     Raises:
         ProjectError: If the file cannot be read as an image, whatever the

@@ -1,11 +1,11 @@
 """Scores of an align run: every section of an output directory, and the run as a whole.
 
 An align run is a directory of the files the align step writes for each of
-its sections, which :mod:`belljar.pipeline.section_alignment` describes, or a
+its sections, which `belljar.pipeline.section_alignment` describes, or a
 directory the desktop app wrote, which holds ``Annotation_<section>.pkl`` and
-no report. :func:`evaluate_align` scores every section the directory holds
-labels of and summarises the run, :func:`write_evaluation` writes the result
-out, and :func:`format_evaluation` lays it out for a terminal.
+no report. `evaluate_align` scores every section the directory holds
+labels of and summarises the run, `write_evaluation` writes the result
+out, and `format_evaluation` lays it out for a terminal.
 
 Where the numbers of a section come from
 ----------------------------------------
@@ -39,10 +39,10 @@ Files
 -----
 ``sections.csv``
     One row per section scored, in the order of the names, with the columns
-    of :attr:`AlignEvaluation.columns`. A value that could not be computed is
+    of `AlignEvaluation.columns`. A value that could not be computed is
     an empty cell, and a boolean is ``true`` or ``false``.
 ``summary.json``
-    :attr:`AlignEvaluation.summary`, as strict JSON.
+    `AlignEvaluation.summary`, as strict JSON.
 ``sections_compared.csv``
     The rows of the run compared with, when there is one.
 
@@ -72,7 +72,7 @@ Summary
     The number of sections with ``check_folding``, with ``check_position``,
     and with either, as ``any``; and ``check_folding_unknown``, the number
     whose folding nothing states, which are not among the unflagged: a
-    section without a report, and one the classical registration aligned.
+    section without a report.
 ``methods``
     The number of sections per registration method; a section without a
     report counts under ``"unknown"``.
@@ -90,7 +90,7 @@ Summary
     sections scored in one run alone; ``skipped_in_b``, the sections of
     ``b`` that could not be scored, with the reason; and ``measures``, per
     measure the outcome of
-    :func:`belljar_dev.metrics.compare_paired` over the sections in
+    `belljar_dev.metrics.compare_paired` over the sections in
     both: ``n``, ``mean_a``, ``mean_b``, ``a_wins``, the sections on which
     the directory scored is the better of the two, ``p_value``, and
     ``difference_low`` and ``difference_high``, the bootstrap interval of
@@ -112,8 +112,7 @@ import numpy as np
 import tifffile
 
 import belljar
-from belljar.evaluation.measures import SectionMeasures, section_measures, tissue_reference_mask
-from belljar.evaluation.structures import DICE_GROUP_ROOTS, LAYER_NAMES
+from belljar.atlas.structure_groups import DICE_GROUP_ROOTS, LAYER_NAMES
 from belljar.io.formats import is_tiff, list_images
 from belljar.io.strict_json import strict
 from belljar.pipeline.count import load_annotation
@@ -125,6 +124,7 @@ from belljar.pipeline.section_alignment import (
     prepare_tissue,
     section_summary,
 )
+from belljar.registration.measures import SectionMeasures, section_measures, tissue_reference_mask
 from belljar.registration.preprocessing import resize_nearest_neighbor
 from belljar_dev.metrics import (
     BRAIN_OUTLINE,
@@ -145,7 +145,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
     from belljar.imaging.polarity import Polarity
 
     BoolImage = NDArray[np.bool_]
@@ -341,7 +341,7 @@ def evaluate_align(
             same inputs and compared with this one measure by measure.
         read_pickles: Whether the ``.pkl`` annotation files of the desktop
             app are read. Such a file is read as an array and nothing else,
-            through :mod:`belljar.io.restricted_pickle`, and one that names
+            through `belljar.io.restricted_pickle`, and one that names
             anything a pickle could run is skipped with that reason. A
             caller that scores a directory it expects no pickle in turns
             this off: no ``.pkl`` file of either directory is then opened,
@@ -567,7 +567,7 @@ def _score_section(
     row: dict[str, Any] = dict.fromkeys(against.columns)
     row["section"] = name
 
-    report = _read_report(SectionFiles(align_dir, name).paths["Report"])
+    report = _read_report(SectionFiles(align_dir, name).report)
     if report is not None:
         known = section_summary(report)
         for column in ("method", "candidate", "check_folding", "check_position", "seconds"):

@@ -11,13 +11,15 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import torch
 from sahi import AutoDetectionModel
+from sahi.postprocess.backends import set_postprocess_backend
 from sahi.predict import get_sliced_prediction
 from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
+from belljar.device import preferred_device
 from belljar.io.atomic import write_whole
+from belljar.io.formats import is_tiff, to_uint8_by_depth
 from belljar.io.tiff_files import read_tiff
 from belljar.pipeline.progress import may_stop
 from belljar.types import DetectionResult
@@ -32,19 +34,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-
-def _normalize_image(img: NDArray) -> NDArray:
-    """Normalize image to uint8 range regardless of input dtype."""
-    if img.dtype == np.uint16:
-        return (img / 256).astype(np.uint8)
-    elif img.dtype in (np.float32, np.float64):
-        return (img * 255).astype(np.uint8)
-    return img.astype(np.uint8)
+# Left to itself sahi merges on the GPU where there is one and on the CPU elsewhere; one
+# backend keeps the merged boxes the same on every machine.
+set_postprocess_backend("numpy")
 
 
 def _prepare_for_detection(img: NDArray) -> NDArray:
     """Apply CLAHE and convert to BGR for YOLO input."""
-    img = _normalize_image(img)
+    img = to_uint8_by_depth(img)
     img = equalize_adapthist(img, clip_limit=0.01)
     img = (img * 255).astype(np.uint8)
     if len(img.shape) == 2:
@@ -52,24 +49,23 @@ def _prepare_for_detection(img: NDArray) -> NDArray:
     return img
 
 
-def load_image(file_path: Path) -> tuple[NDArray, str]:
-    """Load an image file, handling TIFF and standard formats.
+def detection_planes(file_path: Path) -> list[NDArray]:
+    """Read an image as the planes cells are detected on, one per channel.
 
-    Returns:
-        Tuple of (image_array, index_order) where index_order is
-        "C" for channel-first TIFFs and "F" for channel-last.
+    A TIFF of three dimensions has a plane for each index of its first, and
+    any other TIFF is one plane. Any other image has the planes OpenCV
+    decodes it into, blue first.
+
+    Raises:
+        ValueError: If the file is no TIFF and cannot be decoded.
     """
-    ext = file_path.suffix.lower()
-    if ext in (".tif", ".tiff"):
+    if is_tiff(file_path):
         img = read_tiff(file_path)
-        if len(img.shape) == 3:
-            return img, "C"
-        return img, "F"
-    else:
-        img = cv2.imread(str(file_path))
-        if img is None:
-            raise ValueError(f"Failed to read image: {file_path}")
-        return img, "F"
+        return list(img) if img.ndim == 3 else [img]
+    img = cv2.imread(str(file_path))
+    if img is None:
+        raise ValueError(f"Failed to read image: {file_path}")
+    return [img[:, :, channel] for channel in range(img.shape[2])]
 
 
 def detect_neurons(
@@ -98,6 +94,11 @@ def detect_neurons(
         slice_width=config.tile_size,
         overlap_height_ratio=config.overlap_ratio,
         overlap_width_ratio=config.overlap_ratio,
+        postprocess_type="GREEDYNMM",
+        postprocess_match_metric="IOS",
+        postprocess_match_threshold=0.5,
+        # Without this sahi swaps the merge for NMS when the confidence threshold is under 0.1.
+        force_postprocess_type=True,
     )
 
     filtered = screen_predictions(
@@ -137,12 +138,9 @@ def create_detection_model(
         Configured detection model ready for inference. A run that was
         cancelled stops before the next tile is given to it.
     """
-    if torch.cuda.is_available():
+    device: str = preferred_device()
+    if device == "cuda":
         device = "cuda:0"
-    elif torch.backends.mps.is_built():
-        device = "mps"
-    else:
-        device = "cpu"
 
     logger.info("Using device: %s, model: %s", device, model_path)
 
@@ -168,7 +166,7 @@ def export_bboxes(image: NDArray, boxes: list[list[float]], output_path: Path) -
     """Draw bounding boxes on an image and save to disk.
 
     The file is in its place whole or not at all, as
-    :func:`belljar.io.atomic.write_whole` puts it there.
+    `belljar.io.atomic.write_whole` puts it there.
 
     Args:
         image: Input image (BGR uint8).

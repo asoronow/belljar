@@ -33,9 +33,7 @@ scored. Those two are stain-independent.
 
 All functions take the section as an 8-bit grayscale image, the labels as an
 integer image of atlas structure ids (0 for unlabelled) and the tissue mask as
-a boolean image, all of the same shape. Each raises ``ValueError`` before
-computing anything when an image is not two-dimensional, when two images
-differ in shape, or when the section is not uint8.
+a boolean image, all of the same shape.
 """
 
 from __future__ import annotations
@@ -47,20 +45,20 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from belljar.evaluation._geometry import (
+from belljar.registration._geometry import (
     LabelMasks,
     cortical_borders,
     dilate,
-    disc,
     distance_to,
-    require_images,
 )
-from belljar.evaluation._plain import plain_fields
+from belljar.registration._images import disc
+from belljar.registration._plain import plain_fields
+from belljar.registration.atlas_cut import tissue_fit
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from belljar.evaluation.structures import StructureGroups
+    from belljar.atlas.structure_groups import StructureGroups
 
     BoolImage = NDArray[np.bool_]
     FloatImage = NDArray[np.float32]
@@ -72,30 +70,6 @@ BOUNDARY_STEP_RADIUS = 6
 LAYER4_SHIFTS_PERCENT: tuple[float, ...] = tuple(float(percent) for percent in range(-14, 15))
 
 _SPREAD_FLOOR = 1e-6
-
-
-@dataclass(frozen=True)
-class Layer4Offset:
-    """Where the layer 4 label sits against the bright band of sensory cortex.
-
-    Attributes:
-        best_percent: Depth shift of the labels, in percent of cortical
-            thickness, with the highest layer 4 minus layer 5 contrast.
-            Positive moves the labels deeper.
-        contrast_at_zero: The contrast with the labels where they are, or None
-            when either layer covers too little sensory cortex there.
-        contrast_at_best: The contrast at ``best_percent``.
-        thickness_px: Median cortical thickness in pixels.
-    """
-
-    best_percent: float
-    contrast_at_zero: float | None
-    contrast_at_best: float
-    thickness_px: float
-
-    def to_dict(self) -> dict[str, float | None]:
-        """Return the fields as JSON-safe values keyed by field name."""
-        return plain_fields(self)
 
 
 @dataclass(frozen=True)
@@ -132,11 +106,10 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
     Returns:
         Boolean mask of the tissue.
     """
-    require_images(tissue=tissue)
     blurred = cv2.GaussianBlur(tissue, (0, 0), 3)
     otsu_level, _ = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     foreground = (blurred > 0.5 * otsu_level).astype(np.uint8)
-    closed = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, disc(7))
+    closed = cv2.morphologyEx(foreground, cv2.MORPH_CLOSE, disc(15))
     count, components, stats, _ = cv2.connectedComponentsWithStats(closed)
     if count <= 1:
         return closed.astype(bool)
@@ -144,164 +117,6 @@ def tissue_reference_mask(tissue: TissueImage) -> BoolImage:
     keep = areas >= 0.03 * areas.sum()
     keep[np.argmax(areas)] = True
     return np.isin(components, 1 + np.flatnonzero(keep))
-
-
-def outline_dice(labels: LabelImage, tissue_mask: BoolImage) -> float:
-    """Dice overlap between the labelled area and the tissue.
-
-    Args:
-        labels: Label image; any nonzero pixel counts as labelled.
-        tissue_mask: Boolean mask of the tissue.
-
-    Returns:
-        Dice coefficient in [0, 1]; 0 when both are empty.
-    """
-    require_images(labels=labels, tissue_mask=tissue_mask)
-    return _outline_dice(labels > 0, _as_mask(tissue_mask))
-
-
-def coverage(labels: LabelImage, tissue_mask: BoolImage) -> float:
-    """Share of the tissue that carries a label.
-
-    Args:
-        labels: Label image; any nonzero pixel counts as labelled.
-        tissue_mask: Boolean mask of the tissue.
-
-    Returns:
-        Fraction in [0, 1]; 0 when the mask is empty.
-    """
-    require_images(labels=labels, tissue_mask=tissue_mask)
-    return _coverage(labels > 0, _as_mask(tissue_mask))
-
-
-def boundary_step(
-    tissue: TissueImage,
-    labels: LabelImage,
-    tissue_mask: BoolImage,
-    groups: StructureGroups,
-    radius: int = BOUNDARY_STEP_RADIUS,
-) -> float | None:
-    """Brightness step across the layer 1 | layer 2/3 boundary.
-
-    Compares the layer 2/3 pixels within ``radius`` of the boundary with the
-    layer 1 pixels within ``radius`` of it. Layer 1 is cell-sparse, so the step
-    is largest when the boundary is drawn where the tissue brightens.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-        groups: Structure id groups of the atlas the labels come from.
-        radius: Half-width in pixels of the strip compared on each side.
-
-    Returns:
-        Layer 2/3 minus layer 1 brightness in tissue standard deviations, or
-        None when too little of the boundary lies inside the tissue.
-    """
-    return _boundary_step(_Section(tissue, labels, tissue_mask), groups, radius)
-
-
-def layer4_band(
-    tissue: TissueImage,
-    labels: LabelImage,
-    tissue_mask: BoolImage,
-    groups: StructureGroups,
-) -> float | None:
-    """Layer 4 minus layer 5 brightness in sensory cortex.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-        groups: Structure id groups of the atlas the labels come from.
-
-    Returns:
-        The contrast in tissue standard deviations, or None when either layer
-        covers 300 pixels or fewer of sensory cortex.
-    """
-    return _layer4_band(_Section(tissue, labels, tissue_mask), groups)
-
-
-def layer4_offset(
-    tissue: TissueImage,
-    labels: LabelImage,
-    tissue_mask: BoolImage,
-    groups: StructureGroups,
-    region: BoolImage | None = None,
-) -> Layer4Offset | None:
-    """Find the depth shift that would put the layer 4 label on the bright band.
-
-    Slides the layer 4 and layer 5 labels along the cortical depth axis by
-    each shift in ``LAYER4_SHIFTS_PERCENT``, a percentage of the cortical
-    thickness, and reports the shift with the highest layer 4 minus layer 5
-    contrast in sensory cortex.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-        groups: Structure id groups of the atlas the labels come from.
-        region: Optional boolean mask restricting the measurement to part of
-            the sensory cortex.
-
-    Returns:
-        The offset, or None when the section has too little cortex, no
-        labelled pia or white matter border, or too little sensory cortex.
-    """
-    require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask, region=region)
-    return _layer4_offset(_Section(tissue, labels, tissue_mask), groups, region)
-
-
-def granule_score(
-    tissue: TissueImage,
-    labels: LabelImage,
-    tissue_mask: BoolImage,
-    groups: StructureGroups,
-) -> float | None:
-    """Dentate granule layer brightness against the tissue mean.
-
-    The granule layer is the densest band of cell bodies in the section, so a
-    label that sits on it reads several standard deviations above the mean.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-        groups: Structure id groups of the atlas the labels come from.
-
-    Returns:
-        The z-score of the labelled granule layer, or None when it covers 50
-        pixels or fewer of the tissue.
-    """
-    return _granule_score(_Section(tissue, labels, tissue_mask), groups)
-
-
-def pooled_layer_contrast(
-    tissue: TissueImage,
-    labels: LabelImage,
-    tissue_mask: BoolImage,
-    groups: StructureGroups,
-) -> float | None:
-    """Brightness of all layer 2/3 minus all layer 1, pooled over the section.
-
-    Reads the any-region layer sets of ``StructureGroups``, so layered
-    structures outside the isocortex count. The measure is one-sided: labels
-    drawn too deep put bright layer 2/3 tissue under the layer 1 label and
-    lower it, while labels drawn too shallow leave the layer 1 label on the
-    dim outer fringe of the tissue and hardly move it. ``boundary_step``
-    reacts to both.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-        groups: Structure id groups of the atlas the labels come from.
-
-    Returns:
-        Difference of the two z-scores, or None when either layer covers 50
-        pixels or fewer of the tissue.
-    """
-    return _pooled_layer_contrast(_Section(tissue, labels, tissue_mask), groups)
 
 
 def variance_explained(
@@ -324,22 +139,6 @@ def variance_explained(
     return _variance_explained(_Section(tissue, labels, tissue_mask))
 
 
-def edge_alignment(tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage) -> float | None:
-    """Brightness gradient on label boundaries relative to the tissue interior.
-
-    Args:
-        tissue: 8-bit grayscale section.
-        labels: Label image.
-        tissue_mask: Boolean mask of the tissue.
-
-    Returns:
-        Mean gradient magnitude on label boundaries divided by the mean over
-        the tissue interior, or None when no boundary lies in the interior or
-        the interior is flat.
-    """
-    return _edge_alignment(_Section(tissue, labels, tissue_mask))
-
-
 def section_measures(
     tissue: TissueImage,
     labels: LabelImage,
@@ -358,13 +157,12 @@ def section_measures(
         The measures, with None for any that the section cannot support.
     """
     section = _Section(tissue, labels, tissue_mask)
-    offset = _layer4_offset(section, groups, region=None)
     return SectionMeasures(
-        outline=_outline_dice(section.labelled, section.tissue_mask),
+        outline=tissue_fit(section.labels, section.tissue_mask),
         coverage=_coverage(section.labelled, section.tissue_mask),
         step=_boundary_step(section, groups, BOUNDARY_STEP_RADIUS),
         l4_band=_layer4_band(section, groups),
-        l4_offset=None if offset is None else offset.best_percent,
+        l4_offset=_layer4_offset(section, groups),
         granule=_granule_score(section, groups),
         l23_l1=_pooled_layer_contrast(section, groups),
         variance_explained=_variance_explained(section),
@@ -374,12 +172,9 @@ def section_measures(
 
 class _Section:
     """One section's images with the intermediates its measures share, each computed once.
-
-    Building it checks the images, so nothing is computed for malformed input.
     """
 
     def __init__(self, tissue: TissueImage, labels: LabelImage, tissue_mask: BoolImage) -> None:
-        require_images(tissue=tissue, labels=labels, tissue_mask=tissue_mask)
         self.tissue = tissue
         self.labels = labels
         self.tissue_mask = _as_mask(tissue_mask)
@@ -420,11 +215,6 @@ class _Section:
         return float(self.smooth[region].mean() - self.tissue_values.mean()) / self.spread
 
 
-def _outline_dice(labelled: BoolImage, tissue_mask: BoolImage) -> float:
-    overlap = (labelled & tissue_mask).sum()
-    return float(2 * overlap / max(labelled.sum() + tissue_mask.sum(), 1))
-
-
 def _coverage(labelled: BoolImage, tissue_mask: BoolImage) -> float:
     return float((labelled & tissue_mask).sum() / max(tissue_mask.sum(), 1))
 
@@ -434,10 +224,11 @@ def _boundary_step(section: _Section, groups: StructureGroups, radius: int) -> f
     layer_2_3 = section.masks.of(groups.layer_2_3)
     boundary = (dilate(layer_1) & layer_2_3) | (dilate(layer_2_3) & layer_1)
     # A boundary on the tissue edge compares tissue with slide, not layer with layer.
-    boundary &= cv2.erode(section.tissue_mask.astype(np.uint8), disc(radius)).astype(bool)
+    boundary &= cv2.erode(section.tissue_mask.astype(np.uint8), disc(2 * radius + 1)).astype(bool)
     if boundary.sum() < 100:
         return None
-    near = cv2.dilate(boundary.astype(np.uint8), disc(radius)).astype(bool) & section.tissue_mask
+    reach = disc(2 * radius + 1)
+    near = cv2.dilate(boundary.astype(np.uint8), reach).astype(bool) & section.tissue_mask
     above = near & layer_1
     below = near & layer_2_3
     if above.sum() < 200 or below.sum() < 200:
@@ -454,16 +245,13 @@ def _layer4_band(section: _Section, groups: StructureGroups) -> float | None:
     return section.contrast(layer_4, layer_5)
 
 
-def _layer4_offset(
-    section: _Section, groups: StructureGroups, region: BoolImage | None
-) -> Layer4Offset | None:
+def _layer4_offset(section: _Section, groups: StructureGroups) -> float | None:
+    """The shift of ``LAYER4_SHIFTS_PERCENT`` with the highest layer 4 minus layer 5 contrast."""
     borders = cortical_borders(section.masks, groups, min_cortex_px=3000)
     if borders is None:
         return None
     cortex, pia, white_matter = borders
     sensory = section.masks.of(groups.sensory_cortex) & section.tissue_mask
-    if region is not None:
-        sensory &= _as_mask(region)
     if sensory.sum() < 1500:
         return None
 
@@ -504,14 +292,7 @@ def _layer4_offset(
             contrasts[index] = _contrast(smooth, layer_4, layer_5, section.spread)
     if np.isnan(contrasts).all():
         return None
-    best = int(np.nanargmax(contrasts))
-    at_zero = contrasts[LAYER4_SHIFTS_PERCENT.index(0.0)]
-    return Layer4Offset(
-        best_percent=LAYER4_SHIFTS_PERCENT[best],
-        contrast_at_zero=None if np.isnan(at_zero) else float(at_zero),
-        contrast_at_best=float(contrasts[best]),
-        thickness_px=thickness,
-    )
+    return LAYER4_SHIFTS_PERCENT[int(np.nanargmax(contrasts))]
 
 
 def _granule_score(section: _Section, groups: StructureGroups) -> float | None:
@@ -551,7 +332,7 @@ def _edge_alignment(section: _Section) -> float | None:
     )
     # The tissue outline is the strongest edge in the image; starting the interior
     # 15 px inside it keeps that edge out of both means.
-    interior = cv2.erode(section.tissue_mask.astype(np.uint8), disc(15)).astype(bool)
+    interior = cv2.erode(section.tissue_mask.astype(np.uint8), disc(31)).astype(bool)
     edges = _label_edges(section.labels) & interior & section.labelled
     if not edges.any():
         return None

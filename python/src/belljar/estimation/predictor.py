@@ -22,6 +22,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torchvision import models, transforms
 
+from belljar.device import preferred_device
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
@@ -247,15 +249,6 @@ class LegacySliceEstimator(nn.Module):
         return self.fc(x)
 
 
-def _get_device() -> torch.device:
-    """Determine the best available device."""
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_built():
-        return torch.device("mps")
-    return torch.device("cpu")
-
-
 def _get_transforms(config: EstimationConfig) -> Callable[[NDArray], torch.Tensor]:
     """Build the image transforms for inference."""
     return transforms.Compose([
@@ -376,7 +369,7 @@ def predict_slice_position(
         to physical units.
     """
     if device is None:
-        device = _get_device()
+        device = torch.device(preferred_device())
 
     input_tensor = _input_of(image, model, config).to(device)
 
@@ -428,11 +421,11 @@ def predict_with_uncertainty(
         device: Device for inference.
 
     Returns:
-        The :func:`predict_slice_position` dict plus 'uncertainty' (per-output
+        The `predict_slice_position` dict plus 'uncertainty' (per-output
         std over the MC samples), 'mc_samples', and 'mean_prediction'.
     """
     if device is None:
-        device = _get_device()
+        device = torch.device(preferred_device())
 
     input_tensor = _input_of(image, model, config).to(device)
     n_samples = config.mc_dropout_samples
@@ -561,7 +554,7 @@ def load_model(
         Loaded model in eval mode.
     """
     if device is None:
-        device = _get_device()
+        device = torch.device(preferred_device())
 
     checkpoint = torch.load(str(model_path), map_location=device, weights_only=True)
     state_dict = checkpoint.get("model_state_dict", checkpoint)

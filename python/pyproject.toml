@@ -11,21 +11,23 @@ requires-python = ">=3.10"
 authors = [{ name = "Alec Soronow" }]
 dependencies = [
     "brainglobe-atlasapi>=2.3.1,<3",
-    "numpy<2.0.0",
-    "opencv-python",
+    "numpy>=2",
+    # From 4.14 on cv2.resize rounds 8-bit pixels differently, which shifts the input the installed
+    # estimator was trained on (the estimator input test pins it).
+    "opencv-python<4.14",
     "Pillow",
     "pydantic>=2.0",
     "pynrrd>=1.0",
     "scikit-learn",
     "scipy",
     # Nothing imports it by name: tifffile calls it to read a TIFF compressed with LZW or JPEG.
-    "imagecodecs",
+    "imagecodecs>=2026.8.16",
     "scikit-image",
-    "tifffile",
+    "tifffile>=2026.5.15",
     "torch>=1.13",
     "torchvision",
     "ultralytics",
-    "sahi>=0.11.0",
+    "sahi>=0.14.2",
     "SimpleITK",
     "timm",
     "segment-anything-py",
@@ -40,13 +42,15 @@ dev = [
 ]
 datagen = [
     "brainglobe-atlasapi>=2.3.1,<3",
-    "numpy<2.0.0",
-    "opencv-python-headless",
+    "numpy>=2",
+    # From 4.14 on cv2.resize rounds 8-bit pixels differently, which shifts the input the installed
+    # estimator was trained on (the estimator input test pins it).
+    "opencv-python-headless<4.14",
     "Pillow",
     "pydantic>=2.0",
     "scipy",
     "SimpleITK",
-    "tifffile",
+    "tifffile>=2026.5.15",
 ]
 train = [
     "wandb",

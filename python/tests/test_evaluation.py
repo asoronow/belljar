@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
-from belljar.evaluation.measures import SectionMeasures, coverage, outline_dice, section_measures
-from belljar.evaluation.structures import StructureGroups
+from belljar.registration.measures import SectionMeasures, section_measures
 from belljar_dev.align_run import (
     GROUND_TRUTH_COLUMNS,
     SECTION_COLUMNS,
@@ -59,13 +59,16 @@ def test_paired_comparison_of_a_hand_computed_case() -> None:
     assert result.p_value == pytest.approx(2 / 64)
 
 
-def test_outline_and_coverage_of_a_shifted_mask_are_the_analytic_overlap() -> None:
+def test_outline_and_coverage_of_a_shifted_mask_are_the_analytic_overlap(
+    groups: StructureGroups,
+) -> None:
     labels = np.zeros((200, 100), dtype=np.uint32)
     labels[20:120] = 7
     tissue_mask = np.zeros((200, 100), dtype=bool)
     tissue_mask[30:130] = True
-    assert outline_dice(labels, tissue_mask) == pytest.approx(0.9)
-    assert coverage(labels, tissue_mask) == pytest.approx(0.9)
+    result = section_measures(np.zeros((200, 100), np.uint8), labels, tissue_mask, groups)
+    assert result.outline == pytest.approx(0.9)
+    assert result.coverage == pytest.approx(0.9)
 
 
 def test_every_measure_is_filled_for_a_complete_section(groups: StructureGroups) -> None:

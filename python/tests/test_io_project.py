@@ -246,3 +246,21 @@ class TestCheck:
         (images / "s2.png").unlink()
 
         assert project.check() == [Mismatch("source_missing", "s2", None, images / "s2.png")]
+
+
+def test_project_that_records_a_step_of_an_earlier_version_opens_without_it(
+    tmp_path: Path,
+) -> None:
+    folder = Project.create(tmp_path / "brain", [write_png(tmp_path / "s1.png")]).folder
+    file = folder / "project.json"
+    state = json.loads(file.read_text(encoding="utf-8"))
+    state["sections"][0]["steps"] = {
+        "collate": {"status": "done", "summary": {}},
+        "count": {"status": "done", "summary": {"assigned": 3}},
+    }
+    file.write_text(json.dumps(state), encoding="utf-8")
+
+    (section,) = Project.open(folder).state.sections
+
+    assert list(section.steps) == ["count"]
+    assert section.steps["count"].summary == {"assigned": 3}

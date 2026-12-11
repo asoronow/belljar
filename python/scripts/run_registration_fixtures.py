@@ -46,8 +46,8 @@ defaults of the package, nested as the configuration nests them::
     {"atlas_cut": {"polish_both_candidates": true}}
 
 A setting there is none of is refused, and so is a value a setting cannot
-take. The home directory, the exact switch, the fetching of weights and the
-classical fallback are set by the run itself and may not be named.
+take. The home directory, the exact switch and the fetching of weights are
+set by the run itself and may not be named.
 
 A run is identified by the exact switch, the version of the package, its
 settings (the configuration of the registration without the home directory,
@@ -116,13 +116,13 @@ from pydantic import ValidationError
 
 import belljar
 from belljar.atlas.factory import create_atlas_provider
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import BelljarConfig
-from belljar.evaluation.structures import StructureGroups
+from belljar.io.formats import list_images
 from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import load_annotation
-from belljar.pipeline.params import AlignParams
-from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.progress import NoProgress, StepError
 from belljar.types import SliceAlignment
 from belljar_dev.align_run import evaluate_align, write_evaluation
 
@@ -267,7 +267,7 @@ def manifest_problems(manifest: Any, keys: Sequence[str] | None = None) -> list[
             is checked: ``sections``, a mapping of rows that each name their
             ``set``, and ``floors``, a mapping. With them, the rows of those
             sections: ``file``, ``v10`` where there is one, and under
-            ``slice`` every key :func:`alignment_of` reads, each of its type.
+            ``slice`` every key `alignment_of` reads, each of its type.
 
     Returns:
         One line per problem, naming the section and the key; empty when the
@@ -376,7 +376,7 @@ def section_row(
         mean_dice_no_cut: Mean Dice of the plate with the atlas cut switched
             off, when that pass was run.
         labels_on_channel_share: Share of the channel of a torn plate that
-            carries a label, as :func:`labelled_share_of_channel` gives it.
+            carries a label, as `labelled_share_of_channel` gives it.
     """
     scores = scores or {}
     dense = (report or {}).get("alignment") or {}
@@ -445,7 +445,7 @@ def check_floors(
     whole manifest it fails for not being stated.
 
     Args:
-        rows: One row per selected section, as :func:`section_row` makes
+        rows: One row per selected section, as `section_row` makes
             them, the sections that were not scored among them.
         floors: The ``floors`` block of the manifest.
         whole_manifest: Whether the rows are every section of the manifest.
@@ -984,7 +984,7 @@ def _sha256(data: bytes) -> str:
 
 
 def read_overrides(path: Path) -> dict[str, Any]:
-    """The settings a file overrides, as :func:`run_config` takes them.
+    """The settings a file overrides, as `run_config` takes them.
 
     Raises:
         ValueError: If the file cannot be read or does not hold a JSON
@@ -1001,28 +1001,27 @@ def read_overrides(path: Path) -> dict[str, Any]:
 def run_config(
     home: Path, exact: bool, overrides: Mapping[str, Any] | None = None
 ) -> BelljarConfig:
-    """The settings of a run: the defaults of the package, with nothing fetched and no fallback.
+    """The settings of a run: the defaults of the package, with nothing fetched.
 
-    A run that cannot find its weights fails; it neither downloads them nor
-    registers by the classical registration in their place.
+    A run that cannot find its weights fails.
 
     Args:
         home: The Belljar home directory the run reads its files from.
         exact: Whether the ITK fits run on one thread.
         overrides: Settings that take the place of the defaults, nested as
-            :class:`belljar.config.BelljarConfig` nests them:
+            `belljar.config.BelljarConfig` nests them:
             ``{"atlas_cut": {"fit_margin": 0.01}}``.
 
     Raises:
         ValueError: If the overrides name a setting there is none of, give
             one a value it cannot take, or name one of those the run sets
-            itself: the home directory, the exact switch, and the two that
-            keep it from fetching weights and from falling back.
+            itself: the home directory, the exact switch, and the one that
+            keeps it from fetching weights.
     """
     own = {
         "home_dir": home,
         "dense_registration": {"exact": exact},
-        "align": {"fetch_weights": False, "classical_fallback": False},
+        "align": {"fetch_weights": False},
     }
     overrides = overrides or {}
     taken = _named_in_both(overrides, own)
@@ -1116,7 +1115,7 @@ def run_record(
 
     Returns:
         ``exact``; ``belljar_version``; ``settings``, the SHA-256 of what
-        :func:`run_settings` gives; ``overrides``, the settings a settings
+        `run_settings` gives; ``overrides``, the settings a settings
         file put in the place of the defaults, for a reader: ``settings``
         covers them; ``weights``, the name, file name and
         SHA-256 of each weight file; ``atlas``, its ``name``, its
@@ -1157,7 +1156,7 @@ def record_differences(earlier: Any, current: Mapping[str, Any]) -> list[str]:
 
     Args:
         earlier: What ``settings.json`` of the directory holds.
-        current: The record of this run, as :func:`run_record` makes it.
+        current: The record of this run, as `run_record` makes it.
 
     Returns:
         One line per difference: each of ``exact``, ``belljar_version``,
@@ -1280,21 +1279,26 @@ def _align(
     if not pending:
         return {}
 
-    params = AlignParams(
-        input_dir=sections_dir,
-        output_dir=aligned,
-        alignments=[alignment_of(key, manifest["sections"][key]) for key in pending],
-        polarity=POLARITY,
-    )
-    result = AlignStep(config).run(_SaidProgress(), params)
-    if not result.success and not result.warnings:
-        raise RuntimeError("; ".join(result.errors))
+    image_of: dict[str, Path] = {}
+    for image in list_images(sections_dir):
+        image_of.setdefault(image.stem, image)
+    progress = _SaidProgress()
     failed: dict[str, str] = {}
-    for key in pending:
-        report, why = aligned_report(aligned, key)
-        if report is None:
-            warned = [w for w in result.warnings if f" {key}:" in w or w.endswith(f" {key}")]
-            failed[key] = warned[0] if warned else why
+    try:
+        with AlignStep(config).aligning(progress) as aligner:
+            for index, key in enumerate(pending):
+                progress.report(index, len(pending), f"Registering {key}", section=key)
+                try:
+                    aligner.align_file(
+                        image_of[key],
+                        alignment_of(key, manifest["sections"][key]),
+                        aligned,
+                        POLARITY,
+                    )
+                except Exception as error:
+                    failed[key] = f"Failed to register {key}: {error}"
+    except StepError as error:
+        raise RuntimeError(str(error)) from error
     return failed
 
 
@@ -1359,7 +1363,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
             "JSON file of settings that take the place of the defaults of the package, nested "
             'as the configuration nests them: {"atlas_cut": {"polish_both_candidates": true}}. '
             "A setting there is none of is refused, and so are the home directory, the exact "
-            "switch, and the fetching of weights and the classical fallback, which the run "
+            "switch and the fetching of weights, which the run "
             "sets itself. The settings are part of what identifies a run, so a resume under "
             "other settings is refused."
         ),

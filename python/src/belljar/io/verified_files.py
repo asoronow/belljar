@@ -13,7 +13,7 @@
                download that starts on https stays on https through every
                redirect.
 
-Each kind of file subclasses :class:`RegisteredFile` to say what its files are
+Each kind of file subclasses `RegisteredFile` to say what its files are
 called in messages and which command fetches them.
 """
 
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "MANIFEST_NAME",
+    "AtlasUnavailableError",
     "FileMismatchError",
     "FileState",
     "FileStatus",
@@ -46,6 +47,7 @@ __all__ = [
     "RegisteredFileError",
     "ensure_file",
     "ensure_files",
+    "file_identity",
     "file_status",
 ]
 
@@ -55,6 +57,32 @@ MANIFEST_NAME = "manifest.json"
 
 _CHUNK_BYTES = 1 << 20
 _TIMEOUT_SECONDS = 60.0
+
+
+def file_identity(path: Path | None) -> list[Any] | None:
+    """Return the path, size and time of last writing of a file, as a step digest takes them.
+
+    A file that is not there has None for its size and time, and no path gives None.
+    """
+    if path is None:
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return [str(path), None, None]
+    return [str(path), stat.st_size, stat.st_mtime_ns]
+
+
+class AtlasUnavailableError(OSError):
+    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded.
+
+    Attributes:
+        atlas_name: The name of the atlas.
+    """
+
+    def __init__(self, message: str, atlas_name: str) -> None:
+        super().__init__(message)
+        self.atlas_name = atlas_name
 
 
 class RegisteredFileError(Exception):
@@ -149,7 +177,7 @@ def file_status(file: RegisteredFile, directory: Path) -> FileStatus:
     """Tell how a registered file stands in its directory, without hashing it.
 
     Nothing is written: a file reported as ``"unverified"`` is hashed, and the
-    check recorded, by :func:`ensure_file`.
+    check recorded, by `ensure_file`.
     """
     path = directory / file.file_name
     try:
@@ -266,7 +294,7 @@ def ensure_files(
     progress: Callable[[RegisteredFile, int, int], None] | None = None,
     fetch: bool = True,
 ) -> list[RegisteredFileError]:
-    """Make each file ready as :func:`ensure_file` does, going on past one that fails.
+    """Make each file ready as `ensure_file` does, going on past one that fails.
 
     Returns:
         The errors of the files that could not be made ready, in the order of

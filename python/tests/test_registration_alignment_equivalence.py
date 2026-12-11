@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from belljar.atlas.structure_groups import StructureGroups
 from belljar.config import DenseRegistrationConfig
-from belljar.evaluation.structures import StructureGroups
 from belljar.registration.atlas_cut import Candidate
 from belljar.registration.section import CutOrigin, SectionAlignment, align_section
 from tests import registration_fixtures as fixtures

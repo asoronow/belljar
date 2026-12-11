@@ -1,9 +1,9 @@
 """BrainGlobe Atlas API integration.
 
 Serves the atlases BrainGlobe distributes (Allen Mouse, Waxholm Rat, and 30+
-others) with the interface of :class:`belljar.atlas.source.AtlasSource`. The
+others) with the interface of `belljar.atlas.source.AtlasSource`. The
 adult mouse atlas Belljar keeps as files of its own is served by
-:mod:`belljar.atlas.file_provider`.
+`belljar.atlas.file_provider`.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import shutil
 import tarfile
-from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast, get_args
 
 from brainglobe_atlasapi.atlas_name import AtlasName
@@ -20,12 +19,15 @@ from belljar.atlas.brainglobe_files import local_atlas
 from belljar.atlas.file_provider import load_structure_map
 from belljar.atlas.intensity import rescale_reference
 from belljar.atlas.source import (
+    LOADING,
     LOST_IN_WARP_ID,
     AtlasSource,
+    loaded_once,
     lost_in_warp_entry,
     painted_reference_has_no_volume,
 )
 from belljar.config import ADULT, AGE_RANGE_ATLASES, DEMBA_ATLAS_PREFIX
+from belljar.io.verified_files import AtlasUnavailableError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -46,18 +48,6 @@ def known_atlas_name(name: str) -> AtlasName:
     return cast("AtlasName", name)
 
 
-class AtlasUnavailableError(OSError):
-    """A BrainGlobe atlas cannot be loaded from this machine and was not downloaded.
-
-    Attributes:
-        atlas_name: The name of the atlas.
-    """
-
-    def __init__(self, message: str, atlas_name: str) -> None:
-        super().__init__(message)
-        self.atlas_name = atlas_name
-
-
 def fetch_command(atlas_name: str) -> str:
     """The command that downloads a BrainGlobe atlas, for a message."""
     for age_range, atlas in AGE_RANGE_ATLASES.items():
@@ -70,11 +60,11 @@ class AtlasProvider(AtlasSource):
     """Wrapper around BrainGlobe Atlas API for belljar.
 
     Lazily loads atlas data on first access and provides a structure_map
-    compatible with the existing belljar pipeline. Only :meth:`prepare`
+    compatible with the existing belljar pipeline. Only `prepare`
     downloads: an atlas that is not ready on this machine is downloaded by
     BrainGlobe, into BrainGlobe's own directory, when ``prepare`` is called
     with fetching on. Every other access loads what is on this machine or
-    raises :class:`AtlasUnavailableError`.
+    raises `AtlasUnavailableError`.
 
     Args:
         atlas_name: BrainGlobe atlas identifier (e.g., "allen_mouse_10um").
@@ -86,7 +76,7 @@ class AtlasProvider(AtlasSource):
 
     def __init__(
         self,
-        atlas_name: str = "allen_mouse_10um",
+        atlas_name: str,
         reference_name: str = "default",
     ) -> None:
         self.atlas_name = atlas_name
@@ -100,15 +90,16 @@ class AtlasProvider(AtlasSource):
         Raises:
             AtlasUnavailableError: If the atlas is not ready on this machine.
         """
-        if self._atlas is None:
-            self.prepare(fetch=False)
-        return self._atlas
+        with LOADING:
+            if self._atlas is None:
+                self.prepare(fetch=False)
+            return self._atlas
 
     def prepare(self, *, fetch: bool = True) -> None:
         """Load the atlas, downloading it through BrainGlobe when it is not ready on this machine.
 
         An atlas is ready when BrainGlobe's directory holds one folder of it
-        with the files :data:`belljar.atlas.brainglobe_files.REQUIRED_FILES`
+        with the files `belljar.atlas.brainglobe_files.REQUIRED_FILES`
         names. A folder that lacks one is removed and the atlas downloaded
         again when ``fetch`` is on, and left as it is when ``fetch`` is off.
         Several versions of the atlas are never touched: BrainGlobe loads
@@ -123,8 +114,11 @@ class AtlasProvider(AtlasSource):
                 it. The message names the atlas and what to do.
             ValueError: If BrainGlobe knows no atlas of this name.
         """
-        if self._atlas is not None:
-            return
+        with LOADING:
+            if self._atlas is None:
+                self._atlas = self._load(fetch)
+
+    def _load(self, fetch: bool) -> Any:
         from brainglobe_atlasapi import BrainGlobeAtlas
 
         name = known_atlas_name(self.atlas_name)
@@ -175,9 +169,9 @@ class AtlasProvider(AtlasSource):
         logger.info(
             "Atlas loaded: %s (shape=%s, resolution=%sum)", name, atlas.shape, atlas.resolution
         )
-        self._atlas = atlas
+        return atlas
 
-    @cached_property
+    @loaded_once
     def reference(self) -> NDArray[np.uint8]:
         """3D reference volume (grayscale atlas image) rescaled to uint8.
 
@@ -215,7 +209,7 @@ class AtlasProvider(AtlasSource):
         version = self.atlas.metadata.get("version")
         return None if version is None else str(version)
 
-    @cached_property
+    @loaded_once
     def annotation(self) -> NDArray:
         """3D annotation volume (uint32 region IDs)."""
         return self.atlas.annotation
@@ -234,7 +228,7 @@ class AtlasProvider(AtlasSource):
         """Voxel resolution in micrometers."""
         return self.atlas.resolution
 
-    @cached_property
+    @loaded_once
     def structure_map(self) -> dict[int, dict[str, Any]]:
         """Build a belljar-compatible structure map from BrainGlobe structures.
 

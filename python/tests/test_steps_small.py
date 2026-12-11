@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -12,63 +10,29 @@ import numpy as np
 import pytest
 import tifffile as tiff
 from pydantic import ValidationError
+from sahi.postprocess.backends import get_postprocess_backend
 
 from belljar.atlas.provider import AtlasProvider
-from belljar.config import BelljarConfig
+from belljar.config import BelljarConfig, DetectionConfig
+from belljar.detection import detector
 from belljar.detection.screening import screen_predictions
 from belljar.imaging.polarity import Polarity, decide, from_pixels, to_bright_tissue
-from belljar.pipeline.max_projection import MaxProjectionStep, max_project_file
-from belljar.pipeline.params import (
-    AlignParams,
-    CollateParams,
-    CountParams,
-    DetectParams,
-    EstimateParams,
-    MaxProjectionParams,
-    SharpenParams,
-)
-from belljar.pipeline.progress import NoProgress
-from belljar.pipeline.sharpen import SharpenStep
+from belljar.pipeline.max_projection import max_project_file
+from belljar.pipeline.params import AlignParams, CountParams
 from belljar.types import PositionAtlas
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from numpy.typing import NDArray
-
-
-def test_inputs_that_are_not_there_are_named_one_message_each(tmp_path: Path) -> None:
-    absent = tmp_path / "absent"
-
-    assert AlignParams(input_dir=absent, output_dir=tmp_path, alignments=[]).input_errors() == [
-        f"Input directory does not exist: {absent}",
-        "alignments list is empty",
-    ]
-    assert EstimateParams(
-        input_dir=tmp_path, output_dir=tmp_path, model_path=absent
-    ).input_errors() == [f"Model file not found: {absent}"]
-    assert DetectParams(
-        input_dir=tmp_path, output_dir=tmp_path, model_path=absent
-    ).input_errors() == [f"Model file does not exist: {absent}"]
-    assert CountParams(
-        predictions_dir=absent, annotations_dir=absent, output_dir=tmp_path, pixel_size_um=0.65
-    ).input_errors() == [
-        f"Predictions directory does not exist: {absent}",
-        f"Annotations directory does not exist: {absent}",
-    ]
-    assert CollateParams(input_csv=absent, output_dir=tmp_path).input_errors() == [
-        f"Input CSV does not exist: {absent}"
-    ]
-    assert MaxProjectionParams(input_dir=absent, output_dir=tmp_path).input_errors() == [
-        f"Input directory does not exist: {absent}"
-    ]
-    assert SharpenParams(input_dir=tmp_path, output_dir=absent).input_errors() == []
 
 
 class TestParamsModels:
     @pytest.mark.parametrize(
         "cls,kwargs",
         [
-            (AlignParams, {"input_dir": "/i", "output_dir": "/o", "alignments": []}),
-            (CollateParams, {"input_csv": "/c", "output_dir": "/o"}),
+            (AlignParams, {"project": "/p", "alignments": []}),
+            (CountParams, {"project": "/p"}),
         ],
     )
     def test_extra_fields_rejected(self, cls, kwargs) -> None:
@@ -78,8 +42,7 @@ class TestParamsModels:
 
     def test_align_alignments_become_slice_alignments(self) -> None:
         params = AlignParams(
-            input_dir="/i",
-            output_dir="/o",
+            project="/p",
             alignments=[
                 {
                     "section_name": "s0",
@@ -112,35 +75,6 @@ class TestPositionsAtlas:
         assert young.plane_in(adult, 322.0) == 660.0
 
 
-@pytest.fixture
-def config() -> BelljarConfig:
-    return BelljarConfig()
-
-
-@pytest.fixture
-def temp_dirs():
-    """Create temporary input and output directories."""
-    with tempfile.TemporaryDirectory() as input_dir, tempfile.TemporaryDirectory() as output_dir:
-        yield Path(input_dir), Path(output_dir)
-
-
-class TestMaxProjectionStep:
-    def test_processes_2d_image(
-        self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
-    ) -> None:
-        input_dir, output_dir = temp_dirs
-        # Create a simple 2D TIFF
-        img = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
-        cv2.imwrite(str(input_dir / "test.tif"), img)
-
-        step = MaxProjectionStep(config)
-        params = MaxProjectionParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(NoProgress(), params)
-        assert result.success
-        assert result.metrics["files_processed"] == 1
-        assert (output_dir / "test.tif").exists()
-
-
 def _project(tmp_path: Path, name: str, array: np.ndarray, **kwargs) -> np.ndarray:
     src = tmp_path / name
     tiff.imwrite(src, array, **kwargs)
@@ -160,23 +94,6 @@ class TestMaxProjectFile:
         for z in range(12):
             assert projected[10 * z, 20 * z] == 1000 + z
         assert projected.sum() == sum(1000 + z for z in range(12))
-
-
-class TestSharpenStep:
-    def test_run_writes_stem_dot_tif_for_any_extension_spelling(
-        self, config: BelljarConfig, temp_dirs: tuple[Path, Path]
-    ) -> None:
-        input_dir, output_dir = temp_dirs
-        tiff.imwrite(input_dir / "a.TIFF", np.zeros((32, 32), dtype=np.uint8))
-        tiff.imwrite(input_dir / "b..tif", np.zeros((32, 32), dtype=np.uint16))
-
-        step = SharpenStep(config)
-        params = SharpenParams(input_dir=input_dir, output_dir=output_dir)
-        result = step.run(NoProgress(), params)
-
-        assert result.success
-        assert sorted(p.name for p in output_dir.iterdir()) == ["a.tif", "b.tif"]
-        assert tiff.imread(output_dir / "b.tif").dtype == np.uint16
 
 
 class MockBbox:
@@ -214,6 +131,35 @@ class TestScreenPredictions:
         assert len(result) == 3
 
 
+def test_detection_merges_tiles_the_same_way_whatever_the_machine_or_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: dict[str, object] = {}
+
+    def sliced(_image: object, _model: object, **settings: object) -> MagicMock:
+        asked.update(settings)
+        return MagicMock(object_prediction_list=[])
+
+    monkeypatch.setattr(detector, "get_sliced_prediction", sliced)
+    image = np.zeros((64, 64), dtype=np.uint8)
+    image[16:48, 16:48] = 200
+
+    result = detector.detect_neurons(image, MagicMock(), DetectionConfig(confidence_threshold=0.05))
+
+    assert result.count == 0
+    assert get_postprocess_backend() == "numpy"
+    assert asked == {
+        "slice_height": 640,
+        "slice_width": 640,
+        "overlap_height_ratio": 0.1,
+        "overlap_width_ratio": 0.1,
+        "postprocess_type": "GREEDYNMM",
+        "postprocess_match_metric": "IOS",
+        "postprocess_match_threshold": 0.5,
+        "force_postprocess_type": True,
+    }
+
+
 SLIDE_SHAPE = (300, 400)
 
 def _section_on_slide(slide: int, tissue: int) -> NDArray[np.uint8]:
@@ -233,55 +179,32 @@ def brightfield_image() -> NDArray[np.uint8]:
     return _section_on_slide(slide=235, tissue=90)
 
 
-def _write_ome(path: Path, pixels: NDArray[np.uint8], **channel: object) -> None:
-    tiff.imwrite(path, pixels, ome=True, metadata={"axes": "YX", "Channel": channel})
-
-
 class TestDecide:
-    def test_pixels_alone(self, tmp_path: Path, brightfield_image: NDArray[np.uint8]) -> None:
+    def test_pixels_decide_without_a_user_setting(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
         cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
 
         decision = decide(tmp_path / "section.png")
 
-        assert decision.polarity is Polarity.BRIGHTFIELD
-        assert decision.source == "pixels"
-        assert decision.metadata is None
-        assert decision.pixels is Polarity.BRIGHTFIELD
-        assert not decision.conflict
-        assert decision.note == (
-            "format carries no imaging-mode tags; 100% of the image border is in the bright class"
-        )
-
-    def test_pixels_win_over_stale_metadata_and_the_conflict_is_flagged(
-        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
-    ) -> None:
-        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Fluorescence")
-
-        decision = decide(tmp_path / "section.ome.tif")
-
-        assert decision.polarity is Polarity.BRIGHTFIELD
-        assert decision.source == "pixels"
-        assert decision.metadata is Polarity.FLUORESCENCE
-        assert decision.pixels is Polarity.BRIGHTFIELD
-        assert decision.conflict
-        assert decision.note == (
-            "metadata says fluorescence (OME ContrastMethod=Fluorescence) but the image looks "
-            "like brightfield (100% of the image border is in the bright class)"
-        )
+        assert decision.to_dict() == {
+            "polarity": "brightfield",
+            "source": "pixels",
+            "pixels": "brightfield",
+            "confidence": 1.0,
+        }
 
     @pytest.mark.parametrize("user", [Polarity.FLUORESCENCE, "fluorescence"])
-    def test_user_setting_overrides_metadata_and_pixels(
+    def test_user_setting_overrides_the_pixels(
         self, tmp_path: Path, brightfield_image: NDArray[np.uint8], user: Polarity | str
     ) -> None:
-        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Brightfield")
+        cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
 
-        decision = decide(tmp_path / "section.ome.tif", user=user)
+        decision = decide(tmp_path / "section.png", user=user)
 
         assert decision.polarity is Polarity.FLUORESCENCE
         assert decision.source == "user"
-        assert decision.metadata is Polarity.BRIGHTFIELD
         assert decision.pixels is Polarity.BRIGHTFIELD
-        assert not decision.conflict
 
 
 class TestToBrightTissue:

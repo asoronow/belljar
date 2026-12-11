@@ -9,12 +9,12 @@ import pytest
 import tifffile
 
 from belljar.config import BelljarConfig
+from belljar.detection.detector import detection_planes
 from belljar.io.project import Project, ProjectError, ProjectSettings
-from belljar.pipeline.detect import _channels
 from belljar.pipeline.progress import NoProgress
 from belljar.pipeline.project_run import plan, run_in_project
 from belljar.pipeline.sharpen import sharpen_image
-from belljar.pipeline.steps import project_params_model, step_class
+from belljar.pipeline.steps import params_model, step_class
 from belljar.server import BelljarServer
 from tests.project_images import write_png, write_tiff
 from tests.server_client import Client
@@ -51,7 +51,7 @@ def _images(folder: Path, names: list[str]) -> Path:
 def _finish(project: Project, config: BelljarConfig, *steps: StepName) -> None:
     """Mark steps done for every section they apply to, as a run of each would have."""
     for step in steps:
-        params = project_params_model(step)(project=project.folder)
+        params = params_model(step)(project=project.folder)
         for planned in plan(step, project, config, params).planned:
             planned.output.parent.mkdir(parents=True, exist_ok=True)
             planned.output.touch()
@@ -150,7 +150,7 @@ def test_detection_images_replaced_have_their_steps_done_again_and_keep_their_fi
     _result(client, "project.set_detection_images", **asked)
     after = _result(client, "project.status", folder=str(folder))
     edited = Project.open(folder)
-    read = plan("detect", edited, config, project_params_model("detect")(project=folder))
+    read = plan("detect", edited, config, params_model("detect")(project=folder))
 
     assert redo == ["sharpen", "detect", "count"]
     assert _done(after) == {**dict.fromkeys(after["steps"], 0), "estimate": 1, "align": 1}
@@ -243,7 +243,7 @@ def test_a_multichannel_detection_stack_is_projected_channel_by_channel(
     settings = ProjectSettings(detection_multichannel=True)
 
     def run(step: str) -> StepResult:
-        params = project_params_model(step)(project=folder)
+        params = params_model(step)(project=folder)
         return run_in_project(step, config, params, NoProgress(), step_class(step))
 
     project = Project.create(folder, stains, detection_images=cells, settings=settings)
@@ -251,7 +251,7 @@ def test_a_multichannel_detection_stack_is_projected_channel_by_channel(
     projected = run("max_projection")
     flat = folder / "max_detection" / "s1.tif"
     sharpened = run("sharpen")
-    params = project_params_model("detect")(project=folder)
+    params = params_model("detect")(project=folder)
     detect = plan("detect", Project.open(folder), config, params)
 
     assert read is not None and (read.channels, read.planes) == (2, 4)
@@ -259,7 +259,7 @@ def test_a_multichannel_detection_stack_is_projected_channel_by_channel(
     assert np.array_equal(tifffile.imread(flat), stack.max(axis=0))
     assert sharpened.success
     assert detect.planned[0].inputs == {"image": folder / "sharpened_detection" / "s1.tif"}
-    assert [channel.shape for channel in _channels(detect.planned[0].inputs["image"])] == [
+    assert [channel.shape for channel in detection_planes(detect.planned[0].inputs["image"])] == [
         (48, 64),
         (48, 64),
     ]
