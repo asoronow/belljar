@@ -40,7 +40,7 @@ export function createImageList(): ImageList {
   return {
     element,
     show(sections, options) {
-      const key = JSON.stringify([sections.map((section) => [section.stem, section.region]), options.detection, options.href !== undefined]);
+      const key = JSON.stringify([sections.map((section) => [section.stem, section.region, section.alignment, section.detection]), options.detection, options.href !== undefined]);
       if (key !== stems) {
         stems = key;
         rows = sections.map(() => ({

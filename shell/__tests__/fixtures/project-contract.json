@@ -9,7 +9,8 @@
       "detection_pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "whole"
+      "hemispheres": "whole",
+      "detection_multichannel": false
     }
   },
   "project.status": {
@@ -414,7 +415,8 @@
       "detection_pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "whole"
+      "hemispheres": "whole",
+      "detection_multichannel": false
     },
     "sections": [
       {
@@ -484,7 +486,8 @@
     "detection_pixel_size_um": null,
     "age": "adult",
     "image_type": "auto",
-    "hemispheres": "whole"
+    "hemispheres": "whole",
+    "detection_multichannel": false
   },
   "project.create": {
     "folder": "/fixture/made",
@@ -496,7 +499,8 @@
       "detection_pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "whole"
+      "hemispheres": "whole",
+      "detection_multichannel": false
     },
     "sections": [
       {
@@ -585,7 +589,8 @@
       "detection_pixel_size_um": null,
       "age": "adult",
       "image_type": "auto",
-      "hemispheres": "whole"
+      "hemispheres": "whole",
+      "detection_multichannel": false
     },
     "sections": [
       {

@@ -46,11 +46,12 @@ function started(id: unknown): void {
 }
 
 // FAKE_SERVER_LARGE=1 has the previews tell the image of the second section as large; detection
-// images of a folder named rgb are told as of a format that is not read.
+// images of a folder named rgb are told as of a format that is not read, and those of a folder
+// named channels as stacks of three channels, read only in a project of multichannel images.
 const LARGE = { level: "large", reason: "Needs about 40 GB of memory, and this machine has 16 GB." };
 
 /** The sections of a preview, each image with what the real server tells of its size. */
-function sized(sections: unknown): unknown {
+function sized(sections: unknown, multichannel: unknown): unknown {
   if (!Array.isArray(sections)) {
     return sections;
   }
@@ -58,7 +59,9 @@ function sized(sections: unknown): unknown {
   const format = (source: unknown): unknown =>
     typeof source === "string" && source.includes("/rgb/")
       ? { ok: false, reason: "A detection TIFF keeps each channel as a plane, not as RGB" }
-      : { ok: true, reason: null };
+      : typeof source === "string" && source.includes("/channels/") && multichannel !== true
+        ? { ok: false, reason: "Tick Multichannel for images with several channels" }
+        : { ok: true, reason: null };
   return sections.map((section: unknown, index) =>
     isRecord(section)
       ? {
@@ -271,7 +274,14 @@ function resetSettings(id: unknown, params: Record<string, unknown>): void {
 }
 
 const STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"];
-const DEFAULT_SETTINGS = { pixel_size_um: null, detection_pixel_size_um: null, age: "adult", image_type: "auto", hemispheres: "whole" };
+const DEFAULT_SETTINGS = {
+  pixel_size_um: null,
+  detection_pixel_size_um: null,
+  age: "adult",
+  image_type: "auto",
+  hemispheres: "whole",
+  detection_multichannel: false,
+};
 
 interface FakeProject {
   name: string;
@@ -321,7 +331,7 @@ const projects = new Map<string, FakeProject>(
               [0, 0],
               [0, 0],
             ],
-            settings: { pixel_size_um: 0.65, detection_pixel_size_um: null, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
+            settings: { ...DEFAULT_SETTINGS, pixel_size_um: 0.65, age: "p7_10", image_type: "fluorescence", hemispheres: "left" },
             detection: true,
           }),
         ],
@@ -513,9 +523,9 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
                   source: `${project.detectionFolder ?? "/data/cells"}/c${String(index + 1)}.tif`,
                   width: SECTION_IMAGE.width * DETECTION_SCALE,
                   height: SECTION_IMAGE.height * DETECTION_SCALE,
-                  channels: 1,
+                  channels: project.detectionFolder?.endsWith("/channels") === true ? 3 : 1,
                   bit_depth: 8,
-                  planes: 1,
+                  planes: project.detectionFolder?.endsWith("/channels") === true ? 12 : 1,
                   size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * DETECTION_SCALE * DETECTION_SCALE,
                 }
               : null,
@@ -560,6 +570,9 @@ function redoAfter(project: FakeProject, params: Record<string, unknown>): strin
   }
   if (changed("pixel_size_um") || changed("detection_pixel_size_um")) {
     add("count");
+  }
+  if (changed("detection_multichannel")) {
+    add("max_projection");
   }
   if (typeof params["detection_images"] === "string" && project.detection === true) {
     add("sharpen", "detect", "count");
@@ -1018,8 +1031,9 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
       if (refusal !== null) {
         refuse(id, refusal);
       } else {
-        const paired = fakeProject("", createImages, [], { detection: typeof params["detection_images"] === "string" });
-        result({ sections: sized(opened("", paired)["sections"]) });
+        const cells = params["detection_images"];
+        const paired = fakeProject("", createImages, [], { detection: typeof cells === "string", ...(typeof cells === "string" ? { detectionFolder: cells } : {}) });
+        result({ sections: sized(opened("", paired)["sections"], params["detection_multichannel"]) });
       }
       break;
     }
@@ -1045,7 +1059,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
         ...(typeof images === "string" ? { detectionFolder: images } : {}),
       };
       if (method === "project.preview_edit") {
-        result({ sections: sized(opened(folder, edited)["sections"]), redo });
+        result({ sections: sized(opened(folder, edited)["sections"], edited.settings["detection_multichannel"]), redo });
         break;
       }
       projects.set(folder, { ...edited, due: [...new Set([...(project.due ?? []), ...redo])] });

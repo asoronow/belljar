@@ -9,10 +9,12 @@ import pytest
 import tifffile
 
 from belljar.config import BelljarConfig
-from belljar.io.project import Project, ProjectError
-from belljar.pipeline.project_run import plan
+from belljar.io.project import Project, ProjectError, ProjectSettings
+from belljar.pipeline.detect import _channels
+from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.project_run import plan, run_in_project
 from belljar.pipeline.sharpen import sharpen_image
-from belljar.pipeline.steps import project_params_model
+from belljar.pipeline.steps import project_params_model, step_class
 from belljar.server import BelljarServer
 from tests.project_images import write_png, write_tiff
 from tests.server_client import Client
@@ -22,6 +24,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from belljar.io.project import StepName
+    from belljar.types import StepResult
 
 
 @pytest.fixture
@@ -210,7 +213,13 @@ def test_a_detection_tiff_is_taken_with_channels_as_planes_and_refused_as_rgb(
     tifffile.imwrite(rgb / "c1.tif", np.zeros((6, 8, 3), np.uint8), photometric="rgb")
     edit = {"folder": str(folder)}
 
-    taken = _result(client, "project.preview_edit", **edit, detection_images=str(planes))
+    taken = _result(
+        client,
+        "project.preview_edit",
+        **edit,
+        detection_images=str(planes),
+        settings={"detection_multichannel": True},
+    )
     shown = _result(client, "project.preview_edit", **edit, detection_images=str(rgb))
     refused = client.call("project.set_detection_images", {**edit, "detection_images": str(rgb)})
 
@@ -220,3 +229,112 @@ def test_a_detection_tiff_is_taken_with_channels_as_planes_and_refused_as_rgb(
         "c1.tif: A detection TIFF keeps each channel as a plane, not as RGB."
     )
     assert sharpen_image(channels, equalize=True).shape == channels.shape
+
+
+def test_a_multichannel_detection_stack_is_projected_channel_by_channel(
+    tmp_path: Path, config: BelljarConfig
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    stack = np.random.default_rng(0).integers(0, 4000, (4, 2, 48, 64), np.uint16)
+    tifffile.imwrite(cells / "c1.tif", stack, imagej=True, metadata={"axes": "ZCYX"})
+    folder = tmp_path / "brain"
+    settings = ProjectSettings(detection_multichannel=True)
+
+    def run(step: str) -> StepResult:
+        params = project_params_model(step)(project=folder)
+        return run_in_project(step, config, params, NoProgress(), step_class(step))
+
+    project = Project.create(folder, stains, detection_images=cells, settings=settings)
+    read = project.state.sections[0].detection
+    projected = run("max_projection")
+    flat = folder / "max_detection" / "s1.tif"
+    sharpened = run("sharpen")
+    params = project_params_model("detect")(project=folder)
+    detect = plan("detect", Project.open(folder), config, params)
+
+    assert read is not None and (read.channels, read.planes) == (2, 4)
+    assert projected.success
+    assert np.array_equal(tifffile.imread(flat), stack.max(axis=0))
+    assert sharpened.success
+    assert detect.planned[0].inputs == {"image": folder / "sharpened_detection" / "s1.tif"}
+    assert [channel.shape for channel in _channels(detect.planned[0].inputs["image"])] == [
+        (48, 64),
+        (48, 64),
+    ]
+
+
+def test_a_multichannel_detection_tiff_is_refused_until_the_project_says_so(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.tif"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    tifffile.imwrite(
+        cells / "c1.tif", np.zeros((4, 2, 6, 8), np.uint16), imagej=True, metadata={"axes": "ZCYX"}
+    )
+    asked = {"images": str(stains), "detection_images": str(cells)}
+
+    off = _result(client, "project.preview", **asked)["sections"][0]["detection"]
+    on = _result(client, "project.preview", **asked, detection_multichannel=True)
+    with pytest.raises(
+        ProjectError, match=r"c1\.tif: Tick Multichannel for images with several channels\."
+    ):
+        Project.create(tmp_path / "refused", stains, detection_images=cells)
+
+    assert off["format"] == {
+        "ok": False,
+        "reason": "Tick Multichannel for images with several channels",
+    }
+    assert on["sections"][0]["detection"]["format"] == {"ok": True, "reason": None}
+
+
+def test_changing_multichannel_makes_max_projection_due(
+    tmp_path: Path, config: BelljarConfig, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.tif"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    planes = np.zeros((2, 6, 8), np.uint16)
+    tifffile.imwrite(cells / "c1.tif", planes, imagej=True, metadata={"axes": "ZYX"})
+    folder = tmp_path / "brain"
+    project = Project.create(folder, stains, detection_images=cells)
+    _finish(project, config, "max_projection")
+    at = str(folder)
+    change = {"detection_multichannel": True}
+
+    redo = _result(client, "project.preview_edit", folder=at, settings=change)["redo"]
+    _result(client, "project.set_settings", folder=at, settings=change)
+
+    assert redo == ["max_projection"]
+    assert _result(client, "project.status", folder=at)["due"] == {"max_projection": ["s1"]}
+
+
+def test_a_detection_tiff_without_axes_is_channels_once_the_project_is_multichannel(
+    tmp_path: Path, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    cells = tmp_path / "cells"
+    cells.mkdir()
+    tifffile.imwrite(cells / "c1.tif", np.zeros((3, 6, 8), np.uint16), photometric="minisblack")
+    folder = tmp_path / "brain"
+    asked = {"images": str(stains), "detection_images": str(cells)}
+
+    def read(shown: Any) -> tuple[int, int]:
+        detection = shown["sections"][0]["detection"]
+        assert detection["format"]["ok"]
+        return detection["channels"], detection["planes"]
+
+    off = read(_result(client, "project.preview", **asked))
+    on = read(_result(client, "project.preview", **asked, detection_multichannel=True))
+    project = Project.create(folder, stains, detection_images=cells)
+    change = {"folder": str(folder), "settings": {"detection_multichannel": True}}
+    edited = read(_result(client, "project.preview_edit", **change))
+    _result(client, "project.set_settings", **change)
+    kept = Project.open(folder).state.sections[0].detection
+
+    assert project.state.sections[0].has_stack
+    assert (off, on, edited) == ((1, 3), (3, 1), (3, 1))
+    assert kept is not None and (kept.channels, kept.planes) == (3, 1)
+    assert not Project.open(folder).state.sections[0].has_stack

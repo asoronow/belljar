@@ -707,6 +707,9 @@ def _settings(
             "colocalization_threshold": params.colocalization_threshold_in_use,
             "tables": "counts",
         }
+    if step_name == "max_projection" and of_the_project.detection_multichannel:
+        # Stated only when set, so that a projection made before the setting was there stands.
+        return {"detection_multichannel": True}
     return {}
 
 

@@ -218,6 +218,10 @@ class ProjectSettings(_Model):
             does not tell. ``"both"`` and ``"one"``, as a project made
             before the halves were told apart states them, are read as
             ``"whole"`` and ``"left"``.
+        detection_multichannel: Whether the detection images have several
+            channels, each counted on its own. A max projection then keeps
+            the channels of a stack apart; without it a detection TIFF of
+            several channels is refused.
     """
 
     pixel_size_um: float | None = Field(default=None, gt=0)
@@ -225,6 +229,7 @@ class ProjectSettings(_Model):
     age: AgeRange = "adult"
     image_type: PolaritySetting = "auto"
     hemispheres: Literal["whole", "left", "right"] = "whole"
+    detection_multichannel: bool = False
 
     @field_validator("hemispheres", mode="before")
     @classmethod
@@ -452,8 +457,12 @@ class Project:
         images: Path | Sequence[Path],
         detection_images: Path | Sequence[Path] | None = None,
         progress: Progress | None = None,
+        multichannel: bool = False,
     ) -> list[Section]:
         """The sections :meth:`create` would make of the images given, and nothing made.
+
+        ``multichannel`` is the setting ``detection_multichannel`` the
+        detection images are read by.
 
         Raises:
             ProjectError: If there is no image, one cannot be read, or two
@@ -474,7 +483,7 @@ class Project:
                 index, len(sources), f"Reading {source.name}", section=section_stem(source)
             )
             section = _read_section(source)
-            section.detection = _read_detection(detection)
+            section.detection = _read_detection(detection, multichannel)
             sections.append(section)
         return sections
 
@@ -523,14 +532,17 @@ class Project:
         if progress is None:
             progress = NoProgress()
         _refuse_project(folder)
-        sections = cls.preview(images, detection_images, progress)
-        _refuse_formats(sections, alignment=True)
+        if settings is None:
+            settings = ProjectSettings()
+        multichannel = settings.detection_multichannel
+        sections = cls.preview(images, detection_images, progress, multichannel)
+        _refuse_formats(sections, alignment=True, multichannel=multichannel)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
                 name=name if name is not None else folder.absolute().name,
                 created=_now(),
-                settings=settings if settings is not None else ProjectSettings(),
+                settings=settings,
                 sections=sections,
             )
         except ValidationError as error:
@@ -777,7 +789,11 @@ class Project:
             self._record("order", order=order)
 
     def set_settings(self, settings: ProjectSettings) -> None:
-        """Replace the settings; the history takes the fields that changed."""
+        """Replace the settings; the history takes the fields that changed.
+
+        The detection images are read again when ``detection_multichannel``
+        changes, as :meth:`with_multichannel` reads them.
+        """
         after = settings.model_dump(mode="json")
         with self._lock:
             self._refresh()
@@ -789,32 +805,68 @@ class Project:
             }
             if not changed:
                 return
-            kept = self.state.settings
+            kept, sections, lines = self.state.settings, self.state.sections, dict(self._lines)
+            if "detection_multichannel" in changed:
+                self.state.sections = self.with_multichannel(settings.detection_multichannel)
+                self._by_stem = {section.stem: section for section in self.state.sections}
+                self._lines.clear()
             self.state.settings = settings
             try:
                 self._save()
             except BaseException:
-                self.state.settings = kept
+                self.state.settings, self.state.sections = kept, sections
+                self._by_stem = {section.stem: section for section in sections}
+                self._lines.update(lines)
                 raise
             self._record("settings", changed=changed)
 
+    def with_multichannel(self, multichannel: bool) -> list[Section]:
+        """The sections with their detection images read as the setting has them; nothing is made.
+
+        A TIFF without axes is read as other channels and planes when the
+        setting changes. What sharpening and the max projection made of such
+        an image is not of it as it is read now, so both steps are forgotten
+        for its section. An image that is not there any more stays as it
+        was read.
+
+        Raises:
+            ProjectError: If a detection image cannot be read.
+        """
+        sections: list[Section] = []
+        for section in self.state.sections:
+            source = None if section.detection is None else Path(section.detection.source)
+            read = _read_detection(source, multichannel) if source and source.is_file() else None
+            if read is not None and read != section.detection:
+                steps = {
+                    step: state
+                    for step, state in section.steps.items()
+                    if step not in ("max_projection", "sharpen")
+                }
+                section = section.model_copy(update={"detection": read, "steps": steps})
+            sections.append(section)
+        return sections
+
     def with_detection_images(
-        self, detection_images: Path | Sequence[Path] | None
+        self, detection_images: Path | Sequence[Path] | None, multichannel: bool | None = None
     ) -> list[Section]:
         """The sections as they would be with other detection images, or none; nothing is made.
 
-        The images are paired with the sections as :meth:`create` pairs them.
+        The images are paired with the sections as :meth:`create` pairs them,
+        and read by ``multichannel``, or when it is None by the setting of
+        the project.
         What sharpening and the max projection made of the images before is
         not theirs, so both steps are forgotten for every section.
 
         Raises:
             ProjectError: As :meth:`preview` raises it of detection images.
         """
+        if multichannel is None:
+            multichannel = self.state.settings.detection_multichannel
         paired = _paired(len(self.state.sections), detection_images)
         return [
             section.model_copy(
                 update={
-                    "detection": _read_detection(detection),
+                    "detection": _read_detection(detection, multichannel),
                     "steps": {
                         step: state
                         for step, state in section.steps.items()
@@ -838,7 +890,11 @@ class Project:
             self._refresh()
             kept, lines = self.state.sections, dict(self._lines)
             sections = self.with_detection_images(detection_images)
-            _refuse_formats(sections, alignment=False)
+            _refuse_formats(
+                sections,
+                alignment=False,
+                multichannel=self.state.settings.detection_multichannel,
+            )
             self.state.sections = sections
             self._by_stem = {section.stem: section for section in sections}
             self._lines.clear()
@@ -1205,19 +1261,24 @@ class ImageFormat(TypedDict):
 
 
 def image_format(
-    image: Section | DetectionImage, role: Literal["alignment", "detection"]
+    image: Section | DetectionImage,
+    role: Literal["alignment", "detection"],
+    multichannel: bool = False,
 ) -> ImageFormat:
     """Judge the format of an image for the steps that read it.
 
     An alignment image is one channel or an RGB picture, and a detection
-    image one channel or a TIFF of several, each counted on its own. Either
-    may be a stack of one channel, which is max projected. The size of an
-    image is not judged here.
+    image one channel or, in a project of multichannel detection images, a
+    TIFF of several, each counted on its own. Either may be a stack, which
+    is max projected: an alignment image of one channel, a detection image
+    channel by channel. The size of an image is not judged here.
 
     Args:
         image: The image as its header was read; its file is read again for
             what a TIFF tells of its axes and samples.
         role: Whether sections are aligned by it or cells detected in it.
+        multichannel: Whether the project says its detection images have
+            several channels.
     """
     from belljar.io.formats import is_tiff, tiff_layout
 
@@ -1229,7 +1290,8 @@ def image_format(
 
         with tifffile.TiffFile(source) as file:
             series = file.series[0]
-            readable = tiff_layout(series.axes, series.shape) is not None
+            several = multichannel and role == "detection"
+            readable = tiff_layout(series.axes, series.shape, several) is not None
             whole_numbers = whole_numbers and series.dtype.kind in "ui"
             colour = "S" in series.axes
     reason = None
@@ -1237,16 +1299,18 @@ def image_format(
         reason = "Its pages are not one image or one stack"
     elif not whole_numbers:
         reason = "Images need 8 or 16-bit whole numbers"
-    elif image.channels > 1 and image.planes > 1:
+    elif tiff and role == "detection" and colour:
+        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
+    elif tiff and role == "detection" and image.channels > 1 and not multichannel:
+        reason = "Tick Multichannel for images with several channels"
+    elif role == "alignment" and image.channels > 1 and image.planes > 1:
         reason = "Stacks with several channels are not supported"
     elif tiff and role == "alignment" and image.channels > 1 and not colour:
         reason = "Alignment images need one channel"
-    elif tiff and role == "detection" and colour:
-        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
     return {"ok": reason is None, "reason": reason}
 
 
-def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
+def _refuse_formats(sections: Sequence[Section], *, alignment: bool, multichannel: bool) -> None:
     """Refuse the first image whose format the steps do not read.
 
     Raises:
@@ -1257,21 +1321,24 @@ def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
         if alignment:
             judged.append((section, image_format(section, "alignment")))
         if section.detection is not None:
-            judged.append((section.detection, image_format(section.detection, "detection")))
+            verdict = image_format(section.detection, "detection", multichannel)
+            judged.append((section.detection, verdict))
         for image, verdict in judged:
             if not verdict["ok"]:
                 raise ProjectError(f"{Path(image.source).name}: {verdict['reason']}.")
 
 
-def _read_detection(source: Path | None) -> DetectionImage | None:
+def _read_detection(source: Path | None, multichannel: bool) -> DetectionImage | None:
     if source is None:
         return None
-    read = _read_section(source)
+    read = _read_section(source, multichannel)
     return DetectionImage(**read.model_dump(include=set(DetectionImage.model_fields)))
 
 
-def _read_section(source: Path) -> Section:
+def _read_section(source: Path, multichannel: bool = False) -> Section:
     """Describe an image from its header; no pixel is decoded.
+
+    ``multichannel`` is passed on to :func:`belljar.io.formats.tiff_layout`.
 
     Raises:
         ProjectError: If the file cannot be read as an image, whatever the
@@ -1281,7 +1348,9 @@ def _read_section(source: Path) -> Section:
 
     try:
         size_bytes = source.stat().st_size
-        header = _tiff_header(source) if is_tiff(source) else _pillow_header(source)
+        header = (
+            _tiff_header(source, multichannel) if is_tiff(source) else _pillow_header(source)
+        )
         width, height, channels, bit_depth, planes = header
         return Section(
             stem=section_stem(source),
@@ -1305,7 +1374,7 @@ _Header = tuple[int, int, int, "int | None", int]
 """Width, height, channels, bits per sample and planes per channel of a file."""
 
 
-def _tiff_header(source: Path) -> _Header:
+def _tiff_header(source: Path, multichannel: bool) -> _Header:
     import tifffile
 
     from belljar.io.formats import tiff_layout
@@ -1315,7 +1384,11 @@ def _tiff_header(source: Path) -> _Header:
         if not isinstance(page, tifffile.TiffPage):
             raise ValueError("the file holds no image")
         series = file.series[0]
-        layout = None if page.extrasamples else tiff_layout(series.axes, series.shape)
+        layout = (
+            None
+            if page.extrasamples
+            else tiff_layout(series.axes, series.shape, multichannel)
+        )
         channels, planes = layout or (page.samplesperpixel, len(file.pages))
         return (page.imagewidth, page.imagelength, channels, page.bitspersample, planes)
 

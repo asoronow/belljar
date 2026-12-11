@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "age": "adult",
     "image_type": "auto",
     "hemispheres": "whole",
+    "detection_multichannel": False,
 }
 ERASE_B = {"kind": "erase", "polygon": [[200, 0], [250, 0], [250, 100], [200, 100]]}
 LAYER_1_TO_B = {

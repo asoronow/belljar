@@ -36,38 +36,49 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def max_project(img: NDArray, axes: str, name: str) -> NDArray:
-    """Collapse an image to a single YX plane.
+def max_project(img: NDArray, axes: str, name: str, *, per_channel: bool = False) -> NDArray:
+    """Collapse an image to a single YX plane, or to one such plane per channel.
 
     With axis metadata, every Z, C and S axis is max-projected away. Without
     it, a 2-D image is returned as is and a 3-D image is projected over its
     first axis, which must be the smallest.
 
+    With ``per_channel``, a C axis is kept and comes first in what is
+    returned, and an image without metadata has its channels along its
+    first axis: a 3-D one is returned as is, and a 4-D one has the planes of
+    each channel along its second.
+
     Raises:
         ValueError: If the layout cannot be determined from metadata or shape.
     """
     if set(axes) <= KNOWN_AXES and "Y" in axes and "X" in axes:
-        stack_axes = tuple(i for i, axis in enumerate(axes) if axis not in "YX")
-        return np.max(img, axis=stack_axes) if stack_axes else img
+        kept = "CYX" if per_channel and "C" in axes else "YX"
+        stack_axes = tuple(i for i, axis in enumerate(axes) if axis not in kept)
+        flat = np.max(img, axis=stack_axes) if stack_axes else img
+        if "C" in kept:
+            flat = np.moveaxis(flat, [axis for axis in axes if axis in kept].index("C"), 0)
+        return flat
     if not set(axes) <= KNOWN_AXES | UNLABELED_AXES:
         raise ValueError(
             f"{name} has unsupported axes '{axes}'; only Z, C and S stack axes can be projected"
         )
-    if img.ndim == 2:
+    if img.ndim == 2 or (per_channel and img.ndim == 3):
         return img
     if img.ndim == 3 and img.shape[0] == min(img.shape):
         return np.max(img, axis=0)
+    if per_channel and img.ndim == 4:
+        return np.max(img, axis=1)
     raise ValueError(
         f"{name} has shape {img.shape} and no axis metadata; "
         "a stack must be ZYX with Z as the smallest dimension"
     )
 
 
-def max_project_file(path: Path) -> NDArray:
-    """Read a TIFF and collapse it to a single YX plane, keeping its dtype."""
+def max_project_file(path: Path, *, per_channel: bool = False) -> NDArray:
+    """Read a TIFF and collapse it as :func:`max_project` does, keeping its dtype."""
     with tiff.TiffFile(str(path)) as handle:
         series = handle.series[0]
-        return max_project(series.asarray(), series.axes, path.name)
+        return max_project(series.asarray(), series.axes, path.name, per_channel=per_channel)
 
 
 def _holds(path: Path, image: NDArray) -> bool:
@@ -135,19 +146,33 @@ class MaxProjectionStep(PipelineStep[MaxProjectionParams]):
             "detection": run.project.detection_max_path,
         }
 
+        multichannel = run.project.state.settings.detection_multichannel
+
         def project(planned: Planned) -> dict[str, Any]:
             summary: dict[str, Any] = {}
             for what, source in planned.inputs.items():
-                projected = max_project_file(source)
+                projected = max_project_file(
+                    source, per_channel=what == "detection" and multichannel
+                )
                 output = outputs[what](planned.stem)
                 output.parent.mkdir(parents=True, exist_ok=True)
                 # A projection that is there already keeps its file, so that the steps
                 # that read it do not find another and take the section up again.
                 if not (output.is_file() and _holds(output, projected)):
                     with written_whole(output) as part:
-                        tiff.imwrite(part, projected)
+                        if projected.ndim == 3:
+                            # Named, so that whatever reads the file by its axes finds channels
+                            # and not a stack of planes.
+                            tiff.imwrite(
+                                part,
+                                projected,
+                                photometric="minisblack",
+                                metadata={"axes": "CYX"},
+                            )
+                        else:
+                            tiff.imwrite(part, projected)
                 if what == "image" or "height" not in summary:
-                    summary.update(height=projected.shape[0], width=projected.shape[1])
+                    summary.update(height=projected.shape[-2], width=projected.shape[-1])
             return summary
 
         run.each(progress, "Processing", project)

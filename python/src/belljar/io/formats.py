@@ -28,13 +28,18 @@ KNOWN_AXES = frozenset("ZCSYX")
 UNLABELED_AXES = frozenset("QI")
 
 
-def tiff_layout(axes: str, shape: Sequence[int]) -> tuple[int, int] | None:
+def tiff_layout(
+    axes: str, shape: Sequence[int], multichannel: bool = False
+) -> tuple[int, int] | None:
     """The channels of a TIFF and the planes of each, from the axes and shape of its series.
 
     The channels are those of the axis C, or without one the samples of a
     pixel, and every other axis beside Y and X counts planes, which are
     projected into one. A file that does not name its axes is one channel, of
-    as many planes as its first and smallest dimension has.
+    as many planes as its first and smallest dimension has, or with four
+    dimensions has its channels first and the planes of each second. With
+    ``multichannel``, the first of three dimensions without names is the
+    channels, of one plane each.
 
     Returns:
         The number of channels and of planes per channel; None for a layout
@@ -53,8 +58,12 @@ def tiff_layout(axes: str, shape: Sequence[int]) -> tuple[int, int] | None:
         return None
     if len(shape) == 2:
         return 1, 1
+    if len(shape) == 3 and multichannel:
+        return shape[0], 1
     if len(shape) == 3 and shape[0] == min(shape):
         return 1, shape[0]
+    if len(shape) == 4:
+        return shape[0], shape[1]
     return None
 
 

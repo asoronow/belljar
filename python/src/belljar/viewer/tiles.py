@@ -115,8 +115,9 @@ def read_channels(path: Path) -> list[NDArray[Any]]:
     A TIFF is read by its axes. Its channels are the C axis, or the samples
     of a pixel when it has none; every other axis but Y and X is projected
     away by its maximum, as the max projection step does. Without axes, a
-    plane is one channel and a stack of planes, the smallest dimension
-    first, is projected into one. A TIFF that stores white as zero is turned
+    plane is one channel, a stack of planes, the smallest dimension
+    first, is projected into one, and four dimensions are channels first and
+    the planes of each second. A TIFF that stores white as zero is turned
     over, so that a larger value is a brighter pixel.
 
     Any other image has the channels of its colour, red first, and no alpha.
@@ -167,6 +168,8 @@ def _read_tiff(path: Path) -> NDArray[Any]:
         image = image[None]
     elif image.ndim == 3 and image.shape[0] == min(image.shape):
         image = image.max(axis=0)[None]
+    elif image.ndim == 4:
+        image = image.max(axis=1)
     else:
         raise ValueError(
             f"{path.name} has the shape {image.shape} and no axes; a stack has its planes along "

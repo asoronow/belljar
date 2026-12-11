@@ -114,8 +114,9 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     the list. A list that cannot be read or written is answered with -32603
     and a message fit to show.
 ``project.preview``
-    Params ``{"images": str | [str], "detection_images": str | [str]}``, the
-    last optional; ``{"sections": [...]}``, the sections ``project.create``
+    Params ``{"images": str | [str], "detection_images": str | [str],
+    "detection_multichannel": bool}``, the last two optional, the last as the
+    setting of that name; ``{"sections": [...]}``, the sections ``project.create``
     would make of the same images, in its order and paired as it pairs
     them, each as ``project.open`` gives one. Nothing is made. What
     ``project.create`` refuses of the images is answered with -32602. Each
@@ -1724,6 +1725,7 @@ class _ProjectPreviewParams(BaseModel):
 
     images: _AbsolutePath | list[_AbsolutePath]
     detection_images: _AbsolutePath | list[_AbsolutePath] | None = None
+    detection_multichannel: bool = False
 
 
 class _ProjectPreviewEditParams(_ProjectParams):
@@ -1909,12 +1911,23 @@ def _project_create(params: Any) -> JobRun:
 def _project_preview(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectPreviewParams, "project.preview", params)
     with _project_errors():
-        sections = Project.preview(request.images, request.detection_images)
-    return {"sections": _judged(sections, alignment=True, detection=True)}
+        sections = Project.preview(
+            request.images,
+            request.detection_images,
+            multichannel=request.detection_multichannel,
+        )
+    return {
+        "sections": _judged(
+            sections,
+            alignment=True,
+            detection=True,
+            multichannel=request.detection_multichannel,
+        )
+    }
 
 
 def _judged(
-    sections: Iterable[Section], *, alignment: bool, detection: bool
+    sections: Iterable[Section], *, alignment: bool, detection: bool, multichannel: bool
 ) -> list[dict[str, Any]]:
     """The sections as a preview gives them: each image with its size and the verdict on its format.
 
@@ -1930,7 +1943,9 @@ def _judged(
         if section.detection is not None:
             row["detection"]["size"] = _size_of(row["detection"], "detection")
             row["detection"]["format"] = (
-                image_format(section.detection, "detection") if detection else read
+                image_format(section.detection, "detection", multichannel)
+                if detection
+                else read
             )
         rows.append(row)
     return rows
@@ -2122,10 +2137,13 @@ def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
     request = _project_request(_ProjectPreviewEditParams, "project.preview_edit", params)
     with _project_errors():
         project = Project.open(request.folder)
-        sections = project.state.sections
-        if "detection_images" in request.model_fields_set:
-            sections = project.with_detection_images(request.detection_images)
+        sections, was = project.state.sections, project.state.settings
         settings = _edited_settings("project.preview_edit", project, request.settings)
+        multichannel = settings.detection_multichannel
+        if "detection_images" in request.model_fields_set:
+            sections = project.with_detection_images(request.detection_images, multichannel)
+        elif multichannel != was.detection_multichannel:
+            sections = project.with_multichannel(multichannel)
         edited = Project(
             project.folder,
             project.state.model_copy(update={"settings": settings, "sections": sections}),
@@ -2134,7 +2152,9 @@ def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
             "sections": _judged(
                 sections,
                 alignment=False,
-                detection=request.detection_images is not None,
+                detection=request.detection_images is not None
+                or settings.detection_multichannel != was.detection_multichannel,
+                multichannel=settings.detection_multichannel,
             ),
             "redo": redo_after(project, edited, config),
         }

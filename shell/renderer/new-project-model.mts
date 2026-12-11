@@ -37,6 +37,8 @@ export interface NewProjectForm {
   readonly images: string | null;
   /** The folder of the images the cells are detected in; null when they are the same images. */
   readonly detectionImages: string | null;
+  /** Whether the detection images have several channels, each counted on its own. */
+  readonly multichannel: boolean;
   readonly folder: string | null;
   readonly age: Age;
   /** The pixel size as it was typed. */
@@ -50,6 +52,7 @@ export interface NewProjectForm {
 export const EMPTY_FORM: NewProjectForm = {
   images: null,
   detectionImages: null,
+  multichannel: false,
   folder: null,
   age: "adult",
   pixelSize: "",
@@ -114,6 +117,7 @@ export interface CreateParams {
     readonly age: Age;
     readonly image_type: ImageType;
     readonly hemispheres: Hemispheres;
+    readonly detection_multichannel: boolean;
   };
 }
 
@@ -134,6 +138,7 @@ export function createParams(form: NewProjectForm): CreateParams | null {
       age: form.age,
       image_type: form.imageType,
       hemispheres: form.hemispheres,
+      detection_multichannel: form.detectionImages !== null && form.multichannel,
     },
   };
 }
@@ -213,7 +218,7 @@ export const CANCELLED_CODE = -32800;
 /** What each set of images is for and the kinds of file it is read from, shown under its folder. */
 export const IMAGE_HINTS = {
   alignment: "DAPI or Nissl · TIFF, PNG, JPEG · one channel or RGB · 8 or 16-bit · one-channel stacks are max projected",
-  detection: "The channel(s) cells are counted in · TIFF, PNG, JPEG · one channel, or a TIFF with one plane per channel · 8 or 16-bit · one-channel stacks are max projected",
+  detection: "The channel(s) cells are counted in · TIFF, PNG, JPEG · 8 or 16-bit · stacks are max projected",
 } as const;
 
 const EDIT_HASH = "#edit-project/";
@@ -261,6 +266,7 @@ export function formOfProject(opened: unknown): NewProjectForm | null {
   return {
     images: folderOf(first),
     detectionImages: isRecord(first) ? folderOf(first["detection"]) : null,
+    multichannel: settings["detection_multichannel"] === true,
     folder: opened["folder"],
     age,
     pixelSize: typed(settings["pixel_size_um"]),
