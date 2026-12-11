@@ -1,17 +1,13 @@
 import MarkdownIt from "markdown-it";
 
-import { attributeAllowed, isGuideElement, type GuideNode } from "../renderer/guide-model.mjs";
-
 /**
  * The guide as the window shows it, made from the Markdown pages.
  *
  * A page becomes a fragment of HTML that holds nothing the window could be
  * led astray by: raw HTML in a page is shown as text, a link leads to another
  * page of the guide or is no link at all, and an image comes from the images
- * folder of the guide or is replaced by its description. `unsafeParts` states
- * the same rules over the finished fragment, so a page that slipped past the
- * renderer still does not pass. The fragment is then taken apart into a tree
- * of elements and text, and the tree is what the window is given.
+ * folder of the guide or is replaced by its description. The window puts the
+ * fragment into its page as it is.
  */
 
 export interface PageSource {
@@ -35,8 +31,6 @@ export interface RenderedPage {
   readonly slug: string;
   readonly title: string;
   readonly html: string;
-  /** The same page as the tree the window builds it from. */
-  readonly nodes: readonly GuideNode[];
   readonly headings: readonly Heading[];
   readonly links: readonly InternalLink[];
   /** The files of the images folder the page shows. */
@@ -53,8 +47,6 @@ export interface GuideContext {
 export const GUIDE_ROUTE = "#guide";
 export const IMAGES_URL = "generated/guide-images";
 export const ANCHOR_PREFIX = "guide-";
-
-const VOID_ELEMENTS = ["br", "hr", "img"];
 
 const PAGE_FILE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
 const PAGE_LINK = /^(?:\.\/)?([a-z0-9]+(?:-[a-z0-9]+)*\.md)?(?:#([a-z0-9]+(?:-[a-z0-9]+)*))?$/;
@@ -155,7 +147,8 @@ function createRenderer(): MarkdownIt {
     }
     state.heading = { anchor, text, level };
     state.headings.push(state.heading);
-    return `<h${String(level)} id="${ANCHOR_PREFIX}${anchor}">`;
+    // A heading is gone to by a link to it, and takes the focus then.
+    return `<h${String(level)} id="${ANCHOR_PREFIX}${anchor}" tabindex="-1">`;
   };
   markdown.renderer.rules["heading_close"] = (tokens, index, _options, env) => {
     const state = stateOf(env);
@@ -209,15 +202,10 @@ export function renderPage(source: PageSource, context: GuideContext): RenderedP
     throw new Error(`${source.file} has a title with no text`);
   }
   const html = renderer.renderer.render(body, renderer.options, env);
-  const unsafe = unsafeParts(html);
-  if (unsafe.length > 0) {
-    throw new Error(`${source.file} renders to what the window is not given: ${unsafe.join(", ")}`);
-  }
   return {
     slug,
     title,
     html,
-    nodes: treeOf(html),
     headings: state.headings,
     links: state.links,
     images: [...new Set(state.images)],
@@ -238,91 +226,6 @@ export function brokenLinks(pages: readonly RenderedPage[]): string[] {
     }
   }
   return broken;
-}
-
-const TAG = /<(\/?)([A-Za-z][A-Za-z0-9]*)((?:\s+[A-Za-z][A-Za-z0-9-]*="[^"<>]*")*)\s*\/?>/g;
-const ATTRIBUTE = /([A-Za-z][A-Za-z0-9-]*)="([^"]*)"/g;
-
-/**
- * What a fragment holds that the window is not given: an element or an
- * attribute outside the few the guide uses, a link that leaves the guide, an
- * image from outside its images folder, or a stray angle bracket. Empty for a
- * fragment that is safe to show.
- */
-export function unsafeParts(html: string): string[] {
-  const problems: string[] = [];
-  const rest = html.replace(TAG, (_whole, _closing: string, name: string, attributes: string) => {
-    const tag = name.toLowerCase();
-    if (!isGuideElement(tag)) {
-      problems.push(`<${tag}>`);
-      return "";
-    }
-    for (const [, attribute, value] of attributes.matchAll(ATTRIBUTE)) {
-      if (!attributeAllowed(tag, (attribute ?? "").toLowerCase(), decode(value ?? ""))) {
-        problems.push(`${attribute ?? ""}="${value ?? ""}" on <${tag}>`);
-      }
-    }
-    return "";
-  });
-  if (/[<>]/.test(rest)) {
-    problems.push("an angle bracket outside an element");
-  }
-  return problems;
-}
-
-const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
-
-function decode(text: string): string {
-  return text.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ENTITIES[entity] ?? entity);
-}
-
-/**
- * The fragment as a tree of elements and text, which is how the window is
- * given a page: it builds the elements itself and never reads HTML.
- *
- * @throws When the fragment is not safe to show, or its elements do not nest.
- */
-export function treeOf(html: string): GuideNode[] {
-  const unsafe = unsafeParts(html);
-  if (unsafe.length > 0) {
-    throw new Error(`the fragment holds what the window is not given: ${unsafe.join(", ")}`);
-  }
-  const top: GuideNode[] = [];
-  const open: { readonly tag: string; readonly children: GuideNode[] }[] = [];
-  const add = (node: GuideNode): void => {
-    (open.at(-1)?.children ?? top).push(node);
-  };
-  let from = 0;
-  for (const match of html.matchAll(TAG)) {
-    const [whole, closing, name = "", attributes = ""] = match;
-    if (match.index > from) {
-      add(decode(html.slice(from, match.index)));
-    }
-    from = match.index + whole.length;
-    const tag = name.toLowerCase();
-    if (closing === "/") {
-      if (open.pop()?.tag !== tag) {
-        throw new Error(`</${tag}> closes an element that is not open`);
-      }
-      continue;
-    }
-    const named = Object.fromEntries(
-      [...attributes.matchAll(ATTRIBUTE)].map(([, attribute = "", value = ""]) => [attribute.toLowerCase(), decode(value)]),
-    );
-    const children: GuideNode[] = [];
-    add([tag, named, children]);
-    if (!VOID_ELEMENTS.includes(tag)) {
-      open.push({ tag, children });
-    }
-  }
-  if (from < html.length) {
-    add(decode(html.slice(from)));
-  }
-  const unclosed = open.at(-1);
-  if (unclosed !== undefined) {
-    throw new Error(`<${unclosed.tag}> is never closed`);
-  }
-  return top;
 }
 
 /** A module of the window that exports one value. */

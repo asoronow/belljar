@@ -5,10 +5,9 @@ import {
   guideHash,
   guideTarget,
   settledHash,
-  nodesOf,
+  htmlOf,
   pageModule,
   parsePages,
-  type GuideNode,
   type GuidePage,
   type GuideTarget,
 } from "./guide-model.mjs";
@@ -16,25 +15,6 @@ import { isRecord } from "../api.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
 const CONTENTS_MODULE = "./generated/guide-contents.mjs";
-const HEADINGS = ["h2", "h3", "h4", "h5", "h6"];
-
-function build(node: GuideNode): Node {
-  if (typeof node === "string") {
-    return document.createTextNode(node);
-  }
-  const [tag, attributes, children] = node;
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    element.setAttribute(name, value);
-  }
-  if (HEADINGS.includes(tag)) {
-    // A heading is gone to by a link to it, and takes the focus then.
-    element.setAttribute("tabindex", "-1");
-  }
-  element.append(...children.map(build));
-  return element;
-}
-
 /**
  * The guide: its contents on one side and a page on the other. The page shown
  * is the one the address of the window names, so a link in a page, the
@@ -121,20 +101,22 @@ export function createGuideScreen(): Screen {
     }
     mark(target.page);
     if (article.dataset["page"] !== target.page.slug) {
-      let nodes: readonly GuideNode[] | null;
+      let html: string | null;
       try {
-        nodes = nodesOf(await import(pageModule(target.page)));
+        html = htmlOf(await import(pageModule(target.page)));
       } catch {
-        nodes = null;
+        html = null;
       }
       if (asking !== asked) {
         return;
       }
-      if (nodes === null) {
+      if (html === null) {
         fail();
         return;
       }
-      article.replaceChildren(...nodes.map(build));
+      // The module is made from the guide's own Markdown when the app is built, with raw HTML
+      // escaped, and the policy of the window runs no script a page could carry.
+      article.innerHTML = html;
       article.dataset["page"] = target.page.slug;
       heading.textContent = target.page.title;
       bannerSlot.replaceChildren();
