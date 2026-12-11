@@ -258,3 +258,34 @@ test("a run that could do nothing tells the sentence of the server", () => {
     { section: "s1", error: "The step failed for this section" },
   ]);
 });
+
+test("a project without detection images tells the steps that need them as not used, and is done once its alignment is reviewed", () => {
+  const none = { pending: 0, done: 0, failed: 0 };
+  const all = { pending: 0, done: 2, failed: 0 };
+  const told = (verdicts: Record<string, string>): ProjectStatus => {
+    const read = parseStatus({
+      name: "Brain 8",
+      section_count: 2,
+      steps: { max_projection: none, sharpen: none, estimate: all, align: all, detect: none, count: none },
+      reviews: { positions: { accepted: ["s1", "s2"], total: 2 }, alignment: { sections: verdicts, total: 2 } },
+    });
+    assert.ok(read !== null);
+    return read;
+  };
+  const before = told({ s1: "accepted" });
+  const after = told({ s1: "accepted", s2: "flagged" });
+
+  assert.deepEqual(states(before), [
+    "sharpen:absent",
+    "estimate:done",
+    "positions:done",
+    "align:done",
+    "review:needs",
+    "detect:absent",
+    "count:absent",
+    "collate:absent",
+  ]);
+  assert.ok(rowsOf(FOLDER, before, null).every((row) => row.state !== "absent" || (row.action === null && row.count === "No detection images")));
+  assert.equal(markOf(before).word, "IN PROGRESS");
+  assert.equal(markOf(after).word, "DONE");
+});

@@ -642,14 +642,22 @@
   margin-top: auto;
 }
 
-.step[data-state="locked"] {
+.step__images {
+  display: flex;
+  gap: 4px;
+  min-height: 18px;
+}
+
+.step[data-state="locked"],
+.step[data-state="absent"] {
   border-style: dashed;
   background: transparent;
   box-shadow: none;
   color: var(--dim);
 }
 
-.step[data-state="locked"] .mark {
+.step[data-state="locked"] .mark,
+.step[data-state="absent"] .mark {
   color: var(--dim);
 }
 

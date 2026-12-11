@@ -40,13 +40,12 @@ test("the status of the server gives a row and a strip of the steps a project is
   const row = rowOf(listed, status);
 
   assert.equal(row.name, "Brain 6");
-  assert.equal(row.mark.word, "IN PROGRESS");
-  assert.equal(row.meta, "3 sections · Estimate next");
-  assert.deepEqual(row.track, ["done", "empty", "empty", "empty", "empty"]);
+  assert.equal(row.mark.word, "READY");
+  assert.equal(row.meta, "3 sections");
+  assert.deepEqual(row.track, ["empty", "empty", "empty", "empty"]);
   assert.deepEqual(
     stripOf(status).map((step) => [step.label, step.count]),
     [
-      ["Max projection", "3 / 3"],
       ["Estimate", "0 / 3"],
       ["Align", "0 / 3"],
       ["Detect", "0 / 3"],

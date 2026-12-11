@@ -119,8 +119,13 @@ test("a section stands by its steps, by what the reviews said of it, and by whet
   ];
 
   for (const [what, steps, said, running, state] of cases) {
-    assert.equal(sectionStanding({ stem: "s1", steps }, said, running).state, state, what);
+    assert.equal(sectionStanding({ stem: "s1", detection: {}, steps }, said, running).state, state, what);
   }
+  assert.equal(
+    sectionStanding({ stem: "s1", steps: { estimate: DONE, align: DONE } }, marks(true, "accepted")).state,
+    "done",
+    "a section without a detection image has no cells to detect or count",
+  );
   assert.equal(sectionStanding({ stem: "s1", planes: 3, steps: ALL }, marks(true, "accepted")).state, "partial", "a stack has a projection to make");
   assert.equal(
     sectionStanding({ stem: "s1", steps: { align: { status: "failed", summary: { reason: "section_not_found", error: "No section was found in the image." } } } }).failure,

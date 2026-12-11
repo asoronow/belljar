@@ -16,7 +16,7 @@ export interface StepCount {
   readonly label: string;
   readonly done: number;
   readonly failed: number;
-  /** The sections the step applies to: a max projection applies to those that have a stack. */
+  /** The sections the step applies to, as the server counts them: none where the step is not for the project. */
   readonly total: number;
 }
 
@@ -236,14 +236,21 @@ function firstUnfinished(status: ProjectStatus): StepCount | null {
   return countedSteps(status).find((step) => cellOf(step) !== "done") ?? null;
 }
 
-/** The one word of a project: FAILED before all else, DONE when nothing is left, READY while nothing is done. */
+/**
+ * The one word of a project: FAILED before all else, DONE when nothing is left, READY while nothing is done.
+ * A project without detection images ends with the review of its alignment, so it is done once that is.
+ */
 export function markOf(status: ProjectStatus): Mark {
-  const cells = countedSteps(status).map(cellOf);
+  const counted = countedSteps(status);
+  const cells = counted.map(cellOf);
   if (cells.includes("failed")) {
     return MARKS.failed;
   }
+  const review = status.reviews.alignment;
+  const reviewed = review.total > 0 && review.accepted + review.flagged >= review.total;
+  const ends = counted.some((step) => step.step === "count") || reviewed;
   if (cells.length > 0 && cells.every((cell) => cell === "done")) {
-    return MARKS.done;
+    return ends ? MARKS.done : MARKS.inProgress;
   }
   return cells.every((cell) => cell === "empty") ? MARKS.ready : MARKS.inProgress;
 }

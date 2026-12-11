@@ -21,9 +21,10 @@ import {
   type LastRun,
   type RunStep,
   type Running,
+  type StepImage,
   type StepRow,
 } from "./run-model.mjs";
-import { isSuperseded } from "./section-model.mjs";
+import { IMAGE_MARKS, isSuperseded } from "./section-model.mjs";
 
 export interface RunControlsOptions {
   /** Where the one banner of the screen goes. */
@@ -40,7 +41,7 @@ export interface RunControls {
   /** The sections the last run failed for; hidden while there is none. */
   readonly failures: HTMLElement;
   /** Show the steps of the project of a folder as its status tells them. */
-  show(folder: string, status: ProjectStatus): void;
+  show(folder: string, status: ProjectStatus, stacks: readonly StepImage[]): void;
   /** Show nothing: the project is being read, or the screen was left. */
   clear(): void;
   /** Tell whether the app lacks something it needs to run: the banner then leads to Setup, and no step is run. */
@@ -65,7 +66,7 @@ const RELOAD_EVERY_MS = 2_000;
  * server decides.
  */
 export function createRunControls(shell: ShellApi, options: RunControlsOptions): RunControls {
-  let shown: { readonly folder: string; readonly status: ProjectStatus } | null = null;
+  let shown: { readonly folder: string; readonly status: ProjectStatus; readonly stacks: readonly StepImage[] } | null = null;
   let running: (Running & { readonly folder: string }) | null = null;
   let outcome: Outcome | null = null;
   let progress: ProgressBanner | null = null;
@@ -101,6 +102,7 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       { class: "step", "data-tone": row.mark.tone, "data-state": row.state },
       statusMark(row.mark, "bare"),
       el("span", { class: "step__name" }, row.label),
+      el("span", { class: "step__images" }, ...row.images.map((image) => el("span", { class: "image-list__mark" }, IMAGE_MARKS[image]))),
       el("span", { class: "step__count" }, row.count),
       action,
     );
@@ -177,8 +179,8 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
     if (shown === null) {
       return;
     }
-    const { folder, status } = shown;
-    const rows = rowsOf(folder, status, running, last?.folder === folder ? last : null);
+    const { folder, status, stacks } = shown;
+    const rows = rowsOf(folder, status, running, last?.folder === folder ? last : null, stacks);
     steps.replaceChildren(...rows.map(rowElement));
     const told = banner(rows, folder);
     if (told === null) {
@@ -264,8 +266,8 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
   return {
     steps,
     failures,
-    show(folder, status) {
-      shown = { folder, status };
+    show(folder, status, stacks) {
+      shown = { folder, status, stacks };
       render();
     },
     clear() {
