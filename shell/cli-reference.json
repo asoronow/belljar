@@ -271,7 +271,7 @@
           "choices": [],
           "default": null,
           "required": false,
-          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that command lines written for earlier versions still run."
+          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that old command lines that give it still run."
         }
       ]
     },
@@ -385,7 +385,7 @@
           "choices": [],
           "default": null,
           "required": true,
-          "help": "Directory of the align step's Annotation_<section>.tif files. The .npy files of an earlier version and the .pkl files of the desktop app are read as well."
+          "help": "Directory of the align step's Annotation_<section>.tif files. Annotation_<section>.npy and Annotation_<section>.pkl files are read as well."
         },
         {
           "flags": [
@@ -453,7 +453,7 @@
           "choices": [],
           "default": null,
           "required": true,
-          "help": "count_results.csv from the count step; several files are added up into one table. A file in the layout of earlier versions is read as well, and its rows are marked one_level in the rollup column."
+          "help": "count_results.csv from the count step; several files are added up into one table. A file laid out as one block per section and a Totals block is read as well, and its rows are marked one_level in the rollup column."
         },
         {
           "flags": [
@@ -682,7 +682,7 @@
           "choices": [],
           "default": null,
           "required": false,
-          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that command lines written for earlier versions still run."
+          "help": "Has no effect: a run fails whenever the registration's weights are unavailable. The option is accepted so that old command lines that give it still run."
         }
       ]
     },

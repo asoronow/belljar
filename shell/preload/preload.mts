@@ -71,6 +71,15 @@ const api: WindowApi = {
       ipcRenderer.removeListener(CHANNELS.serverState, forward);
     };
   },
+  onLog(listener) {
+    const forward = (_event: IpcRendererEvent, answer: unknown): void => {
+      listener(answer);
+    };
+    ipcRenderer.on(CHANNELS.log, forward);
+    return () => {
+      ipcRenderer.removeListener(CHANNELS.log, forward);
+    };
+  },
   console: {
     start: (size) => ipcRenderer.invoke(CHANNELS.consoleStart, size),
     write(data) {

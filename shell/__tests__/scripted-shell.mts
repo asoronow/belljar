@@ -25,6 +25,7 @@ export interface AnsweringOptions {
   /** Called when a run of a method is asked to stop. */
   onCancel?(method: RunMethod): void;
   onServerState?: ShellApi["onServerState"];
+  onLog?: ShellApi["onLog"];
 }
 
 /** A shell whose calls and runs are answered by one function, the way a server answers both. */
@@ -44,6 +45,7 @@ export function answeringShell(
       },
     }),
     onServerState: options.onServerState ?? (() => () => undefined),
+    onLog: options.onLog ?? (() => () => undefined),
   };
 }
 
@@ -105,6 +107,7 @@ export function scriptedShell(): ScriptedShell {
           states.delete(listener);
         };
       },
+      onLog: () => () => undefined,
     },
   };
 }

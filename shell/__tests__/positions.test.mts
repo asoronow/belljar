@@ -51,7 +51,7 @@ test("the answers of the real server are read as positions", async () => {
     ["s3", 500, true, false],
   ]);
   assert.deepEqual([got?.apRange, got?.angleRange], [[1, 1319], [-30, 30]]);
-  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, region: "C", hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true });
+  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, region: "C", hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true, masked: false });
 });
 
 test("an answer with anything out of place is no positions", () => {

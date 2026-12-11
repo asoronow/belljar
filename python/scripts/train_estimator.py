@@ -62,10 +62,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--wandb-entity", type=str, default=None, help="W&B entity/team.")
     parser.add_argument("--seed", type=int, default=42, help="RNG seed.")
     parser.add_argument(
-        "--resume", type=Path, default=None,
-        help="Path to checkpoint to resume training from.",
-    )
-    parser.add_argument(
         "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING"],
         help="Logging verbosity.",
     )

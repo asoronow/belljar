@@ -38,6 +38,8 @@ export interface Position {
   readonly edited: boolean;
   /** Whether a review accepted the position, as estimated or as corrected. */
   readonly accepted: boolean;
+  /** Whether a painted mask was saved for the section when the positions were read. */
+  readonly masked: boolean;
 }
 
 /** The least and the most a value can be. */
@@ -108,7 +110,7 @@ export function parsePositions(result: unknown): Positions | null {
     ) {
       return null;
     }
-    sections.push({ section, ap, angleX, angleY, linked, region, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true });
+    sections.push({ section, ap, angleX, angleY, linked, region, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true, masked: row["masked"] === true });
   }
   return { sections, apRange, angleRange };
 }
@@ -184,7 +186,8 @@ export function isDirty(saved: Positions, now: Positions): boolean {
 const ESTIMATED: Mark = { tone: "plain", icon: "ring", word: "ESTIMATED" };
 const ACCEPTED: Mark = { tone: "good", icon: "check", word: "ACCEPTED" };
 const EDITED: Mark = { tone: "good", icon: "check", word: "EDITED" };
-const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
+/** The mark of what was changed on screen and waits to be saved. */
+export const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
 
 /** The mark of a section in the list: how its position came about, or that it waits to be saved. */
 export function positionMark(saved: Positions, now: Positions, index: number): Mark {

@@ -3,14 +3,17 @@ import { useEffect, useRef, type ReactElement } from "react";
 import { RowDivider } from "../components/RowDivider.js";
 import { StatusMark } from "../components/StatusMark.js";
 import { positionMark, regionTag, type Positions } from "../positions-model.mjs";
-import { maskOf, type Masks } from "../stores/mask-store.mjs";
+import type { Masks } from "../stores/mask-store.mjs";
 import "./ImageList.css";
 
 /** The props of {@link PositionList}. */
 export interface PositionListProps {
   readonly saved: Positions;
   readonly now: Positions;
-  /** The saved masks of the sections: one that has a mask is tagged. */
+  /**
+   * The saved masks that were read. A section that has a mask is tagged, as
+   * its mask tells when it was read and as its position tells otherwise.
+   */
   readonly masks: Masks;
   /** The index of the section shown. */
   readonly selected: number;
@@ -38,6 +41,8 @@ export function PositionList({ saved, now, masks, selected, onSelect }: Position
       <ol className="position-list" aria-label="Sections" ref={row}>
         {now.sections.map((position, index) => {
           const tag = regionTag(position.region);
+          const strokes = masks[position.section];
+          const masked = strokes === undefined ? position.masked : strokes.length > 0;
           return (
             <li key={position.section}>
               <button
@@ -52,7 +57,7 @@ export function PositionList({ saved, now, masks, selected, onSelect }: Position
                 <StatusMark mark={positionMark(saved, now, index)} variant="bare" />
                 <span className="position-row__name">{position.section}</span>
                 {tag === null ? null : <span className="region-tag">{tag}</span>}
-                {maskOf(masks, position.section).length === 0 ? null : <span className="region-tag">MASK</span>}
+                {masked ? <span className="region-tag">MASK</span> : null}
               </button>
             </li>
           );

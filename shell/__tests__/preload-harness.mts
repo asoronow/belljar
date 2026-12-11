@@ -64,7 +64,7 @@ export class FakeElectron {
 }
 
 function isWindowApi(value: unknown): value is WindowApi {
-  return typeof value === "object" && value !== null && ["invoke", "run", "onServerState", "console"].every((name) => name in value);
+  return typeof value === "object" && value !== null && ["invoke", "run", "onServerState", "onLog", "console"].every((name) => name in value);
 }
 
 /** Run the preload as built, against a stand-in for electron, and take what it exposes to the window. */

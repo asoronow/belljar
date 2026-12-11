@@ -70,6 +70,16 @@ The first notification of every job tells that the job has been taken up, and is
 to carry ``"started": true``: ``current`` and ``total`` are 0, ``message`` is ``"Started"`` and
 the rest null. A job that has sent none is still queued; one cancelled while queued sends none.
 
+**Log.** Between ``log.follow`` and ``log.unfollow`` the server sends the lines it logs, those
+logged within a moment of each other in one notification:
+
+```
+{"jsonrpc": "2.0", "method": "log", "params": {"lines": [{"level": str, "time": str,
+ "message": str}], "cursor": int}}
+```
+
+The lines are as ``log.get`` gives them, oldest first, and ``cursor`` is the cursor after them.
+
 **Errors.** The server goes on after any of them.
 
 - `-32700`: The line is not JSON; the id is ``null``.
@@ -288,6 +298,72 @@ class _FrameWriter:
                 )
 
 
+LOG_BATCH_SECONDS = 0.05
+"""How long the lines logged after one another are gathered into one ``log`` notification."""
+
+
+class _LogFollower:
+    """Sends the lines of a log to the client while it follows, a burst as one notification.
+
+    The thread that logs a line only sets a flag; a thread of the follower
+    reads the lines and writes the frame, so that logging never waits for the
+    client and a line logged while a frame is written cannot bring another
+    write about on the same thread.
+    """
+
+    def __init__(self, log: SessionLog) -> None:
+        self._log = log
+        self._logged = threading.Event()
+        self._closed = threading.Event()
+        self._guard = threading.Lock()
+        self._cursor: int | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self, writer: _FrameWriter) -> None:
+        """Send what is followed to a writer, until `close`; nobody follows at first."""
+        self._cursor = None
+        self._logged.clear()
+        self._closed.clear()
+        self._thread = threading.Thread(
+            target=self._send, args=(writer,), name="belljar-log", daemon=True
+        )
+        self._thread.start()
+
+    def follow(self, after: int) -> None:
+        """Send the lines logged after a cursor, and those logged from here on."""
+        with self._guard:
+            self._cursor = after
+        self._log.on_line = self._logged.set
+        self._logged.set()
+
+    def unfollow(self) -> None:
+        """Send no more lines."""
+        self._log.on_line = None
+        with self._guard:
+            self._cursor = None
+
+    def close(self) -> None:
+        """Stop following and end the thread."""
+        self.unfollow()
+        self._closed.set()
+        self._logged.set()
+        if self._thread is not None:
+            self._thread.join()
+
+    def _send(self, writer: _FrameWriter) -> None:
+        while self._logged.wait() and not self._closed.wait(LOG_BATCH_SECONDS):
+            # Cleared before the lines are read: a line logged after the reading sets it again.
+            self._logged.clear()
+            # Written under the guard: once `unfollow` has returned, no frame of lines follows.
+            with self._guard:
+                if self._cursor is None:
+                    continue
+                lines, self._cursor = self._log.since(self._cursor)
+                if lines:
+                    params = {"lines": lines, "cursor": self._cursor}
+                    writer.write(_encode({"jsonrpc": "2.0", "method": "log", "params": params}))
+
+
 STARTED_MESSAGE = "Started"
 
 
@@ -473,6 +549,7 @@ class BelljarServer:
         self._atlas = SharedAtlas()
         self._models = SharedModels()
         self._log = SessionLog()
+        self._log_follower = _LogFollower(self._log)
         # Only the worker thread reads or writes these two.
         self._steps: dict[str, PipelineStep[Any]] = {}
         self._steps_config: BelljarConfig | None = None
@@ -491,6 +568,8 @@ class BelljarServer:
         self.register_control("atlas.status", self._atlas_status)
         self.register_control("system.status", self._system_status)
         self.register_control("log.get", self._log_get)
+        self.register_control("log.follow", self._log_follow)
+        self.register_control("log.unfollow", self._log_unfollow)
         self.register_control("project.open", self._project_open)
         self.register_control("projects.recent", self._projects_recent)
         self.register_control("projects.forget", self._projects_forget)
@@ -595,11 +674,14 @@ class BelljarServer:
         """
         root = logging.getLogger()
         root.addHandler(self._log)
+        writer = _FrameWriter(frames)
+        self._log_follower.start(writer)
         try:
             logger.info("Belljar server started")
-            _Session(self._controls, self._jobs, self._views, frames).serve(requests)
+            _Session(self._controls, self._jobs, self._views, writer).serve(requests)
             logger.info("Belljar server shut down")
         finally:
+            self._log_follower.close()
             root.removeHandler(self._log)
 
     def _check_free(self, method: str) -> None:
@@ -1325,6 +1407,35 @@ class BelljarServer:
         lines, cursor = self._log.since(request.after)
         return {"lines": lines, "cursor": cursor}
 
+    def _log_follow(self, params: Any = None) -> None:
+        """Send the lines the server logs as it logs them (``log.follow``).
+
+        From here until ``log.unfollow`` the lines arrive in ``log``
+        notifications, whose params are what ``log.get`` answers: the lines
+        logged within a moment of each other come in one notification. The
+        lines already logged after the cursor come first. Following again
+        moves the cursor.
+
+        Returns:
+            ``null``.
+
+        Raises:
+            InvalidParams: If the cursor is not a whole number of 0 or more.
+        """
+        try:
+            request = _LogGetParams.model_validate(params or {})
+        except ValidationError as e:
+            raise _invalid_params("log.follow", e) from e
+        self._log_follower.follow(request.after)
+
+    def _log_unfollow(self, params: Any = None) -> None:
+        """Stop sending the lines the server logs (``log.unfollow``).
+
+        Returns:
+            ``null``. No ``log`` notification comes after it.
+        """
+        self._log_follower.unfollow()
+
     def _project_open(self, params: Any) -> dict[str, Any]:
         """Open a project and put it at the head of the recent projects (``project.open``).
 
@@ -1511,12 +1622,12 @@ class _Session:
         controls: dict[str, ControlHandler],
         jobs: dict[str, JobHandler],
         views: dict[str, ViewHandler],
-        frames: FrameSink,
+        writer: _FrameWriter,
     ) -> None:
         self._controls = controls
         self._jobs = jobs
         self._views = views
-        self._writer = _FrameWriter(frames)
+        self._writer = writer
         # Guards the jobs in progress and whether each has started; a job is in the mapping from
         # the reading of its request until just before its response is written.
         self._lock = threading.Lock()
@@ -2081,7 +2192,7 @@ class _SettingsResetParams(BaseModel):
 
 
 class _LogGetParams(BaseModel):
-    """Params of ``log.get``.
+    """Params of ``log.get`` and ``log.follow``.
 
     Attributes:
         after: The ``cursor`` of the answer before, so that only the lines
@@ -2670,13 +2781,14 @@ def _positions_get(params: Any) -> dict[str, Any]:
         ``{"sections": [{"section": str, "ap": number, "angle_x": number,
         "angle_y": number, "angles_linked": bool, "region": "A" | "C" |
         "NC", "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" |
-        "linear", "source": "estimated" | "edited", "accepted": bool}],
-        "ap_range": [number, number], "angle_range": [number, number],
-        "reviewed": bool}``. ``ap`` is a plane and the angles are degrees,
-        as ``view.atlas_slice`` takes them; ``region`` is what of the slice
-        the section shows: all of it, the cerebrum alone, or all but the
-        cerebrum; ``ap_range`` is the first and last plane that hold the
-        brain.
+        "linear", "source": "estimated" | "edited", "accepted": bool,
+        "masked": bool}], "ap_range": [number, number], "angle_range":
+        [number, number], "reviewed": bool}``. ``ap`` is a plane and the
+        angles are degrees, as ``view.atlas_slice`` takes them; ``region``
+        is what of the slice the section shows: all of it, the cerebrum
+        alone, or all but the cerebrum; ``masked`` is whether a painted mask
+        is saved for the section, as ``review.mask.get`` gives it;
+        ``ap_range`` is the first and last plane that hold the brain.
 
     Raises:
         InvalidParams: If the project cannot be read or has no estimates.

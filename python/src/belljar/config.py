@@ -688,7 +688,10 @@ class EstimationConfig(StrictModel):
     )
     preprocessing: str = Field(
         default="clahe",
-        description="Preprocessing mode: 'clahe', 'sobel' (legacy), or 'none'",
+        description=(
+            "Preprocessing mode: 'clahe' (local contrast), 'sobel' (edges, the input of the "
+            "3-output estimator), or 'none'"
+        ),
     )
     orthogonalize_directions: bool = Field(
         default=True,
