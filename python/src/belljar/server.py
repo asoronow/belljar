@@ -1887,7 +1887,7 @@ def _project_create(params: Any) -> JobRun:
     a progress notification before each that names its section, and a
     cancelled job stops before the next. The result is the project as
     ``project.open`` gives it. A creation that is cancelled or fails leaves
-    no ``project.json`` and no folder it made. What the project refuses, a
+    no ``project.json``. What the project refuses, a
     folder that holds one already or an image that cannot be read, is
     answered with -32602 once the job has run into it.
     """

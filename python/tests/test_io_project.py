@@ -139,6 +139,15 @@ class TestMark:
         assert state.status == "done"
         assert state.summary == {"cells": 412, "channel": "green"}
 
+    def test_marks_of_two_objects_on_one_folder_are_both_kept(self, project: Project) -> None:
+        other = Project.open(project.folder)
+
+        project.mark("align", "s1", "done")
+        other.mark("align", "s2", "done")
+
+        sections = Project.open(project.folder).state.sections
+        assert [section.steps["align"].status for section in sections[:2]] == ["done", "done"]
+
     def test_failed_step_is_recorded(self, project: Project) -> None:
         project.mark("align", "s1", "failed", {"error": "no tissue found"})
 

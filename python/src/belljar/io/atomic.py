@@ -31,6 +31,7 @@ __all__ = [
     "part_path",
     "sync_folder",
     "write_durably",
+    "write_whole",
     "written_whole",
 ]
 
@@ -64,12 +65,36 @@ def written_whole(path: Path) -> Iterator[Path]:
     complete = False
     try:
         yield part
-        os.replace(part, path)
+        _replace(part, path)
         complete = True
     finally:
         if not complete:
             with contextlib.suppress(OSError):
                 part.unlink()
+
+
+def write_whole(path: Path, content: bytes, *, durable: bool = False) -> None:
+    """Put a file in its place whole, or leave its place as it was.
+
+    Args:
+        path: Where the file goes; its directory exists.
+        content: What it holds.
+        durable: Whether the content is flushed to the disk before the file
+            takes its place, so that a power cut leaves the file as it was
+            or as it is written, and never empty.
+    """
+    part = part_path(path)
+    try:
+        with open(part, "wb") as file:
+            file.write(content)
+            if durable:
+                file.flush()
+                os.fsync(file.fileno())
+        _replace(part, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
 
 
 FileToken = tuple[int, int, int]
