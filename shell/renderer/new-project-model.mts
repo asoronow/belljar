@@ -212,8 +212,8 @@ export const CANCELLED_CODE = -32800;
 
 /** What each set of images is for and the kinds of file it is read from, shown under its folder. */
 export const IMAGE_HINTS = {
-  alignment: "DAPI or Nissl · TIFF, PNG, JPEG · one channel or RGB · stacks are max projected",
-  detection: "The channel(s) cells are counted in · TIFF, PNG, JPEG · stacks are max projected",
+  alignment: "DAPI or Nissl · TIFF, PNG, JPEG · one channel or RGB · 8 or 16-bit · one-channel stacks are max projected",
+  detection: "The channel(s) cells are counted in · TIFF, PNG, JPEG · one channel, or a TIFF with one plane per channel · 8 or 16-bit · one-channel stacks are max projected",
 } as const;
 
 const EDIT_HASH = "#edit-project/";

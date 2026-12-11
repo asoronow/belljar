@@ -82,7 +82,8 @@ def sharpen_image(
     """Apply sharpening pipeline to a single image.
 
     Args:
-        img: Input image (uint8 or uint16).
+        img: Input image (uint8 or uint16), or its channels as planes,
+            each sharpened on its own.
         equalize: Whether to apply CLAHE + contrast enhancement first.
         radius: Unsharp mask radius.
         amount: Unsharp mask amount.
@@ -91,6 +92,14 @@ def sharpen_image(
     Returns:
         Sharpened image with original dtype.
     """
+    if img.ndim == 3:
+        planes = [
+            sharpen_image(
+                plane, equalize=equalize, radius=radius, amount=amount, tophat_radius=tophat_radius
+            )
+            for plane in img
+        ]
+        return np.stack(planes)
     original_dtype = img.dtype
 
     if equalize:
@@ -168,7 +177,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
             )
             with written_whole(planned.output) as part:
                 tiff.imwrite(part, result)
-            return {"height": result.shape[0], "width": result.shape[1]}
+            return {"height": result.shape[-2], "width": result.shape[-1]}
 
         run.each(progress, "Sharpening", sharpen)
         return run.result(output_path=run.project.folder / "sharpened_detection")

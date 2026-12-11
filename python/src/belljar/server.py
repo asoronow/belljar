@@ -123,7 +123,11 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     ``size``: ``{"level": "ok" | "large", "reason": str | null}``, where the
     reason of a large image says what to expect of it on this machine
     (:mod:`belljar.io.image_size`). It is a warning: no image is refused
-    for its size.
+    for its size. Each also carries ``format``: ``{"ok": bool, "reason":
+    str | null}``, whether the steps read an image of its kind
+    (:func:`belljar.io.project.image_format`). ``project.create`` and
+    ``project.set_detection_images`` refuse an image that is not read, with
+    -32602 and a sentence that names the first such file and the reason.
 ``project.status``
     Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
     step, the sections it is pending, done and failed for. A max projection
@@ -456,9 +460,12 @@ from belljar.io.positions import (
 )
 from belljar.io.project import (
     STEPS,
+    ImageFormat,
     Project,
     ProjectError,
     ProjectSettings,
+    Section,
+    image_format,
     project_lock,
 )
 from belljar.io.review import Verdict, read_alignment_review, set_alignment_review
@@ -1903,12 +1910,30 @@ def _project_preview(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectPreviewParams, "project.preview", params)
     with _project_errors():
         sections = Project.preview(request.images, request.detection_images)
-    rows = [section.model_dump(mode="json") for section in sections]
-    for row in rows:
+    return {"sections": _judged(sections, alignment=True, detection=True)}
+
+
+def _judged(
+    sections: Iterable[Section], *, alignment: bool, detection: bool
+) -> list[dict[str, Any]]:
+    """The sections as a preview gives them: each image with its size and the verdict on its format.
+
+    An image that is not judged, since the project holds it already, is
+    given as one that is read.
+    """
+    read: ImageFormat = {"ok": True, "reason": None}
+    rows = []
+    for section in sections:
+        row = section.model_dump(mode="json")
         row["size"] = _size_of(row, "alignment")
-        if row["detection"] is not None:
+        row["format"] = image_format(section, "alignment") if alignment else read
+        if section.detection is not None:
             row["detection"]["size"] = _size_of(row["detection"], "detection")
-    return {"sections": rows}
+            row["detection"]["format"] = (
+                image_format(section.detection, "detection") if detection else read
+            )
+        rows.append(row)
+    return rows
 
 
 def _size_of(image: dict[str, Any], role: Role) -> ImageSize:
@@ -2106,7 +2131,11 @@ def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
             project.state.model_copy(update={"settings": settings, "sections": sections}),
         )
         return {
-            "sections": [section.model_dump(mode="json") for section in sections],
+            "sections": _judged(
+                sections,
+                alignment=False,
+                detection=request.detection_images is not None,
+            ),
             "redo": redo_after(project, edited, config),
         }
 

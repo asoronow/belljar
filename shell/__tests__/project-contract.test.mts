@@ -74,7 +74,7 @@ test("the project the server creates lists its sections by the size of their ima
 
   assert.deepEqual(
     parseSections(created).map((section) => [section.stem, section.alignment, section.detection, section.state]),
-    ["s1", "s2", "s3"].map((stem) => [stem, { name: `${stem}.png`, size: "8 × 6", notes: "", large: null }, null, "empty"]),
+    ["s1", "s2", "s3"].map((stem) => [stem, { name: `${stem}.png`, size: "8 × 6", notes: "", large: null, refused: null }, null, "empty"]),
   );
 });
 
@@ -84,9 +84,9 @@ test("the pairing the server previews lists each section with both of its images
   assert.deepEqual(
     parseSections(previewed).map((section) => [section.stem, section.alignment.name, section.detection]),
     [
-      ["s1", "s1.png", { name: "c1.tif", size: "64 × 48", notes: "stack", large: null }],
-      ["s2", "s2.png", { name: "c2.tif", size: "64 × 48", notes: "stack", large: null }],
-      ["s3", "s3.png", { name: "c3.tif", size: "64 × 48", notes: "stack", large: null }],
+      ["s1", "s1.png", { name: "c1.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
+      ["s2", "s2.png", { name: "c2.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
+      ["s3", "s3.png", { name: "c3.tif", size: "64 × 48", notes: "stack", large: null, refused: null }],
     ],
   );
 });

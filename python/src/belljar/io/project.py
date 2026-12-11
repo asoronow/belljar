@@ -47,7 +47,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -81,6 +81,7 @@ __all__ = [
     "STEPS",
     "AgeRange",
     "DetectionImage",
+    "ImageFormat",
     "Mismatch",
     "Project",
     "ProjectError",
@@ -88,6 +89,7 @@ __all__ = [
     "ProjectSettings",
     "Section",
     "StepState",
+    "image_format",
     "migrate_pickle_alignment",
     "natural_key",
     "project_lock",
@@ -522,6 +524,7 @@ class Project:
             progress = NoProgress()
         _refuse_project(folder)
         sections = cls.preview(images, detection_images, progress)
+        _refuse_formats(sections, alignment=True)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
@@ -835,6 +838,7 @@ class Project:
             self._refresh()
             kept, lines = self.state.sections, dict(self._lines)
             sections = self.with_detection_images(detection_images)
+            _refuse_formats(sections, alignment=False)
             self.state.sections = sections
             self._by_stem = {section.stem: section for section in sections}
             self._lines.clear()
@@ -1191,6 +1195,72 @@ def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Seque
             "images. Every section needs one of each."
         )
     return paired
+
+
+class ImageFormat(TypedDict):
+    """Whether the steps read an image as what it is for, and why not."""
+
+    ok: bool
+    reason: str | None
+
+
+def image_format(
+    image: Section | DetectionImage, role: Literal["alignment", "detection"]
+) -> ImageFormat:
+    """Judge the format of an image for the steps that read it.
+
+    An alignment image is one channel or an RGB picture, and a detection
+    image one channel or a TIFF of several, each counted on its own. Either
+    may be a stack of one channel, which is max projected. The size of an
+    image is not judged here.
+
+    Args:
+        image: The image as its header was read; its file is read again for
+            what a TIFF tells of its axes and samples.
+        role: Whether sections are aligned by it or cells detected in it.
+    """
+    from belljar.io.formats import is_tiff, tiff_layout
+
+    source = Path(image.source)
+    tiff = is_tiff(source)
+    readable, whole_numbers, colour = True, (image.bit_depth or 8) <= 16, image.channels > 1
+    if tiff:
+        import tifffile
+
+        with tifffile.TiffFile(source) as file:
+            series = file.series[0]
+            readable = tiff_layout(series.axes, series.shape) is not None
+            whole_numbers = whole_numbers and series.dtype.kind in "ui"
+            colour = "S" in series.axes
+    reason = None
+    if not readable:
+        reason = "Its pages are not one image or one stack"
+    elif not whole_numbers:
+        reason = "Images need 8 or 16-bit whole numbers"
+    elif image.channels > 1 and image.planes > 1:
+        reason = "Stacks with several channels are not supported"
+    elif tiff and role == "alignment" and image.channels > 1 and not colour:
+        reason = "Alignment images need one channel"
+    elif tiff and role == "detection" and colour:
+        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
+    return {"ok": reason is None, "reason": reason}
+
+
+def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
+    """Refuse the first image whose format the steps do not read.
+
+    Raises:
+        ProjectError: Naming the file and what is wrong with it.
+    """
+    for section in sections:
+        judged: list[tuple[Section | DetectionImage, ImageFormat]] = []
+        if alignment:
+            judged.append((section, image_format(section, "alignment")))
+        if section.detection is not None:
+            judged.append((section.detection, image_format(section.detection, "detection")))
+        for image, verdict in judged:
+            if not verdict["ok"]:
+                raise ProjectError(f"{Path(image.source).name}: {verdict['reason']}.")
 
 
 def _read_detection(source: Path | None) -> DetectionImage | None:

@@ -45,6 +45,32 @@ function started(id: unknown): void {
   });
 }
 
+// FAKE_SERVER_LARGE=1 has the previews tell the image of the second section as large; detection
+// images of a folder named rgb are told as of a format that is not read.
+const LARGE = { level: "large", reason: "Needs about 40 GB of memory, and this machine has 16 GB." };
+
+/** The sections of a preview, each image with what the real server tells of its size. */
+function sized(sections: unknown): unknown {
+  if (!Array.isArray(sections)) {
+    return sections;
+  }
+  const ok = { level: "ok", reason: null };
+  const format = (source: unknown): unknown =>
+    typeof source === "string" && source.includes("/rgb/")
+      ? { ok: false, reason: "A detection TIFF keeps each channel as a plane, not as RGB" }
+      : { ok: true, reason: null };
+  return sections.map((section: unknown, index) =>
+    isRecord(section)
+      ? {
+          ...section,
+          size: index === 1 && process.env["FAKE_SERVER_LARGE"] === "1" ? LARGE : ok,
+          format: format(null),
+          detection: isRecord(section["detection"]) ? { ...section["detection"], size: ok, format: format(section["detection"]["source"]) } : null,
+        }
+      : section,
+  );
+}
+
 function file(name: string, size: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const here = !missing.has(name);
   return { name, state: here ? "verified" : "missing", size, size_on_disk: here ? size : null, ...extra };
@@ -993,7 +1019,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
         refuse(id, refusal);
       } else {
         const paired = fakeProject("", createImages, [], { detection: typeof params["detection_images"] === "string" });
-        result({ sections: opened("", paired)["sections"] });
+        result({ sections: sized(opened("", paired)["sections"]) });
       }
       break;
     }
@@ -1019,7 +1045,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
         ...(typeof images === "string" ? { detectionFolder: images } : {}),
       };
       if (method === "project.preview_edit") {
-        result({ sections: opened(folder, edited)["sections"], redo });
+        result({ sections: sized(opened(folder, edited)["sections"]), redo });
         break;
       }
       projects.set(folder, { ...edited, due: [...new Set([...(project.due ?? []), ...redo])] });

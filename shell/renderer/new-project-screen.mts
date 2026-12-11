@@ -29,7 +29,7 @@ import {
 import { createImageList } from "./image-list.mjs";
 import { isRecord } from "./json.mjs";
 import { projectHash, sectionsText } from "./projects-model.mjs";
-import { IMAGE_SIZE_HINT, largeText, parseSections, type SectionEntry } from "./section-model.mjs";
+import { IMAGE_SIZE_HINT, largeText, parseSections, refusedText, type SectionEntry } from "./section-model.mjs";
 import { fractionOf } from "./setup-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
@@ -310,7 +310,8 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     const changed = original !== null && JSON.stringify(editParams(original, form)) !== JSON.stringify(editParams(original, original));
     // An edit is saved only once what it leads to is shown.
     const led = redo !== null && redo.of === form ? redo.steps : null;
-    const locked = need !== null || shown === null || busy || lacking || (editing && (!changed || led === null));
+    const unread = shown === null ? null : refusedText(shown.sections);
+    const locked = need !== null || shown === null || unread !== null || busy || lacking || (editing && (!changed || led === null));
     pairsPanel.hidden = shown === null;
     if (shown !== null) {
       pairsCount.textContent = sectionsText(shown.sections.length);
@@ -373,6 +374,8 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     } else if (refusal !== null) {
       const message = refusal;
       tell(`refusal:${message}`, () => noteBanner("fail", message));
+    } else if (unread !== null) {
+      tell(`unread:${unread}`, () => noteBanner("fail", unread));
     } else if (need !== null) {
       tell(`need:${need}`, () => noteBanner("warn", needText(need)));
     } else if (changed && led !== null) {

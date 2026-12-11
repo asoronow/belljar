@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pytest
+import tifffile
 
 from belljar.config import BelljarConfig
-from belljar.io.project import Project
+from belljar.io.project import Project, ProjectError
 from belljar.pipeline.project_run import plan
+from belljar.pipeline.sharpen import sharpen_image
 from belljar.pipeline.steps import project_params_model
 from belljar.server import BelljarServer
 from tests.project_images import write_png, write_tiff
@@ -108,7 +111,9 @@ def test_detection_images_added_are_paired_and_detection_then_applies(
 
     paired = [(section["stem"], section["detection"]["source"]) for section in saved["sections"]]
     assert paired == [("s2", str(cells / "a.tif")), ("s10", str(cells / "b.tif"))]
-    assert shown["sections"] == saved["sections"] and shown["redo"] == []
+    previewed = [(section["stem"], section["detection"]["source"]) for section in shown["sections"]]
+    assert previewed == paired and shown["redo"] == []
+    assert shown["sections"][0]["detection"]["size"] == {"level": "ok", "reason": None}
     assert before["steps"]["detect"]["pending"] == 0
     assert after["steps"]["detect"]["pending"] == 2 and after["steps"]["count"]["pending"] == 2
 
@@ -169,3 +174,49 @@ def test_detection_images_removed_leave_the_detection_steps_not_used(
     assert all(after["steps"][step] == unused for step in ("sharpen", "detect", "count"))
     assert after["steps"]["align"]["done"] == 1
     assert (folder / "detections" / "s1.json").is_file()
+
+
+def test_an_alignment_image_of_several_channels_is_refused_and_a_stack_is_not(
+    tmp_path: Path, client: Client
+) -> None:
+    stains = tmp_path / "dapi"
+    stains.mkdir()
+    write_tiff(stains / "s1.tif", planes=3)
+    tifffile.imwrite(
+        stains / "s2.tif", np.zeros((2, 6, 8), np.uint16), metadata={"axes": "CYX"}, ome=True
+    )
+
+    shown = _result(client, "project.preview", images=str(stains))
+
+    assert [section["format"] for section in shown["sections"]] == [
+        {"ok": True, "reason": None},
+        {"ok": False, "reason": "Alignment images need one channel"},
+    ]
+    with pytest.raises(ProjectError, match=r"s2\.tif: Alignment images need one channel\."):
+        Project.create(tmp_path / "brain", stains)
+
+
+def test_a_detection_tiff_is_taken_with_channels_as_planes_and_refused_as_rgb(
+    tmp_path: Path, client: Client
+) -> None:
+    stains = _images(tmp_path / "dapi", ["s1.png"])
+    folder = tmp_path / "brain"
+    Project.create(folder, stains)
+    planes, rgb = tmp_path / "planes", tmp_path / "rgb"
+    planes.mkdir()
+    rgb.mkdir()
+    channels = np.random.default_rng(0).integers(0, 255, (2, 48, 64), np.uint8)
+    tifffile.imwrite(planes / "c1.tif", channels, metadata={"axes": "CYX"}, ome=True)
+    tifffile.imwrite(rgb / "c1.tif", np.zeros((6, 8, 3), np.uint8), photometric="rgb")
+    edit = {"folder": str(folder)}
+
+    taken = _result(client, "project.preview_edit", **edit, detection_images=str(planes))
+    shown = _result(client, "project.preview_edit", **edit, detection_images=str(rgb))
+    refused = client.call("project.set_detection_images", {**edit, "detection_images": str(rgb)})
+
+    assert taken["sections"][0]["detection"]["format"] == {"ok": True, "reason": None}
+    assert shown["sections"][0]["detection"]["format"]["ok"] is False
+    assert refused["error"]["message"].endswith(
+        "c1.tif: A detection TIFF keeps each channel as a plane, not as RGB."
+    )
+    assert sharpen_image(channels, equalize=True).shape == channels.shape

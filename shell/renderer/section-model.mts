@@ -16,10 +16,18 @@ export interface ImageTold {
   readonly notes: string;
   /** Why the server tells it is large for this computer, empty when it gives no reason; null when it does not say so. */
   readonly large: string | null;
+  /** Why the server does not take an image of its format, empty when it gives no reason; null when it takes it. */
+  readonly refused: string | null;
 }
 
 /** The line shown under the folders of images on what size of image is supported; null while there is none. */
 export const IMAGE_SIZE_HINT: string | null = null;
+
+/** What a list of images tells when the format of some is not taken; null when all are. */
+export function refusedText(sections: readonly SectionEntry[]): string | null {
+  const count = sections.flatMap((section) => [section.alignment, section.detection]).filter((image) => image != null && image.refused !== null).length;
+  return count === 0 ? null : `${String(count)} ${count === 1 ? "image is" : "images are"} not in a format that is read`;
+}
 
 /** What a list of images tells when some are large: a warning, and never a reason not to go on. */
 export function largeText(sections: readonly SectionEntry[]): string | null {
@@ -149,12 +157,15 @@ export function imageNotes(image: Record<string, unknown>): string {
 
 function imageTold(image: Record<string, unknown>): ImageTold {
   const source = typeof image["source"] === "string" ? image["source"] : "";
-  const reason = image["size_reason"];
+  const size = isRecord(image["size"]) ? image["size"] : {};
+  const format = isRecord(image["format"]) ? image["format"] : {};
+  const said = (reason: unknown): string => (typeof reason === "string" ? reason : "");
   return {
     name: source.split(/[\\/]/).pop() ?? "",
     size: sectionSize(image),
     notes: imageNotes(image),
-    large: image["size"] === "large" ? (typeof reason === "string" ? reason : "") : null,
+    large: size["level"] === "large" ? said(size["reason"]) : null,
+    refused: format["ok"] === false ? said(format["reason"]) : null,
   };
 }
 

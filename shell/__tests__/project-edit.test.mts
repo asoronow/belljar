@@ -7,7 +7,7 @@ import { isRecord } from "../api.mjs";
 import { alignAgain, reviewMark, withStale } from "../renderer/alignment-model.mjs";
 import { editParams, formOfProject, redoOf, redoText } from "../renderer/new-project-model.mjs";
 import { parseStatus } from "../renderer/projects-model.mjs";
-import { largeText, parseSections } from "../renderer/section-model.mjs";
+import { largeText, parseSections, refusedText } from "../renderer/section-model.mjs";
 import { bridgeWithChosen, targets } from "./bridge-targets.mjs";
 
 const FIXTURE = join(import.meta.dirname, "..", "..", "shell", "__tests__", "fixtures", "project-contract.json");
@@ -64,15 +64,18 @@ test("an image the server calls large is told as a warning, and one it says noth
   const image = { source: "/raw/s1.tif", width: 8, height: 6 };
   const sections = parseSections({
     sections: [
-      { stem: "s1", ...image, size: "large", size_reason: "needs 40 GB" },
-      { stem: "s2", ...image, size: "ok" },
-      { stem: "s3", ...image },
+      { stem: "s1", ...image, size: { level: "large", reason: "needs 40 GB" } },
+      { stem: "s2", ...image, size: { level: "ok", reason: null } },
+      { stem: "s3", ...image, format: { ok: false, reason: "Alignment images need one channel" } },
     ],
   });
 
   assert.deepEqual(sections.map((section) => section.alignment.large), ["needs 40 GB", null, null]);
   assert.equal(largeText(sections), "1 large image · this computer may not have the memory for it");
   assert.equal(largeText(sections.slice(1)), null);
+  assert.deepEqual(sections.map((section) => section.alignment.refused), [null, null, "Alignment images need one channel"]);
+  assert.equal(refusedText(sections), "1 image is not in a format that is read");
+  assert.equal(refusedText(sections.slice(0, 2)), null);
 });
 
 test("aligning one section again sends that section with force and clears its review mark", () => {

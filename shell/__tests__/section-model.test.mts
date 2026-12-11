@@ -49,9 +49,9 @@ test("the sections of a project are listed with the size of their images", () =>
 
   const none = { detection: null, state: "empty", failure: null, region: "A" };
   assert.deepEqual(parseSections(opened), [
-    { stem: "s1", alignment: { name: "", size: "3000 × 2200", notes: "3 channels", large: null }, ...none },
-    { stem: "s2", alignment: { name: "", size: "3000 × 2200", notes: "", large: null }, ...none },
-    { stem: "s3", alignment: { name: "", size: "", notes: "", large: null }, ...none },
+    { stem: "s1", alignment: { name: "", size: "3000 × 2200", notes: "3 channels", large: null, refused: null }, ...none },
+    { stem: "s2", alignment: { name: "", size: "3000 × 2200", notes: "", large: null, refused: null }, ...none },
+    { stem: "s3", alignment: { name: "", size: "", notes: "", large: null, refused: null }, ...none },
   ]);
   assert.deepEqual(parseSections({ name: "Brain 6" }), []);
   assert.deepEqual(parseSections(null), []);
@@ -146,8 +146,8 @@ test("the list of the sections marks the image a section is aligned by and the o
     ],
   });
 
-  assert.deepEqual(both?.alignment, { name: "s1.png", size: "1215 × 1266", notes: "", large: null });
-  assert.deepEqual(both?.detection, { name: "c1.tif", size: "4860 × 5064", notes: "", large: null });
+  assert.deepEqual(both?.alignment, { name: "s1.png", size: "1215 × 1266", notes: "", large: null, refused: null });
+  assert.deepEqual(both?.detection, { name: "c1.tif", size: "4860 × 5064", notes: "", large: null, refused: null });
   assert.deepEqual([one?.alignment.name, one?.detection], ["s2.png", null]);
   assert.deepEqual(IMAGE_MARKS, { alignment: "ALIGN", detection: "DETECT", none: "NONE" });
 });
@@ -182,7 +182,7 @@ test("the cells of a map are drawn smaller the more it has", () => {
 });
 
 test("a cell tells the name of its section, how it stands and its image", () => {
-  const image = { name: "s12.tif", size: "3000 × 2200", notes: "", large: null };
+  const image = { name: "s12.tif", size: "3000 × 2200", notes: "", large: null, refused: null };
   assert.equal(cellText({ stem: "s12", alignment: image, detection: null, state: "partial", failure: null, region: "A" }), "s12 · STEPS LEFT");
   assert.equal(
     cellText({ stem: "s12", alignment: image, detection: null, state: "failed", failure: "Align: The image could not be read.", region: "A" }),
@@ -191,7 +191,7 @@ test("a cell tells the name of its section, how it stands and its image", () => 
 });
 
 test("a map is named by the count of its sections of each state", () => {
-  const entry = (stem: string, state: SectionEntry["state"]): SectionEntry => ({ stem, alignment: { name: "", size: "", notes: "", large: null }, detection: null, state, failure: null, region: "A" });
+  const entry = (stem: string, state: SectionEntry["state"]): SectionEntry => ({ stem, alignment: { name: "", size: "", notes: "", large: null, refused: null }, detection: null, state, failure: null, region: "A" });
   const sections = [entry("a", "done"), entry("b", "done"), entry("c", "failed"), entry("d", "empty")];
 
   assert.equal(mapSummary(sections), "Sections: 2 done, 1 failed, 1 pending");

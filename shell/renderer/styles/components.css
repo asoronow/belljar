@@ -917,9 +917,22 @@
   flex: none;
 }
 
+.image-list__image:has(.image-list__refused, .image-list__large) {
+  flex-wrap: wrap;
+}
+
+.image-list__refused,
+.image-list__large {
+  flex: 1 1 100%;
+  font-size: 12px;
+}
+
+.image-list__refused {
+  color: var(--coral);
+}
+
 .image-list__large {
   color: var(--amber);
-  letter-spacing: 0.06em;
 }
 
 .screen--form .field-panel[hidden] {

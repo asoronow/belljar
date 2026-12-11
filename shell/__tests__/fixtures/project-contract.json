@@ -201,11 +201,19 @@
           "size": {
             "level": "ok",
             "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
           }
         },
         "steps": {},
         "size": {
           "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
           "reason": null
         }
       },
@@ -229,11 +237,19 @@
           "size": {
             "level": "ok",
             "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
           }
         },
         "steps": {},
         "size": {
           "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
           "reason": null
         }
       },
@@ -257,11 +273,19 @@
           "size": {
             "level": "ok",
             "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
           }
         },
         "steps": {},
         "size": {
           "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
           "reason": null
         }
       }
@@ -285,9 +309,25 @@
           "channels": 1,
           "bit_depth": 16,
           "planes": 2,
-          "size_bytes": 12710
+          "size_bytes": 12710,
+          "size": {
+            "level": "ok",
+            "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
+          }
         },
-        "steps": {}
+        "steps": {},
+        "size": {
+          "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
+          "reason": null
+        }
       },
       {
         "stem": "s2",
@@ -305,9 +345,25 @@
           "channels": 1,
           "bit_depth": 16,
           "planes": 2,
-          "size_bytes": 12710
+          "size_bytes": 12710,
+          "size": {
+            "level": "ok",
+            "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
+          }
         },
-        "steps": {}
+        "steps": {},
+        "size": {
+          "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
+          "reason": null
+        }
       },
       {
         "stem": "s3",
@@ -325,9 +381,25 @@
           "channels": 1,
           "bit_depth": 16,
           "planes": 2,
-          "size_bytes": 12710
+          "size_bytes": 12710,
+          "size": {
+            "level": "ok",
+            "reason": null
+          },
+          "format": {
+            "ok": true,
+            "reason": null
+          }
         },
-        "steps": {}
+        "steps": {},
+        "size": {
+          "level": "ok",
+          "reason": null
+        },
+        "format": {
+          "ok": true,
+          "reason": null
+        }
       }
     ],
     "redo": []
