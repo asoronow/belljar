@@ -45,8 +45,11 @@
   font-weight: 600;
 }
 
-/* The last link, what the app is doing and the summary sit at the foot of the rail. */
-.nav__link--last {
+/* What the app is doing, the credits and the summary sit together at the foot of the rail. */
+.nav__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   margin-top: auto;
 }
 
@@ -104,7 +107,9 @@
     padding: 4px 12px;
   }
 
-  .nav__link--last {
+  .nav__foot {
+    flex-direction: row;
+    align-items: center;
     margin: 0 0 0 auto;
   }
 }
