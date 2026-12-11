@@ -1,432 +1,113 @@
-"""JSON-RPC 2.0 server for the desktop shell, over standard input and output.
+"""Serve the desktop shell over JSON-RPC 2.0 on standard input and output.
 
-One long-lived process serves every request of the shell. This module is the
-reference of the protocol.
+One long-lived process serves every request of the shell, its only client. Each method is
+described on the handler that `BelljarServer` registers for it; the rules below hold for all.
 
 Frames
 ------
-A frame is one JSON object on one line, in UTF-8, ended by a newline. The
-shell writes requests to standard input; the server writes responses and
-notifications to standard output. Nothing else is written there: once the
-server runs, ``print`` and file descriptor 1 lead to standard error, where
-the log goes too. A frame is strict JSON in both directions, without ``NaN``
-or ``Infinity``. Batches (a JSON array of requests) are not taken. A blank
-line is passed over.
+A frame is one JSON object on one line, in UTF-8, ended by a newline. The shell writes requests
+to standard input; the server writes responses and notifications to standard output, and nothing
+else is written there: once the server runs, ``print`` and file descriptor 1 lead to standard
+error, where the log goes too. A frame is strict JSON in both directions, without ``NaN`` or
+``Infinity``. Batches (a JSON array of requests) are not taken. A blank line is passed over.
 
 Requests
 --------
-``{"jsonrpc": "2.0", "id": ..., "method": ..., "params": {...}}``. The id is
-a string or an integer from -(2**53 - 1) to 2**53 - 1, the integers a
-JavaScript client holds exactly. A number written with a fraction or an
-exponent is not an id, whatever its value. ``params`` is an object and may be
-left out. A request without an id, or with the id ``null``, is a
-notification: a control method is carried out and nothing is answered.
+``{"jsonrpc": "2.0", "id": ..., "method": ..., "params": {...}}``. The id is a string or an
+integer from -(2**53 - 1) to 2**53 - 1, the integers a JavaScript client holds exactly; a number
+written with a fraction or an exponent is not an id, whatever its value. ``params`` is an object
+and may be left out. A request without an id, or with the id ``null``, is a notification: a
+control method is carried out and nothing is answered.
 
-Control methods are answered at once by the thread that reads the requests,
-whatever job is running. That thread answers one request at a time, and
-``pipeline.validate``, the status methods and the project methods look at the
-filesystem on it: a mount that stalls holds up the requests behind them,
-``cancel`` and ``shutdown`` among them. The control methods are:
-
-``ping``
-    ``"pong"``.
-``config.get``
-    The settings.
-``config.set``
-    Merges a partial update into the settings, nested objects field by field,
-    and returns the settings. A job runs on the settings in force when its
-    request was read, so a change reaches the jobs requested after it. The
-    change lasts as long as the process: nothing is written, and the next
-    start knows nothing of it. ``home_dir`` can be changed this way and no
-    other.
-``settings.get``
-    The settings of the user, which outlast the process: ``{"values": {...},
-    "defaults": {...}, "path": str, "status": "ok" | "missing" | "unreadable" |
-    "malformed" | "newer_version" | "invalid", "problem": str | null}``.
-    ``values`` holds what the user set and nothing else, nested as the
-    settings are; ``defaults`` holds every setting at its default; ``path`` is
-    the file in the data directory that keeps the values. They were laid over
-    the defaults when the server started. A file that could not be made
-    sense of does not keep the server from starting: ``status`` says what was
-    found and ``problem`` is a sentence fit to show, the defaults are in force
-    in its place, and the file is written over when a setting is next
-    changed. :mod:`belljar.io.user_settings` describes
-    the file and says which sections of the configuration it keeps: those of
-    the app, and not ``training`` or ``estimation.data_generation``. The
-    settings of a project are not among these and go on counting for that
-    project.
-``settings.set``
-    Params ``{"values": {...}}``, nested as the settings are; lays them over
-    the values kept, writes the file, and puts them in force for the requests
-    that follow, as ``config.set`` does. Answers as ``settings.get``. A name
-    that is no setting, ``home_dir`` and what is not kept among them, or a
-    value its setting does not take, is answered with -32602, each problem
-    starting with the name of its setting; nothing is then written or
-    changed. A file that cannot be written is answered with -32603 and a
-    message fit to show, and nothing is changed. The change is laid over the
-    file as it is then, which another server on the same data directory may
-    have written since this one started.
-``settings.reset``
-    Params ``{"keys": [str]}``, each a setting named by its fields joined by
-    dots, or a name above several settings for all of them; left out, every
-    value is taken. Takes them out of the file and puts their defaults in
-    force. Answers as ``settings.get``. A name that is no setting, or a reset
-    that would leave settings that do not go together, is answered with
-    -32602 and changes nothing.
-``pipeline.validate``
-    Params ``{"step": <name>, "params": {...}}``; checks the params of a step
-    without running it: ``{"valid": bool, "errors": [str]}``.
-``models.status``, ``atlas.status``
-    The weight files and the atlas files as they stand, without hashing any.
-    ``atlas.status`` also tells for every age range whether its atlas is on
-    this machine.
-``system.status``
-    What the machine offers a run: ``{"gpu": {"available": bool, "kind":
-    "cuda" | "mps" | null, "name": str | null}, "disk": {"path": str,
-    "free_bytes": int | null}}``. The GPU told of is the device the
-    registration models pick for themselves: the Apple GPU when torch can use
-    it (``"mps"``), then a CUDA device, and none when they would run on the
-    CPU. ``name`` is that of the CUDA device, or of the Apple chip when the
-    system tells it and ``"Apple GPU"`` otherwise. The first request imports
-    torch, which takes a few seconds during which no other request is read;
-    no model is loaded.
-    ``free_bytes`` is the space left on the volume that holds the data
-    directory, and null when that cannot be told.
-``project.open``
-    Params ``{"folder": str, "sections": bool}``; the folder and the content
-    of its ``project.json``, which is the only file read: the name, the
-    settings and the sections in order, each with what was read of its image
-    and the state of the steps run for it. With ``sections`` false, the
-    sections are left out of the answer. A project that opens is put at the head of the
-    recent projects.
-``projects.recent``
-    ``{"projects": [{"folder": str, "name": str, "last_opened": str,
-    "missing": bool}]}``: the projects opened or made through this server,
-    newest first and 50 at most, from a list kept in the data directory.
-    ``missing`` is true for a folder that holds no ``project.json`` any more;
-    such a project stays on the list until it is forgotten. No project is
-    read and no folder looked into. A list that is there and cannot be read is
-    answered with -32603 and a message fit to show, and is left as it is.
-``projects.forget``
-    Params ``{"folder": str}``; takes the folder off the recent projects and
-    touches nothing in it: ``{"forgotten": bool}``, false when it was not on
-    the list. A list that cannot be read or written is answered with -32603
-    and a message fit to show.
-``project.preview``
-    Params ``{"images": str | [str], "detection_images": str | [str],
-    "detection_multichannel": bool}``, the last two optional, the last as the
-    setting of that name; ``{"sections": [...]}``, the sections ``project.create``
-    would make of the same images, in its order and paired as it pairs
-    them, each as ``project.open`` gives one. Nothing is made. What
-    ``project.create`` refuses of the images is answered with -32602. Each
-    section, and its ``detection`` image when it has one, also carries
-    ``size``: ``{"level": "ok" | "large", "reason": str | null}``, where the
-    reason of a large image says what to expect of it on this machine
-    (:mod:`belljar.io.image_size`). It is a warning: no image is refused
-    for its size. Each also carries ``format``: ``{"ok": bool, "reason":
-    str | null}``, whether the steps read an image of its kind
-    (:func:`belljar.io.project.image_format`). ``project.create`` and
-    ``project.set_detection_images`` refuse an image that is not read, with
-    -32602 and a sentence that names the first such file and the reason.
-``project.status``
-    Params ``{"folder": str, "sections": bool}``; ``steps`` counts, for each
-    step, the sections it is pending, done and failed for. A max projection
-    is pending only for a section that has a stack. ``reviews`` tells what
-    the two reviews said: ``{"positions": {"accepted": [str], "total": int,
-    "regions": {<stem>: "C" | "NC"}}, "alignment": {"sections": {<stem>:
-    "accepted" | "flagged"}, "total": int}}``, the sections whose position
-    was accepted, the sections whose position is of the cerebrum alone or
-    of all but the cerebrum, and what was said of
-    each aligned section, the totals being the sections that have a
-    position and those that are aligned. With ``sections``
-    true, ``sections`` gives the status and summary of every step section by
-    section. Both tell what ``project.json`` says, without looking for the
-    outputs. ``due`` names, for each step that has any, the sections it is
-    counted done for and a run of it would do again, as
-    :func:`belljar.pipeline.project_run.due` tells them.
-``project.preview_edit``
-    Params ``{"folder": str, "detection_images": str | null, "settings":
-    {...}}``, the last two optional; ``{"sections": [...], "redo": [str]}``:
-    the sections as they would be with those detection images, null for
-    none, and the steps the edit would have done again. Nothing is written.
-``project.set_order``
-    Params ``{"folder": str, "order": [str]}``, every stem of the project
-    once; ``{"order": [str]}`` as it stands afterwards.
-``project.set_settings``
-    Params ``{"folder": str, "settings": {...}}``; merges a partial update
-    into the settings of the project and returns them.
-``project.set_detection_images``
-    Params ``{"folder": str, "detection_images": str | null}``; pairs the
-    images of a folder with the sections as ``project.create`` does, or
-    with null takes the detection images away, in one write of
-    ``project.json``, and returns the project as ``project.open`` gives it.
-``project.check``
-    Params ``{"folder": str}``; compares ``project.json`` with the files on
-    disk, listing each folder once and changing nothing: ``{"consistent":
-    bool, "mismatches": [{"kind": "source_missing" | "output_missing" |
-    "output_unrecorded", "section": str | null, "step": str | null, "path":
-    str}]}``. ``section`` is null for an output that all the sections of a
-    step share, which is reported once.
-``review.positions.get``
-    Params ``{"folder": str}``; where the sections of the project lie, from
-    the estimates the align step reads: ``{"sections": [{"section": str,
-    "ap": number, "angle_x": number, "angle_y": number, "angles_linked":
-    bool, "region": "A" | "C" | "NC", "hemisphere": "W" | "L" | "R",
-    "tilt_model": "rotation" | "linear",
-    "source": "estimated" | "edited", "accepted": bool}], "ap_range": [number, number],
-    "angle_range": [number, number], "reviewed": bool}``. ``ap`` is a plane
-    and the angles are degrees, as ``view.atlas_slice`` takes them;
-    ``region`` is what of the slice the section shows: all of it, the
-    cerebrum alone, or all but the cerebrum;
-    ``ap_range`` is the first and last plane that hold the brain. A project
-    without estimates is answered with -32602.
-``review.positions.set``
-    Params ``{"folder": str, "sections": [{"section": str, "ap": number,
-    "angle_x": number, "angle_y": number, "angles_linked": bool, "region":
-    "A" | "C" | "NC"}]}``; writes
-    the positions named into the estimates, whole or not at all, marks them
-    accepted, adds one line to the history and answers as
-    ``review.positions.get``. A section without an estimate or named twice,
-    or a value out of its range, is answered with -32602.
-``review.labels.get``, ``review.labels.set``
-    The edits a person made to the labels of an aligned section, as
-    :mod:`belljar.io.label_edits` keeps them. Params ``{"project": str,
-    "section": str}``, and for ``set`` also ``"edits"``, the whole list
-    that takes the place of the one kept: ``[{"kind": "erase" |
-    "repaint", "polygon": [[x, y], ...], "region": int}]``, the region
-    for a repainted area only. Both answer ``{"section": str, "width":
-    int, "height": int, "edits": [...], "edits_limit": int,
-    "vertices_limit": int}``, the size being that of the label map the
-    polygons are given in. Too many edits or corners, a corner outside
-    the label map and a region the atlas has not are answered with
-    -32602. ``view.label_outlines`` and ``view.label_at`` answer of the
-    labels with these edits applied, as the count step reads them.
-``view.regions``
-    Params ``{"project": str}``; the regions of the atlas of the project,
-    ``{"regions": [{"id": int, "acronym": str, "name": str}]}``, by
-    acronym.
-``view.tiles_status``
-    Params ``{"folder": str, "sections": [str]}``, the sections optional;
-    tells how the display tiles of the sections named, or of every section
-    of the project, stand: ``{"sections": [{"section": stem, "tiles":
-    "none" | "current" | "stale" | "unreadable"}]}``, in the order asked
-    for. ``"current"`` tiles are those ``view.build_tiles`` would pass over:
-    made of the best image the section has, as its file stands now,
-    wherever that file is. ``"stale"`` ones were made of another image, or
-    of that image before it changed, or have lost a tile the window starts
-    from, or belong to a section with no image left; ``"unreadable"`` ones
-    have a ``meta.json`` that does not say what they were made of. Per
-    section one small file is read and, where there are tiles, a handful
-    of files are looked up; no image is opened.
-``cancel``
-    Params ``{"id": <id of a job request>}``; ``{"cancelled": true}`` when
-    that job was queued or running, ``{"cancelled": false}`` otherwise. A
-    queued job is dropped and its request answered with the error -32800 at
-    once. A running job is told to stop and answers its own request: with
-    -32800 when it stopped, which it does before its next section or the next
-    chunk of its download, or with its result when it had nothing left to
-    stop before.
-``shutdown``
-    Answered with the result ``null``. The running job is then cancelled and
-    the queued ones dropped, each answered with -32800, and the process exits
-    with status 0 once the running job has stopped. The end of standard input
-    does the same.
-
-Job methods do the work: ``pipeline.max_projection``, ``pipeline.sharpen``,
-``pipeline.estimate``, ``pipeline.align``, ``pipeline.detect``,
-``pipeline.count``, ``pipeline.collate``, ``models.fetch``, ``atlas.fetch``,
-``project.create``, ``project.import_legacy`` and ``view.build_tiles``. Their
-params are checked when the request is read, and a
-request that passes is queued. One worker thread runs the jobs one at a time
-in the order their requests arrived, so that one atlas and one set of models
-are in memory. A job request needs an id: without one it is not run and is
-answered with -32600 and the id ``null``. So is, with its own id, a job
-request whose id is that of a job still queued or running. Only the ids of
-jobs are held against each other: a control request may carry the id of a
-job in progress, or of another control request.
-
-A cancelled step leaves the files of the sections it finished and no file
-half written under its final name.
-
-A step takes the folders of its files, or the folder of a project in their
-place: ``{"project": <folder>, "sections": [<stem>, ...] | absent, "force":
-bool}`` beside the options of the step. It then reads and writes the fixed
-paths of the project, does only the sections it has yet to be run for, as
-:mod:`belljar.pipeline.project_run` tells, and records each in the project.
-Its result has, beside the fields of every step result, ``"sections"``: one
-``{"section": str, "outcome": "done" | "skipped" | "failed" | "cancelled",
-"reason": str | null, "error": str | null}`` per section asked for, in the
-order asked. ``reason`` is a code (``input_missing``, ``not_a_stack``, ``no_detection_image``,
-``not_projected``, ``section_not_found``, ``image_unreadable``, ``out_of_memory``, ``failed``,
-or one of those of an atlas or a model that is not ready) and ``error`` a
-sentence fit to show, never the words of an exception. While a section is
-worked on, a step may send further progress notifications that name it,
-with the same ``current`` and the stage of the work as ``message``. A run in
-a project that was cancelled carries the same list as ``error.data.sections``. A step that could do
-nothing because an atlas or a model is not ready has ``"reason"`` in its
-result, and that sentence as its ``errors``, in a project or not.
-
-``project.create`` takes ``{"folder": str, "images": str | [str], "name":
-str, "settings": {...}}``, the last two optional, and makes a project in the
-folder, of the images of a folder or of the images listed. It reads the
-header of every image, as a step works through sections, and answers with
-the project as ``project.open`` gives it, and puts it at the head of the
-recent projects. Cancelled, or failed, it leaves no ``project.json`` and no
-folder it made, and the recent projects as they were.
-
-``project.import_legacy`` takes ``{"folder": str, "name": str, "sources":
-{"images": str, "detection_images": str, "max": str, "sharpened": str, "alignment": str,
-"detections": str, "counts": str}, "settings": {...}}``, where only
-``folder`` and ``sources.images`` are required, and makes a project of the
-folders the desktop app kept its outputs in, as
-:mod:`belljar.pipeline.legacy_import` describes. The images are read as
-``project.create`` reads them, then the outputs of each section are brought
-in, with a progress notification before each section. It answers with the
-project as ``project.open`` gives it and, under ``import``, ``{"imported":
-{step: number of sections}, "unmatched": [{"source": str, "file": str |
-null, "section": str | null, "reason": str}]}``: what was brought in, and
-each file or section that was not with the reason. Cancelled, or failed, it
-leaves no project and no file it wrote.
-
-``view.build_tiles`` takes ``{"folder": str, "sections": [str]}``, the
-sections optional, and builds the display tiles of the sections named, or of
-every section of the project: :mod:`belljar.viewer.tiles` describes the
-files. Each section is built from its max projection, else its
-source, whichever is there, with a progress notification
-before each. A section whose tiles were made of that image as it stands is
-passed over. The answer is ``{"built": [stem], "current": [stem], "failed":
-[{"section": stem, "error": str}]}``. The folder of a section appears whole
-or not at all: a cancelled job leaves the tiles of the sections it finished,
-and of the one under way those it had before.
-
+Control methods
+    Answered at once by the thread that reads the requests, whatever job is running. That thread
+    answers one request at a time, and the status methods and the project methods look at the
+    filesystem on it: a mount that stalls holds up the requests behind them, ``cancel`` and
+    ``shutdown`` among them.
+Job methods
+    The six ``pipeline.<step>`` methods, ``models.fetch``, ``atlas.fetch``,
+    ``project.create``, ``project.import_legacy`` and ``view.build_tiles``. Their params are
+    checked when the request is read, and a request that passes is queued. One worker thread runs
+    the jobs one at a time in the order their requests arrived, so that one atlas and one set of
+    models are in memory. A job request needs an id: without one it is not run and is answered
+    with -32600 and the id ``null``. So is, with its own id, a job request whose id is that of a
+    job still queued or running. Only the ids of jobs are held against each other: a control
+    request may carry the id of a job in progress, or of another control request.
 Viewer methods
---------------
-The viewer methods answer what the window shows while it is being moved.
-They are computed on a thread of their own, one at a time, so that they wait
-neither for the running job nor hold up the control methods. Of each method
-one request can wait: a request that arrives while another of its method is
-waiting takes its place, and the one it replaces is answered with -32800.
-The request being computed is finished and answered, unless the server stops
-first. A viewer request needs an id, as a job request does, and ``cancel``
-does not reach it. A ``shutdown``, or the end of standard input, answers the
-requests that wait and the one being computed with -32800 and waits for none
-of them: the atlas a request may be loading cannot be interrupted.
+    Answer what the window shows while it is being moved, on a thread of their own, one at a
+    time, so that they neither wait for the running job nor hold up the control methods. Of each
+    method one request can wait: a request that arrives while another of its method is waiting
+    takes its place, and the one it replaces is answered with -32800. The request being computed
+    is finished and answered, unless the server stops first. A viewer request needs an id, as a
+    job request does, and ``cancel`` does not reach it. A job that needs the atlas while a viewer
+    request loads it waits for that load and uses what it loaded; a job cancelled meanwhile stops
+    when the load ends.
 
-A job that needs the atlas while a viewer request loads it waits for that
-load and is the one to use what it loaded; cancelled meanwhile, it stops
-within a moment.
+Cancel and shutdown
+-------------------
+``cancel`` takes ``{"id": <id of a job request>}``. A queued job is dropped and its request
+answered with -32800 at once. A running job is told to stop and answers its own request: with
+-32800 when it stopped, or with its result when it had nothing left to stop before.
 
-``view.atlas_slice``
-    Params ``{"ap": number, "angle_x": number, "angle_y": number,
-    "hemisphere": "W" | "L" | "R", "region": "A" | "C" | "NC", "tilt_model":
-    "rotation" | "linear", "max_size": int}``, the last four optional. Cuts the plane through the
-    atlas of the settings in force when the request is computed, as the
-    align step cuts it for an alignment with
-    that position, in planes, and those angles, in degrees: ``{"width": int,
-    "height": int, "reference_png": str, "outlines_png": str, "pixel_um":
-    number}``. Both images are base64 PNG of that width and height, the
-    reference in 8-bit grey and the outlines in one bit, set where the
-    region of a pixel differs from that of the pixel to its right or below.
-    A slice whose longer side is over ``max_size``, 1024 unless given, is
-    shown smaller, and ``pixel_um`` is the size of a pixel as shown. The
-    whole slice is cut unless ``hemisphere`` is ``"L"``, the half on its left
-    as it is shown, or ``"R"``, the half on its right; the
-    caller passes the hemisphere of the alignment it shows. With ``region``
-    ``"C"`` everything outside the cerebrum is erased from both images, with
-    ``"NC"`` the cerebrum is; an atlas that does not name the cerebrum is
-    answered with -32602 for either. The atlas is the
-    one the pipeline uses and is in memory once. The first request that
-    needs it loads it, and decodes its files when that was never done, and
-    is answered when that is over: seconds to minutes, with no notification
-    meanwhile. Nothing is downloaded for a slice: a BrainGlobe atlas that
-    is not ready on this machine is an error of type
-    ``AtlasUnavailableError`` with the reason ``"atlas_missing"``, and
-    ``atlas.fetch`` makes it ready. The reference of an
-    atlas that has no reference volume is painted from the labels of the
-    slice.
-``view.region_at``
-    The params of ``view.atlas_slice`` and ``x`` and ``y``, a pixel of the
-    images it gives for them: ``{"id": int, "acronym": str | null, "name":
-    str | null}``, the structure under the pixel; outside the brain the id
-    is 0 and the rest null.
+``shutdown`` is answered with the result ``null``. The running job is then cancelled and the
+queued ones dropped, each answered with -32800, and the process exits with status 0 once the
+running job has stopped. The viewer requests that wait and the one being computed are answered
+with -32800 and none is waited for: the atlas one may be loading cannot be interrupted. The end
+of standard input does the same.
 
-A plane that holds none of the atlas, or a pixel outside the slice, is
-answered with -32602.
-
-A ``cancel`` or a ``shutdown`` takes effect where the running job next asks:
-before the next section of a step, the next chunk of a download or the next
-pass of a decode. The section under way is finished first, and some work
-cannot be interrupted at all, such as loading a model or downloading the
-checkpoint of the estimator. The server sets no limit on that wait. A client
-that needs one ends the process after a time of its own choosing; the output
-files written by then are whole, and the files being written have names
-ending in ``.part``.
+Either takes effect where the running job next asks: before the next section of a step, the next
+chunk of a download or the next pass of a decode. The section under way is finished first, and
+some work cannot be interrupted at all, such as loading a model. The server sets no limit on
+that wait. A client that needs one ends the process after a time of its own choosing; the output
+files written by then are whole, and the files being written have names ending in ``.part``.
 
 Progress
 --------
-While a job runs the server sends notifications::
+While a job runs the server sends notifications, all before its response::
 
-    {"jsonrpc": "2.0", "method": "progress", "params": {"id": <id of the
-     request>, "current": int, "total": int, "message": str,
-     "section": str | null, "eta_seconds": float | null}}
+    {"jsonrpc": "2.0", "method": "progress", "params": {"id": <id of the request>,
+     "current": int, "total": int, "message": str, "section": str | null,
+     "eta_seconds": float | null}}
 
-``current`` never exceeds ``total``. While a step works through sections,
-``section`` names the one it is about to start, by the name of its file up to
-the first dot, which is the same from every step, and ``current`` counts the
-sections finished; ``eta_seconds`` is then the time left as
-:class:`SectionEta` estimates it, and null until one section has finished.
-Every other notification has ``section`` and ``eta_seconds`` null:
-a download, which counts bytes, the decoding of an atlas volume, which counts
-passes over its file, and what a step reports before its first section and
-after its last. Every notification of a job precedes its response.
+``current`` never exceeds ``total``. While a step works through sections, ``section`` names the
+one it is about to start, by the name of its file up to the first dot, ``current`` counts the
+sections finished, and ``eta_seconds`` is the time left as `SectionEta` estimates it, null until
+one section has finished. Every other notification has both null: a download, which counts
+bytes, the decoding of an atlas volume, which counts passes over its file, and what a step
+reports before its first section and after its last.
 
-The first notification of every job tells that the worker has taken it up,
-and is the only one to carry ``"started": true``: ``current`` and ``total``
-are 0, ``message`` is ``"Started"`` and the rest null. A job that has sent
-none is still queued behind another. A job cancelled while it was queued
-sends none.
+The first notification of every job tells that the worker has taken it up, and is the only one
+to carry ``"started": true``: ``current`` and ``total`` are 0, ``message`` is ``"Started"`` and
+the rest null. A job that has sent none is still queued; one cancelled while queued sends none.
 
 Errors
 ------
+The server goes on after any of them.
+
 -32700
     The line is not JSON; the id is ``null``.
 -32600
-    The request is not a request object, its ``jsonrpc`` is not ``"2.0"``,
-    its method is not a string, its params are neither an object nor an
-    array, its id is not one a request may have (answered with the id
-    ``null``), or it is a job request without an id or with the id of a job
-    in progress.
+    The request is not a request object, its ``jsonrpc`` is not ``"2.0"``, its method is not a
+    string, its params are neither an object nor an array, its id is not one a request may have
+    (answered with the id ``null``), or it is a job or viewer request without an id, or a job
+    request with the id of a job in progress.
 -32601
     No such method.
 -32602
-    The params do not fit the method; ``data`` holds one line per problem.
-    A project method takes absolute paths only. For a project method this
-    also takes in a folder that holds no project the
-    server can read, one written under a newer schema among them, and a
-    change that does not fit the project; ``data`` is then left out.
-    ``project.create`` answers so from the worker thread, when it finds that
-    the folder holds a project already or that an image cannot be read.
+    The params do not fit the method; ``data`` holds one line per problem. A project method takes
+    absolute paths only, and also answers so, without ``data``, for a folder that holds no
+    project the server can read, one written under a newer schema among them, and for a change
+    that does not fit the project. A job may answer so from the worker thread.
 -32603
-    The method raised, or returned what JSON has no form for; ``message`` is
-    the message of the exception and ``data`` its ``type`` and ``traceback``.
-    When what was raised says that an atlas or a weight file is not ready,
-    ``message`` is a sentence fit to show, which names no command, and
-    ``data`` also holds ``reason`` and ``detail``, the message of the
-    exception. ``reason`` is ``"atlas_missing"`` or ``"atlas_mismatch"``,
-    with ``age_range``, the age range the atlas is of, or null for an atlas
-    of none, and ``file`` for a file of the adult atlas or ``atlas_name``
-    for a BrainGlobe atlas; or ``"weights_missing"`` or
-    ``"weights_mismatch"``, with ``file``, the name ``models.status`` gives
-    the file. A file is missing when it is not there and was not obtained,
-    and a mismatch when it is there and is not the registered one. A step
-    that finds the same answers with a result, whose ``errors`` say it in
-    the words of the command line.
+    The method raised, or returned what JSON has no form for; ``message`` is the message of the
+    exception and ``data`` its ``type`` and ``traceback``. When an atlas or a weight file is not
+    ready, ``message`` is a sentence fit to show and ``data`` also holds ``detail``, the message
+    of the exception, and ``reason``: ``"atlas_missing"``, ``"atlas_mismatch"``,
+    ``"weights_missing"`` or ``"weights_mismatch"``, with the fields `_failure` describes.
 -32800
-    The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of
-    standard input; or the viewer request was replaced by a newer one of its
-    method, or was waiting or being computed when the server shut down.
-
-The server goes on after any of them.
+    The job was cancelled, by ``cancel``, by ``shutdown`` or by the end of standard input; or
+    the viewer request was replaced by a newer one of its method, or was waiting or being
+    computed when the server shut down.
 """
 
 from __future__ import annotations
@@ -554,12 +235,12 @@ class SectionEta:
         self._since: float | None = None
 
     def update(self, finished: int, total: int, now: float) -> float | None:
-        """Take in that ``finished`` of ``total`` sections are done at the time ``now``.
+        """Record that ``finished`` of ``total`` sections are done at the time ``now``.
 
         Args:
             finished: Sections finished so far.
             total: Sections in all.
-            now: The time in seconds, on a clock that never goes back.
+            now: Seconds on a clock that never goes back.
 
         Returns:
             Seconds left, to a tenth; None until a section has finished.
@@ -578,7 +259,7 @@ class SectionEta:
 
 
 class _FrameWriter:
-    """Writes frames to one stream, a whole line at a time, from any thread."""
+    """Writer of frames to one stream, a whole line at a time, from any thread."""
 
     def __init__(self, frames: FrameSink) -> None:
         self._frames = frames
@@ -672,8 +353,6 @@ class _Job:
     """A job request that is queued or running.
 
     Attributes:
-        request_id: The id of the request.
-        method: Its method.
         run: Does the work, on the worker thread.
         cancelled: Set when the job is to stop.
         started: Whether the worker has taken the job up.
@@ -699,7 +378,7 @@ class _ViewSlots:
     """The viewer requests that wait, at most one of each method, and the one being computed.
 
     Every request put here is answered once: by whoever computed it, or by
-    whoever it was handed back to, by :meth:`put` or by :meth:`close`.
+    whoever it was handed back to, by `put` or by `close`.
     """
 
     def __init__(self) -> None:
@@ -723,7 +402,12 @@ class _ViewSlots:
         return replaced
 
     def take(self) -> _View | None:
-        """The request that has waited longest, once there is one; None when the slots closed."""
+        """Return the request that has waited longest, blocking until one waits or the slots close.
+
+        Returns:
+            The request, which is then the one being computed; None once the
+            slots are closed.
+        """
         with self._changed:
             while not self._waiting and not self._closed:
                 self._changed.wait()
@@ -733,7 +417,7 @@ class _ViewSlots:
             return self._computed
 
     def answer(self, view: _View, send: Callable[[], None]) -> None:
-        """Send the answer of the request that was computed, unless :meth:`close` gave it back.
+        """Send the answer of the request that was computed, unless `close` gave it back.
 
         The slots stay locked while it is sent, so that a close which finds
         the request answered finds its answer written.
@@ -842,8 +526,8 @@ class BelljarServer:
             method: Name of the method.
             handler: Takes the params of a request and returns its result.
                 It returns within a moment, since no other request is read
-                meanwhile. It raises :class:`InvalidParams` for params it
-                cannot take.
+                meanwhile. It raises `InvalidParams` for params it cannot
+                take.
 
         Raises:
             ValueError: If the name is taken.
@@ -858,8 +542,8 @@ class BelljarServer:
             method: Name of the method.
             handler: Takes the params of a request, on the thread that reads
                 the requests, and returns the function that does the work.
-                It raises :class:`InvalidParams` for params it cannot take,
-                and the request is then answered without being queued. The
+                It raises `InvalidParams` for params it cannot take, and
+                the request is then answered without being queued. The
                 function it returns is called on the worker thread with the
                 progress of the job and returns the result of the request.
 
@@ -876,9 +560,9 @@ class BelljarServer:
             method: Name of the method.
             handler: Takes the params of a request, on the thread that reads
                 the requests, and returns the function that computes its
-                result on the viewer thread. It raises :class:`InvalidParams`
-                for params it cannot take, and so may the function it
-                returns. A request of the method that arrives while another
+                result on the viewer thread. It raises `InvalidParams` for
+                params it cannot take, and so may the function it returns.
+                A request of the method that arrives while another
                 waits takes its place, and the function of the one replaced
                 is never called.
 
@@ -911,13 +595,28 @@ class BelljarServer:
             raise ValueError(f"the method {method} is already registered")
 
     def _ping(self, params: Any) -> str:
+        """Answer ``ping`` with ``"pong"``; the params are not read."""
         return "pong"
 
     def _get_config(self, params: Any = None) -> dict[str, Any]:
+        """Answer ``config.get`` with the settings in force; the params are not read."""
         return json.loads(self.config.model_dump_json())
 
     def _set_config(self, params: Any) -> dict[str, Any]:
-        """Apply a partial update; nested objects merge field by field."""
+        """Merge a partial update into the settings in force (``config.set``).
+
+        Params: the settings to change, nested as the settings are; nested
+        objects merge field by field. ``home_dir`` can be changed this way
+        and no other.
+
+        Answers the settings as ``config.get`` does. A job runs on the
+        settings in force when its request was read, so a change reaches the
+        jobs requested after it. The change lasts as long as the process:
+        nothing is written.
+
+        Errors: -32602 for params that are no object or a value its setting
+        does not take.
+        """
         merged = _deep_merge(self._get_config(), _require_object(params))
         try:
             self.config = BelljarConfig.model_validate(merged)
@@ -931,6 +630,27 @@ class BelljarServer:
         return self._user_settings
 
     def _settings_get(self, params: Any = None) -> dict[str, Any]:
+        """Report the settings of the user, which outlast the process (``settings.get``).
+
+        The params are not read. Answers ``{"values": {...}, "defaults":
+        {...}, "path": str, "status": "ok" | "missing" | "unreadable" |
+        "malformed" | "newer_version" | "invalid", "problem": str | null}``.
+        ``values`` holds what the user set and nothing else, nested as the
+        settings are; ``defaults`` holds every setting at its default;
+        ``path`` is the file in the data directory that keeps the values,
+        which were laid over the defaults when the server started.
+
+        A file that could not be made sense of does not keep the server from
+        starting: ``status`` says what was found and ``problem`` is a
+        sentence fit to show, the defaults are in force in its place, and
+        the file is written over when a setting is next changed.
+        `belljar.io.user_settings` describes the file and says which
+        sections of the configuration it keeps: those of the app, and not
+        ``training`` or ``estimation.data_generation``. The settings of a
+        project are not among these.
+
+        Errors: -32603 from a server that keeps no settings file.
+        """
         kept = self._kept_settings()
         return {
             "values": kept.values,
@@ -941,6 +661,22 @@ class BelljarServer:
         }
 
     def _settings_set(self, params: Any) -> dict[str, Any]:
+        """Change settings of the user and write them to their file (``settings.set``).
+
+        Params: ``{"values": {...}}``, nested as the settings are. They are
+        laid over the values kept, written to the file, and put in force for
+        the requests that follow, as ``config.set`` does. The change is laid
+        over the file as it stands, which another server on the same data
+        directory may have written since this one started.
+
+        Answers as ``settings.get``.
+
+        Errors: -32602 for a name that is no setting, ``home_dir`` and what
+        the file does not keep among them, or a value its setting does not
+        take, each problem starting with the name of its setting; nothing is
+        then written or changed. -32603 with a message fit to show for a
+        file that cannot be written; nothing is changed.
+        """
         request = _project_request(_SettingsSetParams, "settings.set", params)
         kept = self._kept_settings()
         try:
@@ -958,6 +694,17 @@ class BelljarServer:
         return self._settings_get()
 
     def _settings_reset(self, params: Any = None) -> dict[str, Any]:
+        """Take settings of the user out of their file and put the defaults in force.
+
+        The method is ``settings.reset``. Params: ``{"keys": [str]}``, each
+        a setting named by its fields joined by dots, or a name above
+        several settings for all of them; left out, every value is taken.
+
+        Answers as ``settings.get``.
+
+        Errors: -32602 for a name that is no setting, or a reset that would
+        leave settings that do not go together; nothing is then changed.
+        """
         request = _project_request(_SettingsResetParams, "settings.reset", params or {})
         kept = self._kept_settings()
         restored = [self.config]
@@ -985,11 +732,14 @@ class BelljarServer:
         return self._settings_get()
 
     def _validate_step(self, params: Any) -> dict[str, Any]:
-        """Check what a step would be asked for, without running or importing the step.
+        """Check the params of a step, without running or importing it (``pipeline.validate``).
 
-        Params: ``{"step": <name>, "params": {...}}``. Answers ``{"valid":
-        bool, "errors": [str]}``, with one error for each field that is
-        wrong.
+        Params: ``{"step": <name>, "params": {...}}``.
+
+        Answers ``{"valid": bool, "errors": [str]}``, with one error for
+        each field that is wrong.
+
+        Errors: -32602 when ``step`` is missing or names no step.
         """
         request = _require_object(params)
         step_name = request.get("step")
@@ -1006,6 +756,42 @@ class BelljarServer:
         return {"valid": True, "errors": []}
 
     def _pipeline_job(self, step_name: str) -> JobHandler:
+        """Return the handler of ``pipeline.<step_name>``, which runs the step in a project.
+
+        The six methods are ``pipeline.max_projection``,
+        ``pipeline.sharpen``, ``pipeline.estimate``, ``pipeline.align``,
+        ``pipeline.detect`` and ``pipeline.count``.
+
+        Params: ``{"project": str, "sections": [str] | null, "force":
+        bool}`` beside the options of the step. The step reads and writes
+        the fixed paths of the project, does only the sections it has yet to
+        be run for, as `belljar.pipeline.project_run` tells, and records
+        each in the project.
+
+        Answers ``{"success": bool, "output_path": ..., "metrics": {...},
+        "errors": [str], "warnings": [str], "sections": [...]}``.
+        ``sections`` holds one ``{"section": str, "outcome": "done" |
+        "skipped" | "failed" | "cancelled", "reason": str | null, "error":
+        str | null}`` per section asked for, in the order asked. ``reason``
+        is a code (``input_missing``, ``not_a_stack``,
+        ``no_detection_image``, ``not_projected``, ``section_not_found``,
+        ``image_unreadable``, ``out_of_memory``, ``failed``, or one of those
+        of an atlas or a model that is not ready) and ``error`` a sentence
+        fit to show, never the words of an exception. A step that could do
+        nothing because an atlas or a model is not ready has ``"reason"`` in
+        its result, and that sentence as its ``errors``.
+
+        While a section is worked on, the step may send further progress
+        notifications that name it, with the same ``current`` and the stage
+        of the work as ``message``.
+
+        Errors: -32602 for params that do not fit the step, or a project
+        that cannot be read. -32800 when cancelled, with the list of
+        sections as ``error.data.sections``; a cancelled step leaves the
+        files of the sections it finished and no file half written under its
+        final name.
+        """
+
         def accept(params: Any) -> JobRun:
             try:
                 model = params_model(step_name).model_validate(_require_object(params))
@@ -1048,32 +834,141 @@ class BelljarServer:
         return step
 
     def _view_atlas_slice(self, params: Any) -> ViewRun:
+        """Cut a plane through the atlas as the align step cuts it (``view.atlas_slice``).
+
+        Params: ``{"ap": number, "angle_x": number, "angle_y": number,
+        "hemisphere": "W" | "L" | "R", "region": "A" | "C" | "NC",
+        "tilt_model": "rotation" | "linear", "max_size": int}``, the last
+        four optional. ``ap`` is a plane and the angles are degrees. The
+        whole slice is cut unless ``hemisphere`` is ``"L"``, the half on its
+        left as it is shown, or ``"R"``, the half on its right; the caller
+        passes the hemisphere of the alignment it shows. With ``region``
+        ``"C"`` everything outside the cerebrum is erased from both images,
+        with ``"NC"`` the cerebrum is.
+
+        Answers ``{"width": int, "height": int, "reference_png": str,
+        "outlines_png": str, "pixel_um": number}``. Both images are base64
+        PNG of that width and height, the reference in 8-bit grey and the
+        outlines in one bit, set where the region of a pixel differs from
+        that of the pixel to its right or below. A slice whose longer side
+        is over ``max_size``, 1024 unless given, is shown smaller, and
+        ``pixel_um`` is the size of a pixel as shown. The reference of an
+        atlas that has no reference volume is painted from the labels of the
+        slice.
+
+        The atlas is that of the settings in force when the request is
+        computed, the one the pipeline uses, and is in memory once. The
+        first request that needs it loads it, and decodes its files when
+        that was never done, and is answered when that is over: seconds to
+        minutes, with no notification meanwhile.
+
+        Errors: -32602 for a plane that holds none of the atlas, or for
+        ``region`` ``"C"`` or ``"NC"`` with an atlas that does not name the
+        cerebrum. -32603 of type ``AtlasUnavailableError`` with the reason
+        ``"atlas_missing"`` for a BrainGlobe atlas that is not ready on this
+        machine: nothing is downloaded for a slice, and ``atlas.fetch``
+        makes it ready.
+        """
         request = _project_request(_AtlasSliceParams, "view.atlas_slice", params)
         return lambda: self._on_slice(request, lambda view, plane: view.slice(plane))
 
     def _view_region_at(self, params: Any) -> ViewRun:
+        """Name the structure under a pixel of an atlas slice (``view.region_at``).
+
+        Params: those of ``view.atlas_slice`` and ``x`` and ``y``, a pixel
+        of the images it gives for them.
+
+        Answers ``{"id": int, "acronym": str | null, "name": str | null}``;
+        outside the brain the id is 0 and the rest null.
+
+        Errors: those of ``view.atlas_slice``, and -32602 for a pixel
+        outside the slice.
+        """
         request = _project_request(_RegionAtParams, "view.region_at", params)
         return lambda: self._on_slice(
             request, lambda view, plane: view.region_at(plane, request.x, request.y)
         )
 
     def _view_label_outlines(self, params: Any) -> ViewRun:
+        """Draw the borders between the labels of an aligned section (``view.label_outlines``).
+
+        Params: ``{"project": str, "section": str, "max_size": int}``, the
+        last optional and 1024 unless given. The labels are those the count
+        step reads, with the edits of ``review.labels.set`` applied.
+
+        Answers ``{"label_width": int, "label_height": int, "width": int,
+        "height": int, "outlines_png": str}``: the size of the label map,
+        and a base64 PNG of the width and height given, at most ``max_size``
+        on its longer side.
+
+        Errors: -32602 for a project that cannot be read or a section that
+        is not aligned.
+        """
         request = _project_request(_LabelOutlinesParams, "view.label_outlines", params)
         return lambda: self._label_outlines(request)
 
     def _view_label_at(self, params: Any) -> ViewRun:
+        """Name the structure under a pixel of the labels of an aligned section.
+
+        The method is ``view.label_at``. Params: ``{"project": str,
+        "section": str, "x": int, "y": int}``, a pixel of the label map, with
+        the edits of ``review.labels.set`` applied.
+
+        Answers ``{"id": int, "acronym": str | null, "name": str | null}``;
+        where there is no label the id is 0 and the rest null.
+
+        Errors: -32602 for a project that cannot be read, a section that is
+        not aligned, or a pixel outside the labels.
+        """
         request = _project_request(_LabelAtParams, "view.label_at", params)
         return lambda: self._label_at(request)
 
     def _view_regions(self, params: Any) -> ViewRun:
+        """List the regions of the atlas of a project (``view.regions``).
+
+        Params: ``{"project": str}``.
+
+        Answers ``{"regions": [{"id": int, "acronym": str, "name": str}]}``,
+        by acronym.
+
+        Errors: -32602 for a project that cannot be read.
+        """
         request = _project_request(_ReviewParams, "view.regions", params)
         return lambda: self._regions(request)
 
     def _review_labels_get(self, params: Any) -> ViewRun:
+        """Report the edits a person made to the labels of an aligned section.
+
+        The method is ``review.labels.get``; `belljar.io.label_edits` keeps
+        the edits. Params: ``{"project": str, "section": str}``.
+
+        Answers ``{"section": str, "width": int, "height": int, "edits":
+        [{"kind": "erase" | "repaint", "polygon": [[x, y], ...], "region":
+        int}], "edits_limit": int, "vertices_limit": int}``, the size being
+        that of the label map the polygons are given in, and the region
+        there for a repainted area only.
+
+        Errors: -32602 for a project that cannot be read or a section that
+        is not aligned.
+        """
         request = _project_request(_LabelParams, "review.labels.get", params)
         return lambda: self._label_edits(request)
 
     def _review_labels_set(self, params: Any) -> ViewRun:
+        """Replace the edits to the labels of an aligned section (``review.labels.set``).
+
+        Params: ``{"project": str, "section": str, "edits": [...]}``, the
+        whole list that takes the place of the one kept, each edit as
+        ``review.labels.get`` gives it. ``view.label_outlines`` and
+        ``view.label_at`` then answer of the labels with these edits
+        applied, as the count step reads them.
+
+        Answers as ``review.labels.get``.
+
+        Errors: those of ``review.labels.get``, and -32602 for too many
+        edits or corners, a corner outside the label map, or a region the
+        atlas has not.
+        """
         request = _project_request(_LabelEditsSetParams, "review.labels.set", params)
         return lambda: self._set_label_edits(request)
 
@@ -1128,7 +1023,12 @@ class BelljarServer:
         return self._label_edits(request)
 
     def _labels(self, request: _LabelParams) -> tuple[Project, NDArray[Any]]:
-        """The labels of a section as they are counted, read once while their files are the same."""
+        """Return the labels of a section as they are counted, read again only when a file changes.
+
+        Raises:
+            InvalidParams: If the project cannot be read or the section is
+                not aligned.
+        """
         from belljar.io.label_edits import effective_labels, label_edits_path
 
         with _project_errors():
@@ -1178,9 +1078,10 @@ class BelljarServer:
     ) -> dict[str, Any]:
         """Answer a viewer request about a plane of the atlas, on the viewer thread.
 
-        The atlas is that of the settings in force now, not of those the
-        request was read under: a request that waited through a change of
-        settings would otherwise bring back the atlas the change let go.
+        The atlas is that of the settings in force when this runs, not of
+        those the request was read under: a request that waited through a
+        change of settings would otherwise bring back the atlas the change
+        let go.
         """
         from belljar.viewer.atlas_view import AtlasView, SliceRequest
 
@@ -1207,23 +1108,27 @@ class BelljarServer:
             raise InvalidParams(str(error)) from error
 
     def _models_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the model files as they stand, without hashing any.
+        """Report the weight files as they stand, without hashing any (``models.status``).
 
-        They are the weights of the registration, then the position
-        estimator and the two cell detectors.
-
-        Each file's ``state`` is ``verified``, ``unverified``, ``wrong_size``
-        or ``missing``.
+        The params are not read. Answers ``{"models_dir": str, "files":
+        [...]}``: the weights of the registration, then the position
+        estimator and the two cell detectors, each as `_file_status_to_dict`
+        describes it. The ``state`` of a file is ``verified``,
+        ``unverified``, ``wrong_size`` or ``missing``.
         """
         return _models_status(self.config)
 
     def _models_fetch(self, params: Any) -> JobRun:
-        """Download the missing weight files and verify the ones that are there.
+        """Download the missing weight files and verify the ones that are there (``models.fetch``).
 
-        A download is reported through progress notifications counting
-        bytes, and is where a cancelled job stops. A file that fails does
-        not stop the others; its message is in ``errors``, and the status of
-        every file follows as ``models.status`` gives it.
+        The params are not read. A download is reported through progress
+        notifications counting bytes, and is where a cancelled job stops.
+
+        Answers ``{"success": bool, "errors": [str]}`` and the status of
+        every file as ``models.status`` gives it. A file that fails does not
+        stop the others; its message is in ``errors``.
+
+        Errors: -32800 when cancelled.
         """
         config = self.config
 
@@ -1245,9 +1150,10 @@ class BelljarServer:
         return run
 
     def _atlas_status(self, params: Any = None) -> dict[str, Any]:
-        """Report the configured atlas's files and caches as they stand, without hashing any.
+        """Report the files and caches of the configured atlas, without hashing any.
 
-        ``files`` lists the annotation and the reference image the
+        The method is ``atlas.status``; the params are not read. In the
+        answer, ``files`` lists the annotation and the reference image the
         configuration selects, each as ``models.status`` describes a weight
         file, with ``cache_path`` and ``cache_built`` telling whether the
         volume has been decoded into the atlas cache, and ``credit`` for a
@@ -1263,15 +1169,61 @@ class BelljarServer:
         return _atlas_status(self.config)
 
     def _system_status(self, params: Any = None) -> dict[str, Any]:
-        """Report whether a CUDA GPU is there, and the space left for the data directory."""
+        """Report what the machine offers a run (``system.status``).
+
+        The params are not read. Answers ``{"gpu": {"available": bool,
+        "kind": "cuda" | "mps" | null, "name": str | null}, "disk": {"path":
+        str, "free_bytes": int | null}}``. The GPU is the device the
+        registration models pick for themselves: the Apple GPU when torch
+        can use it (``"mps"``), then a CUDA device, and none when they would
+        run on the CPU. ``name`` is that of the CUDA device, or of the Apple
+        chip when the system tells it and ``"Apple GPU"`` otherwise.
+        ``free_bytes`` is the space left on the volume that holds the data
+        directory, and null when that cannot be told.
+
+        The first request imports torch, which takes a few seconds during
+        which no other request is read; no model is loaded.
+        """
         return {"gpu": _gpu(), "disk": _free_disk(self.config.home_dir)}
 
     def _project_open(self, params: Any) -> dict[str, Any]:
+        """Open a project and put it at the head of the recent projects (``project.open``).
+
+        Params: ``{"folder": str, "sections": bool}``, the last optional and
+        true unless given.
+
+        Answers the folder and the content of its ``project.json``, which is
+        the only file read: the name, the settings and the sections in
+        order, each with what was read of its image and the state of the
+        steps run for it. With ``sections`` false, the sections are left
+        out.
+
+        Errors: -32602 for a folder that holds no project the server can
+        read.
+        """
         opened = _project_open(params)
         _remember(self.config.home_dir, opened)
         return opened
 
     def _project_create(self, params: Any) -> JobRun:
+        """Make a project of the images of a folder, or of the images listed.
+
+        The method is ``project.create``. Params: ``{"folder": str,
+        "images": str | [str], "detection_images": str | [str], "name": str,
+        "settings": {...}}``, the last three optional. The header of every
+        image is read, with a progress notification before each that names
+        its section, and a cancelled job stops before the next.
+
+        Answers the project as ``project.open`` gives it, and puts it at the
+        head of the recent projects.
+
+        Errors: -32602 from the worker thread for what the project refuses:
+        a folder that holds one already, an image that cannot be read, or an
+        image of a kind the steps do not read, with a sentence that names
+        the first such file and the reason. Cancelled (-32800) or failed, it
+        leaves no ``project.json`` and no folder it made, and the recent
+        projects as they were.
+        """
         create = _project_create(params)
         home_dir = self.config.home_dir
 
@@ -1283,6 +1235,28 @@ class BelljarServer:
         return run
 
     def _project_import_legacy(self, params: Any) -> JobRun:
+        """Make a project of the folders the desktop app kept its outputs in.
+
+        The method is ``project.import_legacy``;
+        `belljar.pipeline.legacy_import` describes what is brought in.
+        Params: ``{"folder": str, "name": str, "sources": {"images": str,
+        "detection_images": str, "max": str, "sharpened": str, "alignment":
+        str, "detections": str, "counts": str}, "settings": {...}}``, where
+        only ``folder`` and ``sources.images`` are required. The images are
+        read as ``project.create`` reads them, then the outputs of each
+        section are brought in, with a progress notification before each
+        section.
+
+        Answers the project as ``project.open`` gives it and, under
+        ``import``, ``{"imported": {step: number of sections}, "unmatched":
+        [{"source": str, "file": str | null, "section": str | null,
+        "reason": str}]}``: what was brought in, and each file or section
+        that was not with the reason. The project is put at the head of the
+        recent projects.
+
+        Errors: -32602 for what the project refuses. Cancelled (-32800) or
+        failed, it leaves no project and no file it wrote.
+        """
         request = _project_request(_ProjectImportLegacyParams, "project.import_legacy", params)
         config = self.config
 
@@ -1305,26 +1279,54 @@ class BelljarServer:
         return run
 
     def _projects_recent(self, params: Any = None) -> dict[str, Any]:
+        """List the projects opened or made through this server (``projects.recent``).
+
+        The params are not read. Answers ``{"projects": [{"folder": str,
+        "name": str, "last_opened": str, "missing": bool}]}``, newest first
+        and 50 at most, from a list kept in the data directory. ``missing``
+        is true for a folder that holds no ``project.json``; such a project
+        stays on the list until it is forgotten. No project is read and no
+        folder looked into.
+
+        Errors: -32603 with a message fit to show for a list that is there
+        and cannot be read; the list is left as it is.
+        """
         return {"projects": recent_projects.listed(self.config.home_dir)}
 
     def _projects_forget(self, params: Any) -> dict[str, bool]:
+        """Take a folder off the recent projects, touching nothing in it (``projects.forget``).
+
+        Params: ``{"folder": str}``.
+
+        Answers ``{"forgotten": bool}``, false when the folder was not on
+        the list.
+
+        Errors: -32603 with a message fit to show for a list that cannot be
+        read or written.
+        """
         request = _project_request(_ProjectParams, "projects.forget", params)
         return {"forgotten": recent_projects.forget(self.config.home_dir, request.folder)}
 
     def _atlas_fetch(self, params: Any) -> JobRun:
         """Make the configured atlas ready: fetch and verify its files, then decode them.
 
-        Runs and reports as ``models.fetch`` does. Once every file is
-        verified, each volume that is not in the atlas cache yet is decoded
-        into it, which takes longer than the check; meanwhile the progress
-        notifications say which file is being decoded and count the passes
-        over it, and a cancelled job stops before the next pass. The status
-        of every file follows as ``atlas.status`` gives it.
+        The method is ``atlas.fetch``. Params: ``{"age_range": <name>}``,
+        optional, makes the atlas of that age range ready in place of the
+        configured one; the settings stay as they are.
 
-        Params: ``{"age_range": <name>}`` makes the atlas of that age range
-        ready in place of the configured one; the settings stay as they are.
-        A BrainGlobe atlas that is not on this machine is downloaded by
+        Runs and reports as ``models.fetch`` does. Once every file is
+        verified, each volume that is not in the atlas cache is decoded into
+        it, which takes longer than the check; meanwhile the progress
+        notifications say which file is being decoded and count the passes
+        over it, and a cancelled job stops before the next pass. A
+        BrainGlobe atlas that is not on this machine is downloaded by
         BrainGlobe, which reports no progress here.
+
+        Answers ``{"success": bool, "errors": [str]}`` and the status of
+        every file as ``atlas.status`` gives it.
+
+        Errors: -32602 for a param other than ``age_range`` or an age range
+        that is none. -32800 when cancelled.
         """
         request = {} if params is None else _require_object(params)
         unknown = sorted(set(request) - {"age_range"})
@@ -1387,7 +1389,7 @@ class _Session:
             self._stop()
 
     def _take(self, line: str | bytes) -> bool:
-        """Deal with one request; False when it asks the server to shut down."""
+        """Handle one request; return False when it asks the server to shut down."""
         try:
             request = json.loads(line, parse_constant=_not_json)
         except (ValueError, RecursionError) as error:
@@ -1503,6 +1505,20 @@ class _Session:
         self._view_slots.answer(view, lambda: self._send(response, view.method))
 
     def _cancel(self, params: Any) -> dict[str, bool]:
+        """Stop a job that is queued or running (``cancel``).
+
+        Params: ``{"id": <id of a job request>}``.
+
+        Answers ``{"cancelled": true}`` when that job was queued or running,
+        ``{"cancelled": false}`` otherwise. A queued job is dropped and its
+        request answered with -32800 at once. A running job is told to stop
+        and answers its own request: with -32800 when it stopped, which it
+        does before its next section or the next chunk of its download, or
+        with its result when it had nothing left to stop before.
+
+        Errors: -32602 when ``id`` is missing or is not one a request may
+        have.
+        """
         target = _require_object(params).get("id")
         if target is None or not _is_id(target):
             raise InvalidParams(f"id: the id of a job request is required; an {_ID_PROBLEM}")
@@ -1519,7 +1535,11 @@ class _Session:
         return {"cancelled": True}
 
     def _stop(self) -> None:
-        """Cancel the running job and the viewer requests, drop what waits, wait for the worker."""
+        """Cancel the running job and the viewer requests, drop what waits, wait for the worker.
+
+        This is what ``shutdown`` and the end of standard input do: every
+        request dropped or cancelled is answered with -32800.
+        """
         for view in self._view_slots.close():
             self._send(_cancelled(view.request_id))
         with self._lock:
@@ -1658,7 +1678,7 @@ _CHIP_NAME_SECONDS = 2
 
 
 def _apple_gpu_name() -> str:
-    """The name of the Apple chip, whose GPU it is; a general name when it is not told."""
+    """Return the name of the Apple chip, whose GPU it is; a general name when it is not told."""
     import subprocess
 
     try:
@@ -1679,7 +1699,7 @@ def _apple_gpu_name() -> str:
 
 
 def _free_disk(directory: Path) -> dict[str, Any]:
-    """The space left on the volume of a directory, which need not exist yet."""
+    """Return the space left on the volume of a directory, which need not exist."""
     import shutil
 
     described: dict[str, Any] = {"path": str(directory), "free_bytes": None}
@@ -1870,17 +1890,7 @@ def _remember(home_dir: Path, project: dict[str, Any]) -> None:
 
 
 def _project_create(params: Any) -> JobRun:
-    """Make a project of the images of a folder, or of the images listed.
-
-    Params ``{"folder": str, "images": str | [str], "name": str, "settings":
-    {...}}``, the last two optional. The header of every image is read, with
-    a progress notification before each that names its section, and a
-    cancelled job stops before the next. The result is the project as
-    ``project.open`` gives it. A creation that is cancelled or fails leaves
-    no ``project.json``. What the project refuses, a
-    folder that holds one already or an image that cannot be read, is
-    answered with -32602 once the job has run into it.
-    """
+    """Return the job that makes a project, as `BelljarServer._project_create` describes."""
     request = _project_request(_ProjectCreateParams, "project.create", params)
 
     def run(progress: Progress) -> dict[str, Any]:
@@ -1899,6 +1909,24 @@ def _project_create(params: Any) -> JobRun:
 
 
 def _project_preview(params: Any) -> dict[str, Any]:
+    """Tell the sections ``project.create`` would make of some images (``project.preview``).
+
+    Params: ``{"images": str | [str], "detection_images": str | [str],
+    "detection_multichannel": bool}``, the last two optional, the last as
+    the setting of that name. Nothing is made.
+
+    Answers ``{"sections": [...]}``, in the order of ``project.create`` and
+    paired as it pairs them, each as ``project.open`` gives one. Each
+    section, and its ``detection`` image when it has one, also carries
+    ``size``: ``{"level": "ok" | "large", "reason": str | null}``, where the
+    reason of a large image says what to expect of it on this machine
+    (`belljar.io.image_size`); it is a warning, and no image is refused for
+    its size. Each also carries ``format``: ``{"ok": bool, "reason": str |
+    null}``, whether the steps read an image of its kind
+    (`belljar.io.project.image_format`).
+
+    Errors: -32602 for what ``project.create`` refuses of the images.
+    """
     request = _project_request(_ProjectPreviewParams, "project.preview", params)
     with _project_errors():
         sections = Project.preview(
@@ -1919,7 +1947,7 @@ def _project_preview(params: Any) -> dict[str, Any]:
 def _judged(
     sections: Iterable[Section], *, alignment: bool, detection: bool, multichannel: bool
 ) -> list[dict[str, Any]]:
-    """The sections as a preview gives them: each image with its size and the verdict on its format.
+    """Return the sections as a preview gives them: each image with its size and format verdict.
 
     An image that is not judged, since the project holds it already, is
     given as one that is read.
@@ -1953,6 +1981,23 @@ def _size_of(image: dict[str, Any], role: Role) -> ImageSize:
 
 
 def _view_build_tiles(params: Any) -> JobRun:
+    """Build the display tiles of sections of a project (``view.build_tiles``).
+
+    Params: ``{"folder": str, "sections": [str]}``, the sections optional:
+    left out, every section of the project is built.
+    `belljar.viewer.tiles` describes the files. Each section is built from
+    its max projection, else its source, whichever is there, with a progress
+    notification before each. A section whose tiles were made of that image
+    as it stands is passed over.
+
+    Answers ``{"built": [stem], "current": [stem], "failed": [{"section":
+    stem, "error": str}]}``.
+
+    Errors: -32602 for a project that cannot be read or a section it has
+    not. The folder of a section appears whole or not at all: a cancelled
+    job (-32800) leaves the tiles of the sections it finished, and of the
+    one under way those it had before.
+    """
     request = _project_request(_BuildTilesParams, "view.build_tiles", params)
 
     def run(progress: Progress) -> dict[str, Any]:
@@ -1965,6 +2010,26 @@ def _view_build_tiles(params: Any) -> JobRun:
 
 
 def _view_tiles_status(params: Any) -> dict[str, Any]:
+    """Tell how the display tiles of sections of a project stand (``view.tiles_status``).
+
+    Params: ``{"folder": str, "sections": [str]}``, the sections optional:
+    left out, every section of the project is told of.
+
+    Answers ``{"sections": [{"section": stem, "tiles": "none" | "current" |
+    "stale" | "unreadable", "detection_tiles": ...}]}``, in the order asked
+    for; ``detection_tiles`` is the same of the detection image, and null
+    for a section without one. ``"current"`` tiles are those
+    ``view.build_tiles`` would pass over: made of the best image the section
+    has, as its file stands, wherever that file is. ``"stale"`` ones were
+    made of another image, or of that image before it changed, or have lost
+    a tile the window starts from, or belong to a section with no image
+    left; ``"unreadable"`` ones have a ``meta.json`` that does not say what
+    they were made of. Per section one small file is read and, where there
+    are tiles, a handful of files are looked up; no image is opened.
+
+    Errors: -32602 for a project that cannot be read or a section it has
+    not.
+    """
     request = _project_request(_BuildTilesParams, "view.tiles_status", params)
     from belljar.viewer.tile_status import tiles_status
 
@@ -1979,6 +2044,7 @@ def _view_tiles_status(params: Any) -> dict[str, Any]:
 
 
 def _project_open(params: Any) -> dict[str, Any]:
+    """Return a project as ``project.open`` answers it; `BelljarServer._project_open` has more."""
     request = _project_request(_ProjectOpenParams, "project.open", params)
     with _project_errors():
         opened = _project_to_dict(Project.open(request.folder))
@@ -1988,6 +2054,29 @@ def _project_open(params: Any) -> dict[str, Any]:
 
 
 def _project_status(params: Any, config: BelljarConfig) -> dict[str, Any]:
+    """Report how far the steps and the reviews of a project are (``project.status``).
+
+    Params: ``{"folder": str, "sections": bool}``, the last optional and
+    false unless given.
+
+    Answers ``{"folder": str, "name": str, "section_count": int, "steps":
+    {...}, "due": {...}, "reviews": {...}}``. ``steps`` counts, for each
+    step, the sections it is pending, done and failed for; a max projection
+    is pending only for a section that has a stack. ``due`` names, for each
+    step that has any, the sections it is counted done for and a run of it
+    would do again, as `belljar.pipeline.project_run.due` tells them.
+    ``reviews`` is ``{"positions": {"accepted": [str], "total": int,
+    "regions": {<stem>: "C" | "NC"}}, "alignment": {"sections": {<stem>:
+    "accepted" | "flagged"}, "total": int}}``: the sections whose position
+    was accepted, the sections whose position is of the cerebrum alone or of
+    all but the cerebrum, and what was said of each aligned section, the
+    totals being the sections that have a position and those that are
+    aligned. With ``sections`` true, ``sections`` gives the status and
+    summary of every step section by section. All of it tells what
+    ``project.json`` and the reviews say, without looking for the outputs.
+
+    Errors: -32602 for a folder that holds no project the server can read.
+    """
     request = _project_request(_ProjectStatusParams, "project.status", params)
     with _project_errors():
         project = Project.open(request.folder)
@@ -2050,10 +2139,13 @@ def _alignment_review(project: Project, verdicts: dict[str, Verdict]) -> dict[st
 def _review_alignment_get(params: Any) -> dict[str, Any]:
     """Tell of every section whether it is aligned and what the review said of it.
 
-    Params ``{"project": <folder>}``. Result ``{"sections": [{"section": str,
-    "aligned": bool, "review": "accepted" | "flagged" | null, "region": "A" |
-    "C" | "NC"}]}``, in the order of the project; ``region`` is that of the
-    position of the section.
+    The method is ``review.alignment.get``. Params: ``{"project": str}``.
+
+    Answers ``{"sections": [{"section": str, "aligned": bool, "review":
+    "accepted" | "flagged" | null, "region": "A" | "C" | "NC"}]}``, in the
+    order of the project; ``region`` is that of the position of the section.
+
+    Errors: -32602 for a folder that holds no project the server can read.
     """
     request = _project_request(_ReviewParams, "review.alignment.get", params)
     with _project_errors():
@@ -2062,10 +2154,15 @@ def _review_alignment_get(params: Any) -> dict[str, Any]:
 
 
 def _review_alignment_set(params: Any) -> dict[str, Any]:
-    """Change the verdict of the review on some sections; null takes one away.
+    """Change the verdict of the review on some sections (``review.alignment.set``).
 
-    Params ``{"project": <folder>, "sections": {<stem>: "accepted" | "flagged"
-    | null}}``. The result is that of ``review.alignment.get`` afterwards.
+    Params: ``{"project": str, "sections": {<stem>: "accepted" | "flagged" |
+    null}}``; null takes a verdict away.
+
+    Answers as ``review.alignment.get`` does afterwards.
+
+    Errors: -32602 for a project that cannot be read or a change that does
+    not fit it.
     """
     request = _project_request(_ReviewSetParams, "review.alignment.set", params)
     with _project_errors(), project_lock(request.project):
@@ -2074,6 +2171,16 @@ def _review_alignment_set(params: Any) -> dict[str, Any]:
 
 
 def _project_set_order(params: Any) -> dict[str, Any]:
+    """Put the sections of a project in another order (``project.set_order``).
+
+    Params: ``{"folder": str, "order": [str]}``, every stem of the project
+    once.
+
+    Answers ``{"order": [str]}`` as it stands afterwards.
+
+    Errors: -32602 for a project that cannot be read or an order that does
+    not fit it.
+    """
     request = _project_request(_ProjectSetOrderParams, "project.set_order", params)
     with _project_errors(), project_lock(request.folder):
         project = Project.open(request.folder)
@@ -2082,19 +2189,57 @@ def _project_set_order(params: Any) -> dict[str, Any]:
 
 
 def _positions_get(params: Any) -> dict[str, Any]:
+    """Tell where the sections of a project lie in the atlas (``review.positions.get``).
+
+    Params: ``{"folder": str}``. The positions are those of the estimates
+    the align step reads.
+
+    Answers ``{"sections": [{"section": str, "ap": number, "angle_x":
+    number, "angle_y": number, "angles_linked": bool, "region": "A" | "C" |
+    "NC", "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" |
+    "linear", "source": "estimated" | "edited", "accepted": bool}],
+    "ap_range": [number, number], "angle_range": [number, number],
+    "reviewed": bool}``. ``ap`` is a plane and the angles are degrees, as
+    ``view.atlas_slice`` takes them; ``region`` is what of the slice the
+    section shows: all of it, the cerebrum alone, or all but the cerebrum;
+    ``ap_range`` is the first and last plane that hold the brain.
+
+    Errors: -32602 for a project that cannot be read or has no estimates.
+    """
     request = _project_request(_ProjectParams, "review.positions.get", params)
     with _project_errors():
         return get_positions(Project.open(request.folder))
 
 
 def _positions_set(params: Any) -> dict[str, Any]:
+    """Write reviewed positions into the estimates of a project (``review.positions.set``).
+
+    Params: ``{"folder": str, "sections": [{"section": str, "ap": number,
+    "angle_x": number, "angle_y": number, "angles_linked": bool, "region":
+    "A" | "C" | "NC"}]}``. The positions named are written whole or not at
+    all, marked accepted, and one line is added to the history.
+
+    Answers as ``review.positions.get``.
+
+    Errors: -32602 for a section without an estimate or named twice, or a
+    value out of its range.
+    """
     request = _project_request(_PositionsSetParams, "review.positions.set", params)
     with _project_errors(), project_lock(request.folder):
         return set_positions(Project.open(request.folder), request.sections)
 
 
 def _project_set_settings(params: Any) -> dict[str, Any]:
-    """Apply a partial update, as ``config.set`` does to the settings of the server."""
+    """Merge a partial update into the settings of a project (``project.set_settings``).
+
+    Params: ``{"folder": str, "settings": {...}}``; nested objects merge
+    field by field, as ``config.set`` merges the settings of the server.
+
+    Answers the settings of the project.
+
+    Errors: -32602 for a project that cannot be read or a value its setting
+    does not take.
+    """
     request = _project_request(_ProjectSetSettingsParams, "project.set_settings", params)
     # Held from the reading of the settings to their writing, so that two partial updates
     # are both kept.
@@ -2115,12 +2260,17 @@ def _edited_settings(method: str, project: Project, changes: dict[str, Any]) -> 
 def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
     """Tell what a project would be after an edit, and which steps the edit has done again.
 
-    Params ``{"folder": str, "detection_images": str | null, "settings":
-    {...}}``, the last two optional: detection images left out stay as they
-    are, null takes them away, and the settings are a partial update.
-    Result ``{"sections": [...], "redo": [<step>]}``: the sections as
-    ``project.preview`` gives them, and the steps that stand for a section
-    now and would have it to do again. Nothing is written.
+    The method is ``project.preview_edit``. Params: ``{"folder": str,
+    "detection_images": str | null, "settings": {...}}``, the last two
+    optional: detection images left out stay as they are, null takes them
+    away, and the settings are a partial update. Nothing is written.
+
+    Answers ``{"sections": [...], "redo": [str]}``: the sections as
+    ``project.preview`` gives them, and the steps that are done for a
+    section and would have it to do again.
+
+    Errors: -32602 for a project that cannot be read or an edit that does
+    not fit it.
     """
     request = _project_request(_ProjectPreviewEditParams, "project.preview_edit", params)
     with _project_errors():
@@ -2151,8 +2301,16 @@ def _project_preview_edit(params: Any, config: BelljarConfig) -> dict[str, Any]:
 def _project_set_detection_images(params: Any) -> dict[str, Any]:
     """Give the sections of a project other detection images, or with null none.
 
-    Params ``{"folder": str, "detection_images": str | null}``. The result
-    is the project as ``project.open`` gives it.
+    The method is ``project.set_detection_images``. Params: ``{"folder":
+    str, "detection_images": str | null}``. The images of the folder are
+    paired with the sections as ``project.create`` pairs them, or with null
+    the detection images are taken away, in one write of ``project.json``.
+
+    Answers the project as ``project.open`` gives it.
+
+    Errors: -32602 for a project that cannot be read, or an image of a kind
+    the steps do not read, with a sentence that names the first such file
+    and the reason.
     """
     request = _project_request(
         _ProjectSetDetectionImagesParams, "project.set_detection_images", params
@@ -2164,6 +2322,18 @@ def _project_set_detection_images(params: Any) -> dict[str, Any]:
 
 
 def _project_check(params: Any) -> dict[str, Any]:
+    """Compare the ``project.json`` of a project with the files on disk (``project.check``).
+
+    Params: ``{"folder": str}``. Each folder is listed once and nothing is
+    changed.
+
+    Answers ``{"consistent": bool, "mismatches": [{"kind": "source_missing"
+    | "output_missing" | "output_unrecorded", "section": str | null, "step":
+    str | null, "path": str}]}``. ``section`` is null for an output that all
+    the sections of a step share, which is reported once.
+
+    Errors: -32602 for a folder that holds no project the server can read.
+    """
     request = _project_request(_ProjectParams, "project.check", params)
     with _project_errors():
         mismatches = Project.open(request.folder).check()
@@ -2182,7 +2352,7 @@ def _project_check(params: Any) -> dict[str, Any]:
 
 
 def _validation_messages(error: ValidationError) -> list[str]:
-    """One ``field: problem`` line per pydantic error."""
+    """Return one ``field: problem`` line per pydantic error."""
     lines: list[str] = []
     for item in error.errors():
         location = ".".join(str(part) for part in item["loc"]) or "params"
@@ -2274,7 +2444,7 @@ def _request_problem(request: dict[str, Any]) -> str | None:
 
 
 def _is_id(value: Any) -> bool:
-    """Whether a value can be the id of a request.
+    """Check whether a value can be the id of a request.
 
     A string can, and an integer that JavaScript holds exactly. No float
     can, even one that is whole: a response has to carry the id back as it
@@ -2291,7 +2461,7 @@ def _not_json(constant: str) -> NoReturn:
 
 
 def _encode(frame: dict[str, Any]) -> str:
-    """One frame as its line.
+    """Encode one frame as its line.
 
     Raises:
         TypeError: If the frame holds a value JSON has no form for.
@@ -2349,7 +2519,21 @@ def _cancelled(
 
 
 def _failure(request_id: RequestId | None, method: str, error: BaseException) -> dict[str, Any]:
-    """The error response for what a handler raised, logged unless the params were at fault."""
+    """Return the error response for what a handler raised, logging it unless the params did.
+
+    Params that do not fit are answered with -32602, anything else with
+    -32603 and the ``type`` and ``traceback`` of the exception as ``data``.
+    When what was raised says that an atlas or a weight file is not ready,
+    ``message`` is a sentence fit to show, which names no command, and
+    ``data`` also holds ``detail``, the message of the exception, and
+    ``reason``: ``"atlas_missing"`` or ``"atlas_mismatch"``, with
+    ``age_range``, the age range the atlas is of, or null for an atlas of
+    none, and ``file`` for a file of the adult atlas or ``atlas_name`` for a
+    BrainGlobe atlas; or ``"weights_missing"`` or ``"weights_mismatch"``,
+    with ``file``, the name ``models.status`` gives the file. A file is
+    missing when it is not there and was not obtained, and a mismatch when
+    it is there and is not the registered one.
+    """
     if isinstance(error, InvalidParams):
         return _error(request_id, INVALID_PARAMS, str(error), data=error.data)
     logger.error("Error handling %s", method, exc_info=error)
@@ -2366,7 +2550,7 @@ def _failure(request_id: RequestId | None, method: str, error: BaseException) ->
 
 
 def main() -> None:
-    """Entry point for the JSON-RPC server."""
+    """Run the server on the standard streams, with the settings file of the user."""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
