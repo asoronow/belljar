@@ -8,6 +8,7 @@ export interface ErrorBoundaryProps {
   readonly children: ReactNode;
 }
 
+/** Whether the view under an {@link ErrorBoundary} failed to draw. */
 interface ErrorBoundaryState {
   readonly failed: boolean;
 }

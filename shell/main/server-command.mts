@@ -1,6 +1,6 @@
 import { delimiter, join } from "node:path";
 
-/** What {@link serverCommand} decides from. */
+/** What `serverCommand` decides from. */
 export interface ServerCommandInput {
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
