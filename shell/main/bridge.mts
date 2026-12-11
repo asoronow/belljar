@@ -39,7 +39,7 @@ export interface BridgeTargets {
   /** Send one report of a run to the window. */
   report(frame: ProgressFrame): void;
   restartServer(): void;
-  /** Let the user choose a folder; null when they chose none. */
+  /** Let the user choose a folder, or the one file of a purpose that is a file; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
   /** The meta of the tiles of a section of a project, or null while there is none to read. */
   readTileMeta(folder: string, stem: string, image: TileImage): Promise<TileMeta>;
@@ -254,7 +254,9 @@ export function createBridge(targets: BridgeTargets): Bridge {
         if (answer === null || !isAbsolute(answer)) {
           return { ok: true, result: null };
         }
-        known.add(answer);
+        if (purpose !== "model") {
+          known.add(answer);
+        }
         return { ok: true, result: answer };
       }
       case "shell.tileMeta": {

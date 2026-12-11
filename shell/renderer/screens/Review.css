@@ -14,6 +14,13 @@
   flex: none;
 }
 
+/* A choice in the bar is one row of as many as there are. */
+.review-bar > .choices {
+  flex: none;
+  grid-auto-flow: column;
+  grid-template-columns: none;
+}
+
 /* The name of the region under the pointer takes what the bar has left, and is cut short there. */
 .review-region {
   flex: 1 1 0;

@@ -26,8 +26,43 @@
   font-size: 13px;
 }
 
-.step .button {
+/* How far the step is, and beside it the way to what it made. */
+.step__line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+/* What the step offers, at the foot of its card: the one thing to do, then its settings. */
+.step__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: auto;
+}
+
+.step__actions > .button:first-child {
+  flex: 1 1 auto;
+}
+
+/* Set close, so that the two of a card stand in one row. */
+.step__actions .button {
+  padding: 0 10px;
+}
+
+.step .button--small {
+  padding: 0 8px;
+}
+
+/* The settings control stands in the wrapper its tooltip hangs on. */
+.step__actions > span {
+  display: flex;
+}
+
+.step__actions > span:only-child,
+.step__actions > span:only-child > .button {
+  flex: 1 1 auto;
 }
 
 .step__images {

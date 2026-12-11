@@ -10,12 +10,14 @@ import { editHash } from "../new-project-model.mjs";
 import { parseSettings, projectMeta } from "../projects-model.mjs";
 import { nextRow, rowsOf, runDetail, runFraction, runText, stepMethod, type RunStep, type StepRow } from "../run-model.mjs";
 import { parseSections, stackedImages } from "../section-model.mjs";
-import { useApp, useJobs, useProjects } from "../stores/context.js";
+import { STARTING_FORMS, changedSettings, parseStepSettings, type SettingsStep } from "../step-settings-model.mjs";
+import { useApp, useJobs, useProjects, useStepSettings } from "../stores/context.js";
 import { isActive } from "../stores/jobs-store.mjs";
 import type { OpenProject } from "../stores/projects-store.mjs";
 import { preparingText, type TileKeeper } from "../tile-keeper.mjs";
 import { ImageList } from "./ImageList.js";
 import { SectionMap } from "./SectionMap.js";
+import { StepSettingsDialog } from "./StepSettingsDialog.js";
 import { FailedSections, StepList } from "./StepList.js";
 
 /** How often at most the project is read again while a step goes from section to section. */
@@ -155,6 +157,8 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
   const closeProject = useProjects((state) => state.closeProject);
   const jobs = useJobs((state) => state.jobs);
   const cancel = useJobs((state) => state.cancel);
+  const openSettings = useStepSettings((state) => state.open);
+  const closeSettings = useStepSettings((state) => state.close);
   const preparing = usePreparing(keeper, folder);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -170,6 +174,7 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
     void openProject(folder, true);
   }, [folder, ready, openProject]);
   useEffect(() => closeProject, [folder, closeProject]);
+  useEffect(() => closeSettings, [folder, closeSettings]);
   useEffect(() => {
     if (status !== null) {
       document.title = `${status.name} · Belljar`;
@@ -189,6 +194,11 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
     const told = rowsOf(folder, status, runs.running, runs.last, stackedImages(opened));
     return busy && runs.running === null ? told.map((row) => ({ ...row, action: null })) : told;
   }, [folder, status, runs.running, runs.last, opened, busy]);
+  const changed = useMemo(() => {
+    const forms = parseStepSettings(opened);
+    const of = (step: SettingsStep): readonly string[] => (forms === null ? [] : changedSettings(step, STARTING_FORMS, forms));
+    return { sharpen: of("sharpen"), detect: of("detect"), count: of("count") };
+  }, [opened]);
   const sections = useMemo(
     () => (status === null ? [] : parseSections(opened, status.marks, runs.running?.section ?? null, status.due)),
     [opened, status, runs.running?.section],
@@ -228,7 +238,19 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
           )
         ) : null}
       </BannerSlot>
-      <StepList rows={rows} onRun={run} />
+      <StepList
+        rows={rows}
+        onRun={run}
+        changed={changed}
+        onSettings={(step) => {
+          void openSettings(folder, step);
+        }}
+      />
+      <StepSettingsDialog
+        onSaved={(saved) => {
+          void openProject(saved, true);
+        }}
+      />
       <FailedSections failed={runs.outcome?.failed ?? []} />
       {sections.length === 0 ? null : (
         <Panel heading="SECTIONS">

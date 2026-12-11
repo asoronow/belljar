@@ -13,6 +13,7 @@ import { createPositionsStore } from "./stores/positions-store.mjs";
 import { createProjectsStore } from "./stores/projects-store.mjs";
 import { createSettingsStore } from "./stores/settings-store.mjs";
 import { createSetupStore, followSetup } from "./stores/setup-store.mjs";
+import { createStepSettingsStore } from "./stores/step-settings-store.mjs";
 import { setStyleNonce } from "./style-nonce.mjs";
 import { createTileKeeper } from "./tile-keeper.mjs";
 
@@ -60,6 +61,7 @@ if (root !== null) {
       true,
     ),
     positions: createPositionsStore(shell),
+    stepSettings: createStepSettingsStore(shell),
   };
   createRoot(root).render(
     <StrictMode>

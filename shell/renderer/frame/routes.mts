@@ -1,4 +1,5 @@
 import { folderOfAlignmentHash } from "../alignment-model.mjs";
+import { folderOfDetectionsHash } from "../detections-model.mjs";
 import { isGuideHash } from "../guide-model.mjs";
 import { folderOfEditHash } from "../new-project-model.mjs";
 import { positionsFolderOfHash } from "../positions-model.mjs";
@@ -13,7 +14,7 @@ export type RailEntry = (typeof RAIL_ENTRIES)[number];
 /** The view a hash of the window names, with what it is a view of. */
 export type View =
   | { readonly route: "projects" | "new-project" | "setup" | "guide" | "credits" }
-  | { readonly route: "project" | "edit-project" | "positions" | "alignment"; readonly folder: string }
+  | { readonly route: "project" | "edit-project" | "positions" | "alignment" | "detections"; readonly folder: string }
   | { readonly route: "section"; readonly folder: string; readonly stem: string };
 
 /** The name of a view, without what it shows. */
@@ -28,6 +29,7 @@ export const TITLES: Readonly<Record<Route, string>> = {
   section: "Section",
   positions: "Positions",
   alignment: "Review alignment",
+  detections: "Review detections",
   setup: "Setup",
   guide: "Guide",
   credits: "Credits",
@@ -55,6 +57,10 @@ export function viewOf(hash: string): View {
   const alignment = folderOfAlignmentHash(hash);
   if (alignment !== null) {
     return { route: "alignment", folder: alignment };
+  }
+  const detections = folderOfDetectionsHash(hash);
+  if (detections !== null) {
+    return { route: "detections", folder: detections };
   }
   const edited = folderOfEditHash(hash);
   if (edited !== null) {
