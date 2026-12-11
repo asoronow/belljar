@@ -57,7 +57,6 @@ import cv2
 import numpy as np
 
 from belljar.io.formats import KNOWN_AXES, UNLABELED_AXES, is_tiff
-from belljar.io.project import ProjectError
 from belljar.io.tiff_files import read_tiff, tiff_header
 from belljar.viewer.tile_status import (
     META_FILE,
@@ -298,12 +297,9 @@ def build_tiles(
         StepCancelled: If the build was cancelled; the sections built before
             keep their tiles and the one under way has none of this build.
     """
-    by_stem = {section.stem: section for section in project.state.sections}
-    if stems is None:
-        stems = list(by_stem)
-    unknown = [stem for stem in stems if stem not in by_stem]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
+    sections = project.sections_named(stems)
+    by_stem = {section.stem: section for section in sections}
+    stems = [section.stem for section in sections]
 
     built: list[str] = []
     current: list[str] = []

@@ -1976,16 +1976,14 @@ def _view_build_tiles(params: Any) -> JobRun:
 
 def _view_tiles_status(params: Any) -> dict[str, Any]:
     request = _project_request(_BuildTilesParams, "view.tiles_status", params)
-    from belljar.viewer.tile_status import detection_tiles_status, tiles_status
+    from belljar.viewer.tile_status import tiles_status
 
     with _project_errors():
-        project = Project.open(request.folder)
-        status = tiles_status(project, request.sections)
-        of_cells = detection_tiles_status(project, request.sections)
+        status = tiles_status(Project.open(request.folder), request.sections)
     return {
         "sections": [
-            {"section": stem, "tiles": tiles, "detection_tiles": of_cells[stem]}
-            for stem, tiles in status.items()
+            {"section": stem, "tiles": tiles, "detection_tiles": of_cells}
+            for stem, (tiles, of_cells) in status.items()
         ]
     }
 

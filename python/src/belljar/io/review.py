@@ -62,10 +62,7 @@ def set_alignment_review(
     Raises:
         ProjectError: If the project has no section of a stem named.
     """
-    known = {section.stem for section in project.state.sections}
-    unknown = [stem for stem in changes if stem not in known]
-    if unknown:
-        raise ProjectError(f"the project has no section {unknown[0]!r}")
+    project.sections_named(list(changes))
     with project_lock(project.folder):
         verdicts = read_alignment_review(project)
         for stem, verdict in changes.items():

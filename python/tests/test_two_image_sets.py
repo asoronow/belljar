@@ -13,7 +13,7 @@ from belljar.io.project import PROJECT_FILE, Project, ProjectError, ProjectSetti
 from belljar.pipeline.progress import NoProgress, stage
 from belljar.pipeline.project_run import detection_pixel_size, plan, run_in_project
 from belljar.pipeline.steps import project_params_model, step_class
-from belljar.viewer.tile_status import detection_tiles_status, tiles_status
+from belljar.viewer.tile_status import tiles_status
 from belljar.viewer.tiles import build_tiles
 from tests import count_synthetic as synthetic
 from tests.project_images import write_png, write_tiff
@@ -185,7 +185,7 @@ def test_estimate_and_align_never_read_a_sharpened_image(
 
     assert read("estimate") == read("align", alignments=alignments) == stains / "s2.png"
     assert read("detect") == folder / "sharpened_detection" / "s2.tif"
-    assert tiles_status(project, None) == {"s2": "none", "s10": "none"}
+    assert _alignment_tiles(project) == {"s2": "none", "s10": "none"}
     assert build_tiles(project, None, NoProgress())["built"] == ["s2", "s10"]
     made_of = json.loads((folder / "tiles" / "s2" / "meta.json").read_text())["source"]
     assert made_of["kind"] == "source"
@@ -269,6 +269,14 @@ def test_each_step_reads_the_image_it_is_for(tmp_path: Path, folders: tuple[Path
     assert _run("max_projection", folder, make=_never).success
 
 
+def _alignment_tiles(project: Project) -> dict[str, Any]:
+    return {stem: tiles for stem, (tiles, _) in tiles_status(project, None).items()}
+
+
+def _detection_tiles(project: Project) -> dict[str, Any]:
+    return {stem: tiles for stem, (_, tiles) in tiles_status(project, None).items()}
+
+
 def _never(config: BelljarConfig) -> Any:
     raise AssertionError("the step was made though no section was left to do")
 
@@ -327,15 +335,15 @@ def test_tiles_are_built_and_told_of_for_both_images(
     alone = Project.create(tmp_path / "alone", stains)
     project = Project.create(tmp_path / "brain", stains, detection_images=cells)
 
-    before = detection_tiles_status(project, None)
+    before = _detection_tiles(project)
     built = build_tiles(project, ["s2"], NoProgress())
     again = build_tiles(project, ["s2"], NoProgress())
 
     assert before == {"s2": "none", "s10": "none"}
     assert (built["built"], again["current"]) == (["s2"], ["s2"])
-    assert tiles_status(project, ["s2"]) == {"s2": "current"}
-    assert detection_tiles_status(project, None) == {"s2": "current", "s10": "none"}
+    assert tiles_status(project, ["s2"]) == {"s2": ("current", "current")}
+    assert _detection_tiles(project) == {"s2": "current", "s10": "none"}
     meta = json.loads((project.folder / "tiles_detection" / "s2" / "meta.json").read_text())
     assert (meta["width"], meta["height"]) == (64, 48)
     assert meta["source"]["path"] == str(cells / "cells_a.tif")
-    assert detection_tiles_status(alone, None) == {"s2": None, "s10": None}
+    assert _detection_tiles(alone) == {"s2": None, "s10": None}

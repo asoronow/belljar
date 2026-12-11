@@ -949,6 +949,16 @@ class Project:
                     found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
+    def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
+        """The sections of the stems given, in their order; every section for None.
+
+        Raises:
+            ProjectError: If the project has no section of a stem given.
+        """
+        if stems is None:
+            return list(self.state.sections)
+        return [self._section(stem) for stem in stems]
+
     def _section(self, stem: str) -> Section:
         section = self._by_stem.get(stem)
         if section is None:
