@@ -106,7 +106,8 @@ test("the review shows the first aligned section with its tools and the row of s
   const flagged = draw();
 
   assert.match(flagged, /aria-pressed="true"[^>]*><span>Flag<\/span>/);
-  assert.match(flagged, /href="#positions\/%2Ffixture%2Fbrain"[^>]*>.*Review positions/);
+  assert.match(first, /class="review-bar__kept" hidden=""/);
+  assert.match(flagged, /class="review-bar__kept"><a[^>]*href="#positions\/%2Ffixture%2Fbrain"[^>]*>.*Review positions/);
   assert.match(flagged, /0 \/ 1 accepted · 1 flagged/);
   assert.match(flagged, /All sections reviewed/);
 });

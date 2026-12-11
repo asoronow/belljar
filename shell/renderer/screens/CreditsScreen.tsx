@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 
 import { isRecord } from "../../api.mjs";
-import { Banner } from "../components/Banner.js";
+import { Banner, BannerSlot } from "../components/Banner.js";
 import { Panel } from "../components/Panel.js";
 import { kindLabel, licenceText, parseCredits, sourceText, type Credits } from "../credits-model.mjs";
 import { ScreenHeading } from "../frame/Screen.js";
@@ -131,7 +131,8 @@ export function CreditsScreen(): ReactElement {
     <div className="screen screen--credits">
       <ScreenHeading>Credits</ScreenHeading>
       <div className="credits-body">
-        {credits === null ? null : credits === "failed" ? <Banner kind="error" text="The credits could not be loaded" /> : <CreditsList credits={credits} />}
+        <BannerSlot collapses>{credits === "failed" ? <Banner kind="error" text="The credits could not be loaded" /> : null}</BannerSlot>
+        {credits === null || credits === "failed" ? null : <CreditsList credits={credits} />}
       </div>
     </div>
   );

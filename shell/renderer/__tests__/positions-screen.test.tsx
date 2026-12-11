@@ -106,7 +106,8 @@ test("the mask tool takes the place of the dials, offers its brush and one way t
   assert.match(read, /Undo<.*Clear<.*Save<\/span><\/button><span class="mark mark--bare" data-tone="warn">.*UNSAVED/);
   assert.doesNotMatch(unpainted, /Save<\/span><\/button><span class="mark/);
   assert.match(read, /Mask full\. Undo or clear to paint\./);
-  assert.doesNotMatch(read, /Unsaved changes|Save mask|Front to back/);
+  assert.match(read, /Unsaved changes/);
+  assert.doesNotMatch(read, /Save mask|Front to back/);
   assert.match(read, /s2<\/span><span class="region-tag">MASK/);
   assert.doesNotMatch(read, /s1<\/span><span class="region-tag">MASK/);
   assert.deepEqual(masksRead, ["s1"]);

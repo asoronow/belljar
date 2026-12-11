@@ -52,12 +52,11 @@ export function LogView({ store, back }: LogViewProps): ReactElement {
   const area = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
 
-  // The banner takes its height from the area when it comes, which would leave the end out of sight.
   useLayoutEffect(() => {
     if (atEnd.current && area.current !== null) {
       area.current.scrollTop = area.current.scrollHeight;
     }
-  }, [shown, unread, copied]);
+  }, [shown]);
 
   return (
     <div className="screen screen--stage">

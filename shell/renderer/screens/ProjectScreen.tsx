@@ -79,7 +79,7 @@ function StepBanner({ rows, runs, lacking, due, onRun, onCancel }: StepBannerPro
   }
   if (outcome !== null && (outcome.cancelled || outcome.failed.length > 0)) {
     return (
-      <Banner kind={outcome.cancelled ? "warning" : "error"} text={outcomeTitle(outcome)}>
+      <Banner kind={outcome.cancelled ? "warning" : "error"} text={outcomeTitle(outcome)} details={outcome.failed.length === 0 ? null : <FailedSections failed={outcome.failed} />}>
         <Button
           variant="primary"
           onPress={() => {
@@ -252,10 +252,9 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
           void openProject(saved, true);
         }}
       />
-      <FailedSections failed={runs.outcome?.failed ?? []} />
       {sections.length === 0 ? null : (
         <Panel heading="SECTIONS">
-          {preparing === "" ? null : <p className="panel__note">{preparing}</p>}
+          <p className="panel__note">{preparing}</p>
           <SectionMap folder={folder} sections={sections} />
           <ImageList folder={folder} sections={sections} />
         </Panel>

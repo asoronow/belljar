@@ -116,11 +116,9 @@ export function LabelEditBar(): ReactElement {
       <Button variant="quiet" disabled={!editable || edits.length === 0} onPress={undo}>
         Undo
       </Button>
-      {dirty ? (
-        <Button variant="quiet" onPress={revert}>
-          Revert
-        </Button>
-      ) : null}
+      <Button variant="quiet" disabled={!dirty} onPress={revert}>
+        Revert
+      </Button>
     </div>
   );
 }

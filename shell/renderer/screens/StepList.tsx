@@ -1,7 +1,6 @@
 import type { ReactElement } from "react";
 
 import { Button } from "../components/Button.js";
-import { Panel } from "../components/Panel.js";
 import { StatusMark } from "../components/StatusMark.js";
 import { Tooltip } from "../components/Tooltip.js";
 import type { FailedSection, RunStep, StepRow } from "../run-model.mjs";
@@ -115,21 +114,16 @@ export interface FailedSectionsProps {
   readonly failed: readonly FailedSection[];
 }
 
-/** The sections the last run failed for, each with the reason the server gave; nothing when there is none. */
-export function FailedSections({ failed }: FailedSectionsProps): ReactElement | null {
-  if (failed.length === 0) {
-    return null;
-  }
+/** The sections the last run failed for, each with the reason the server gave. */
+export function FailedSections({ failed }: FailedSectionsProps): ReactElement {
   return (
-    <Panel heading="FAILED">
-      <ul className="failures">
-        {failed.map((section) => (
-          <li key={section.section} className="failures__row">
-            <span className="failures__name">{section.section}</span>
-            <span className="failures__reason">{section.error}</span>
-          </li>
-        ))}
-      </ul>
-    </Panel>
+    <ul className="failures" aria-label="Failed sections">
+      {failed.map((section) => (
+        <li key={section.section} className="failures__row">
+          <span className="failures__name">{section.section}</span>
+          <span className="failures__reason">{section.error}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -94,8 +94,6 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const position = loaded ? now.sections[selected] : undefined;
   const dirty = loaded && (isUnsaved({ saved, now }) || masksUnsaved);
   const told = failure ?? maskFailure;
-  // A stroke begun under the pointer must not move the slice: while the mask is painted its own Save tells of it.
-  const unsavedTold = loaded && (isUnsaved({ saved, now }) || (masksUnsaved && (!masking || leaving)));
 
   useEffect(() => {
     void open(folder);
@@ -200,7 +198,7 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       <BannerSlot>
         {told !== null ? (
           <Banner key="failure" kind="error" text={told} />
-        ) : unsavedTold ? (
+        ) : dirty ? (
           <Banner key="unsaved" kind="warning" text="Unsaved changes">
             {masksUnsaved && !masking ? (
               <Button variant="quiet" disabled={maskSaving} onPress={() => void saveMasks()}>

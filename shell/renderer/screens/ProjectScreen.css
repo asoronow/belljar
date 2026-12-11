@@ -27,8 +27,12 @@
     flex: none;
   }
 
-  .screen--project > .panel > .image-list,
-  .screen--project > .panel > .failures {
+  /* The line that tells of the images keeps its place while it has nothing to tell. */
+  .screen--project > .panel > .panel__note:empty::before {
+    content: "\00a0";
+  }
+
+  .screen--project > .panel > .image-list {
     flex: 0 1 auto;
     min-height: 64px;
     max-height: none;
