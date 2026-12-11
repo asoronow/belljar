@@ -1,8 +1,8 @@
 import type { Progress, StepMethod } from "../api.mjs";
 import { alignmentHash } from "./alignment-model.mjs";
 import { isRecord } from "./json.mjs";
-import type { ProjectStatus } from "./projects-model.mjs";
-import type { Mark } from "./setup-model.mjs";
+import { OPTIONAL_STEPS, type ProjectStatus, type ReviewCount } from "./projects-model.mjs";
+import { formatElapsed, type Mark } from "./setup-model.mjs";
 
 /** The steps the window runs, in the order they are run. */
 export const RUN_STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count", "collate"] as const;
@@ -18,7 +18,7 @@ export const STEP_METHODS: Readonly<Record<RunStep, StepMethod>> = {
   collate: "pipeline.collate",
 };
 
-export type RowState = "done" | "ready" | "queued" | "running" | "failed" | "locked";
+export type RowState = "done" | "ready" | "optional" | "needs" | "queued" | "running" | "failed" | "locked";
 
 export type RowAction =
   | { readonly kind: "run"; readonly step: RunStep }
@@ -43,6 +43,29 @@ export interface Running {
   readonly current: number;
   readonly total: number;
   readonly section: string | null;
+  /** What the work of the section is at, as the server tells it; null where it tells none. */
+  readonly stage: string | null;
+  /** When the section the step is at was begun, by the clock of the window. */
+  readonly since: number;
+}
+
+/** A step asked for and not yet taken up. */
+export function queued(step: RunStep, now: number): Running {
+  return { step, started: false, current: 0, total: 0, section: null, stage: null, since: now };
+}
+
+/** What the last run of a step did, for the row of the step to tell. */
+export interface LastRun {
+  readonly step: RunStep;
+  readonly done: number;
+  readonly skipped: number;
+}
+
+/** What a run that ended tells it did, from its result. */
+export function lastRun(step: RunStep, result: unknown): LastRun {
+  const metrics = isRecord(result) && isRecord(result["metrics"]) ? result["metrics"] : {};
+  const of = (name: string): number => (typeof metrics[name] === "number" ? metrics[name] : 0);
+  return { step, done: of("sections_done"), skipped: of("sections_skipped") };
 }
 
 export interface FailedSection {
@@ -53,6 +76,8 @@ export interface FailedSection {
 const MARKS: Readonly<Record<RowState, Mark>> = {
   done: { tone: "good", icon: "check", word: "DONE" },
   ready: { tone: "plain", icon: "ring", word: "READY" },
+  optional: { tone: "plain", icon: "ring", word: "OPTIONAL" },
+  needs: { tone: "warn", icon: "alert", word: "NEEDS YOU" },
   queued: { tone: "plain", icon: "busy", word: "QUEUED" },
   running: { tone: "run", icon: "busy", word: "RUNNING" },
   failed: { tone: "fail", icon: "cross", word: "FAILED" },
@@ -91,16 +116,23 @@ export function positionsHash(folder: string): string {
   return `#positions/${encodeURIComponent(folder)}`;
 }
 
+function reviewText(review: ReviewCount): string {
+  const accepted = `${String(review.accepted)} / ${String(review.total)} accepted`;
+  return review.flagged > 0 ? `${accepted} · ${String(review.flagged)} flagged` : accepted;
+}
+
 /**
  * The rows of the steps of a project. A row is locked while a step it reads
  * from is done for no section. While a step runs no other can be started, so
- * no row offers to.
+ * no row offers to. A step that applies to no section has no row. A review
+ * needs the user from the moment it has a section to show until every one of
+ * them was accepted or flagged; that of the positions no longer once every
+ * section it shows is aligned.
  */
-export function rowsOf(folder: string, status: ProjectStatus, running: Running | null): readonly StepRow[] {
+export function rowsOf(folder: string, status: ProjectStatus, running: Running | null, last: LastRun | null = null): readonly StepRow[] {
   const counts = new Map(status.steps.map((step) => [step.step, step]));
-  const total = status.sectionCount;
-  const open = (spec: RowSpec): boolean => total > 0 && spec.needs.every((step) => (counts.get(step)?.done ?? 0) > 0);
-  return ROWS.map((spec): StepRow => {
+  const open = (spec: RowSpec): boolean => status.sectionCount > 0 && spec.needs.every((step) => (counts.get(step)?.done ?? 0) > 0);
+  return ROWS.filter((spec) => counts.get(spec.key)?.total !== 0).map((spec): StepRow => {
     const row = (state: RowState, count: string, action: RowAction | null): StepRow => ({
       key: spec.key,
       label: spec.label,
@@ -111,13 +143,22 @@ export function rowsOf(folder: string, status: ProjectStatus, running: Running |
     });
     if (spec.kind === "review" || spec.kind === "positions") {
       const href = spec.kind === "review" ? alignmentHash(folder) : positionsHash(folder);
-      return open(spec) ? row("ready", "", { kind: "link", href }) : row("locked", "", null);
+      const review = spec.kind === "review" ? status.reviews.alignment : status.reviews.positions;
+      if (!open(spec)) {
+        return row("locked", "", null);
+      }
+      const reviewed = review.total > 0 && review.accepted + review.flagged >= review.total;
+      // A position that was aligned by has nothing left to wait for.
+      const passed = spec.kind === "positions" && review.total > 0 && (counts.get("align")?.done ?? 0) >= review.total;
+      return row(reviewed ? "done" : passed ? "ready" : "needs", reviewText(review), { kind: "link", href });
     }
     if (!isRunStep(spec.key)) {
       return row("locked", "", null);
     }
     const counted = counts.get(spec.key);
-    const count = counted === undefined ? "" : `${String(counted.done)} / ${String(total)}`;
+    const total = counted?.total ?? status.sectionCount;
+    const nothingLeft = last?.step === spec.key && last.done === 0 && last.skipped > 0;
+    const count = counted === undefined ? "" : `${String(counted.done)} / ${String(total)}${nothingLeft ? " · already done" : ""}`;
     if (running?.step === spec.key) {
       return row(running.started ? "running" : "queued", count, null);
     }
@@ -128,39 +169,71 @@ export function rowsOf(folder: string, status: ProjectStatus, running: Running |
     if (counted !== undefined && counted.failed > 0) {
       return row("failed", `${String(counted.failed)} failed`, action);
     }
-    return row(counted !== undefined && counted.done >= total ? "done" : "ready", count, action);
+    if (counted !== undefined && total > 0 && counted.done >= total) {
+      return row("done", count, action);
+    }
+    return row(OPTIONAL_STEPS.includes(spec.key) ? "optional" : "ready", count, action);
   });
 }
 
 /**
- * The step "Run next step" starts: the first that is ready. A step that ran
- * to its end in this window with no section failed is passed over, since it
- * may leave sections it has nothing to do for.
+ * The row the banner leads to: the first step that is ready to run, or the
+ * first review that needs the user. An optional step is never it. A step that
+ * ran to its end in this window with no section failed is passed over, since
+ * it may leave sections it has nothing to do for.
  */
-export function nextStep(rows: readonly StepRow[], settled: ReadonlySet<RunStep>): RunStep | null {
+export function nextRow(rows: readonly StepRow[], settled: ReadonlySet<RunStep>): StepRow | null {
   for (const row of rows) {
-    if (row.state === "ready" && row.action?.kind === "run" && !settled.has(row.action.step)) {
-      return row.action.step;
+    if (row.state === "needs" || (row.state === "ready" && row.action?.kind === "run" && !settled.has(row.action.step))) {
+      return row;
     }
   }
   return null;
 }
 
-/** A step after a report of the server: the first report says it was taken up. */
-export function runAfter(running: Running, progress: Progress): Running {
+/**
+ * A step after a report of the server: the first report says it was taken
+ * up, one that names another section or count says that section was begun,
+ * and one that names the same tells the stage its work is at.
+ */
+export function runAfter(running: Running, progress: Progress, now: number): Running {
   if (progress.started) {
-    return { ...running, started: true };
+    return { ...running, started: true, since: now };
   }
-  return { step: running.step, started: true, current: progress.current, total: progress.total, section: progress.section };
+  if (running.started && progress.section !== null && progress.section === running.section && progress.current === running.current) {
+    return { ...running, total: progress.total, stage: progress.message };
+  }
+  return { step: running.step, started: true, current: progress.current, total: progress.total, section: progress.section, stage: null, since: now };
 }
 
-/** What the banner tells of a step under way: its name, and the section it is at. */
+const DOING: Readonly<Record<RunStep, string>> = {
+  max_projection: "Projecting",
+  sharpen: "Sharpening",
+  estimate: "Estimating",
+  align: "Aligning",
+  detect: "Detecting",
+  count: "Counting",
+  collate: "Collating",
+};
+
+/** What the banner tells of a step under way: what is done, which section of how many, and its name. */
 export function runText(running: Running): string {
-  const label = stepLabel(running.step);
   if (!running.started) {
-    return `${label} · Queued`;
+    return `${stepLabel(running.step)} · Queued`;
   }
-  return running.section === null ? label : `${label} · ${running.section}`;
+  if (running.section === null) {
+    return DOING[running.step];
+  }
+  return `${DOING[running.step]} ${String(Math.min(running.current + 1, running.total))} / ${String(running.total)} · ${running.section}`;
+}
+
+/** The stage the section under way is at, and how long it has been worked on. */
+export function runDetail(running: Running, now: number): string {
+  if (!running.started) {
+    return "";
+  }
+  const elapsed = formatElapsed(now - running.since);
+  return running.stage === null ? elapsed : `${running.stage} · ${elapsed}`;
 }
 
 export function runFraction(running: Running): number | null {

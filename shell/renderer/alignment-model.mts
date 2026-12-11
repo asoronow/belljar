@@ -95,6 +95,19 @@ export function nextToReview(sections: readonly ReviewSection[], from: string | 
   return at >= 0 ? from : (sections.find((section) => section.aligned)?.stem ?? null);
 }
 
+/** The aligned section a step before or after `from`, or `from` itself at either end. */
+export function neighbour(sections: readonly ReviewSection[], from: string | null, by: -1 | 1): string | null {
+  const aligned = sections.filter((section) => section.aligned);
+  const at = aligned.findIndex((section) => section.stem === from);
+  return aligned[at + by]?.stem ?? from;
+}
+
+/** Whether the review has said something of every aligned section, and there is one. */
+export function reviewDone(sections: readonly ReviewSection[]): boolean {
+  const aligned = sections.filter((section) => section.aligned);
+  return aligned.length > 0 && aligned.every((section) => section.review !== null);
+}
+
 export function reviewSummary(sections: readonly ReviewSection[]): string {
   const aligned = sections.filter((section) => section.aligned);
   const count = (verdict: Verdict): number => aligned.filter((section) => section.review === verdict).length;

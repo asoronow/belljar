@@ -8,14 +8,47 @@ compute with, so that a caller can hold a progress without loading them.
 
 from __future__ import annotations
 
+import contextlib
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from belljar.io.verified_files import RegisteredFile
 
-__all__ = ["NoProgress", "Progress", "StepCancelled", "decode_progress", "download_progress"]
+__all__ = [
+    "NoProgress",
+    "Progress",
+    "StepCancelled",
+    "decode_progress",
+    "download_progress",
+    "stage",
+    "stages_told_to",
+]
+
+_stage_listener: ContextVar[Callable[[str], None] | None] = ContextVar("stage", default=None)
+
+
+def stage(name: str) -> None:
+    """Tell which stage the work of one section has come to, in a few fixed words.
+
+    Whoever runs the work listens through :func:`stages_told_to`; where
+    nobody does, nothing is told.
+    """
+    listener = _stage_listener.get()
+    if listener is not None:
+        listener(name)
+
+
+@contextlib.contextmanager
+def stages_told_to(listener: Callable[[str], None]) -> Iterator[None]:
+    """Hand the stages told inside the block to a listener."""
+    token = _stage_listener.set(listener)
+    try:
+        yield
+    finally:
+        _stage_listener.reset(token)
 
 
 class StepCancelled(BaseException):

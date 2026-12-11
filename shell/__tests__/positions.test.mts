@@ -10,14 +10,17 @@ import { isRecord } from "../api.mjs";
 import { createBridge, type Bridge } from "../main/bridge.mjs";
 import { RpcClient } from "../main/rpc-client.mjs";
 import {
+  acceptParams,
+  acceptedText,
+  allAccepted,
   hasEstimates,
   isDirty,
   keyMove,
+  nextUnaccepted,
   parsePositions,
   positionMark,
   positionsFolderOfHash,
   positionsHash,
-  saveParams,
   sliceParams,
   withAngle,
   withAp,
@@ -54,7 +57,7 @@ test("the answers of the real server are read as positions", async () => {
     ["s3", 500, true, false],
   ]);
   assert.deepEqual([got?.apRange, got?.angleRange], [[1, 1319], [-30, 30]]);
-  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, hemisphere: "W", tiltModel: "rotation", edited: true });
+  assert.deepEqual(set?.sections[1], { section: "s2", ap: 460, angleX: 2, angleY: -1.5, linked: false, hemisphere: "W", tiltModel: "rotation", edited: true, accepted: true });
   const status = parseStatus(answers["project.status"]);
   assert.ok(status !== null);
   assert.equal(hasEstimates(status), false);
@@ -107,11 +110,34 @@ test("a section that was changed is marked until it is saved, and an edited one 
   assert.deepEqual(positionMark(edited, edited, 0), { tone: "good", icon: "check", word: "EDITED" });
 });
 
-test("the params of a save and of a slice are those the server takes, and the bridge passes them on", async () => {
-  const now = withLinked(withAp(three(), 0, 410.5), 2, false);
+test("Space on a section that is not accepted accepts it as estimated and shows the next that is not", () => {
+  const saved = three();
+  const accepted = (stems: readonly string[]): Positions => {
+    const read = parsePositions({
+      sections: [400, 450, 500].map((ap, index) => row(`s${String(index + 1)}`, ap, { accepted: stems.includes(`s${String(index + 1)}`) })),
+      ap_range: [1, 1319],
+      angle_range: [-30, 30],
+    });
+    assert.ok(read !== null);
+    return read;
+  };
+
+  assert.deepEqual(keyMove(" "), { accept: true });
+  assert.deepEqual(acceptParams("/data/brain", saved, saved, 0)["sections"], [{ section: "s1", ap: 400, angle_x: 2, angle_y: -1.5, angles_linked: true }]);
+  const after = accepted(["s1", "s2"]);
+  assert.equal(nextUnaccepted(after, 0), 2);
+  assert.equal(positionMark(after, after, 0).word, "ACCEPTED");
+  assert.deepEqual([acceptedText(after), allAccepted(after)], ["2 / 3 accepted", false]);
+  const all = accepted(["s1", "s2", "s3"]);
+  assert.deepEqual([nextUnaccepted(all, 2), acceptedText(all), allAccepted(all)], [2, "3 / 3 accepted", true]);
+});
+
+test("the params of an accept and of a slice are those the server takes, and the bridge passes them on", async () => {
+  const saved = three();
+  const now = withLinked(withAp(saved, 0, 410.5), 2, false);
   const server = targets();
   const folder = "/data/brain";
-  const save = saveParams(folder, now);
+  const save = acceptParams(folder, saved, now, null);
   const first = now.sections[0];
   assert.ok(first !== undefined);
 
@@ -120,6 +146,7 @@ test("the params of a save and of a slice are those the server takes, and the br
     { section: "s2", ap: 450, angle_x: 2, angle_y: -1.5, angles_linked: true },
     { section: "s3", ap: 500, angle_x: 2, angle_y: -1.5, angles_linked: false },
   ]);
+  assert.deepEqual(acceptParams(folder, saved, now, 1)["sections"], save["sections"], "what was changed is saved with the section that is accepted");
   assert.deepEqual(sliceParams(first), { ap: 410.5, angle_x: 2, angle_y: -1.5, max_size: 512, hemisphere: "W", tilt_model: "rotation" });
   assert.equal((await invoke(server, "view.atlas_slice", sliceParams(first))).ok, true);
   assert.deepEqual((await invoke(server, "review.positions.set", save)).ok, false, "a folder the window was not given");
@@ -197,10 +224,11 @@ test("positions are read, corrected and saved through the server, and a slice as
   assert.equal(isSuperseded(older) || older.ok, true);
   assert.equal(newer.ok && isRecord(newer.result) && typeof newer.result["reference_png"], "string");
 
-  const set = await bridge("review.positions.set", saveParams(folder, now));
+  const set = await bridge("review.positions.set", acceptParams(folder, saved, now, 2));
   const after = set.ok ? parsePositions(set.result) : null;
   assert.ok(after !== null);
   assert.deepEqual(after.sections.map((position) => position.edited), [false, false, true, false, false, false]);
+  assert.deepEqual(after.sections.map((position) => position.accepted), [false, false, true, false, false, false]);
   assert.equal(after.sections[2]?.ap, 512);
   assert.equal(isDirty(after, now), false);
 });

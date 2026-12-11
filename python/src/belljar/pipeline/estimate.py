@@ -339,8 +339,8 @@ class EstimateStep(PipelineStep[EstimateParams]):
                 pred = predict(image, model, estimation_config)
                 pred["section_name"] = planned.stem
                 predictions.append(pred)
-            except Exception as e:
-                failures[planned.stem] = f"The section could not be estimated: {e}"
+            except Exception:
+                failures[planned.stem] = "The section could not be estimated."
                 logger.exception("Estimation failed for %s", planned.stem)
 
         if not predictions:
@@ -386,7 +386,7 @@ class EstimateStep(PipelineStep[EstimateParams]):
             output_path=output_file,
             metrics={"positions_kept": len(kept)},
             warnings=[
-                f"{len(kept)} edited {'position is' if len(kept) == 1 else 'positions are'} "
+                f"{len(kept)} accepted {'position is' if len(kept) == 1 else 'positions are'} "
                 f"kept: {', '.join(kept)}"
             ]
             if kept

@@ -7,7 +7,7 @@ found by its path or it is not there.
 
 The steps depend on one another through the files they read::
 
-    max_projection  the image as it was read
+    max_projection  the image as it was read, where it has more planes than one
     sharpen         the max projection, else the image as it was read
     estimate        the best image: sharpened, else projected, else as read
     align           the best image, and the estimate of the section
@@ -15,6 +15,9 @@ The steps depend on one another through the files they read::
     count           the detections and the annotation of every section that the
                 review of the alignment has not flagged
     collate         the table of the counts
+
+No step waits on ``max_projection`` or ``sharpen``: the steps after them read
+what those two left when it is there, and the image as it was read when not.
 
 A section is passed over when the project says the step is done for it, the
 output is in its place, and the digest kept with that state is the one the
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -56,7 +60,7 @@ from belljar.pipeline.params import (
     ProjectStepParams,
     SharpenProjectParams,
 )
-from belljar.pipeline.progress import StepCancelled
+from belljar.pipeline.progress import StepCancelled, stages_told_to
 from belljar.types import StepResult
 from belljar.viewer.tile_status import best_image
 
@@ -77,6 +81,8 @@ __all__ = [
     "imported_summary",
     "run_in_project",
 ]
+
+logger = logging.getLogger(__name__)
 
 STEP_ORDER = ("max_projection", "sharpen", "estimate", "align", "detect", "count", "collate")
 """The steps in the order they run."""
@@ -105,7 +111,6 @@ FLAGGED = "flagged"
 NOT_A_STACK = "not_a_stack"
 FAILED = "failed"
 
-_TIFF_SUFFIXES = (".tif", ".tiff")
 _DIGEST_LENGTH = 16
 
 
@@ -167,6 +172,8 @@ class ProjectRun:
 
         A section whose work raises is marked failed and the next one is
         done. Before each section the run is asked whether it was cancelled.
+        A stage the work tells of is reported for its section, with the
+        count of the sections done unchanged.
 
         Args:
             progress: Told the section about to be done.
@@ -183,9 +190,15 @@ class ProjectRun:
             progress.report(index, total, f"{doing} {planned.stem}", section=planned.stem)
             started = time.monotonic()
             planned.output.parent.mkdir(parents=True, exist_ok=True)
+
+            def at_stage(name: str, index: int = index, stem: str = planned.stem) -> None:
+                progress.report(index, total, name, section=stem)
+
             try:
-                summary = work(planned)
+                with stages_told_to(at_stage):
+                    summary = work(planned)
             except Exception as error:
+                logger.exception("The step %s failed for %s", self.step, planned.stem)
                 self.failed(planned, error)
                 continue
             seconds = round(time.monotonic() - started, 3)
@@ -489,14 +502,13 @@ def _inputs(
     projected = project.output_path("max_projection", section.stem)
     detection = None if section.detection is None else Path(section.detection.source)
     if step_name == "max_projection":
-        stacks = {"image": source, "detection": detection}
-        inputs = {
-            what: path
-            for what, path in stacks.items()
-            if path is not None and path.suffix.lower() in _TIFF_SUFFIXES
-        }
+        inputs = {}
+        if section.planes > 1:
+            inputs["image"] = source
+        if section.detection is not None and section.detection.planes > 1:
+            inputs["detection"] = Path(section.detection.source)
         if not inputs:
-            raise _NoInput("Only a TIFF image has planes to project.", NOT_A_STACK, failure=False)
+            raise _NoInput("The section has no planes to project.", NOT_A_STACK, failure=False)
         return inputs
     if step_name == "detect" and detection is not None:
         flat = project.detection_max_path(section.stem)
@@ -656,10 +668,11 @@ def _edits_file(project: Project) -> Path:
 
 
 def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
-    """The alignment of each section whose position a review corrected, as its file holds it."""
+    """The alignment of each section a review corrected or accepted, as its file holds it."""
     try:
         review = json.loads(_edits_file(project).read_text(encoding="utf-8"))
-        stems = [stem for stem in review["edited"] if isinstance(stem, str)]
+        named = [*review["edited"], *review.get("accepted", [])]
+        stems = [stem for stem in dict.fromkeys(named) if isinstance(stem, str)]
     except (OSError, ValueError, KeyError, TypeError):
         return {}
     held: dict[str, dict[str, Any]] = {}
@@ -676,15 +689,16 @@ def edited_alignments(project: Project) -> dict[str, dict[str, Any]]:
 
 
 def forget_edits(project: Project) -> None:
-    """Mark no section as corrected by a review, for estimates that replace every position."""
+    """Mark no section as corrected or accepted, for estimates that replace every position."""
     path = _edits_file(project)
     try:
         review = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    if isinstance(review, dict) and review.get("edited"):
+    if isinstance(review, dict) and (review.get("edited") or review.get("accepted")):
         with written_whole(path) as part:
-            part.write_text(json.dumps({**review, "edited": []}, indent=2), encoding="utf-8")
+            cleared = {**review, "edited": [], "accepted": []}
+            part.write_text(json.dumps(cleared, indent=2), encoding="utf-8")
 
 
 def _given_alignment(params: ProjectStepParams, stem: str) -> bool:
@@ -700,8 +714,20 @@ def _reason_of(error: BaseException) -> tuple[str, str]:
         return str(described.data["reason"]), described.message
     if isinstance(error, FileNotFoundError):
         return INPUT_MISSING, "A file of the section is not there."
-    said = (str(error) or type(error).__name__).strip().splitlines()[0]
-    return FAILED, said if said.endswith(".") else f"{said}."
+    # Named, not imported: the classes live beside the libraries the steps compute with.
+    return _CAUSES.get(type(error).__name__, (FAILED, "The step failed for this section."))
+
+
+_UNREADABLE = ("image_unreadable", "The image could not be read.")
+_CAUSES = {
+    "SectionNotFoundError": ("section_not_found", "No section was found in the image."),
+    "ImageDecodeError": _UNREADABLE,
+    "TiffFileError": _UNREADABLE,
+    "UnidentifiedImageError": _UNREADABLE,
+    "MemoryError": ("out_of_memory", "The image is too large for the memory of this machine."),
+}
+"""A reason code and a sentence for what is known to stop the work of one section. What else
+stops it is told as a failure and no more: the words of an exception are for the log."""
 
 
 def _step_name(step: str) -> StepName:

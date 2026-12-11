@@ -82,6 +82,7 @@ export const TIME_LIMITS_MS: Readonly<Partial<Record<ServerMethod, number>>> = {
   "projects.forget": 30_000,
   "project.open": 30_000,
   "project.status": 30_000,
+  "project.preview": 120_000,
   "view.tiles_status": 30_000,
   "view.atlas_slice": 120_000,
   "view.region_at": 120_000,
@@ -227,6 +228,14 @@ const projectCreate: ParamsCheck = (params) => {
   }
   const wrong = nameAndSettingsProblem(params, passed);
   return wrong === null ? { ok: true, params: passed } : refuse(wrong);
+};
+
+const projectPreview: ParamsCheck = (params) => {
+  const { images, detection_images: detection } = params;
+  if (unknownField(params, ["images", "detection_images"]) !== null || !isAbsolutePath(images) || !(detection === undefined || isAbsolutePath(detection))) {
+    return refuse("images and detection_images must each be the absolute path of a folder, and the only params");
+  }
+  return { ok: true, params: { images, ...(detection === undefined ? {} : { detection_images: detection }) } };
 };
 
 const projectImportLegacy: ParamsCheck = (params) => {
@@ -608,6 +617,7 @@ const PARAMS_CHECKS: Readonly<Record<Method, ParamsCheck>> = {
   "projects.forget": folderOnly,
   "project.open": folderAndSections,
   "project.status": folderAndSections,
+  "project.preview": projectPreview,
   "project.create": projectCreate,
   "project.import_legacy": projectImportLegacy,
   "view.build_tiles": buildTiles,
@@ -741,8 +751,8 @@ export function createBridge(targets: BridgeTargets): Bridge {
 
   function foldersProblem(method: ServerMethod, params: Params | undefined): string | null {
     const folder = params?.["folder"];
-    if (method === "project.create") {
-      if (typeof folder !== "string" || !chosen.has(folder)) {
+    if (method === "project.create" || method === "project.preview") {
+      if (method === "project.create" && (typeof folder !== "string" || !chosen.has(folder))) {
         return "folder is not one chosen in this window";
       }
       for (const name of ["images", "detection_images"]) {

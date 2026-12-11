@@ -288,6 +288,11 @@ class Section(_Model):
     detection: DetectionImage | None = None
     steps: dict[StepName, StepState] = Field(default_factory=dict)
 
+    @property
+    def has_stack(self) -> bool:
+        """Whether an image of the section has planes for a max projection to flatten."""
+        return self.planes > 1 or (self.detection is not None and self.detection.planes > 1)
+
 
 class ProjectFile(_Model):
     """The content of ``project.json``.
@@ -426,6 +431,49 @@ class Project:
         self._lock = project_lock(folder)
 
     @classmethod
+    def preview(
+        cls,
+        images: Path | Sequence[Path],
+        detection_images: Path | Sequence[Path] | None = None,
+        progress: Progress | None = None,
+    ) -> list[Section]:
+        """The sections :meth:`create` would make of the images given, and nothing made.
+
+        Raises:
+            ProjectError: If there is no image, one cannot be read, or two
+                share a stem, or the detection images are not as many as the
+                others.
+            StepCancelled: If the progress cancelled the reading.
+        """
+        from belljar.io.formats import section_stem
+
+        if progress is None:
+            progress = NoProgress()
+        sources = _sources(images)
+        paired: Sequence[Path | None] = [None] * len(sources)
+        if detection_images is not None:
+            paired = _sources(detection_images)
+            if len(paired) != len(sources):
+                raise ProjectError(
+                    f"There are {len(sources)} alignment images and {len(paired)} detection "
+                    "images. Every section needs one of each."
+                )
+        sections: list[Section] = []
+        for index, (source, detection) in enumerate(zip(sources, paired, strict=True)):
+            progress.raise_if_cancelled()
+            progress.report(
+                index, len(sources), f"Reading {source.name}", section=section_stem(source)
+            )
+            section = _read_section(source)
+            if detection is not None:
+                read = _read_section(detection)
+                section.detection = DetectionImage(
+                    **read.model_dump(include=set(DetectionImage.model_fields))
+                )
+            sections.append(section)
+        return sections
+
+    @classmethod
     def create(
         cls,
         folder: Path,
@@ -467,33 +515,10 @@ class Project:
                 others.
             StepCancelled: If the progress cancelled the creation.
         """
-        from belljar.io.formats import section_stem
-
         if progress is None:
             progress = NoProgress()
         _refuse_project(folder)
-        sources = _sources(images)
-        paired: Sequence[Path | None] = [None] * len(sources)
-        if detection_images is not None:
-            paired = _sources(detection_images)
-            if len(paired) != len(sources):
-                raise ProjectError(
-                    f"There are {len(sources)} alignment images and {len(paired)} detection "
-                    "images. Every section needs one of each."
-                )
-        sections: list[Section] = []
-        for index, (source, detection) in enumerate(zip(sources, paired, strict=True)):
-            progress.raise_if_cancelled()
-            progress.report(
-                index, len(sources), f"Reading {source.name}", section=section_stem(source)
-            )
-            section = _read_section(source)
-            if detection is not None:
-                read = _read_section(detection)
-                section.detection = DetectionImage(
-                    **read.model_dump(include=set(DetectionImage.model_fields))
-                )
-            sections.append(section)
+        sections = cls.preview(images, detection_images, progress)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
@@ -533,7 +558,7 @@ class Project:
                 raise
         # The project is made: a report that fails takes nothing back.
         try:
-            progress.report(len(sources), len(sources), "Project created")
+            progress.report(len(sections), len(sections), "Project created")
         except Exception:
             logger.exception("The creation of the project %s could not be reported", folder)
         logger.info("Created the project %s with %d sections", folder, len(state.sections))
@@ -768,14 +793,20 @@ class Project:
             self._record("settings", changed=changed)
 
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
-        """How many sections each step is pending, done and failed for, by the status alone."""
+        """How many sections each step is pending, done and failed for, by the status alone.
+
+        A max projection is pending only for a section that has a stack.
+        """
         counts: dict[StepName, dict[StepStatus, int]] = {
             step: {"pending": 0, "done": 0, "failed": 0} for step in STEPS
         }
         for section in self.state.sections:
             for step in STEPS:
                 state = section.steps.get(step)
-                counts[step]["pending" if state is None else state.status] += 1
+                if state is not None:
+                    counts[step][state.status] += 1
+                elif step != "max_projection" or section.has_stack:
+                    counts[step]["pending"] += 1
         return counts
 
     def check(self) -> list[Mismatch]:

@@ -16,12 +16,14 @@ from skimage.filters import unsharp_mask
 from skimage.morphology import disk, white_tophat
 
 from belljar.io.atomic import written_whole
-from belljar.io.formats import check_unique_stems, list_images, section_stem
+from belljar.io.formats import check_unique_stems, is_tiff, list_images, section_stem
 from belljar.pipeline.base import PipelineStep
 from belljar.pipeline.params import SharpenParams, SharpenProjectParams, expect
 from belljar.types import StepResult
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from numpy.typing import NDArray
 
     from belljar.pipeline.params import ProjectStepParams
@@ -57,6 +59,16 @@ def enhance_contrast(image: NDArray, saturation_level: float = 0.05) -> NDArray:
 
     rescaled = np.interp(clipped, (clipped.min(), clipped.max()), (dtype_min, dtype_max))
     return rescaled.reshape(image.shape).astype(image.dtype)
+
+
+def _read(path: Path) -> NDArray:
+    """Read an image of any kind a project takes as one grey plane, keeping its depth."""
+    if is_tiff(path):
+        return np.asarray(tiff.imread(str(path)))
+    img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise FileNotFoundError(f"Failed to read image: {path}")
+    return img if img.ndim == 2 else cv2.cvtColor(img[:, :, :3], cv2.COLOR_BGR2GRAY)
 
 
 def sharpen_image(
@@ -127,7 +139,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
             section = section_stem(file_path)
             progress.report(i, len(files), f"Sharpening {file_path.name}", section=section)
             try:
-                img = tiff.imread(str(file_path))
+                img = _read(file_path)
                 result = sharpen_image(img, equalize=equalize, radius=radius, amount=amount)
                 with written_whole(output_dir / f"{section}.tif") as part:
                     tiff.imwrite(part, result)
@@ -151,7 +163,7 @@ class SharpenStep(PipelineStep[SharpenParams]):
         asked = expect(params, SharpenProjectParams)
 
         def sharpen(planned: Planned) -> dict[str, Any]:
-            img = tiff.imread(str(planned.inputs["image"]))
+            img = _read(planned.inputs["image"])
             result = sharpen_image(
                 img, equalize=asked.equalize, radius=asked.radius, amount=asked.amount
             )

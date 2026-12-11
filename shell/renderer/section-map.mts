@@ -14,11 +14,9 @@ export interface SectionMap {
   readonly element: HTMLElement;
   /** Show the sections of the project of a folder, each as one cell that leads to it. */
   setSections(folder: string, sections: readonly SectionEntry[]): void;
-  /** Draw the cell of one section as the one a step is at, until the sections are set again. */
-  markRunning(stem: string): void;
 }
 
-const LEGEND: readonly SectionState[] = ["done", "partial", "failed", "empty"];
+const LEGEND: readonly SectionState[] = ["done", "running", "review", "flagged", "failed", "partial", "empty"];
 
 /**
  * The sections of a project as a map of small cells, one for each, drawn by
@@ -118,11 +116,6 @@ export function createSectionMap(): SectionMap {
       }
       grid.replaceChildren(fragment);
       tell(null);
-    },
-    markRunning(stem) {
-      // A step goes through the sections in their order, so the one before is behind it.
-      grid.querySelector('[data-state="running"]')?.setAttribute("data-state", "partial");
-      cells[shown.findIndex((section) => section.stem === stem)]?.setAttribute("data-state", "running");
     },
   };
 }

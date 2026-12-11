@@ -242,7 +242,7 @@ test("the row of the review on the Project screen opens once a section is aligne
     return [row?.state ?? null, row?.action?.kind === "link" ? row.action.href : null];
   };
 
-  assert.deepEqual(await rows(FOLDER), ["ready", alignmentHash(FOLDER)]);
+  assert.deepEqual(await rows(FOLDER), ["needs", alignmentHash(FOLDER)]);
   assert.deepEqual(await rows("/data/cohort-a/pilot"), ["locked", null]);
   assert.equal(folderOfAlignmentHash(alignmentHash(FOLDER)), FOLDER);
   assert.equal(folderOfAlignmentHash("#alignment/"), null);

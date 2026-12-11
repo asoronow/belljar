@@ -7,14 +7,18 @@ import {
   STEP_METHODS,
   failedSections,
   failedText,
-  nextStep,
+  lastRun,
+  nextRow,
+  queued,
   rowsOf,
   runAfter,
+  runDetail,
   runError,
   runFraction,
   runText,
   stepLabel,
   type FailedSection,
+  type LastRun,
   type RunStep,
   type Running,
   type StepRow,
@@ -24,9 +28,9 @@ import { isSuperseded } from "./section-model.mjs";
 export interface RunControlsOptions {
   /** Where the one banner of the screen goes. */
   readonly bannerSlot: HTMLElement;
-  /** Called with the section a running step is at. */
-  onSection(stem: string): void;
-  /** Read the project again, after a run ended. */
+  /** Called with the section a running step is at, and with null once the run ended. */
+  onSection(stem: string | null): void;
+  /** Read the project again: a section of a run ended, or the run did. */
   reload(folder: string): void;
 }
 
@@ -51,6 +55,8 @@ interface Outcome {
 }
 
 const NOT_RUN = "The step could not run";
+/** How often at most the project is read again while a step goes from section to section. */
+const RELOAD_EVERY_MS = 2_000;
 
 /**
  * The steps of a project with what runs them: one row for each, one banner
@@ -64,6 +70,9 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
   let outcome: Outcome | null = null;
   let progress: ProgressBanner | null = null;
   let lacking: HTMLElement | null = null;
+  let last: (LastRun & { readonly folder: string }) | null = null;
+  let ticking: ReturnType<typeof setInterval> | null = null;
+  let reloaded = 0;
   /** The steps that ran to their end in this window with no section failed, by folder. */
   const settled = new Map<string, Set<RunStep>>();
 
@@ -106,7 +115,7 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
   function banner(rows: readonly StepRow[], folder: string): HTMLElement | null {
     if (running?.folder === folder) {
       progress ??= progressBanner({ label: "Cancel", variant: "quiet", onPress: cancel });
-      progress.update(runText(running), runFraction(running));
+      progress.update(runText(running), runFraction(running), runDetail(running, Date.now()));
       return progress.element;
     }
     progress = null;
@@ -132,18 +141,33 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
         });
       }
     }
-    const next = nextStep(rows, settled.get(folder) ?? new Set());
-    if (next === null) {
+    const next = nextRow(rows, settled.get(folder) ?? new Set());
+    if (next?.action?.kind === "link") {
+      const { href } = next.action;
+      return actionBanner({
+        tone: "warn",
+        text: next.label,
+        action: {
+          label: "Open",
+          variant: "primary",
+          onPress: () => {
+            window.location.hash = href;
+          },
+        },
+      });
+    }
+    if (next?.action?.kind !== "run") {
       return null;
     }
+    const { step } = next.action;
     return actionBanner({
       tone: "good",
-      text: stepLabel(next),
+      text: next.label,
       action: {
         label: "Run next step",
         variant: "primary",
         onPress: () => {
-          void run(next);
+          void run(step);
         },
       },
     });
@@ -154,7 +178,7 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       return;
     }
     const { folder, status } = shown;
-    const rows = rowsOf(folder, status, running);
+    const rows = rowsOf(folder, status, running, last?.folder === folder ? last : null);
     steps.replaceChildren(...rows.map(rowElement));
     const told = banner(rows, folder);
     if (told === null) {
@@ -181,12 +205,22 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       return;
     }
     const { folder } = shown;
-    running = { folder, step, started: false, current: 0, total: 0, section: null };
+    running = { ...queued(step, Date.now()), folder };
     outcome = null;
+    last = null;
     render();
+    // The time a section has been worked on moves on between the reports of the server.
+    ticking = setInterval(() => {
+      if (running !== null && shown?.folder === running.folder) {
+        progress?.update(runText(running), runFraction(running), runDetail(running, Date.now()));
+      }
+    }, 1_000);
     const answer = await shell.invoke(STEP_METHODS[step], { project: folder });
+    clearInterval(ticking);
     running = null;
+    options.onSection(null);
     if (answer.ok) {
+      last = { ...lastRun(step, answer.result), folder };
       const failed = failedSections(answer.result);
       const error = runError(answer.result);
       outcome = { folder, step, failed, error: failed.length > 0 ? null : error };
@@ -207,15 +241,21 @@ export function createRunControls(shell: ShellApi, options: RunControlsOptions):
       return;
     }
     const before = running;
-    running = { ...runAfter(before, told), folder: before.folder };
+    const now = Date.now();
+    running = { ...runAfter(before, told, now), folder: before.folder };
     if (shown?.folder !== running.folder) {
       return;
     }
     if (running.section !== null && running.section !== before.section) {
       options.onSection(running.section);
+      // The section before this one has ended, and the project says how.
+      if (before.section !== null && now - reloaded >= RELOAD_EVERY_MS) {
+        reloaded = now;
+        options.reload(running.folder);
+      }
     }
     if (before.started) {
-      progress?.update(runText(running), runFraction(running));
+      progress?.update(runText(running), runFraction(running), runDetail(running, now));
     } else {
       render();
     }

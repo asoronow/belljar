@@ -10,7 +10,7 @@ import pytest
 
 from belljar.config import BelljarConfig
 from belljar.io.project import PROJECT_FILE, Project, ProjectError, ProjectSettings
-from belljar.pipeline.progress import NoProgress
+from belljar.pipeline.progress import NoProgress, stage
 from belljar.pipeline.project_run import detection_pixel_size, plan, run_in_project
 from belljar.pipeline.steps import project_params_model, step_class
 from belljar.viewer.tile_status import detection_tiles_status, tiles_status
@@ -64,6 +64,72 @@ def test_detection_images_are_paired_in_natural_order_and_the_pairing_is_kept(
     assert held is not None
     assert (held.width, held.height, held.bit_depth) == (64, 48, 16)
     assert (sections[0].width, sections[0].height) == (synthetic.WIDTH, synthetic.HEIGHT)
+
+
+def test_the_preview_is_the_sections_create_makes(
+    tmp_path: Path, folders: tuple[Path, Path]
+) -> None:
+    stains, cells = folders
+
+    shown = Project.preview(stains, cells)
+    made = Project.create(tmp_path / "brain", stains, detection_images=cells)
+
+    assert shown == made.state.sections
+    assert [section.stem for section in shown] == ["s2", "s10"]
+
+
+def test_a_max_projection_is_for_stacks_only_and_nothing_waits_on_it(tmp_path: Path) -> None:
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    write_tiff(raw / "flat.tif")
+    write_tiff(raw / "stack.tif", planes=2)
+    folder = tmp_path / "brain"
+    project = Project.create(folder, raw)
+    config = BelljarConfig(home_dir=tmp_path / "home")
+
+    counts = project.step_counts()
+    projected = _run("max_projection", folder)
+    told = {row["section"]: (row["outcome"], row["reason"]) for row in projected.sections}
+    estimated = plan("estimate", project, config, _params("estimate", folder))
+
+    assert counts["max_projection"] == {"pending": 1, "done": 0, "failed": 0}
+    assert counts["sharpen"]["pending"] == counts["estimate"]["pending"] == 2
+    assert told == {"flat": ("skipped", "not_a_stack"), "stack": ("done", None)}
+    assert estimated.remaining == ["flat", "stack"]
+    assert not (folder / "sharpened").exists() or not any((folder / "sharpened").iterdir())
+
+
+def test_a_png_section_sharpens(tmp_path: Path, folders: tuple[Path, Path]) -> None:
+    folder = tmp_path / "brain"
+    Project.create(folder, folders[0])
+
+    sharpened = _run("sharpen", folder)
+
+    assert sharpened.success and sharpened.metrics["sections_done"] == 2
+    assert (folder / "sharpened" / "s2.tif").is_file()
+
+
+def test_a_stage_of_the_work_is_reported_for_its_section(
+    tmp_path: Path, folders: tuple[Path, Path]
+) -> None:
+    project = Project.create(tmp_path / "brain", folders[0])
+    config = BelljarConfig(home_dir=tmp_path / "home")
+    told: list[tuple[int, str, str | None]] = []
+
+    class Recording(NoProgress):
+        def report(
+            self, current: int, total: int, message: str, *, section: str | None = None
+        ) -> None:
+            told.append((current, message, section))
+
+    def work(planned: Any) -> dict[str, Any]:
+        stage("Refining")
+        return {}
+
+    run = plan("sharpen", project, config, _params("sharpen", project.folder))
+    run.each(Recording(), "Sharpening", work)
+
+    assert told[:2] == [(0, "Sharpening s2", "s2"), (0, "Refining", "s2")]
 
 
 def test_sets_of_different_number_are_refused_and_a_project_of_version_1_is_read(

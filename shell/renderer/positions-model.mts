@@ -15,6 +15,8 @@ export interface Position {
   readonly hemisphere: string;
   readonly tiltModel: string;
   readonly edited: boolean;
+  /** Whether a review accepted the position, as estimated or as corrected. */
+  readonly accepted: boolean;
 }
 
 export type Range = readonly [least: number, most: number];
@@ -85,7 +87,7 @@ export function parsePositions(result: unknown): Positions | null {
     ) {
       return null;
     }
-    sections.push({ section, ap, angleX, angleY, linked, hemisphere, tiltModel, edited: row["source"] === "edited" });
+    sections.push({ section, ap, angleX, angleY, linked, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true });
   }
   return { sections, apRange, angleRange };
 }
@@ -146,6 +148,7 @@ export function isDirty(saved: Positions, now: Positions): boolean {
 }
 
 const ESTIMATED: Mark = { tone: "plain", icon: "ring", word: "ESTIMATED" };
+const ACCEPTED: Mark = { tone: "good", icon: "check", word: "ACCEPTED" };
 const EDITED: Mark = { tone: "good", icon: "check", word: "EDITED" };
 const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
 
@@ -154,21 +157,58 @@ export function positionMark(saved: Positions, now: Positions, index: number): M
   if (isChanged(saved, now, index)) {
     return UNSAVED;
   }
-  return now.sections[index]?.edited === true ? EDITED : ESTIMATED;
+  const position = now.sections[index];
+  if (position?.edited === true) {
+    return EDITED;
+  }
+  return position?.accepted === true ? ACCEPTED : ESTIMATED;
 }
 
-/** The params of `review.positions.set` for every section. */
-export function saveParams(folder: string, positions: Positions): Record<string, unknown> {
+/** Whether a section has yet to be accepted as it stands: it never was, or it was changed since. */
+export function isUnaccepted(saved: Positions, now: Positions, index: number): boolean {
+  return now.sections[index]?.accepted === false || isChanged(saved, now, index);
+}
+
+/**
+ * The params of `review.positions.set` that accept one section as it stands,
+ * or every section when none is named. The server marks every section it is
+ * sent as accepted, so beside those only the sections that were changed are
+ * sent, which saves them.
+ */
+export function acceptParams(folder: string, saved: Positions, now: Positions, index: number | null): Record<string, unknown> {
   return {
     folder,
-    sections: positions.sections.map((position) => ({
-      section: position.section,
-      ap: position.ap,
-      angle_x: position.angleX,
-      angle_y: position.angleY,
-      angles_linked: position.linked,
-    })),
+    sections: now.sections
+      .filter((_position, at) => (index === null ? isUnaccepted(saved, now, at) : at === index || isChanged(saved, now, at)))
+      .map((position) => ({
+        section: position.section,
+        ap: position.ap,
+        angle_x: position.angleX,
+        angle_y: position.angleY,
+        angles_linked: position.linked,
+      })),
   };
+}
+
+/** The section to show after one was accepted: the next that is not, going round, or the same when all are. */
+export function nextUnaccepted(positions: Positions, from: number): number {
+  const count = positions.sections.length;
+  for (let step = 1; step < count; step++) {
+    const at = (from + step) % count;
+    if (positions.sections[at]?.accepted === false) {
+      return at;
+    }
+  }
+  return from;
+}
+
+export function acceptedText(positions: Positions): string {
+  const accepted = positions.sections.filter((position) => position.accepted).length;
+  return `${String(accepted)} / ${String(positions.sections.length)} accepted`;
+}
+
+export function allAccepted(positions: Positions): boolean {
+  return positions.sections.every((position) => position.accepted);
 }
 
 export const SLICE_SIZE = 512;
@@ -185,9 +225,11 @@ export function sliceParams(position: Position): Record<string, unknown> {
   };
 }
 
-/** What a key does on the screen: another section, or the position of this one a plane on. */
-export function keyMove(key: string): { readonly section: number } | { readonly ap: number } | null {
+/** What a key does on the screen: accept this section, show another, or move this one a plane on. */
+export function keyMove(key: string): { readonly accept: true } | { readonly section: number } | { readonly ap: number } | null {
   switch (key) {
+    case " ":
+      return { accept: true };
     case "ArrowLeft":
       return { section: -1 };
     case "ArrowRight":

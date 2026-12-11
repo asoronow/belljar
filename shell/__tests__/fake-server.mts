@@ -304,6 +304,9 @@ const projects = new Map<string, FakeProject>(
 // FAKE_SERVER_SECTIONS sets how many sections that project has, six when left out;
 // FAKE_SERVER_ESTIMATED=1 has the positions of the six estimated, FAKE_SERVER_ALIGNED=1 has them aligned too.
 // FAKE_SERVER_DETECTION=1 gives each of its sections a detection image.
+// FAKE_SERVER_STACKS=0 has no image a stack: a max projection then applies to no section, and
+// neither it nor the sharpening was run for the project of FAKE_SERVER_PROJECT_DIR.
+const hasStacks = env["FAKE_SERVER_STACKS"] !== "0";
 const projectDir = env["FAKE_SERVER_PROJECT_DIR"];
 const SECTION_IMAGE: SyntheticSection = {
   width: Number(env["FAKE_SERVER_IMAGE_WIDTH"] ?? "3000"),
@@ -318,7 +321,7 @@ if (projectDir !== undefined) {
   projects.set(
     projectDir,
     count === 6
-      ? fakeProject("Brain 7", 6, env["FAKE_SERVER_ALIGNED"] === "1" ? [6, 6, 6, 6] : env["FAKE_SERVER_ESTIMATED"] === "1" ? [6, 6, 6] : [6, 6])
+      ? fakeProject("Brain 7", 6, [...(hasStacks ? [6, 6] : [0, 0]), ...(env["FAKE_SERVER_ALIGNED"] === "1" ? [6, 6] : env["FAKE_SERVER_ESTIMATED"] === "1" ? [6] : [])])
       : fakeProject("Brain 7", count, [], {
           steps: [
             [count, 0],
@@ -405,6 +408,7 @@ interface FakePosition {
   hemisphere: string;
   tilt_model: string;
   source: string;
+  accepted: boolean;
 }
 
 const positions = new Map<FakeProject, FakePosition[]>();
@@ -425,6 +429,7 @@ function positionsOf(project: FakeProject): FakePosition[] {
         hemisphere: "W",
         tilt_model: "rotation",
         source: "estimated",
+        accepted: false,
       }));
     positions.set(project, held);
   }
@@ -467,7 +472,7 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
           // The samples of a pixel; an image of several channels keeps each as a plane.
           channels: 1,
           bit_depth: 16,
-          planes: SECTION_IMAGE.channels,
+          planes: hasStacks ? SECTION_IMAGE.channels : 1,
           size_bytes: SECTION_IMAGE.width * SECTION_IMAGE.height * SECTION_IMAGE.channels * 2,
           detection:
             project.detection === true
@@ -503,6 +508,17 @@ function toHead(folder: string, project: FakeProject): void {
   }
 }
 
+/** Why no project is made of the folders named: one named `empty` holds no image, and one named `fewer` an image less. */
+function imagesRefusal(images: unknown, paired: unknown): string | null {
+  if (String(images).endsWith("/empty")) {
+    return `${String(images)} holds no image that can be read`;
+  }
+  if (typeof paired === "string" && paired.endsWith("/fewer")) {
+    return `There are ${String(createImages)} alignment images and ${String(createImages - 1)} detection images. Every section needs one of each.`;
+  }
+  return null;
+}
+
 /**
  * Make a project as `project.create` does or, given the folders of an older version, as
  * `project.import_legacy` does: a folder named `strays` has two files that are not brought in.
@@ -521,13 +537,10 @@ async function createProject(
       refuse(id, `${folder} already holds a project`);
       return;
     }
-    if (images.endsWith("/empty")) {
-      refuse(id, `${images} holds no image that can be read`);
-      return;
-    }
     const paired = sources === null ? params["detection_images"] : sources["detection_images"];
-    if (typeof paired === "string" && paired.endsWith("/fewer")) {
-      refuse(id, `There are ${String(createImages)} alignment images and ${String(createImages - 1)} detection images. Every section needs one of each.`);
+    const refusal = imagesRefusal(images, paired);
+    if (refusal !== null) {
+      refuse(id, refusal);
       return;
     }
     for (let index = 0; index < createImages; index++) {
@@ -618,13 +631,24 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
   };
   const sections = (): unknown[] => wanted.map((stem) => outcomes.get(stem) ?? { section: stem, outcome: "cancelled", reason: null, error: null });
   for (const stem of wanted) {
-    if (stepFails.has(stem)) {
+    if (step === "max_projection" && !hasStacks) {
+      told(stem, "skipped", "not_a_stack", "The section has no planes to project.");
+    } else if (stepFails.has(stem)) {
       told(stem, "failed", "input_missing", "The image of the section is not there.");
     } else if (params["force"] !== true && stepsDone.has(key(stem))) {
       told(stem, "skipped");
     }
   }
   const planned = wanted.filter((stem) => !outcomes.has(stem));
+  const count = (outcome: string): number => [...outcomes.values()].filter((section) => section["outcome"] === outcome).length;
+  const setStepCounts = (): void => {
+    const index = STEPS.indexOf(step);
+    if (index >= 0) {
+      const done = all.filter((stem) => stepsDone.has(key(stem))).length;
+      const now: readonly [number, number] = [done, count("failed")];
+      project.steps = project.steps.map((counts, at) => (at === index ? now : counts));
+    }
+  };
   runningJobs.add(id);
   started(id);
   try {
@@ -638,20 +662,24 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
         method: "progress",
         params: { id, current: index, total: planned.length, message: `Processing ${stem}`, section: stem, eta_seconds: index === 0 ? null : 0 },
       });
-      await delay(stepMs);
+      await delay(stepMs / 2);
+      if (step === "align") {
+        send({
+          jsonrpc: "2.0",
+          method: "progress",
+          params: { id, current: index, total: planned.length, message: "Registering", section: stem, eta_seconds: null },
+        });
+      }
+      await delay(stepMs / 2);
       stepsDone.add(key(stem));
       told(stem, "done");
+      // The project tells of each section as it ends, as the real one marks each.
+      setStepCounts();
     }
     if (planned.length > 0) {
       progress(id, planned.length, planned.length, "Done");
     }
-    const count = (outcome: string): number => [...outcomes.values()].filter((section) => section["outcome"] === outcome).length;
-    const index = STEPS.indexOf(step);
-    if (index >= 0) {
-      const done = all.filter((stem) => stepsDone.has(key(stem))).length;
-      const now: readonly [number, number] = [done, count("failed")];
-      project.steps = project.steps.map((counts, at) => (at === index ? now : counts));
-    }
+    setStepCounts();
     send({
       jsonrpc: "2.0",
       id,
@@ -681,16 +709,18 @@ const REGIONS = [
 const labelEdits = new Map<string, Record<string, unknown>[]>();
 
 /** The review of the alignment of a project: a section is aligned once the align step ran for it. */
-function alignmentReview(folder: string, project: FakeProject): Record<string, unknown> {
+function reviewedSections(folder: string, project: FakeProject): { section: string; aligned: boolean; review: string | null }[] {
   const sections = Array.from({ length: project.sections }, (_section, index) => `s${String(index + 1)}`);
   const alignedTo = project.steps[STEPS.indexOf("align")]?.[0] ?? 0;
-  return {
-    sections: sections.map((stem, index) => ({
-      section: stem,
-      aligned: index < alignedTo || stepsDone.has(`${folder}\nalign\n${stem}`),
-      review: verdicts.get(keyOf(folder, stem)) ?? null,
-    })),
-  };
+  return sections.map((stem, index) => ({
+    section: stem,
+    aligned: index < alignedTo || stepsDone.has(`${folder}\nalign\n${stem}`),
+    review: verdicts.get(keyOf(folder, stem)) ?? null,
+  }));
+}
+
+function alignmentReview(folder: string, project: FakeProject): Record<string, unknown> {
+  return { sections: reviewedSections(folder, project) };
 }
 
 function reviewSet(id: unknown, folder: string, project: FakeProject, params: Record<string, unknown>): void {
@@ -876,10 +906,33 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
           steps: Object.fromEntries(
             STEPS.map((step, index) => {
               const [done, failed] = project.steps[index] ?? [0, 0];
-              return [step, { pending: project.sections - done - failed, done, failed }];
+              const applies = step !== "max_projection" || hasStacks;
+              return [step, { pending: applies ? project.sections - done - failed : 0, done, failed }];
             }),
           ),
+          reviews: {
+            positions: {
+              accepted: positionsOf(project).filter((position) => position.accepted).map((position) => position.section),
+              total: positionsOf(project).length,
+            },
+            alignment: {
+              sections: Object.fromEntries(
+                reviewedSections(folder, project).flatMap((section) => (section.aligned && section.review !== null ? [[section.section, section.review]] : [])),
+              ),
+              total: reviewedSections(folder, project).filter((section) => section.aligned).length,
+            },
+          },
         });
+      }
+      break;
+    }
+    case "project.preview": {
+      const refusal = imagesRefusal(params["images"], params["detection_images"]);
+      if (refusal !== null) {
+        refuse(id, refusal);
+      } else {
+        const paired = fakeProject("", createImages, [], { detection: typeof params["detection_images"] === "string" });
+        result({ sections: opened("", paired)["sections"] });
       }
       break;
     }
@@ -934,7 +987,7 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
           const row = held.find((candidate) => candidate.section === position["section"]);
           if (row !== undefined) {
             const moved = row.ap !== position["ap"] || row.angle_x !== position["angle_x"] || row.angle_y !== position["angle_y"];
-            Object.assign(row, position, moved ? { source: "edited" } : {});
+            Object.assign(row, position, moved ? { source: "edited" } : {}, { accepted: true });
           }
         }
         reviewed.add(found[1]);

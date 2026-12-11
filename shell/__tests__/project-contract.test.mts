@@ -29,7 +29,7 @@ test("the recent projects of the server are read, the missing one marked", async
   ]);
 });
 
-test("the status of the server gives a row and a strip of the six steps", async () => {
+test("the status of the server gives a row and a strip of the steps a project is told by", async () => {
   const read = await answers();
   const status = parseStatus(read["project.status"]);
   const recent = parseRecent(read["projects.recent"]);
@@ -40,14 +40,13 @@ test("the status of the server gives a row and a strip of the six steps", async 
   const row = rowOf(listed, status);
 
   assert.equal(row.name, "Brain 6");
-  assert.equal(row.mark.word, "FAILED");
-  assert.equal(row.meta, "3 sections");
-  assert.deepEqual(row.track, ["done", "failed", "empty", "empty", "empty", "empty"]);
+  assert.equal(row.mark.word, "IN PROGRESS");
+  assert.equal(row.meta, "3 sections · Estimate next");
+  assert.deepEqual(row.track, ["done", "empty", "empty", "empty", "empty"]);
   assert.deepEqual(
     stripOf(status).map((step) => [step.label, step.count]),
     [
       ["Max projection", "3 / 3"],
-      ["Sharpen", "1 / 3"],
       ["Estimate", "0 / 3"],
       ["Align", "0 / 3"],
       ["Detect", "0 / 3"],
@@ -74,17 +73,29 @@ test("the project the server opens without its sections gives the meta line", as
 test("the project the server creates lists its sections by the size of their images", async () => {
   const created = (await answers())["project.create"];
 
-  assert.deepEqual(parseSections(created, 6), [
-    { stem: "s1", meta: "8 × 6", state: "empty" },
-    { stem: "s2", meta: "8 × 6", state: "empty" },
-    { stem: "s3", meta: "8 × 6", state: "empty" },
-  ]);
+  assert.deepEqual(
+    parseSections(created).map((section) => [section.stem, section.alignment, section.detection, section.state]),
+    ["s1", "s2", "s3"].map((stem) => [stem, { name: `${stem}.png`, size: "8 × 6" }, null, "empty"]),
+  );
+});
+
+test("the pairing the server previews lists each section with both of its images", async () => {
+  const previewed = (await answers())["project.preview"];
+
+  assert.deepEqual(
+    parseSections(previewed).map((section) => [section.stem, section.alignment.name, section.detection]),
+    [
+      ["s1", "s1.png", { name: "c1.tif", size: "64 × 48" }],
+      ["s2", "s2.png", { name: "c2.tif", size: "64 × 48" }],
+      ["s3", "s3.png", { name: "c3.tif", size: "64 × 48" }],
+    ],
+  );
 });
 
 test("what the server did not bring in of an older version is read from its answer", async () => {
   const imported = (await answers())["project.import_legacy"];
 
-  assert.equal(parseSections(imported, 6)?.length, 3);
+  assert.equal(parseSections(imported)?.length, 3);
   assert.deepEqual(notImportedOf(imported), {
     lines: [
       "other.tif: No image of this name.",

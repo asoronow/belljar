@@ -1,5 +1,5 @@
 import type { InvokeOutcome, ShellApi } from "../api.mjs";
-import { actionBanner, choiceGroup, noteBanner, progressBanner, type ProgressBanner } from "./components.mjs";
+import { actionBanner, choiceGroup, noteBanner, progressBanner, wayBack, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { projectHash } from "./projects-model.mjs";
@@ -69,7 +69,7 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Section");
   const meta = el("p", { class: "screen__meta" });
-  const back = el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  const back = wayBack();
   const images = choiceGroup("section-image", IMAGE_CHOICES, (image) => {
     if (current !== null && image !== shown) {
       [channels, otherChannels] = [otherChannels, channels];
@@ -90,10 +90,9 @@ export function createSectionScreen(shell: ShellApi, keeper: TileKeeper): Sectio
   const element = el(
     "div",
     { class: "screen screen--stage" },
-    el("div", { class: "screen__top" }, el("div", { class: "screen__title" }, heading, meta),
+    el("div", { class: "screen__top" }, back, el("div", { class: "screen__title" }, heading, meta),
       el("span", { class: "visually-hidden", id: "section-image" }, "Image"),
       images.element,
-      back,
     ),
     bannerSlot,
     stage,

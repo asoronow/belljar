@@ -116,9 +116,10 @@ class TestSectionBySection:
         assert result.success and _outcomes(result) == {"s1": "done", "s2": "failed", "s3": "done"}
         assert result.sections is not None
         told = result.sections[1]
-        assert told["reason"] == "failed" and told["error"].endswith(".")
+        assert told["reason"] == "image_unreadable"
+        assert told["error"] == "The image could not be read."
         state = _state(stacks, "max_projection", "s2")
-        assert state.status == "failed" and state.summary["reason"] == "failed"
+        assert state.status == "failed" and state.summary["reason"] == "image_unreadable"
         assert not (stacks / "max" / "s2.tif").exists()
         assert plan(
             "max_projection",
@@ -145,6 +146,14 @@ class TestSectionBySection:
 
 
 class TestWholeProject:
+    @pytest.fixture
+    def stacks(self, tmp_path: Path) -> Path:
+        """A project of three flat images, which the estimator reads as they are."""
+        raw = tmp_path / "raw"
+        raw.mkdir()
+        Project.create(tmp_path / "brain", [write_tiff(raw / f"{stem}.tif") for stem in STEMS])
+        return tmp_path / "brain"
+
     @pytest.fixture
     def estimator(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
         """A stand-in for the estimator; the list names the images it was shown."""
@@ -192,27 +201,32 @@ class TestWholeProject:
         assert _outcomes(again) == dict.fromkeys(STEMS, "done")
         assert len(estimator) == 6
 
-    def test_estimate_run_again_keeps_an_edited_position_unless_told_to_discard(
+    def test_estimate_run_again_keeps_an_accepted_position_unless_told_to_discard(
         self, stacks: Path, estimator: list[str]
     ) -> None:
         _run("estimate", stacks)
+
+        def plane(stem: str = "s2") -> float:
+            placed = json.loads((stacks / "estimates" / f"{stem}.json").read_text())
+            return float(placed["alignment"]["ap_position"])
+
         moved = SectionPosition(
             section="s2", ap=555.0, angle_x=1.0, angle_y=0.0, angles_linked=False
         )
-        set_positions(Project.open(stacks), [moved])
-
-        def plane() -> float:
-            placed = json.loads((stacks / "estimates" / "s2.json").read_text())
-            return float(placed["alignment"]["ap_position"])
+        as_estimated = SectionPosition(
+            section="s1", ap=plane("s1"), angle_x=0.0, angle_y=0.0, angles_linked=True
+        )
+        set_positions(Project.open(stacks), [moved, as_estimated])
 
         kept = _run("estimate", stacks, force=True)
         held = plane()
         discarded = _run("estimate", stacks, force=True, discard_edits=True)
 
-        assert held == 555.0 and kept.metrics["positions_kept"] == 1
-        assert "1 edited position is kept: s2" in kept.warnings
+        assert held == 555.0 and kept.metrics["positions_kept"] == 2
+        assert "2 accepted positions are kept: s1, s2" in kept.warnings
         assert plane() != 555.0 and discarded.metrics["positions_kept"] == 0
-        assert json.loads((stacks / "estimates" / "review.json").read_text())["edited"] == []
+        review = json.loads((stacks / "estimates" / "review.json").read_text())
+        assert review["edited"] == [] and review["accepted"] == []
 
     def test_first_version_estimator_keeps_each_plane_and_shares_the_mean_angles(self) -> None:
         said = [
