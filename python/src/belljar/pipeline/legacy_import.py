@@ -42,6 +42,7 @@ from belljar.io.positions import estimate_file, write_estimates
 from belljar.io.project import (
     FOLDERS,
     HISTORY_FILE,
+    IMPORT_REPORT_FILE,
     PROJECT_FILE,
     SLICE_OF_SETTING,
     Project,
@@ -64,7 +65,7 @@ __all__ = ["REPORT_FILE", "LegacySources", "import_legacy"]
 
 logger = logging.getLogger(__name__)
 
-REPORT_FILE = "import-report.json"
+REPORT_FILE = IMPORT_REPORT_FILE
 """The file in ``logs`` that says what an import brought in and what it did not."""
 
 Source = Literal["max", "sharpened", "alignment", "detections", "counts"]

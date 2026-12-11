@@ -166,15 +166,23 @@ function projectOf(params: Params): string | null {
   return typeof folder === "string" ? folder : null;
 }
 
+/** What `project.own_entries` answered with: the paths to trash, and the names of the folders it leaves. */
+interface OwnEntries {
+  readonly entries: readonly string[];
+  readonly kept: readonly string[];
+}
+
 /**
  * The entries `project.own_entries` answered with, when each is the folder of
  * the project or lies in it; null for any other answer.
  */
-function ownEntries(result: unknown, folder: string): readonly string[] | null {
+function ownEntries(result: unknown, folder: string): OwnEntries | null {
   const entries: unknown = isRecord(result) ? result["entries"] : null;
-  if (!Array.isArray(entries) || entries.length === 0) {
+  const left: unknown = isRecord(result) ? result["kept"] : null;
+  if (!Array.isArray(entries) || entries.length === 0 || !Array.isArray(left)) {
     return null;
   }
+  const kept = left.filter((path) => typeof path === "string").map((path) => basename(path));
   const own: string[] = [];
   for (const entry of entries) {
     if (typeof entry !== "string" || !isAbsolute(entry)) {
@@ -186,7 +194,7 @@ function ownEntries(result: unknown, folder: string): readonly string[] | null {
     }
     own.push(entry);
   }
-  return own;
+  return { entries: own, kept };
 }
 
 /** What carries out the requests of the window, as `createBridge` makes it. */
@@ -294,10 +302,11 @@ export function createBridge(targets: BridgeTargets): Bridge {
     if (!listed.ok) {
       return listed;
     }
-    const entries = ownEntries(listed.result, folder);
-    if (entries === null) {
+    const own = ownEntries(listed.result, folder);
+    if (own === null) {
       return refused(null, NOT_LISTED);
     }
+    const { entries, kept } = own;
     const failed: string[] = [];
     for (const [index, entry] of entries.entries()) {
       // The last entry is what makes the folder a project: it stays while anything else does.
@@ -311,11 +320,11 @@ export function createBridge(targets: BridgeTargets): Bridge {
       }
     }
     if (failed.length > 0) {
-      return { ok: true, result: { deleted: false, failed } };
+      return { ok: true, result: { deleted: false, failed, kept } };
     }
     // A list that cannot be written keeps the project, marked as missing, with its own way off the list.
     await askServer("projects.forget", { folder });
-    return { ok: true, result: { deleted: true, failed } };
+    return { ok: true, result: { deleted: true, failed, kept } };
   }
 
   async function answerShell(method: ShellMethod, params: Params): Promise<InvokeOutcome> {

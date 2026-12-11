@@ -150,6 +150,8 @@ export interface DeletedProject {
   readonly deleted: boolean;
   /** The names of the entries that could not be moved to the trash; the project stays listed while there are any. */
   readonly failed: readonly string[];
+  /** The names of the folders left in place because they hold files that are not the project's. */
+  readonly kept: readonly string[];
 }
 
 /** The build of the environment the server runs from: a run of the main process itself. */

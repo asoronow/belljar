@@ -108,13 +108,16 @@ test("the Projects screen lists each recent project with its state and the one t
 test("the question before a deletion names the project and its folder, what goes to the trash and what stays", () => {
   const { stores } = recorded();
 
-  const asked = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running={false} />);
-  const running = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running />);
+  const listing = { whole: false, entries: ["tiles", "project.json"], kept: ["logs"] };
+  const asked = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running={false} listing={listing} />);
+  const running = drawn(stores, <DeleteProjectFacts name="Brain 6" folder={FOLDER} running listing={null} />);
 
   assert.match(asked, /Brain 6<\/p><p class="delete-project__folder">\/fixture\/brain</);
   assert.match(asked, /Moved to the trash: the project and its results \(positions, alignments, counts, pictures\)/);
   assert.match(asked, /Kept: the original images/);
+  assert.match(asked, /<summary>Details<\/summary>.*To the trash.*<li>tiles<\/li><li>project\.json<\/li>.*Left in place, they hold other files.*<li>logs<\/li>/);
   assert.doesNotMatch(asked, /in progress/);
+  assert.doesNotMatch(running, /<summary>/);
   assert.match(running, /A run of this project is in progress/);
 });
 

@@ -60,7 +60,7 @@ from pydantic import (
 )
 
 from belljar.config import AgeRange
-from belljar.io.atomic import part_path, write_whole
+from belljar.io.atomic import PART_SUFFIX, part_path, write_whole
 from belljar.pipeline.params import CountOptions, DetectSettings, PolaritySetting, SharpenOptions
 from belljar.pipeline.progress import NoProgress
 from belljar.types import SliceAlignment
@@ -74,6 +74,7 @@ __all__ = [
     "FOLDERS",
     "applies",
     "HISTORY_FILE",
+    "IMPORT_REPORT_FILE",
     "NAME_LIMIT",
     "OWN_FOLDERS",
     "PROJECT_FILE",
@@ -84,6 +85,7 @@ __all__ = [
     "DetectionImage",
     "ImageFormat",
     "Mismatch",
+    "OwnEntries",
     "Project",
     "ProjectError",
     "ProjectFile",
@@ -119,6 +121,8 @@ FOLDERS = (
 """The folders a new project is made with."""
 OWN_FOLDERS = (*FOLDERS, "max_detection", "tiles_detection")
 """Every folder of a project that the steps and the window write into."""
+IMPORT_REPORT_FILE = "import-report.json"
+"""The file in ``logs`` that says what an import brought in and what it did not."""
 NAME_LIMIT = 100
 """The most characters the name of a project has."""
 
@@ -415,6 +419,23 @@ class Mismatch:
     section: str | None
     step: StepName | None
     path: Path
+
+
+@dataclass(frozen=True)
+class OwnEntries:
+    """What of a project's folder is the project's own.
+
+    Attributes:
+        entries: The folder itself when it holds nothing but the project's
+            own; otherwise its entries that are, ``project.json`` last, so
+            that removing them in order leaves a project that opens until
+            the end.
+        kept: The folders that have a name of the project's and are not its
+            own, since they hold other files.
+    """
+
+    entries: tuple[Path, ...]
+    kept: tuple[Path, ...]
 
 
 def _stem_key(stem: str) -> str:
@@ -923,32 +944,31 @@ class Project:
                     found.append(Mismatch("output_unrecorded", section.stem, step, path))
         return found
 
-    def own_entries(self) -> list[Path]:
-        """List what of the folder is the project's own, the images it was made of left out.
+    def own_entries(self) -> OwnEntries:
+        """Tell what of the folder is the project's own, and which of its folders are not.
 
-        The project's own are ``project.json``, the history and the folders
-        of `OWN_FOLDERS`. A folder among them that holds an image of a
-        section, at any depth, is the user's and is left out whole. Nothing
-        else in the folder is looked at, and no file is changed.
-
-        Returns:
-            The folder itself when it holds nothing but the project's own;
-            otherwise its entries that are, ``project.json`` last, so that
-            removing them in order leaves a project that opens until the
-            end.
+        The project's own are ``project.json``, the history and each folder
+        of `OWN_FOLDERS` in which every file, at any depth, is one the steps
+        or the window write there for a section of the project. A folder of
+        such a name that holds anything else, a link or an image a section
+        was made of is the user's, and is kept whole. Nothing else in the
+        folder is looked at, and no file is changed.
         """
+        stems = frozenset(section.stem for section in self.state.sections)
         images = _image_folders(self.state.sections)
-
-        def is_users(path: Path) -> bool:
-            return any(_same_file(path, folder) for folder in images)
-
         files = (part_path(self.folder / PROJECT_FILE), self.folder / HISTORY_FILE)
-        folders = [self.folder / name for name in OWN_FOLDERS]
-        own = [path for path in folders if _is_folder(path) and not is_users(path)]
+        own: list[Path] = []
+        kept: list[Path] = []
+        for name in OWN_FOLDERS:
+            path = self.folder / name
+            if not os.path.lexists(path):
+                continue
+            mixed = any(_same_file(path, folder) for folder in images)
+            (kept if mixed or not _holds_only(path, _WRITTEN_IN[name], stems) else own).append(path)
         own += [path for path in (*files, self.folder / PROJECT_FILE) if _is_file(path)]
         if len(own) == len(_names(str(self.folder))):
-            return [self.folder]
-        return own
+            own = [self.folder]
+        return OwnEntries(tuple(own), tuple(kept))
 
     def sections_named(self, stems: Sequence[str] | None) -> list[Section]:
         """Return the sections of the stems given, in their order; every section for None.
@@ -1020,6 +1040,145 @@ def _image_folders(sections: Sequence[Section]) -> list[Path]:
         for source in sources:
             folders.update(dict.fromkeys(Path(source).parents))
     return list(folders)
+
+
+def _of_a_section(name: str, stems: frozenset[str], prefix: str = "", suffix: str = "") -> bool:
+    """Tell whether a name is a prefix, the stem of a section and a suffix."""
+    fits = len(name) > len(prefix) + len(suffix)
+    return (
+        fits
+        and name.startswith(prefix)
+        and name.endswith(suffix)
+        and name[len(prefix) : len(name) - len(suffix)] in stems
+    )
+
+
+def _in_projections(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell a max projection or a sharpened image: ``<stem>.tif``."""
+    return len(parts) == 1 and _of_a_section(parts[0], stems, suffix=".tif")
+
+
+def _in_estimates(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the position of a section, the table of them all, or their review."""
+    return len(parts) == 1 and (
+        parts[0] in ("estimates.json", "review.json")
+        or _of_a_section(parts[0], stems, suffix=".json")
+    )
+
+
+_ANNOTATION_NAMES = (
+    ("Annotation_", ".tif"),
+    ("Report_", ".json"),
+    ("Atlas_", ".png"),
+    ("Label_", ".png"),
+    ("Composite_", ".png"),
+    ("Masks_", ".npz"),
+)
+
+
+def _in_annotations(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the labels of a section, the report of its alignment, or a picture of it."""
+    return len(parts) == 1 and any(
+        _of_a_section(parts[0], stems, prefix, suffix) for prefix, suffix in _ANNOTATION_NAMES
+    )
+
+
+_CHANNEL_PICTURE = re.compile(r"(BBoxes_.+)_\d+(\.png)")
+
+
+def _in_detections(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the detections of a section, or a picture of them, whole or of one channel."""
+    if len(parts) != 1:
+        return False
+    of_channel = _CHANNEL_PICTURE.fullmatch(parts[0])
+    return (
+        _of_a_section(parts[0], stems, suffix=".json")
+        or _of_a_section(parts[0], stems, "BBoxes_", ".png")
+        or (
+            of_channel is not None
+            and _of_a_section("".join(of_channel.groups()), stems, "BBoxes_", ".png")
+        )
+    )
+
+
+def _in_counts(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell one of the two tables of the count."""
+    return parts in (("count_results.csv",), ("colocalization.csv",))
+
+
+def _in_review(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the verdicts on the alignments, or the label edits or the mask of a section."""
+    return parts == ("alignment.json",) or (
+        len(parts) == 2
+        and parts[0] in ("labels", "masks")
+        and _of_a_section(parts[1], stems, suffix=".json")
+    )
+
+
+def _in_logs(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the report of an import."""
+    return parts == (IMPORT_REPORT_FILE,)
+
+
+_TILE = re.compile(r"\d+_\d+\.png")
+
+
+def _in_tiles(parts: tuple[str, ...], stems: frozenset[str]) -> bool:
+    """Tell the meta or a tile of a section, in its folder or in one being built or replaced."""
+    if len(parts) < 2:
+        return False
+    section = parts[0]
+    for suffix in (".building", ".replaced"):
+        if section.startswith(".") and section.endswith(suffix):
+            section = section[1 : -len(suffix)]
+    return section in stems and (
+        parts[1:] == ("meta.json",)
+        or (
+            len(parts) == 4
+            and parts[1].isdecimal()
+            and parts[2].isdecimal()
+            and _TILE.fullmatch(parts[3]) is not None
+        )
+    )
+
+
+_WRITTEN_IN: dict[str, Callable[[tuple[str, ...], frozenset[str]], bool]] = {
+    "max": _in_projections,
+    "max_detection": _in_projections,
+    "sharpened_detection": _in_projections,
+    "detections": _in_detections,
+    "estimates": _in_estimates,
+    "annotations": _in_annotations,
+    "review": _in_review,
+    "counts": _in_counts,
+    "logs": _in_logs,
+    "tiles": _in_tiles,
+    "tiles_detection": _in_tiles,
+}
+"""For each folder of `OWN_FOLDERS`, what tells a file the project writes there, by its path in
+the folder and the stems of the sections."""
+
+
+def _holds_only(
+    folder: Path,
+    written: Callable[[tuple[str, ...], frozenset[str]], bool],
+    stems: frozenset[str],
+) -> bool:
+    """Tell whether a folder holds nothing but files the project writes there, at any depth.
+
+    A file still being written counts as the file it becomes. A link, the
+    folder itself being one, is never the project's.
+    """
+    if not _is_folder(folder):
+        return False
+    for at, folders, files in os.walk(folder):
+        inside = Path(at).relative_to(folder).parts
+        if any(os.path.islink(os.path.join(at, name)) for name in (*folders, *files)):
+            return False
+        for name in files:
+            if not written((*inside, name.removesuffix(PART_SUFFIX)), stems):
+                return False
+    return True
 
 
 def _same_file(one: Path, other: Path) -> bool:

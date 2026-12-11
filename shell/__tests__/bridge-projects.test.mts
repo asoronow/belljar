@@ -108,7 +108,7 @@ test("the folder a creation answers with can be opened, however the server spell
 test("a deletion trashes only what the server lists inside the project, and keeps the project file while anything else stays", async () => {
   const own = ["tiles", "max", "project.json"].map((name) => `${CREATE.folder}/${name}`);
   let listed: readonly string[] = [...own, "/data/raw"];
-  const server = targets((asked) => Promise.resolve(asked === "project.own_entries" ? { folder: CREATE.folder, entries: listed } : "answered"));
+  const server = targets((asked) => Promise.resolve(asked === "project.own_entries" ? { folder: CREATE.folder, entries: listed, kept: [`${CREATE.folder}/logs`] } : "answered"));
   const bridge = await bridgeWithChosen(server, [CREATE.folder]);
   const remove = (folder: string): Promise<InvokeOutcome> => bridge("shell.deleteProject", { folder });
 
@@ -123,9 +123,9 @@ test("a deletion trashes only what the server lists inside the project, and keep
 
   assert.deepEqual(strange, UNKNOWN);
   assert.deepEqual(outside, { ok: false, error: { kind: "refused", code: null, message: "The files of the project could not be listed" } });
-  assert.deepEqual(partly, { ok: true, result: { deleted: false, failed: ["max"] } });
+  assert.deepEqual(partly, { ok: true, result: { deleted: false, failed: ["max"], kept: ["logs"] } });
   assert.deepEqual(kept, [`${CREATE.folder}/tiles`]);
-  assert.deepEqual(whole, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(whole, { ok: true, result: { deleted: true, failed: [], kept: ["logs"] } });
   assert.deepEqual(server.trashed.slice(1), own);
   assert.deepEqual(reached(server.calls).map(([method]) => method).slice(-2), ["project.own_entries", "projects.forget"]);
 });
@@ -134,7 +134,7 @@ test("a project is not deleted while a step runs in it, and the building of its 
   const jobs = new Map<string, HeldJob>();
   const server = targets((asked) => {
     if (asked === "project.own_entries") {
-      return Promise.resolve({ folder: CREATE.folder, entries: [CREATE.folder] });
+      return Promise.resolve({ folder: CREATE.folder, entries: [CREATE.folder], kept: [] });
     }
     const job = heldJob();
     jobs.set(asked, job);
@@ -161,7 +161,7 @@ test("a project is not deleted while a step runs in it, and the building of its 
   assert.deepEqual(during, { ok: false, error: { kind: "refused", code: null, message: "A run of this project is in progress" } });
   assert.equal((await tiles).ok, false);
   assert.equal(server.cancelled.length, 1);
-  assert.deepEqual(after, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(after, { ok: true, result: { deleted: true, failed: [], kept: [] } });
   assert.deepEqual(server.trashed, [CREATE.folder]);
 });
 

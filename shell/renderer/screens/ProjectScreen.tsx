@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactElement } from "react";
 
 import { Banner, BannerSlot } from "../components/Banner.js";
 import { Button } from "../components/Button.js";
@@ -16,7 +16,7 @@ import { isActive } from "../stores/jobs-store.mjs";
 import type { OpenProject } from "../stores/projects-store.mjs";
 import { preparingText, type TileKeeper } from "../tile-keeper.mjs";
 import { ImageList } from "./ImageList.js";
-import { ProjectMenu } from "./ProjectMenu.js";
+import { KeptFolders, ProjectMenu } from "./ProjectMenu.js";
 import { SectionMap } from "./SectionMap.js";
 import { StepSettingsDialog } from "./StepSettingsDialog.js";
 import { FailedSections, StepList } from "./StepList.js";
@@ -163,7 +163,10 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
   const closeSettings = useStepSettings((state) => state.close);
   const preparing = usePreparing(keeper, folder);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [notDeleted, setNotDeleted] = useState<string | null>(null);
+  const removal = useProjects((state) => state.removal);
+  const clearRemoval = useProjects((state) => state.clearRemoval);
+  /** A deletion of this project that did not go through, until it is dismissed or a step is run. */
+  const notDeleted = removal !== null && removal.folder === folder && !removal.deleted ? removal : null;
 
   const project: OpenProject | null = held?.folder === folder ? held : null;
   const status = project?.status ?? null;
@@ -185,6 +188,18 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
     }
   }, [status?.name, folder, keeper]);
   useReloadWithRun(runs, folder, openProject);
+  useEffect(() => {
+    if (notDeleted !== null) {
+      // A deletion that stopped midway has changed what the project holds.
+      void openProject(folder, true);
+    }
+  }, [notDeleted, folder, openProject]);
+  useEffect(() => {
+    // A run that starts has its own banner to show.
+    if (runs.running !== null) {
+      clearRemoval();
+    }
+  }, [runs.running?.id, clearRemoval]);
   useEffect(() => {
     // The button that starts or stops a run leaves with its banner, and the focus with it.
     focusIfLost(heading);
@@ -232,7 +247,6 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
               onGone={() => {
                 window.location.hash = "#projects";
               }}
-              onProblem={setNotDeleted}
             />
           </>
         )}
@@ -242,7 +256,18 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
       </div>
       <BannerSlot>
         {notDeleted !== null ? (
-          <Banner kind="error" text={notDeleted} />
+          <Banner kind="error" text={notDeleted.text} details={notDeleted.kept.length === 0 ? undefined : <KeptFolders kept={notDeleted.kept} />}>
+            <Button
+              variant="quiet"
+              onPress={() => {
+                clearRemoval();
+                // The pressed button leaves with its banner, and the focus with it.
+                heading.current?.focus();
+              }}
+            >
+              Dismiss
+            </Button>
+          </Banner>
         ) : status !== null ? (
           <StepBanner rows={rows} runs={runs} lacking={lacking} due={status.due} onRun={run} onCancel={cancel} />
         ) : project?.failure != null ? (

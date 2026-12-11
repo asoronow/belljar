@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, type ReactElement } from "react";
 
 import { Banner, BannerSlot } from "../components/Banner.js";
 import { Button } from "../components/Button.js";
@@ -7,7 +7,7 @@ import { StatusMark } from "../components/StatusMark.js";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { projectHash, rowOf, type ProjectRow } from "../projects-model.mjs";
 import { useApp, useProjects } from "../stores/context.js";
-import { ProjectMenu } from "./ProjectMenu.js";
+import { KeptFolders, ProjectMenu } from "./ProjectMenu.js";
 import "./ProjectsScreen.css";
 
 function Track({ row }: { readonly row: ProjectRow }): ReactElement {
@@ -28,10 +28,9 @@ interface RowProps {
   onRemove(): void;
   /** Called once the project of the row is off the list. */
   onGone(): void;
-  onProblem(problem: string | null): void;
 }
 
-function Row({ row, onRemove, onGone, onProblem }: RowProps): ReactElement {
+function Row({ row, onRemove, onGone }: RowProps): ReactElement {
   return (
     <li className="project-row" data-tone={row.mark.tone}>
       <StatusMark mark={row.mark} />
@@ -48,7 +47,7 @@ function Row({ row, onRemove, onGone, onProblem }: RowProps): ReactElement {
           <Button variant="quiet" href={projectHash(row.folder)} label={`Open ${row.name}`}>
             Open
           </Button>
-          <ProjectMenu name={row.name} folder={row.folder} onGone={onGone} onProblem={onProblem} />
+          <ProjectMenu name={row.name} folder={row.folder} onGone={onGone} />
         </div>
       ) : row.action === "remove" ? (
         <Button variant="quiet" onPress={onRemove} label={`Remove ${row.name} from the list`}>
@@ -76,8 +75,8 @@ export function ProjectsScreen(): ReactElement {
   const forget = useProjects((state) => state.forget);
   const setCreated = useProjects((state) => state.setCreated);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [notDeleted, setNotDeleted] = useState<string | null>(null);
-  const problem = failure ?? notDeleted;
+  const removal = useProjects((state) => state.removal);
+  const clearRemoval = useProjects((state) => state.clearRemoval);
   // The pressed button leaves with its row, and the focus with it.
   const toHeading = (): void => {
     focusIfLost(heading);
@@ -92,10 +91,11 @@ export function ProjectsScreen(): ReactElement {
 
   useEffect(
     () => () => {
-      // The note of a created project is shown once.
+      // The note of a created project, and what a deletion left to tell, are shown once.
       setCreated(null);
+      clearRemoval();
     },
-    [setCreated],
+    [setCreated, clearRemoval],
   );
 
   return (
@@ -107,13 +107,24 @@ export function ProjectsScreen(): ReactElement {
         </Button>
       </div>
       <BannerSlot>
-        {problem !== null ? (
-          <Banner kind="error" text={problem}>
-            {failure === null ? null : (
-              <Button variant="primary" onPress={() => void load()}>
-                Retry
-              </Button>
-            )}
+        {failure !== null ? (
+          <Banner kind="error" text={failure}>
+            <Button variant="primary" onPress={() => void load()}>
+              Retry
+            </Button>
+          </Banner>
+        ) : removal !== null ? (
+          <Banner kind={removal.deleted ? "warning" : "error"} text={removal.text} details={removal.kept.length === 0 ? undefined : <KeptFolders kept={removal.kept} />}>
+            <Button
+              variant="quiet"
+              onPress={() => {
+                clearRemoval();
+                // The pressed button leaves with its banner, and the focus with it.
+                heading.current?.focus();
+              }}
+            >
+              Dismiss
+            </Button>
           </Banner>
         ) : created !== null ? (
           <Banner kind="good" text="Project created">
@@ -136,7 +147,6 @@ export function ProjectsScreen(): ReactElement {
                   void forget(project.folder).then(toHeading);
                 }}
                 onGone={toHeading}
-                onProblem={setNotDeleted}
               />
             ))}
           </ul>

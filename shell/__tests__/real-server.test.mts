@@ -233,7 +233,7 @@ test("a deleted project is moved to the trash whole when its folder holds nothin
 
   const deleted = await shell.api.invoke("shell.deleteProject", { folder });
 
-  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [], kept: [] } });
   assert.deepEqual(await readdir(made.images), images);
   assert.deepEqual(await readdir(shell.trash), ["1-project"]);
   assert.equal((await readdir(shell.scratch)).includes("project"), false);
@@ -247,7 +247,7 @@ test("a project made in the folder of its images is deleted entry by entry, and 
 
   const deleted = await shell.api.invoke("shell.deleteProject", { folder: inside.images });
 
-  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [] } });
+  assert.deepEqual(deleted, { ok: true, result: { deleted: true, failed: [], kept: [] } });
   assert.ok(images.length > 0);
   assert.deepEqual(await readdir(inside.images), images);
   assert.deepEqual(parseRecent(resultOf(await shell.api.invoke("projects.recent"), "projects.recent")), []);

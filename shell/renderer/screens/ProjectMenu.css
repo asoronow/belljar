@@ -28,6 +28,31 @@
   gap: 8px;
 }
 
+.delete-project__details > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.delete-project__details[open] {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.entry-list__heading {
+  margin: 8px 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.entry-list {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .delete-project__fate .icon {
   margin-top: 3px;
   color: var(--tone);

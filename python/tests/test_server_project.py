@@ -379,6 +379,29 @@ def test_the_own_entries_of_a_project_leave_out_its_images_wherever_they_are(
 
     assert told["folder"] == str(folder)
     assert [os.path.relpath(entry, folder) for entry in told["entries"]] == own
+    assert [Path(entry).name for entry in told["kept"]] == (["max"] if project == "." else [])
+
+
+def test_a_folder_of_the_projects_name_that_holds_other_files_is_kept(
+    client: Client, tmp_path: Path, images: Path
+) -> None:
+    folder = images
+    (folder / "logs").mkdir()
+    (folder / "logs" / "microscope.txt").write_text("the user's own")
+    project = Project.create(folder, images)
+    (folder / "counts" / "count_results.csv").write_text("")
+    (folder / "counts" / "by hand.xlsx").write_text("the user's own")
+    (folder / "tiles" / "s1" / "0" / "0").mkdir(parents=True)
+    (folder / "tiles" / "s1" / "0" / "0" / "0_0.png").write_bytes(b"")
+    (folder / "annotations" / "Annotation_s2.tif").write_bytes(b"")
+    project.mark("align", "s2", "done", {})
+
+    told = _result(client, "project.own_entries", {"folder": str(folder)})
+
+    assert sorted(Path(entry).name for entry in told["kept"]) == ["counts", "logs"]
+    assert [Path(entry).name for entry in told["entries"]] == [
+        name for name in OWN if name not in ("counts", "logs")
+    ]
 
 
 class TestSettings:

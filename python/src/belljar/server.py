@@ -3102,13 +3102,17 @@ def _project_own_entries(params: Any) -> dict[str, Any]:
     These are what deleting the project removes: the project file, its
     history and the folders of its results, among them positions,
     alignments, counts, pictures and what the window shows of each section.
-    The images the project was made of are never among them, wherever they
-    are, nor is a folder that holds one. Nothing is changed.
+    A folder of results counts only while every file in it is one Belljar
+    writes there. The images the project was made of are never among them,
+    wherever they are. Nothing is changed.
 
     Returns:
-        ``{"folder": str, "entries": [str]}``, each entry an absolute path.
-        The folder itself is the one entry when it holds nothing else;
-        otherwise the entries are in the folder, ``project.json`` last.
+        ``{"folder": str, "entries": [str], "kept": [str]}``, each an
+        absolute path. ``entries`` is the folder itself when it holds
+        nothing else; otherwise the entries in it that are the project's,
+        ``project.json`` last. ``kept`` names the folders that would be
+        among them by their name and are left out because they hold other
+        files.
 
     Raises:
         InvalidParams: If the folder holds no project the server can read.
@@ -3116,8 +3120,12 @@ def _project_own_entries(params: Any) -> dict[str, Any]:
     request = _project_request(_ProjectParams, "project.own_entries", params)
     with _project_errors():
         project = Project.open(request.folder)
-        entries = project.own_entries()
-    return {"folder": str(project.folder), "entries": [str(entry) for entry in entries]}
+        own = project.own_entries()
+    return {
+        "folder": str(project.folder),
+        "entries": [str(entry) for entry in own.entries],
+        "kept": [str(entry) for entry in own.kept],
+    }
 
 
 def _validation_messages(error: ValidationError) -> list[str]:
