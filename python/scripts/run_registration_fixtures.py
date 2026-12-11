@@ -118,11 +118,11 @@ import belljar
 from belljar.atlas.factory import create_atlas_provider
 from belljar.config import BelljarConfig
 from belljar.evaluation.structures import StructureGroups
+from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.pipeline.align import AlignStep
 from belljar.pipeline.count import load_annotation
 from belljar.pipeline.params import AlignParams
 from belljar.pipeline.progress import NoProgress
-from belljar.registration.weights import REGISTRATION_WEIGHTS
 from belljar.types import SliceAlignment
 from belljar_dev.align_run import evaluate_align, write_evaluation
 

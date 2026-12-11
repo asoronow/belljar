@@ -13,7 +13,7 @@ from belljar.atlas.files import AtlasFile
 from belljar.cli import main
 from belljar.config import AtlasConfig, BelljarConfig
 from belljar.io.detection_files import encode_detections
-from belljar.registration.weights import WeightFile
+from belljar.io.model_files import WeightFile
 from belljar.types import DetectionResult
 from tests.weights_source import LocalSource
 

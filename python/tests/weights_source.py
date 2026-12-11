@@ -7,7 +7,7 @@ import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from belljar.registration.weights import WeightFile
+from belljar.io.model_files import WeightFile
 
 HOLD_LIMIT = 20.0
 

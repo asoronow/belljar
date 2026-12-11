@@ -20,6 +20,7 @@ from belljar.config import BelljarConfig
 from belljar.io.detection_files import encode_detections
 from belljar.io.positions import SectionPosition, set_positions
 from belljar.io.project import Project
+from belljar.io.verified_files import FileUnavailableError
 from belljar.pipeline.count import CountStep
 from belljar.pipeline.estimate import _alignments_as_first_version
 from belljar.pipeline.params import CountParams
@@ -309,7 +310,7 @@ class TestNotReady:
         from belljar.pipeline import align
 
         def unready(self: Any, progress: Any) -> Any:
-            cause = atlas_files.AtlasFileUnavailableError(
+            cause = FileUnavailableError(
                 "Run `belljar atlas fetch`.", atlas_files.ANNOTATION_2022
             )
             raise align._CannotRun(str(cause)) from cause

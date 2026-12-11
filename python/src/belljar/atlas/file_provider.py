@@ -78,8 +78,8 @@ class FileAtlasProvider(AtlasSource):
     first read and reports to the progress it is given.
 
     The provider never downloads. A file that is missing raises
-    :class:`belljar.atlas.files.AtlasFileUnavailableError`, and one that is
-    not the registered file :class:`belljar.atlas.files.AtlasFileMismatchError`;
+    :class:`belljar.io.verified_files.FileUnavailableError`, and one that is
+    not the registered file :class:`belljar.io.verified_files.FileMismatchError`;
     both name the file and the command that fetches it.
 
     Args:

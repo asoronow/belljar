@@ -12,8 +12,8 @@ from typing import IO, Any
 from urllib.parse import urlsplit
 
 from belljar.atlas.files import ATLAS_FILES
+from belljar.io.model_files import REGISTRATION_WEIGHTS
 from belljar.io.verified_files import MANIFEST_NAME
-from belljar.registration.weights import REGISTRATION_WEIGHTS
 
 SHUTDOWN_ID = -1
 SHUTDOWN_SECONDS = 60

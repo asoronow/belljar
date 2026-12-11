@@ -1,27 +1,68 @@
 """Every model file the app keeps in its models directory.
 
-Beside the pretrained weights of the registration, which
-:mod:`belljar.registration.weights` registers, the pipeline runs on weights
-trained for Belljar: the position estimator and the two cell detectors. They
-are registered here in the same way, and are published in the bucket the app
-downloads its own files from.
+The pretrained weights of the registration, and the weights trained for
+Belljar: the position estimator and the two cell detectors. Each is registered
+with its name, the file it is stored as, the URL it is downloaded from, its
+SHA-256, its size and its licence; :mod:`belljar.io.verified_files` checks and
+fetches them.
 """
 
 from __future__ import annotations
 
-from belljar.registration import weights
-from belljar.registration.weights import WeightFile
+from dataclasses import dataclass
+from typing import ClassVar
+
+from belljar.io.verified_files import RegisteredFile
 
 __all__ = [
     "ANKOU",
     "CHAOSDRUID",
+    "DINOV2_VIT_S14",
     "MODELS_URL",
     "PIPELINE_WEIGHTS",
     "PREDICTOR",
+    "REGISTRATION_WEIGHTS",
+    "SAM_VIT_B",
+    "WeightFile",
     "model_files",
 ]
 
 MODELS_URL = "https://storage.googleapis.com/belljar_updates/models"
+
+
+@dataclass(frozen=True)
+class WeightFile(RegisteredFile):
+    """One file of model weights."""
+
+    noun: ClassVar[str] = "weights"
+    kind: ClassVar[str] = "weights"
+    fetch_command: ClassVar[str] = "belljar models fetch"
+
+
+SAM_VIT_B = WeightFile(
+    name="sam_vit_b",
+    title="Segment Anything ViT-B",
+    file_name="sam_vit_b.pth",
+    url="https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth",
+    sha256="ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912",
+    size=375042383,
+    licence="Apache-2.0",
+)
+
+DINOV2_VIT_S14 = WeightFile(
+    name="dinov2_vit_s14",
+    title="DINOv2 ViT-S/14",
+    file_name="dinov2_vit_s14.safetensors",
+    url=(
+        "https://huggingface.co/timm/vit_small_patch14_dinov2.lvd142m/resolve/"
+        "4610ca143709d58a633b6397a74412c2c3842454/model.safetensors"
+    ),
+    sha256="04d27f3400d059fc0cfd7d17dd1909a75bf3ea8fb3eeb48b97cb99e57ee20081",
+    size=88240510,
+    licence="Apache-2.0",
+)
+
+REGISTRATION_WEIGHTS = (SAM_VIT_B, DINOV2_VIT_S14)
 
 PREDICTOR = WeightFile(
     name="predictor",
@@ -58,4 +99,4 @@ PIPELINE_WEIGHTS = (PREDICTOR, CHAOSDRUID, ANKOU)
 
 def model_files() -> tuple[WeightFile, ...]:
     """The files of the models directory: the registration's weights, then the pipeline's."""
-    return (*weights.REGISTRATION_WEIGHTS, *PIPELINE_WEIGHTS)
+    return (*REGISTRATION_WEIGHTS, *PIPELINE_WEIGHTS)

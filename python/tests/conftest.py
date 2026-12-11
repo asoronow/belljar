@@ -11,7 +11,6 @@ import pytest
 from belljar.atlas import files as atlas_files
 from belljar.config import BelljarConfig
 from belljar.io import model_files
-from belljar.registration import weights
 from tests import atlas_source
 from tests.weights_source import LocalSource
 
@@ -148,13 +147,13 @@ def weights_source(monkeypatch: pytest.MonkeyPatch) -> Iterator[LocalSource]:
 @pytest.fixture
 def small_registry(
     weights_source: LocalSource, monkeypatch: pytest.MonkeyPatch
-) -> tuple[weights.WeightFile, weights.WeightFile]:
+) -> tuple[model_files.WeightFile, model_files.WeightFile]:
     """The registration's weight files replaced by two small ones the local server serves."""
     sam = weights_source.weight(b"segmentation weights\n" * 40, "sam_small.pth")
     dinov2 = weights_source.weight(b"feature weights\n" * 30, "dinov2_small.safetensors")
-    monkeypatch.setattr(weights, "SAM_VIT_B", sam)
-    monkeypatch.setattr(weights, "DINOV2_VIT_S14", dinov2)
-    monkeypatch.setattr(weights, "REGISTRATION_WEIGHTS", (sam, dinov2))
+    monkeypatch.setattr(model_files, "SAM_VIT_B", sam)
+    monkeypatch.setattr(model_files, "DINOV2_VIT_S14", dinov2)
+    monkeypatch.setattr(model_files, "REGISTRATION_WEIGHTS", (sam, dinov2))
     return sam, dinov2
 
 

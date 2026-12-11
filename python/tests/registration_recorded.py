@@ -17,22 +17,21 @@ from urllib.parse import urlsplit
 import pytest
 
 from belljar.config import AtlasCutConfig, BelljarConfig
-from belljar.registration.features import load_dinov2_extractor
-from belljar.registration.sam import load_sam_predictor
-from belljar.registration.weights import (
+from belljar.io.model_files import (
     DINOV2_VIT_S14,
     REGISTRATION_WEIGHTS,
     SAM_VIT_B,
-    WeightsUnavailableError,
-    ensure_weight,
 )
+from belljar.io.verified_files import FileUnavailableError, ensure_file
+from belljar.registration.features import load_dinov2_extractor
+from belljar.registration.sam import load_sam_predictor
 from tests import registration_fixtures as fixtures
 
 if TYPE_CHECKING:
     from belljar.config import DenseRegistrationConfig
+    from belljar.io.model_files import WeightFile
     from belljar.registration.features import FeatureExtractor
     from belljar.registration.section_mask import PointPromptPredictor
-    from belljar.registration.weights import WeightFile
 
 EXACT_STEMS = ("281", "R219_s010", "R309_s004")
 # The recorded labels come from registrations to the cut atlas that were compared after their
@@ -65,8 +64,8 @@ def weights_file(weight: WeightFile) -> Path:
     the 375 MB of the segmentation model's take a second or two.
     """
     try:
-        return ensure_weight(weight, _models_dir(), fetch=False)
-    except WeightsUnavailableError:
+        return ensure_file(weight, _models_dir(), fetch=False)
+    except FileUnavailableError:
         pytest.skip(f"{weight.title} weights not found: {_home_models_dir() / weight.file_name}")
 
 

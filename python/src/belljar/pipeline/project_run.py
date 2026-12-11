@@ -674,7 +674,7 @@ def _settings(
             "gcs_model_uri": params.gcs_model_uri,
         }
     if isinstance(params, AlignProjectParams):
-        from belljar.registration.weights import REGISTRATION_WEIGHTS
+        from belljar.io.model_files import REGISTRATION_WEIGHTS
 
         given = params.alignments or []
         return {

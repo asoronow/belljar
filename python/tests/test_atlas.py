@@ -12,7 +12,7 @@ import pytest
 from belljar.atlas import nrrd_cache
 from belljar.atlas.factory import create_atlas_provider
 from belljar.atlas.file_provider import FileAtlasProvider, load_structure_map
-from belljar.atlas.files import AtlasFile, AtlasFileUnavailableError, ensure_atlas_files
+from belljar.atlas.files import AtlasFile, required_atlas_files
 from belljar.atlas.hierarchy import RegionHierarchy
 from belljar.atlas.nrrd_cache import (
     DecodeProgress,
@@ -24,6 +24,7 @@ from belljar.atlas.painted_reference import paint_reference, structure_intensiti
 from belljar.atlas.prepare import age_range_status, atlas_status, prepare_atlas
 from belljar.atlas.provider import AtlasProvider, AtlasUnavailableError
 from belljar.config import AtlasConfig, BelljarConfig
+from belljar.io.verified_files import FileUnavailableError, ensure_file, ensure_files
 from belljar.pipeline.count import CountStep
 from tests import atlas_source
 from tests.count_synthetic import AREA_A, LAYER_1, LAYER_2, ROOT, STRUCTURES
@@ -69,7 +70,8 @@ def _open(source: Path, cache_dir: Path, progress: DecodeProgress | None = None)
 def home(small_atlas_files: SmallFiles, tmp_path: Path) -> Path:
     """A home directory whose atlas files directory holds the annotation and the averaged Nissl."""
     home = tmp_path / "home"
-    ensure_atlas_files(_config(home))
+    config = _config(home)
+    assert ensure_files(required_atlas_files(config.atlas), config.atlas_files_dir) == []
     return home
 
 
@@ -128,8 +130,8 @@ def test_missing_file_without_fetching_names_the_file_and_the_command(
     annotation, _, _ = small_atlas_files
     config = _config(tmp_path / "home")
 
-    with pytest.raises(AtlasFileUnavailableError) as raised:
-        ensure_atlas_files(config, fetch=False)
+    with pytest.raises(FileUnavailableError) as raised:
+        ensure_file(annotation, config.atlas_files_dir, fetch=False)
 
     assert raised.value.file is annotation
     assert "annotation_small.nrrd" in str(raised.value)
