@@ -19,6 +19,16 @@
   grid-template-columns: none;
 }
 
+/* What a verdict offers keeps its place in the bar while there is nothing to offer. */
+.review-bar__kept {
+  flex: none;
+  display: flex;
+}
+
+.review-bar__kept[hidden] {
+  visibility: hidden;
+}
+
 .review-region {
   flex: 1 1 0;
   min-width: 0;
@@ -145,18 +155,31 @@
   font: inherit;
 }
 
+/* The bar of the edits keeps one row, so that an edit made does not take height from the viewer. */
+.edit-bar {
+  flex-wrap: nowrap;
+}
+
+.edit-bar > .button,
+.edit-bar > .edit-region {
+  flex: none;
+}
+
 .edit-list {
   display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
+  flex: 1 1 0;
   gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .edit-list__edit {
+  flex: none;
   display: flex;
+  white-space: nowrap;
   align-items: center;
   gap: 6px;
   padding: 2px 4px 2px 10px;

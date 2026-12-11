@@ -10,9 +10,9 @@
   min-width: 0;
 }
 
-/* What an import did not bring in, under the banner that counts it. */
+/* What an import did not bring in, behind the Details of the banner that counts it. */
 .note-list {
-  margin: 8px 0 0;
+  margin: 0;
   padding-left: 18px;
   color: var(--muted);
   font-family: var(--font-mono);

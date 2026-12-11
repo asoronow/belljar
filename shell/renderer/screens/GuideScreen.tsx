@@ -131,7 +131,7 @@ export function GuideScreen(): ReactElement {
       </nav>
       <div className="guide__main" ref={main}>
         <ScreenHeading headingRef={heading}>{failed || shown === null ? "Guide" : shown.page.title}</ScreenHeading>
-        <BannerSlot>{failed ? <Banner kind="error" text="The guide could not be loaded" /> : null}</BannerSlot>
+        <BannerSlot collapses>{failed ? <Banner kind="error" text="The guide could not be loaded" /> : null}</BannerSlot>
         <article className="guide__page" ref={article} dangerouslySetInnerHTML={html} />
       </div>
     </div>

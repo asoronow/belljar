@@ -57,24 +57,24 @@ export function Rail({ current }: RailProps): ReactElement {
   return (
     <nav className="nav" aria-label="Main">
       <div className="nav__brand">BELLJAR</div>
-      {RAIL_ENTRIES.map((entry) => (
-        <a
-          key={entry}
-          className={entry === "credits" ? "nav__link nav__link--last" : "nav__link"}
-          href={`#${entry}`}
-          aria-current={entry === current ? "page" : undefined}
-        >
+      {RAIL_ENTRIES.filter((entry) => entry !== "credits").map((entry) => (
+        <a key={entry} className="nav__link" href={`#${entry}`} aria-current={entry === current ? "page" : undefined}>
           {TITLES[entry]}
         </a>
       ))}
-      <UpdateNotice />
-      <Activity />
-      <a className="nav__summary" href={LOG_HASH} aria-current={current === "log" ? "page" : undefined}>
-        <span role="status">
-          <StatusMark mark={summary ?? CHECKING} variant="bare" />
-        </span>
-        <span className="nav__summary-way">OPEN LOG</span>
-      </a>
+      <div className="nav__foot">
+        <UpdateNotice />
+        <Activity />
+        <a className="nav__link" href="#credits" aria-current={current === "credits" ? "page" : undefined}>
+          {TITLES.credits}
+        </a>
+        <a className="nav__summary" href={LOG_HASH} aria-current={current === "log" ? "page" : undefined}>
+          <span role="status">
+            <StatusMark mark={summary ?? CHECKING} variant="bare" />
+          </span>
+          <span className="nav__summary-way">OPEN LOG</span>
+        </a>
+      </div>
     </nav>
   );
 }

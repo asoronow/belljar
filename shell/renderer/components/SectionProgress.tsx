@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement, ReactNode, Ref } from "react";
 
 import { ProgressBar } from "./ProgressBar.js";
 
@@ -16,6 +16,8 @@ export interface RunProgress {
 export interface SectionProgressProps extends RunProgress {
   /** What stands between the figure and the bar: the way to stop the run. */
   readonly children?: ReactNode;
+  /** Given the element of the words, for what measures it. */
+  readonly textRef?: Ref<HTMLSpanElement>;
 }
 
 /**
@@ -23,10 +25,12 @@ export interface SectionProgressProps extends RunProgress {
  * figure and as a bar. The figure is left to the bar for a reader, who is not
  * told each percent.
  */
-export function SectionProgress({ text, detail = "", fraction, children }: SectionProgressProps): ReactElement {
+export function SectionProgress({ text, detail = "", fraction, children, textRef }: SectionProgressProps): ReactElement {
   return (
     <>
-      <span className="banner__text">{text}</span>
+      <span className="banner__text" title={text} ref={textRef}>
+        {text}
+      </span>
       <span className="banner__detail">{detail}</span>
       <span className="banner__percent" aria-hidden="true">
         {fraction === null ? "" : `${String(Math.floor(fraction * 100))}%`}

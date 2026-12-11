@@ -145,19 +145,22 @@ export function ProjectFormScreen({ folder }: ProjectFormScreenProps): ReactElem
       return {
         key: `imported:${imported.folder}`,
         banner: (
-          <div>
-            <Banner kind="warning" text={notImportedText(left.lines.length + left.more)}>
-              <Button variant="primary" onPress={state.openImported}>
-                Open project
-              </Button>
-            </Banner>
-            <ul className="note-list">
-              {left.lines.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-              {left.more > 0 ? <li>{`and ${String(left.more)} more, in logs/import-report.json`}</li> : null}
-            </ul>
-          </div>
+          <Banner
+            kind="warning"
+            text={notImportedText(left.lines.length + left.more)}
+            details={
+              <ul className="note-list">
+                {left.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+                {left.more > 0 ? <li>{`and ${String(left.more)} more, in logs/import-report.json`}</li> : null}
+              </ul>
+            }
+          >
+            <Button variant="primary" onPress={state.openImported}>
+              Open project
+            </Button>
+          </Banner>
         ),
       };
     }

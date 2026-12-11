@@ -118,6 +118,18 @@ test("the question before a deletion names the project and its folder, what goes
   assert.match(running, /A run of this project is in progress/);
 });
 
+test("the slot of the banner is in the page with a banner in it and with none", async () => {
+  const { stores } = recorded("ready");
+  await stores.projects.getState().load();
+  await until(() => stores.setup.getState().setup.system !== null);
+
+  const without = drawn(stores, <ProjectsScreen />);
+  const withOne = drawn(stores, <SetupScreen />);
+
+  assert.match(without, /<div class="banner-slot" role="status" aria-live="polite"><\/div>/);
+  assert.match(withOne, /<div class="banner-slot" role="status" aria-live="polite"><div class="banner" data-tone="warn"/);
+});
+
 test("the Project screen shows the steps, the next one to run and the sections, and follows a run by its section", async () => {
   const { stores, runs } = recorded();
   const keeper = { keep: () => Promise.resolve(), standing: () => null, onChange: () => () => undefined, shell: { run: stores.jobs.getState().start } };

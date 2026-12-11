@@ -12,7 +12,7 @@ import { ViewerOverlay, ViewerPane } from "../components/Viewer.js";
 import { useNow } from "../frame/hooks.mjs";
 import { ScreenHeading, focusIfLost } from "../frame/Screen.js";
 import { activityOf } from "../jobs-model.mjs";
-import { isInteractive } from "../key-target.mjs";
+import { keepsSpace } from "../key-target.mjs";
 import { createOutlineQueue } from "../outline-queue.mjs";
 import { projectHash } from "../projects-model.mjs";
 import { positionsHash, queued, runText } from "../run-model.mjs";
@@ -164,11 +164,11 @@ function ReviewStage({ folder }: { readonly folder: string }): ReactElement {
         >
           Align again
         </Button>
-        {verdict === "flagged" ? (
+        <span className="review-bar__kept" hidden={verdict !== "flagged"}>
           <Button variant="quiet" href={positionsHash(folder)}>
             Review positions
           </Button>
-        ) : null}
+        </span>
         <span className="review-opacity__label">Outlines</span>
         <div className="review-opacity">
           <Slider label="Outlines" value={opacity} min={0} max={100} onChange={setOpacity} />
@@ -228,14 +228,16 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
     }
     function onKey(event: KeyboardEvent): void {
       const target = event.target instanceof Element ? event.target : null;
-      const typing =
-        target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target?.closest('[role="slider"]') != null;
+      const typing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
       if (typing || event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
+      if (event.key !== " " && target?.closest('[role="slider"]') != null) {
+        return;
+      }
       if (event.key === " ") {
-        // A control with the focus is pressed by Space itself.
-        if (isInteractive(target)) {
+        // A control reached with the keyboard is pressed by Space itself.
+        if (keepsSpace(target)) {
           return;
         }
         event.preventDefault();
@@ -271,17 +273,15 @@ export function AlignmentReview({ folder }: AlignmentReviewProps): ReactElement 
           <p className="screen__meta">{summary}</p>
         </div>
         <KeyLegend hints={KEYS} />
-        {editing ? (
-          <Button
-            variant="primary"
-            disabled={saving || !dirty}
-            onPress={() => {
-              void saveEdits();
-            }}
-          >
-            Save
-          </Button>
-        ) : null}
+        <Button
+          variant="primary"
+          disabled={!editing || saving || !dirty}
+          onPress={() => {
+            void saveEdits();
+          }}
+        >
+          Save
+        </Button>
       </div>
       <BannerSlot>
         <ReviewBanner folder={folder} />

@@ -8,7 +8,7 @@ import { Checkbox } from "../components/Checkbox.js";
 import { KeyLegend, type KeyHint } from "../components/KeyLegend.js";
 import { SegmentedChoice } from "../components/SegmentedChoice.js";
 import { ScreenHeading } from "../frame/Screen.js";
-import { isInteractive } from "../key-target.mjs";
+import { keepsSpace } from "../key-target.mjs";
 import {
   acceptedText,
   allAccepted,
@@ -42,6 +42,7 @@ const KEYS: readonly KeyHint[] = [
 
 /** The controls that answer the keys of the screen themselves while they have the focus, the arrows among them. */
 const OWN_KEYS = 'input, select, [role="slider"], [role="checkbox"], [role="dialog"], .viewer';
+const TYPING = 'input, select, textarea, [role="dialog"]';
 
 const FADE = { duration: 0.12 } as const;
 
@@ -93,8 +94,6 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
   const position = loaded ? now.sections[selected] : undefined;
   const dirty = loaded && (isUnsaved({ saved, now }) || masksUnsaved);
   const told = failure ?? maskFailure;
-  // A stroke begun under the pointer must not move the slice: while the mask is painted its own Save tells of it.
-  const unsavedTold = loaded && (isUnsaved({ saved, now }) || (masksUnsaved && (!masking || leaving)));
 
   useEffect(() => {
     void open(folder);
@@ -109,11 +108,13 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
     const onKey = (event: KeyboardEvent): void => {
       const { target } = event;
       const focused = target instanceof Element ? target : null;
-      if (event.altKey || event.ctrlKey || event.metaKey || focused?.closest(OWN_KEYS) != null) {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
         return;
       }
-      // A control with the focus is pressed by Space itself; the arrows are not its own.
-      if (event.key === " " && isInteractive(target)) {
+      // Space accepts from anywhere but a field being typed in, a dialog, or a control
+      // reached with the keyboard, which Space presses. The other keys stay with a slider,
+      // a field or the viewer while it has the focus.
+      if (event.key === " " ? focused?.closest(TYPING) != null || keepsSpace(target) : focused?.closest(OWN_KEYS) != null) {
         return;
       }
       const asked = keyMove(event.key);
@@ -197,7 +198,7 @@ export function PositionsScreen({ folder, keeper }: PositionsScreenProps): React
       <BannerSlot>
         {told !== null ? (
           <Banner key="failure" kind="error" text={told} />
-        ) : unsavedTold ? (
+        ) : dirty ? (
           <Banner key="unsaved" kind="warning" text="Unsaved changes">
             {masksUnsaved && !masking ? (
               <Button variant="quiet" disabled={maskSaving} onPress={() => void saveMasks()}>
