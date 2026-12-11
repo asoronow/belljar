@@ -18,7 +18,7 @@ export interface Thumbnails {
    * empty until the section comes into view, ready, with its tiles.
    */
   of(stem: string, ready: boolean): HTMLCanvasElement;
-  /** Show the sections of a project, or of none; what was drawn of another is let go. */
+  /** Show the sections of a project, or of none; the pictures of another are let go. */
   open(folder: string | null): void;
   /** Draw a section again, whose tiles or outlines have changed. */
   refresh(stem: string): void;
@@ -58,7 +58,7 @@ export async function pictureOf(png: string): Promise<ImageBitmap> {
  * are asked for.
  *
  * @param askOutlines - Asks the server for the outlines of a section, one
- * request at a time, and answers null for a request that was given up; null
+ * request at a time, and answers null for a request it gave up; null
  * for pictures without outlines.
  * @param detection - Whether the pictures are of the detection images of the sections.
  */

@@ -1,7 +1,8 @@
+/** How the Python server stands, as the main process tells the window. */
 export type ServerStatus = "stopped" | "starting" | "ready" | "restarting" | "failed";
 
 /**
- * A state of the server with its place in the order the states were entered,
+ * A state of the server with its place in the order the states are entered,
  * so that one read on request cannot pass for newer than one pushed since.
  */
 export interface StampedStatus {
@@ -53,6 +54,7 @@ export const STEP_METHODS = [
   "pipeline.count",
 ] as const;
 
+/** The methods of the server the window may reach: the allowlist of the bridge. */
 export const SERVER_METHODS = [
   "ping",
   "config.get",
@@ -97,7 +99,7 @@ export const SERVER_METHODS = [
   "log.unfollow",
 ] as const;
 
-/** The methods of the server that run as jobs, which the window may cancel once it started them. */
+/** The methods of the server that run as jobs, which the window may cancel once it has started them. */
 export const JOB_METHODS = [
   "models.fetch",
   "atlas.fetch",
@@ -109,6 +111,7 @@ export const JOB_METHODS = [
 
 /** The folders of an older version `project.import_legacy` takes beside the images. */
 export const LEGACY_SOURCES = ["max", "sharpened", "alignment", "detections", "counts"] as const;
+/** One of {@link LEGACY_SOURCES}. */
 export type LegacySource = (typeof LEGACY_SOURCES)[number];
 
 /**
@@ -139,9 +142,10 @@ export const RUN_METHODS = [...JOB_METHODS, BUILD_ENVIRONMENT] as const;
 /**
  * How the environment the app builds for its server stands: ready to run
  * from, needed and not built, being built, failed at the last build, or
- * unavailable when none can be built on this machine yet.
+ * unavailable when none can be built on this machine.
  */
 export const ENVIRONMENT_STATES = ["ready", "needed", "building", "failed", "unavailable"] as const;
+/** One of {@link ENVIRONMENT_STATES}. */
 export type EnvironmentState = (typeof ENVIRONMENT_STATES)[number];
 
 /**
@@ -150,7 +154,7 @@ export type EnvironmentState = (typeof ENVIRONMENT_STATES)[number];
  */
 export interface EnvironmentStatus {
   readonly state: EnvironmentState;
-  /** Of a failed build, whether it was the download that failed or the building. */
+  /** Of a failed build, whether the download failed or the building. */
   readonly problem: "download" | "build" | null;
   /** Of a failed build, a sentence that says what failed; absent when there is none to give. */
   readonly reason?: string;
@@ -161,6 +165,7 @@ export interface EnvironmentStatus {
  * the stage it is at in the message of each report of its progress.
  */
 export const BUILD_STAGES = ["create", "install", "verify"] as const;
+/** One of {@link BUILD_STAGES}. */
 export type BuildStage = (typeof BUILD_STAGES)[number];
 
 /**
@@ -168,17 +173,21 @@ export type BuildStage = (typeof BUILD_STAGES)[number];
  * downloaded and ready to restart into, or one available to download by hand.
  */
 export const UPDATE_STATES = ["none", "ready", "available"] as const;
+/** What `shell.update` answers. */
 export interface UpdateStatus {
   readonly state: (typeof UPDATE_STATES)[number];
 }
 
 /** What the user is asked to choose in a dialog of the system: a folder, or for `model` one file. */
 export const FOLDER_PURPOSES = ["images", "project", "legacy", "model"] as const;
+/** One of {@link FOLDER_PURPOSES}. */
 export type FolderPurpose = (typeof FOLDER_PURPOSES)[number];
 
+/** A method of the server the window may reach. */
 export type ServerMethod = (typeof SERVER_METHODS)[number];
 /** A method of the server that reports progress and can be cancelled. */
 export type JobMethod = (typeof JOB_METHODS)[number];
+/** A step of the pipeline. */
 export type StepMethod = (typeof STEP_METHODS)[number];
 /** A method the main process answers by itself. */
 export type ShellMethod = (typeof SHELL_METHODS)[number];
@@ -187,17 +196,20 @@ export type RunMethod = (typeof RUN_METHODS)[number];
 /** What the window asks and is answered at once. */
 export type CallMethod = Exclude<ServerMethod, JobMethod> | ShellMethod;
 
+/** The named values a request carries. */
 export type Params = Readonly<Record<string, unknown>>;
 
 /** Why a request came to nothing. */
 export type FailureKind = "refused" | "unavailable" | "failed";
 
+/** A request that came to nothing, as the window is told of it. */
 export interface Failure {
   readonly kind: FailureKind;
   readonly code: number | null;
   readonly message: string;
 }
 
+/** How a request ended: its result, or the failure. */
 export type InvokeOutcome =
   | { readonly ok: true; readonly result: unknown }
   | { readonly ok: false; readonly error: Failure };
@@ -213,8 +225,9 @@ export type Unsubscribe = () => void;
 export interface JobHandle {
   /** The token that tells this run from every other. */
   readonly id: string;
-  /** Settled once, when the run ended; a run that was cancelled ends as the server answers it. */
+  /** Settled once, when the run ends; a cancelled run ends as the server answers it. */
   readonly done: Promise<InvokeOutcome>;
+  /** Hear each report of the run. */
   onProgress(listener: (progress: JobProgress) => void): Unsubscribe;
   /** Ask for the run to be stopped. Its end is still told by `done`. */
   cancel(): void;
@@ -222,6 +235,7 @@ export interface JobHandle {
 
 /** What the window is given of the main process. */
 export interface ShellApi {
+  /** Ask a call and wait for its answer. */
   invoke(method: CallMethod, params?: Params): Promise<InvokeOutcome>;
   /** Start a run and answer with its handle at once. */
   run(method: RunMethod, params?: Params): JobHandle;
@@ -241,11 +255,12 @@ export interface ConsoleSize {
 }
 
 /**
- * How the shell of the console stands once it was asked for: running, not
+ * How the shell of the console stands once it is asked for: running, not
  * started because the app's Python environment is not there, or failed to
  * start.
  */
 export const CONSOLE_STATES = ["running", "unavailable", "failed"] as const;
+/** One of {@link CONSOLE_STATES}. */
 export type ConsoleState = (typeof CONSOLE_STATES)[number];
 
 /**
@@ -258,8 +273,9 @@ export type ConsoleState = (typeof CONSOLE_STATES)[number];
 export interface ConsoleApi {
   /** Start the shell at this size, or answer how the one that runs stands. */
   start(size: ConsoleSize): Promise<ConsoleState>;
-  /** Send what was typed. */
+  /** Send what the user typed. */
   write(data: string): void;
+  /** Tell the shell the size the terminal has. */
   resize(size: ConsoleSize): void;
   /** End the shell and start another. */
   restart(size: ConsoleSize): Promise<ConsoleState>;
@@ -274,6 +290,7 @@ export interface WindowApi extends ShellApi {
   readonly console: ConsoleApi;
 }
 
+/** Whether a value is an object with named members, and not an array or null. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

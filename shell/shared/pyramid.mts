@@ -7,11 +7,13 @@ import { isRecord } from "../api.mjs";
  * a meta to the same bounds.
  */
 
+/** A width and a height, in pixels. */
 export interface Size {
   readonly width: number;
   readonly height: number;
 }
 
+/** The tiles of a section as a viewer draws from them: the size of the image and of each level. */
 export interface Pyramid extends Size {
   readonly channels: number;
   readonly tileSize: number;
@@ -21,8 +23,11 @@ export interface Pyramid extends Size {
   readonly displayRange: readonly (readonly [number, number])[];
 }
 
+/** The longest side an image may have, in pixels. */
 export const SIDE_LIMIT = 1_000_000;
+/** The most channels an image may have. */
 export const CHANNELS_LIMIT = 16;
+/** The least and the greatest size a tile may have, in pixels. */
 export const TILE_SIZES = [64, 4096] as const;
 
 function whole(value: unknown, least: number, most: number): value is number {
@@ -85,7 +90,7 @@ export function parsePyramid(meta: unknown): Pyramid | null {
   return { ...size, channels, tileSize, levels: expected, displayRange };
 }
 
-/** A pyramid written as a meta again, holding nothing but what was read of one. */
+/** A pyramid written as a meta again, holding nothing but what {@link parsePyramid} reads of one. */
 export function metaOf(pyramid: Pyramid): Record<string, unknown> {
   return {
     version: 1,

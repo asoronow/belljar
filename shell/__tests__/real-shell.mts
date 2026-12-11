@@ -40,6 +40,7 @@ export interface RealShell {
   close(): Promise<void>;
 }
 
+/** What a test sets of a {@link realShell}. */
 export interface RealShellOptions {
   /** Called with the home before the server is started in it. */
   readonly prepare?: (home: string) => Promise<void>;

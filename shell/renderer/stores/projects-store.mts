@@ -44,9 +44,11 @@ export interface ProjectsState {
   load(): Promise<void>;
   /** Take a project off the list. */
   forget(folder: string): Promise<void>;
+  /** Hold the folder of a project created out of sight, or let go of it with null. */
   setCreated(folder: string | null): void;
   /** Read the project of a folder and hold it as the open one; `again` keeps what is held until the answer is there. */
   openProject(folder: string, again?: boolean): Promise<void>;
+  /** Let go of the open project: an answer still on its way is not taken. */
   closeProject(): void;
 }
 

@@ -8,6 +8,7 @@ export interface ErrorBoundaryProps {
   readonly children: ReactNode;
 }
 
+/** Whether the view under an {@link ErrorBoundary} failed to draw. */
 interface ErrorBoundaryState {
   readonly failed: boolean;
 }
@@ -23,6 +24,7 @@ interface ErrorBoundaryState {
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   override state: ErrorBoundaryState = { failed: false };
 
+  /** Mark the view as failed when something under it throws while drawing. */
   static getDerivedStateFromError(): ErrorBoundaryState {
     return { failed: true };
   }
@@ -31,6 +33,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     console.error(error);
   }
 
+  /** Draw the children, or the banner in their place once one of them has failed. */
   override render(): ReactNode {
     if (!this.state.failed) {
       return this.props.children;

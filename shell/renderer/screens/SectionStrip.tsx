@@ -10,7 +10,7 @@ interface ThumbnailProps {
   readonly thumbnails: Thumbnails | null;
   readonly stem: string;
   readonly ready: boolean;
-  /** Counts the times the picture was to be drawn again. */
+  /** A count that rises each time the picture is to be drawn again. */
   readonly redrawn: number;
 }
 
@@ -44,7 +44,7 @@ export interface StripSection {
   readonly ready: boolean;
   /** A few words set after its name; null for none. */
   readonly tag: string | null;
-  /** Counts the times its picture was to be drawn again. */
+  /** A count that rises each time its picture is to be drawn again. */
   readonly redrawn: number;
 }
 
@@ -56,6 +56,7 @@ export interface SectionStripProps {
   readonly folder: string | null;
   readonly sections: readonly StripSection[];
   readonly selected: string | null;
+  /** Called with the stem of the section that is chosen. */
   onSelect(stem: string): void;
   /** Make the thumbnails of the row; the same function for as long as they are to be kept. */
   makeThumbnails(row: HTMLElement): Thumbnails;

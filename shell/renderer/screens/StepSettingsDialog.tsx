@@ -208,7 +208,7 @@ export function StepSettingsFields(): ReactElement {
 
 /** The props of {@link StepSettingsDialog}. */
 export interface StepSettingsDialogProps {
-  /** Called once changes were written into the project of a folder. */
+  /** Called with the folder of the project once changes are written into it. */
   onSaved(folder: string): void;
 }
 
@@ -216,7 +216,7 @@ export interface StepSettingsDialogProps {
  * The dialog of the settings of one step of a project: the values in force,
  * what a change makes due before it is saved, and the way back to the
  * defaults. It is open while the store of the step settings has a step
- * whose settings were read.
+ * whose settings it has read.
  */
 export function StepSettingsDialog({ onSaved }: StepSettingsDialogProps): ReactElement {
   const target = useStepSettings((state) => state.target);

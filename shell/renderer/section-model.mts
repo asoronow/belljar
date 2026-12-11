@@ -3,6 +3,7 @@ import type { Region } from "./positions-model.mjs";
 import { NO_MARKS, NOTHING_DUE, stepLabelOf, type Due, type ReviewMarks } from "./projects-model.mjs";
 import { parsePyramid, type Pyramid } from "../shared/pyramid.mjs";
 
+/** How a section of a project stands, as `sectionStanding` tells it. */
 export type SectionState = "running" | "failed" | "flagged" | "review" | "done" | "partial" | "empty";
 
 /** An image of a section as the list of the sections shows it. */
@@ -52,6 +53,7 @@ export interface SectionEntry {
 /** The fixed marks of the two images of a section. */
 export const IMAGE_MARKS = { alignment: "ALIGN", detection: "DETECT", none: "NONE" } as const;
 
+/** The words each state of a section is told in. */
 export const SECTION_STATE_WORDS: Readonly<Record<SectionState, string>> = {
   running: "Running",
   failed: "Failed",
@@ -62,6 +64,7 @@ export const SECTION_STATE_WORDS: Readonly<Record<SectionState, string>> = {
   empty: "Pending",
 };
 
+/** The section a hash of the Section view names. */
 export interface SectionRoute {
   readonly folder: string;
   readonly stem: string;
@@ -69,17 +72,18 @@ export interface SectionRoute {
 
 const SECTION_HASH = "#section/";
 
-/** The code a request is answered with when it was cancelled or a newer one took its place. */
+/** The code a request is answered with when it is cancelled or a newer one takes its place. */
 export const CANCELLED_CODE = -32800;
 
 /**
- * Whether a request was set aside, by a cancel or by a newer request of the
- * same query, which is no failure to tell the user of.
+ * Whether the server set a request aside, for a cancel or for a newer request
+ * of the same query, which is no failure to tell the user of.
  */
 export function isSuperseded(outcome: InvokeOutcome): boolean {
   return !outcome.ok && outcome.error.code === CANCELLED_CODE;
 }
 
+/** How the tiles of a section stand, with their pyramid when they are ready. */
 export type TilesAnswer =
   | { readonly tiles: "none" }
   | { readonly tiles: "unreadable" }
@@ -101,6 +105,7 @@ export function tilesAnswer(result: unknown): TilesAnswer {
   return pyramid === null ? { tiles: "unreadable" } : { tiles: "ready", pyramid };
 }
 
+/** The hash of the view of one section of a project. */
 export function sectionHash(folder: string, stem: string): string {
   return `${SECTION_HASH}${encodeURIComponent(folder)}/${encodeURIComponent(stem)}`;
 }
@@ -189,9 +194,10 @@ export function stackedImages(opened: unknown): readonly SectionImage[] {
 const NO_REASON = "The step failed for this section";
 
 /**
- * Why a step failed, in plain words. A failure without a known cause is told
- * as that and no more: what is kept of one from an earlier version can be
- * the words of an exception.
+ * Why a step failed, in plain words.
+ *
+ * @remarks A failure without a known cause is told as that and no more: a
+ * project made by an earlier version can keep the words of an exception for it.
  */
 export function failureReason(summary: unknown): string {
   const reason = isRecord(summary) ? summary["reason"] : null;
@@ -200,14 +206,18 @@ export function failureReason(summary: unknown): string {
 }
 
 /**
- * How a section stands, from the state of its steps, what the reviews said
- * of it and whether a step is at it now. In this order: a step is running on
- * it; the last step that failed for it has no step done after it; its
- * alignment was flagged; a review has yet to look at it, its alignment once
- * made and its position until then; every step is done; some are; none
- * is. Of the steps, a max projection applies only where an image of the
- * section is a stack, and detection and counting only where it has a
- * detection image. A step that has the section to do again is not done for it.
+ * How a section stands, from the state of its steps, the marks of the
+ * reviews and whether a step is running on it.
+ *
+ * @remarks The first of these that holds: a step is running on it; the last
+ * step that failed for it has no step done after it; its alignment is
+ * flagged; a review has yet to look at it, its alignment once made and its
+ * position until then; every step is done; some are; none is. Of the steps,
+ * a max projection applies only where an image of the section is a stack,
+ * and detection and counting only where it has a detection image. A step
+ * that has the section to do again is not done for it.
+ *
+ * @param again - The sections each step has to do again, as the status of the project tells them.
  */
 export function sectionStanding(
   section: Record<string, unknown>,
@@ -266,6 +276,9 @@ export function sectionStanding(
  * The sections of a project from the answer to opening it, or of a project
  * that is yet to be made from the answer to previewing it, in its order;
  * empty when it lists none.
+ *
+ * @param running - The section a step is running on; null when none is.
+ * @param again - The sections each step has to do again, as the status of the project tells them.
  */
 export function parseSections(
   opened: unknown,
@@ -292,6 +305,7 @@ export function parseSections(
   return read;
 }
 
+/** How closely the cells of a map of sections are set. */
 export type MapDensity = "roomy" | "close" | "dense";
 
 /** How small the cells of a map are drawn, by how many it has. */
@@ -346,6 +360,7 @@ export function mapSummary(sections: readonly SectionEntry[]): string {
 /** The two images a section can have: the one it is aligned by, and the one its cells are detected in. */
 export type SectionImage = "alignment" | "detection";
 
+/** The images of a section the viewer is chosen among. */
 export const IMAGE_CHOICES = [
   { value: "alignment", label: "Alignment" },
   { value: "detection", label: "Detection" },
@@ -357,6 +372,7 @@ export function hasDetectionImage(status: unknown, stem: string): boolean {
   return told.some((entry: unknown) => isRecord(entry) && entry["section"] === stem && typeof entry["detection_tiles"] === "string");
 }
 
+/** Said of tiles that could not be built, when the server gives no reason. */
 export const NOT_BUILT = "The tiles could not be built";
 
 /**
@@ -379,14 +395,16 @@ export function buildFailure(result: unknown, stem: string): string | null {
 }
 
 /**
- * The share of a build that is done, or null when the progress does not
- * tell: the server counts the sections it has finished, so nothing is known
- * of a build until the first of them is.
+ * The share of a build that is done, or null when the progress does not tell.
+ *
+ * @remarks The server counts the sections it has finished, so nothing is
+ * known of a build until the first of them is.
  */
 export function buildFraction(current: number, total: number): number | null {
   return total > 0 && current > 0 ? Math.min(1, current / total) : null;
 }
 
+/** The pixel under the pointer as the viewer reads it; dashes when the pointer is off the section. */
 export function positionText(pixel: { readonly x: number; readonly y: number } | null): string {
   return pixel === null ? "X —  Y —" : `X ${String(pixel.x)}  Y ${String(pixel.y)}`;
 }

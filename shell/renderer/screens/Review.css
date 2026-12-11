@@ -5,7 +5,6 @@
   gap: 12px;
 }
 
-/* The bar of the review is one row at any width of the window. */
 .review-bar {
   flex-wrap: nowrap;
 }
@@ -14,14 +13,12 @@
   flex: none;
 }
 
-/* A choice in the bar is one row of as many as there are. */
 .review-bar > .choices {
   flex: none;
   grid-auto-flow: column;
   grid-template-columns: none;
 }
 
-/* The name of the region under the pointer takes what the bar has left, and is cut short there. */
 .review-region {
   flex: 1 1 0;
   min-width: 0;

@@ -5,6 +5,7 @@ import { isRecord } from "../../api.mjs";
  * are fetched from the same bucket by the Python package.
  */
 export const BUCKET_URL = "https://storage.googleapis.com/belljar_updates";
+/** Where the interpreter archives of the environment are published. */
 export const ENVIRONMENT_URL = `${BUCKET_URL}/environment`;
 
 /** An archive of an interpreter, named as the standalone builds of Python name theirs. */
@@ -13,23 +14,26 @@ export interface Archive {
   readonly sha256: string;
 }
 
+/** A file of pinned requirements an environment is installed from. */
 export interface Lock {
   /** The file of pinned requirements, beside the manifest in the folder of the locks. */
   readonly file: string;
   readonly sha256: string;
-  /** A second index of wheels the lock was resolved against, or null for the default one alone. */
+  /** A second index of wheels the lock is resolved against, or null for the default one alone. */
   readonly index: string | null;
 }
 
+/** What is built on one platform: its interpreter and its locks, with and without an NVIDIA GPU. */
 export interface PlatformEntry {
   readonly interpreter: Archive;
   readonly locks: { readonly default: Lock; readonly cuda: Lock | null };
 }
 
+/** The environments the app builds, by platform. */
 export interface Manifest {
   /** Names the folder an environment is built in; a change of it has every installation build anew. */
   readonly version: string;
-  /** Whether the archives are in the bucket. Until they are, no environment can be built. */
+  /** Whether the archives are in the bucket; no environment can be built while they are not. */
   readonly published: boolean;
   /** By `<platform>-<arch>`, as Node names them. */
   readonly platforms: Readonly<Record<string, PlatformEntry>>;
@@ -41,6 +45,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 const ARCHIVE_NAME = /^cpython-(\d+)\.(\d+)\.(\d+)\+(\d+)-(aarch64|x86_64)-[a-z]+-(darwin|linux|windows)(?:-[a-z]+)?-install_only\.tar\.gz$/;
 
+/** Whether a value names a version: one path segment of plain characters. */
 export function isVersion(value: unknown): value is string {
   return typeof value === "string" && VERSION.test(value) && !value.includes("..");
 }
@@ -117,6 +122,7 @@ export function parseManifest(raw: unknown): Manifest | null {
   return { version: raw["version"], published: raw["published"], platforms };
 }
 
+/** What {@link planOf} answers: the build of a machine, or why it has none. */
 export type Plan =
   | { readonly kind: "build"; readonly version: string; readonly interpreter: Archive; readonly lock: Lock }
   | { readonly kind: "unavailable"; readonly reason: "unpublished" | "unsupported" };

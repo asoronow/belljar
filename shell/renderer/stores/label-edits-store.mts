@@ -71,6 +71,7 @@ export interface LabelEditsState {
   show(target: EditTarget | null): void;
   /** Take up a tool, or put down the one in hand. */
   choose(tool: EditTool): void;
+  /** Start or stop taking the region for a repainting from the next click. */
   togglePicking(): void;
   /** Take what was written where the region is chosen. */
   nameRegion(text: string): void;
@@ -98,6 +99,7 @@ export interface LabelEditsState {
   undo(): void;
   /** Go back to the edits as they were saved. */
   revert(): void;
+  /** Take one edit away, by its place among the edits on screen. */
   remove(index: number): void;
   /** Save the edits; whether they were saved. */
   save(): Promise<boolean>;

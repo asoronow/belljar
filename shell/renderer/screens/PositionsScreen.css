@@ -212,7 +212,6 @@
   color: var(--cream);
 }
 
-/* The viewer fills the element it is put in. */
 .position-pane__viewer {
   flex: 1 1 auto;
   display: flex;

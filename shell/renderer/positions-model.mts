@@ -38,7 +38,7 @@ export interface Position {
   readonly edited: boolean;
   /** Whether a review accepted the position, as estimated or as corrected. */
   readonly accepted: boolean;
-  /** Whether a painted mask was saved for the section when the positions were read. */
+  /** Whether the section had a saved painted mask at the time the positions are of. */
   readonly masked: boolean;
 }
 
@@ -171,14 +171,14 @@ function same(one: Position, other: Position): boolean {
   );
 }
 
-/** Whether a section stands otherwise than it was last saved. */
+/** Whether a section stands otherwise than as last saved. */
 export function isChanged(saved: Positions, now: Positions, index: number): boolean {
   const before = saved.sections[index];
   const after = now.sections[index];
   return before !== undefined && after !== undefined && !same(before, after);
 }
 
-/** Whether any section stands otherwise than it was last saved. */
+/** Whether any section stands otherwise than as last saved. */
 export function isDirty(saved: Positions, now: Positions): boolean {
   return now.sections.some((_position, index) => isChanged(saved, now, index));
 }
@@ -186,7 +186,7 @@ export function isDirty(saved: Positions, now: Positions): boolean {
 const ESTIMATED: Mark = { tone: "plain", icon: "ring", word: "ESTIMATED" };
 const ACCEPTED: Mark = { tone: "good", icon: "check", word: "ACCEPTED" };
 const EDITED: Mark = { tone: "good", icon: "check", word: "EDITED" };
-/** The mark of what was changed on screen and waits to be saved. */
+/** The mark of a change on screen that waits to be saved. */
 export const UNSAVED: Mark = { tone: "warn", icon: "half", word: "UNSAVED" };
 
 /** The mark of a section in the list: how its position came about, or that it waits to be saved. */
@@ -201,16 +201,17 @@ export function positionMark(saved: Positions, now: Positions, index: number): M
   return position?.accepted === true ? ACCEPTED : ESTIMATED;
 }
 
-/** Whether a section has yet to be accepted as it stands: it never was, or it was changed since. */
+/** Whether a section has yet to be accepted as it stands: never accepted, or changed since. */
 export function isUnaccepted(saved: Positions, now: Positions, index: number): boolean {
   return now.sections[index]?.accepted === false || isChanged(saved, now, index);
 }
 
 /**
  * The params of `review.positions.set` that accept one section as it stands,
- * or every section when none is named. The server marks every section it is
- * sent as accepted, so beside those only the sections that were changed are
- * sent, which saves them.
+ * or every section when none is named.
+ *
+ * @remarks The server marks every section it is sent as accepted, so beside
+ * those only the changed sections are sent, which saves them.
  */
 export function acceptParams(folder: string, saved: Positions, now: Positions, index: number | null): Record<string, unknown> {
   return {
@@ -228,7 +229,7 @@ export function acceptParams(folder: string, saved: Positions, now: Positions, i
   };
 }
 
-/** The section to show after one was accepted: the next that is not, going round, or the same when all are. */
+/** The section to show after accepting one: the next that is not accepted, going round, or the same when all are. */
 export function nextUnaccepted(positions: Positions, from: number): number {
   const count = positions.sections.length;
   for (let step = 1; step < count; step++) {

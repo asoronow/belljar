@@ -48,7 +48,9 @@ export interface SectionViewState {
   open(folder: string, stem: string): Promise<void>;
   /** Leave the section: answers still on their way are not taken. A build goes on. */
   close(): void;
+  /** Show the other image of the section, with the channels as they stood for it. */
   showImage(image: SectionImage): void;
+  /** Change the setting of one channel of the image shown. */
   changeChannel(index: number, changed: Partial<ChannelSetting>): void;
   /** Build the tiles of the section, or follow the build of them that is under way. */
   build(): void;

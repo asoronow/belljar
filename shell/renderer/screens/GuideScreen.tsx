@@ -79,7 +79,7 @@ export function GuideScreen(): ReactElement {
     if (shownSlug === target.page.slug) {
       return undefined;
     }
-    // A page asked for earlier can arrive after a newer one; only the newest is shown.
+    // Pages can arrive out of the order they are asked for in; only the newest is shown.
     let current = true;
     void loadPage(target.page).then((html) => {
       if (current) {
@@ -107,7 +107,7 @@ export function GuideScreen(): ReactElement {
       anchored.focus();
     } else {
       main.current?.scrollTo(0, 0);
-      // A link of the page that was followed is gone with that page.
+      // A followed link leaves with its page, and the focus with it.
       focusIfLost(heading);
     }
   }, [at, failed]);

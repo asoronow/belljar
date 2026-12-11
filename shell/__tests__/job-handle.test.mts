@@ -16,7 +16,7 @@ test("each run is told its own progress and stopped by its own handle, through t
   const jobs: HeldJob[] = [];
   const sent: CallOptions[] = [];
   const server = targets();
-  // The recorded server holds each job until the test ends it, and keeps what it was asked with.
+  // The recorded server holds each job until the test ends it, and keeps the options of each request.
   server.request = (method, params, options) => {
     server.calls.push([method, params]);
     const job = heldJob();

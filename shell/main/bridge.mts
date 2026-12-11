@@ -33,11 +33,13 @@ export interface BridgeRequest {
 
 /** What the bridge reaches: the server, the window and the parts of the main process. */
 export interface BridgeTargets {
+  /** Send a request to the server and answer with its id at once. */
   request(method: ServerMethod, params: Params | undefined, options: CallOptions): BridgeRequest;
   /** Ask the server to stop the job of a request. */
   cancel(id: RequestId): Promise<unknown>;
   /** Send one report of a run to the window. */
   report(frame: ProgressFrame): void;
+  /** Stop the server and start it again. */
   restartServer(): void;
   /** Let the user choose a folder, or the one file of a purpose that is a file; null when they chose none. */
   chooseFolder(purpose: FolderPurpose): Promise<string | null>;
@@ -54,16 +56,21 @@ export interface BridgeTargets {
 
 /** What the bridge asks of the updater. */
 export interface UpdatesTarget {
+  /** Whether a newer version is known of. */
   status(): UpdateStatus;
+  /** Look for a newer version, then answer as `status` does. */
   check(): Promise<UpdateStatus>;
+  /** Restart into the update that is ready, or open where a newer version is downloaded. */
   apply(): void;
 }
 
 /** What the bridge asks of the Python environment the app builds. */
 export interface EnvironmentTarget {
+  /** How the environment stands. */
   status(): Promise<EnvironmentStatus>;
   /** Build it, telling how far the build is, and answer with how it stands once the build has ended. */
   build(onProgress: (progress: JobProgress) => void): Promise<EnvironmentStatus>;
+  /** Stop the build that runs. */
   stop(): void;
 }
 
@@ -146,7 +153,7 @@ export interface Bridge {
   run(token: unknown, method: unknown, params: unknown): Promise<InvokeOutcome>;
   /** Ask for the run of a token to be stopped; a token of no run is passed over. */
   cancel(token: unknown): Promise<void>;
-  /** Whether a folder is one the user chose in this window, or one of a project it was shown. */
+  /** Whether a folder is one the user chose in this window, or one of a project the server listed to it. */
   knowsFolder(folder: string): boolean;
 }
 
@@ -176,7 +183,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
       }
     }
     // The server answers with the folder as it keeps it, which can be spelled otherwise
-    // than the one that was chosen.
+    // than the one the user chose.
     const answered = method === "project.create" || method === "project.import_legacy" || method === "project.open";
     const folder = answered ? folderOf(result) : null;
     if (folder !== null) {
@@ -223,7 +230,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
       return "project names the project the step is run in";
     }
     if (strangeFolder(params)) {
-      // A window opened straight at a project names its folder before any was listed.
+      // A window opened straight at a project names its folder before any is listed.
       await askServer("projects.recent", undefined);
     }
     return strangeFolder(params) ? UNKNOWN_FOLDER : null;
@@ -329,7 +336,7 @@ export function createBridge(targets: BridgeTargets): Bridge {
     if ("build" in run) {
       targets.environment?.stop();
     } else if (run.request !== null) {
-      // The job answers its own request once it stopped; whether the server took the
+      // The job answers its own request once it has stopped; whether the server took the
       // cancelling is told there, so a cancel that fails is no failure of its own.
       await targets.cancel(run.request).catch(() => undefined);
     }

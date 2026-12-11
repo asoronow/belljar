@@ -21,13 +21,14 @@ export function problemOf(status: unknown): string | null {
   return (typeof status === "string" ? PROBLEM_SENTENCES[status] : undefined) ?? UNKNOWN_PROBLEM;
 }
 
+/** The settings the Defaults panel shows, as the server holds them. */
 export interface Defaults {
   /** What is wrong with the file of the settings, as the window words it; null when nothing is. */
   readonly problem: string | null;
   /** The value in force and the default of each field shown, by its key. */
   readonly values: Readonly<Record<string, FieldValue>>;
   readonly defaults: Readonly<Record<string, FieldValue>>;
-  /** The keys of the fields the user set, which no longer follow their defaults. */
+  /** The keys of the fields the user set, which do not follow their defaults. */
   readonly kept: readonly string[];
 }
 
@@ -107,6 +108,7 @@ export function entryText(value: number): string {
   return String(value);
 }
 
+/** What a typed number comes to: the number, or what is wrong with it. */
 export type Entry = { readonly ok: true; readonly value: number } | { readonly ok: false; readonly problem: string };
 
 function boundsText(field: NumberField): string {
@@ -114,7 +116,7 @@ function boundsText(field: NumberField): string {
   return field.most === null ? `${kind}, ${String(field.least)} or more` : `${kind} from ${String(field.least)} to ${String(field.most)}`;
 }
 
-/** Read what was typed into a field, by the bounds of the field. A comma is read as the decimal point. */
+/** Read the text typed into a field, by the bounds of the field. A comma is read as the decimal point. */
 export function readEntry(field: NumberField, text: string): Entry {
   const trimmed = text.trim().replace(",", ".");
   const value = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed) ? Number(trimmed) : Number.NaN;
@@ -136,6 +138,7 @@ export function resetParams(key: string): { keys: string[] } {
   return { keys: [key] };
 }
 
+/** A refusal of `settings.set`, sorted by the fields it names. */
 export interface Refusal {
   /** What the server said of each field it named, by the key of the field. */
   readonly byField: Readonly<Record<string, string>>;
@@ -167,7 +170,9 @@ export function readRefusal(message: string, keys: readonly string[]): Refusal {
   return { byField, rest: rest.join("; ") };
 }
 
+/** Said beside a field whose value the server refused without a reason of its own. */
 export const NOT_TAKEN = "Not a value this setting takes";
+/** Said beside a field whose change failed for a reason that is not of the field. */
 export const NOT_SAVED = "Not saved";
 const INVALID_PARAMS = -32602;
 

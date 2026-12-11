@@ -16,6 +16,7 @@ export interface ButtonProps {
   readonly size?: "small";
   /** Where the button leads; given, it is a link drawn as a button. */
   readonly href?: string;
+  /** Called when the button is pressed; a link takes none. */
   readonly onPress?: () => void;
   readonly disabled?: boolean;
   /** The name read out in place of the label, for a label that needs its row to be understood. */

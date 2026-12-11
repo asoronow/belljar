@@ -70,6 +70,7 @@ export interface SetupStoreState {
   tick(): void;
   /** Take the one thing the row of an atlas offers. */
   atlasAction(range: AgeRange, action: RowAction): void;
+  /** Ask the main process to start the server again. */
   restartServer(): void;
 }
 
@@ -385,7 +386,7 @@ export function createSetupStore(shell: ShellApi, options: SetupOptions = {}): S
 }
 
 /**
- * Keep the frame told of what the setup finds, from now on: the one-word
+ * Keep the frame told of what the setup finds from the call onward: the one-word
  * state of the system, and whether the app lacks something it needs to run.
  * The store is told the time each second, by which what runs is seen to move
  * or to have stalled.

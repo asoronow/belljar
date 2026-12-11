@@ -11,6 +11,7 @@ import { isTileUrl, parseTileUrl, tileFile } from "./tiles.mjs";
  * files of the window.
  */
 
+/** What the handler of the scheme serves from. */
 export interface ServeOptions {
   /** The folder the files of the window are in. */
   readonly rendererRoot: string;

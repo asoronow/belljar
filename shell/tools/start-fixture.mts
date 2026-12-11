@@ -2,17 +2,12 @@
  * Open the window on the real server with a home and projects of their own,
  * to check a screen by hand: `npm run start:fixture`.
  *
- * A scratch folder is made in the system's temporary directory. It holds the
- * home the server runs in, so the settings, the recent projects, the models
- * and the atlases of the user are neither read nor written, and three small
- * synthetic projects listed as recent: `created` (stacks, nothing done),
- * `estimated` (every section has a position to review) and `aligned`
- * (every section but the last has labels to review). No model and no atlas
- * is in that home, so the steps that load one answer that it is not ready.
- *
- * The server is run with the interpreter `BELLJAR_PYTHON` names, or else a
- * `python3` or `python` on the path that can import it. The scratch folder is printed, and
- * removed when the window is closed; `--keep` leaves it in place.
+ * A scratch folder in the system's temporary directory holds the home the
+ * server runs in, so nothing of the user's is read or written, and three
+ * small synthetic projects listed as recent: `created`, `estimated` and
+ * `aligned`. That home has no model and no atlas, so the steps that load one
+ * answer that it is not ready. The scratch folder is printed, and removed
+ * when the window is closed unless `--keep` is given.
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";

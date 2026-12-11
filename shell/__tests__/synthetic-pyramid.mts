@@ -2,6 +2,7 @@
 // PNG tiles. The contract of the tiles holds the meta to what the real builder writes.
 import { crc32, deflateSync } from "node:zlib";
 
+/** The size and channels of a made-up section; tiles are 512 pixels unless `tileSize` says otherwise. */
 export interface SyntheticSection {
   readonly width: number;
   readonly height: number;
@@ -9,6 +10,7 @@ export interface SyntheticSection {
   readonly tileSize?: number;
 }
 
+/** The size of one level of a pyramid, in pixels. */
 export interface LevelSize {
   readonly width: number;
   readonly height: number;
@@ -50,6 +52,7 @@ export function levelSizes(width: number, height: number, tileSize: number): Lev
   return levels;
 }
 
+/** The `meta.json` the server writes for the tiles of a section read from `source`. */
 export function syntheticMeta(section: SyntheticSection, source: string): Record<string, unknown> {
   const tileSize = section.tileSize ?? 512;
   return {

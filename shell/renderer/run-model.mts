@@ -7,6 +7,7 @@ import { isSettingsStep, type SettingsStep } from "./step-settings-model.mjs";
 
 /** The steps the window runs, in the order they are run. */
 export const RUN_STEPS = ["max_projection", "sharpen", "estimate", "align", "detect", "count"] as const;
+/** A step the window runs. */
 export type RunStep = (typeof RUN_STEPS)[number];
 
 /** The method of the server that runs a step. */
@@ -14,6 +15,7 @@ export function stepMethod(step: RunStep): StepMethod {
   return `pipeline.${step}`;
 }
 
+/** How a row of the steps stands. */
 export type RowState = "done" | "ready" | "optional" | "needs" | "queued" | "running" | "failed" | "locked" | "absent";
 
 /** The images of a section a step works on. */
@@ -21,6 +23,7 @@ export type StepImage = "alignment" | "detection";
 
 const NO_DETECTION_IMAGES = "No detection images";
 
+/** What a row of the steps offers: a step to run, or a screen to open. */
 export type RowAction =
   | { readonly kind: "run"; readonly step: RunStep }
   | { readonly kind: "link"; readonly href: string };
@@ -42,7 +45,7 @@ export interface StepRow {
   readonly review: string | null;
 }
 
-/** How far a run is, as its reports told it. */
+/** How far a run is, as its reports tell it. */
 export interface Reported {
   /** False while the step waits behind another job of the server. */
   readonly started: boolean;
@@ -51,11 +54,11 @@ export interface Reported {
   readonly section: string | null;
   /** What the work of the section is at, as the server tells it; null where it tells none. */
   readonly stage: string | null;
-  /** When the section the step is at was begun, by the clock of the window. */
+  /** When the step began the section it is at, by the clock of the window. */
   readonly since: number;
 }
 
-/** A step the window asked for and that is not answered yet. */
+/** A step the window has asked for and that is not answered yet. */
 export interface Running extends Reported {
   readonly step: RunStep;
 }
@@ -79,6 +82,7 @@ export function lastRun(step: RunStep, result: unknown): LastRun {
   return { step, done: of("sections_done"), skipped: of("sections_skipped") };
 }
 
+/** A section a run failed for, with the reason. */
 export interface FailedSection {
   readonly section: string;
   readonly error: string;
@@ -124,10 +128,12 @@ function isRunStep(key: string): key is RunStep {
   return RUN_STEPS.some((step) => step === key);
 }
 
+/** The name of a step as its row reads. */
 export function stepLabel(step: RunStep): string {
   return ROWS.find((row) => row.key === step)?.label ?? step;
 }
 
+/** The hash of the review of the positions of a project. */
 export function positionsHash(folder: string): string {
   return `#positions/${encodeURIComponent(folder)}`;
 }
@@ -138,16 +144,20 @@ function reviewText(review: ReviewCount): string {
 }
 
 /**
- * The rows of the steps of a project. A row is locked while a step it reads
- * from is done for no section, and a step that reads images of which some are
- * stacks while a stack is not projected. While a step runs no other can be started, so
- * no row offers to, nor to change settings. A step that has settings offers them unless
- * the project has no images for it, and the detect step leads to its detections once a
- * section has some. A max projection that applies to no section has no row;
- * a step that needs detection images tells that the project has none. A review
- * needs the user from the moment it has a section to show until every one of
- * them was accepted or flagged; that of the positions no longer once every
- * section it shows is aligned.
+ * The rows of the steps of a project.
+ *
+ * @remarks A row is locked while a step it reads from is done for no section,
+ * and a step that reads images of which some are stacks while a stack is not
+ * projected. While a step runs no row offers to run another or to change
+ * settings. A max projection that applies to no section has no row; a step
+ * that needs detection images tells that the project has none. A review needs
+ * the user from its first section to show until every one of them is accepted
+ * or flagged; that of the positions only until every section it shows is
+ * aligned.
+ *
+ * @param running - The step under way in the project; null when none is.
+ * @param last - What the step run last did, which its row tells.
+ * @param stacks - The images of the project of which some are stacks.
  */
 export function rowsOf(
   folder: string,
@@ -185,7 +195,7 @@ export function rowsOf(
         return row("locked", "", null);
       }
       const reviewed = review.total > 0 && review.accepted + review.flagged >= review.total;
-      // A position that was aligned by has nothing left to wait for.
+      // A position the align step has used has nothing left to wait for.
       const passed = spec.kind === "positions" && review.total > 0 && (counts.get("align")?.done ?? 0) >= review.total;
       return row(reviewed ? "done" : passed ? "ready" : "needs", reviewText(review), { kind: "link", href });
     }
@@ -229,9 +239,9 @@ export function nextRow(rows: readonly StepRow[], settled: ReadonlySet<RunStep>)
 }
 
 /**
- * A run after a report of the server: the first report says it was taken
- * up, one that names another section or count says that section was begun,
- * and one that names the same tells the stage its work is at.
+ * A run after a report of the server: the first report says the server took
+ * it up, one that names another section or count begins that section, and one
+ * that names the same tells the stage its work is at.
  */
 export function runAfter<R extends Reported>(running: R, progress: JobProgress, now: number): R {
   if (progress.started) {
@@ -275,6 +285,7 @@ export function runDetail(running: Running, now: number): string {
   return running.stage === null ? elapsed : `${running.stage} · ${elapsed}`;
 }
 
+/** The share of the sections a run is through, from 0 to 1; null while it cannot be told. */
 export function runFraction(running: Running): number | null {
   return running.started && running.total > 0 ? Math.min(1, running.current / running.total) : null;
 }
@@ -307,6 +318,7 @@ export function runError(result: unknown): string | null {
   return typeof first === "string" && first !== "" ? first : "The step could not run";
 }
 
+/** How many sections failed, in words. */
 export function failedText(count: number): string {
   return `${String(count)} ${count === 1 ? "section" : "sections"} failed`;
 }

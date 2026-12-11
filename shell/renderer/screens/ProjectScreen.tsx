@@ -91,7 +91,7 @@ function StepBanner({ rows, runs, lacking, due, onRun, onCancel }: StepBannerPro
       </Banner>
     );
   }
-  // A step that ran to its end and has sections to do again since is no longer passed over.
+  // A step that ran to its end counts as settled only while it has no sections to do again.
   const next = nextRow(rows, new Set([...runs.settled].filter((step) => (due.get(step)?.size ?? 0) === 0)));
   if (next === null || next.action === null) {
     return null;
@@ -147,7 +147,7 @@ function usePreparing(keeper: ProjectScreenProps["keeper"], folder: string): str
 }
 
 /**
- * One project: its name, what was said of its images, how far each step is
+ * One project: its name, what its images are, how far each step is
  * with the one thing to do next, and its sections.
  */
 export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElement {
@@ -184,7 +184,7 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
   }, [status?.name, folder, keeper]);
   useReloadWithRun(runs, folder, openProject);
   useEffect(() => {
-    // The button that started or stopped a run goes with the banner it stood in.
+    // The button that starts or stops a run leaves with its banner, and the focus with it.
     focusIfLost(heading);
   }, [runs.running?.id]);
 

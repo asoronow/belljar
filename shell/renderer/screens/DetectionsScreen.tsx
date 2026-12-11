@@ -120,7 +120,7 @@ interface StepButtonProps {
  * A button of the stage bar that moves to the section before or after.
  *
  * @remarks At either end it is told as disabled and not made so: a button
- * that led to the last section keeps the focus it was pressed with.
+ * that leads to the last section keeps the focus when it gets there.
  */
 function StepButton({ children, end, onPress }: StepButtonProps): ReactElement {
   return (
@@ -237,7 +237,7 @@ export function DetectionsReview({ folder, store, shell }: DetectionsReviewProps
   }, [viewing, step]);
 
   useEffect(() => {
-    // The button that built the tiles goes with the banner it stood in.
+    // The button that builds the tiles leaves with its banner, and the focus with it.
     focusIfLost(heading);
   }, [lacking]);
 
@@ -290,7 +290,7 @@ export interface DetectionsScreenProps {
 /**
  * The Review detections screen of one project.
  *
- * @remarks The store of the review is made for the visit: what was read of
+ * @remarks The store of the review is made for the visit: what it holds of
  * the project is let go when the screen is left.
  */
 export function DetectionsScreen({ folder, keeper }: DetectionsScreenProps): ReactElement {

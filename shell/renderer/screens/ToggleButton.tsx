@@ -9,6 +9,7 @@ export interface ToggleButtonProps {
   /** Whether what the button stands for is on. */
   readonly pressed: boolean;
   readonly children: string;
+  /** Called when the button is pressed; the caller turns what it stands for on or off. */
   readonly onPress: () => void;
   readonly disabled?: boolean;
   /** What the button does, in one line, told beside it while the pointer rests on it or it has the focus. */

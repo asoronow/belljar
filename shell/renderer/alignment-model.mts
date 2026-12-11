@@ -4,6 +4,7 @@ import { isRegion, type Region } from "./positions-model.mjs";
 import type { Mark } from "./setup-model.mjs";
 import type { Point } from "./viewer-model.mjs";
 
+/** What the review says of the alignment of a section. */
 export type Verdict = "accepted" | "flagged";
 
 /** One section as the review of the alignment shows it. */
@@ -12,12 +13,13 @@ export interface ReviewSection {
   /** Whether the align step has run for it; a section that is not aligned has nothing to review. */
   readonly aligned: boolean;
   readonly review: Verdict | null;
-  /** Whether what it was aligned by has changed since, its position among it: the alignment shown is of before. */
+  /** Whether the align step has to run for it again, as after a change of its position: the alignment shown is of before. */
   readonly stale?: boolean;
   /** What of its atlas slice the section shows. */
   readonly region: Region;
 }
 
+/** How a section stands in the review of the alignment. */
 export type ReviewState = Verdict | "aligned" | "waiting" | "stale";
 
 const MARKS: Readonly<Record<ReviewState, Mark>> = {
@@ -28,6 +30,7 @@ const MARKS: Readonly<Record<ReviewState, Mark>> = {
   stale: { tone: "warn", icon: "alert", word: "OUT OF DATE" },
 };
 
+/** How a section stands: not aligned, aligned before a change, or with what the review says of it. */
 export function reviewState(section: ReviewSection): ReviewState {
   if (!section.aligned) {
     return "waiting";
@@ -46,9 +49,11 @@ export function withStale(sections: readonly ReviewSection[], status: unknown): 
 }
 
 /**
- * What aligning one section again asks of the server: the step for that
- * section alone, made though it stands, and then, as a change of the review, what was said of it
- * taken away, since the alignment it was said of is no more.
+ * What aligning one section again asks of the server.
+ *
+ * @returns `run`, the params of the step for that section alone, forced; and
+ * `clear`, the change of the review that takes its verdict away, since the
+ * alignment the verdict is of is gone.
  */
 export function alignAgain(folder: string, stem: string): { readonly run: Params; readonly clear: Readonly<Record<string, null>> } {
   return {
@@ -57,6 +62,7 @@ export function alignAgain(folder: string, stem: string): { readonly run: Params
   };
 }
 
+/** The status mark of a section in the row of the review. */
 export function reviewMark(section: ReviewSection): Mark {
   return MARKS[reviewState(section)];
 }
@@ -85,6 +91,7 @@ export function parseReview(result: unknown): readonly ReviewSection[] | null {
 
 const ALIGNMENT_HASH = "#alignment/";
 
+/** The hash of the review of the alignment of a project. */
 export function alignmentHash(folder: string): string {
   return `${ALIGNMENT_HASH}${encodeURIComponent(folder)}`;
 }
@@ -101,7 +108,7 @@ export function folderOfAlignmentHash(hash: string): string | null {
   }
 }
 
-/** What "Accept all" sends: every aligned section nothing was said of yet. A flagged one stays flagged. */
+/** What "Accept all" sends: every aligned section without a verdict. A flagged one stays flagged. */
 export function acceptAll(sections: readonly ReviewSection[]): Readonly<Record<string, Verdict>> {
   return Object.fromEntries(
     sections.filter((section) => section.aligned && section.review === null).map((section) => [section.stem, "accepted"]),
@@ -109,9 +116,9 @@ export function acceptAll(sections: readonly ReviewSection[]): Readonly<Record<s
 }
 
 /**
- * The section to show next: the first aligned one after `from` that nothing
- * was said of, going round; `from` itself when there is no other, and the
- * first aligned one when `from` names none.
+ * The section to show next: the first aligned one after `from` without a
+ * verdict, going round; `from` itself when there is no other, and the first
+ * aligned one when `from` names none.
  */
 export function nextToReview(sections: readonly ReviewSection[], from: string | null): string | null {
   const at = sections.findIndex((section) => section.stem === from);
@@ -137,6 +144,7 @@ export function reviewDone(sections: readonly ReviewSection[]): boolean {
   return aligned.length > 0 && aligned.every((section) => section.review !== null);
 }
 
+/** How many of the aligned sections are accepted, and how many flagged. */
 export function reviewSummary(sections: readonly ReviewSection[]): string {
   const aligned = sections.filter((section) => section.aligned);
   const count = (verdict: Verdict): number => aligned.filter((section) => section.review === verdict).length;
@@ -147,7 +155,7 @@ export function reviewSummary(sections: readonly ReviewSection[]): string {
   return parts.join(" · ");
 }
 
-/** The outlines of the labels of a section, and the size of the labels they were drawn from. */
+/** The outlines of the labels of a section, and the size of the labels they are drawn from. */
 export interface Outlines extends Size {
   readonly labels: Size;
   /** A PNG of the size of the outlines, in base64. */
@@ -158,6 +166,7 @@ function side(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
 }
 
+/** The outlines from the answer of the server; null when it is no such answer. */
 export function parseOutlines(result: unknown): Outlines | null {
   if (!isRecord(result) || typeof result["outlines_png"] !== "string") {
     return null;
@@ -205,6 +214,7 @@ export function regionId(result: unknown): number | null {
   return typeof id === "number" && id > 0 ? id : null;
 }
 
+/** The opacity a slider value of 0 to 100 stands for, from 0 to 1; opaque when the value is no number. */
 export function opacityOf(percent: string): number {
   const value = Number(percent);
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value / 100)) : 1;

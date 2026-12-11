@@ -9,6 +9,7 @@ import "./Field.css";
 export interface CheckboxProps {
   readonly label: string;
   readonly checked: boolean;
+  /** Called with the new state each time the user changes it. */
   onChange(checked: boolean): void;
   readonly disabled?: boolean;
   /** The id of what tells more of it, read out after its label. */

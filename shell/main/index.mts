@@ -78,9 +78,9 @@ interface EnvironmentWiring {
   readonly allowOverrides: boolean;
   /** The `uv` command the environment is built with. */
   readonly uv: string;
-  /** The folder the interpreter archive that came with the app is in. */
+  /** The folder the interpreter archive that ships with the app is in. */
   readonly bundledDir: string;
-  /** Start the server anew, from the environment that is current now. */
+  /** Start the server anew, from the environment that is current. */
   restartServer(): Promise<void>;
 }
 
@@ -118,7 +118,7 @@ function environmentOf(wiring: EnvironmentWiring): EnvironmentTarget | null {
     uv: wiring.uv,
     hasNvidia: () => hasNvidia(process.platform, process.env),
   });
-  // A build asked for while one runs is that one, and is told of it from then on.
+  // A build asked for while one runs is that one, and is told of its progress.
   const following = new Set<(progress: JobProgress) => void>();
   return {
     status: () => bootstrap.status(),

@@ -12,7 +12,7 @@ const SPACING_TAKES = `${String(SPACING[0])} to ${String(SPACING[1])}, or empty 
 /** The props of {@link PredictionDialog}. */
 export interface PredictionDialogProps {
   readonly open: boolean;
-  /** Called when the dialog asks to be closed, and once it did what was asked of it. */
+  /** Called when the dialog asks to be closed, and once its prediction is done. */
   onClose(): void;
 }
 

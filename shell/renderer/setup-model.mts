@@ -1,10 +1,14 @@
 import { type BuildStage, type EnvironmentStatus, type InvokeOutcome, isRecord, type ServerStatus } from "../api.mjs";
 
+/** The colour a status is shown in, by what it means. */
 export type Tone = "good" | "warn" | "fail" | "run" | "plain";
+/** The icons a status mark is drawn with. */
 export type IconName = "check" | "cross" | "alert" | "busy" | "lock" | "plus" | "ring" | "half";
 
+/** The two sets of files the app downloads. */
 export type FileGroup = "models" | "atlas";
 
+/** One downloaded file as the Setup screen lists it. */
 export interface FileRow {
   readonly key: string;
   readonly label: string;
@@ -12,14 +16,16 @@ export interface FileRow {
   readonly sizeBytes: number | null;
 }
 
+/** What `system.status` tells of the machine. */
 export interface SystemInfo {
   readonly gpu: boolean;
   readonly freeBytes: number | null;
 }
 
-/** What is known of the machine: null until it has been asked, "unknown" when asking failed. */
+/** What is known of the machine: null until it is asked, "unknown" when asking failed. */
 export type SystemKnowledge = SystemInfo | "unknown" | null;
 
+/** A fetch of files under way. */
 export interface Activity {
   readonly group: FileGroup;
   /** Whether the server reported on the fetch: until then the request may wait behind another job. */
@@ -30,9 +36,10 @@ export interface Activity {
 
 /** The parts of a setup, in the order they are done. */
 export const PARTS = ["environment", "atlas", "models"] as const;
+/** A part of a setup. */
 export type Part = (typeof PARTS)[number];
 
-/** How far a build of the environment is, as its last report told. */
+/** How far a build of the environment is, as its last report tells. */
 export interface BuildProgress {
   readonly stage: BuildStage;
   /** The share of the whole build done, from 0 to 1. */
@@ -42,13 +49,14 @@ export interface BuildProgress {
 /** How long what runs may tell nothing before it is taken to have stalled. */
 export const STALL_MS = 180_000;
 
+/** Everything the Setup screen is worked out from. */
 export interface SetupState {
   readonly server: ServerStatus;
-  /** How the environment the app builds stands; null until it has been asked. */
+  /** How the environment the app builds stands; null until it is asked. */
   readonly environment: EnvironmentStatus | null;
   /** What the build that runs last reported; null until it has. */
   readonly build: BuildProgress | null;
-  /** Whether what runs was asked to stop. */
+  /** Whether the user asked what runs to stop. */
   readonly stopping: boolean;
   /** The parts the setup that runs set out to do; null while none runs. */
   readonly run: readonly Part[] | null;
@@ -61,12 +69,13 @@ export interface SetupState {
   readonly atlas: readonly FileRow[] | null;
   readonly system: SystemKnowledge;
   readonly activity: Activity | null;
-  /** Whether the files were asked for and their fetch waits for another download to end. */
+  /** Whether the files are asked for and their fetch waits for another download to end. */
   readonly fetchQueued: boolean;
   /** Whether the last attempt to fetch the files left some of them missing. */
   readonly fetchFailed: boolean;
 }
 
+/** The state before anything is known. */
 export const INITIAL_SETUP: SetupState = {
   server: "starting",
   environment: null,
@@ -84,12 +93,14 @@ export const INITIAL_SETUP: SetupState = {
   fetchFailed: false,
 };
 
+/** A fixed status mark: a tone, an icon and one word in capitals. */
 export interface Mark {
   readonly tone: Tone;
   readonly icon: IconName;
   readonly word: string;
 }
 
+/** One tile of the Setup screen: a label over a value. */
 export interface Tile {
   readonly label: string;
   readonly value: string;
@@ -97,15 +108,17 @@ export interface Tile {
   readonly tone: Tone;
 }
 
+/** What the action of the banner does. */
 export type BannerAction = "setup" | "restart";
 
+/** The one banner of the Setup screen. */
 export type Banner =
   | {
       readonly kind: "action";
       readonly text: string;
       readonly action: BannerAction;
       readonly label: string;
-      /** Whether the action was taken and waits its turn: it is shown and cannot be taken again. */
+      /** Whether the action is taken and waits its turn: it is shown and cannot be taken again. */
       readonly waiting: boolean;
     }
   | {
@@ -115,13 +128,14 @@ export type Banner =
       /** How far the stage is by what it counts, or how long it has run when it counts nothing. */
       readonly detail: string;
       readonly fraction: number | null;
-      /** Whether what runs can be stopped from the banner: "stopping" once that was asked. */
+      /** Whether what runs can be stopped from the banner: "stopping" once that is asked. */
       readonly cancel: "offered" | "stopping" | null;
     }
   /** What runs has told nothing for too long: it can be started again, or stopped. */
   | { readonly kind: "stalled"; readonly text: string }
   | { readonly kind: "note"; readonly text: string };
 
+/** What the Setup screen shows. */
 export interface SetupView {
   readonly banner: Banner | null;
   /** Whether the app lacks something it needs to run; null while that is being found out. */
@@ -195,7 +209,7 @@ export function parseSystem(result: unknown): SystemInfo | null {
 
 /**
  * What an answer to `system.status` leaves known. A failed or unreadable
- * answer leaves what was known before, and "unknown" when that was nothing.
+ * answer leaves `before`, and "unknown" when that is nothing.
  */
 export function systemAfter(outcome: InvokeOutcome, before: SystemKnowledge): SystemInfo | "unknown" {
   const told = outcome.ok ? parseSystem(outcome.result) : null;
@@ -227,6 +241,7 @@ export function formatBytes(bytes: number): string {
   return `${String(rounded)} ${unit}`;
 }
 
+/** The share `current` is of `total`, from 0 to 1; null when the two give none. */
 export function fractionOf(current: number, total: number): number | null {
   if (!(total > 0) || !(current >= 0)) {
     return null;
@@ -234,6 +249,7 @@ export function fractionOf(current: number, total: number): number | null {
   return Math.min(current / total, 1);
 }
 
+/** The files of a list that are not ready. */
 export function missingIn(rows: readonly FileRow[] | null): FileRow[] {
   return (rows ?? []).filter((row) => !row.ready);
 }
@@ -292,7 +308,7 @@ export function missingParts(state: SetupState): Part[] | null {
   return PARTS.filter((part) => part !== "environment" && missingIn(state[part]).length > 0);
 }
 
-/** The parts a setup asked for now would set out to do; none when nothing can be done yet. */
+/** The parts a setup started in this state sets out to do; none when nothing can be done yet. */
 export function planOf(state: SetupState): Part[] {
   const missing = missingParts(state) ?? [];
   // What the environment will find missing cannot be known before it runs: the whole of it is planned.

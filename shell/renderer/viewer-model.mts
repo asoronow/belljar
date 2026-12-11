@@ -1,24 +1,25 @@
-import type { Pyramid, Size } from "../shared/pyramid.mjs";
-
-export { parsePyramid, type Pyramid, type Size } from "../shared/pyramid.mjs";
-
 /**
- * What the image viewer works out without the page: how the pyramid of a
- * section is named to the library that draws it, how a view of ours and a
- * view of the library answer to each other, and how channels and overlays
- * are described.
+ * What the image viewer works out without the page.
  *
  * A section is kept as a pyramid of tiles. Level 0 is the full size and each
  * next level is half the one before, rounded up. Lengths named "section" are
  * in pixels of level 0; lengths named "screen" are in CSS pixels of the
  * viewer, from its top left corner.
+ *
+ * @module
  */
 
+import type { Pyramid, Size } from "../shared/pyramid.mjs";
+
+export { parsePyramid, type Pyramid, type Size } from "../shared/pyramid.mjs";
+
+/** A place, in pixels of the section or of the screen. */
 export interface Point {
   readonly x: number;
   readonly y: number;
 }
 
+/** A rectangle by its top left corner and its size. */
 export interface Rect extends Point, Size {}
 
 /** Where the viewer looks: the pixel of the section at its centre, and screen pixels per section pixel. */
@@ -28,6 +29,7 @@ export interface View {
   readonly scale: number;
 }
 
+/** A tile of a pyramid by its level, column and row. */
 export interface TileAddress {
   readonly level: number;
   readonly col: number;
@@ -41,6 +43,7 @@ export const MIN_SHARE = 0.23;
 
 /** What the pictures of the tiles kept may take, each of four bytes for a pixel. */
 export const KEPT_BYTES = 256 * 1024 * 1024;
+/** The fewest and the most pictures of tiles kept, whatever their size. */
 export const KEPT_TILES = [48, 1024] as const;
 
 /** How many pictures of tiles of a size are kept: what the bytes allow, and never too few to fill a large window. */
@@ -59,6 +62,7 @@ export function fitView(pyramid: Size, viewer: Size): View {
   return { centerX: pyramid.width / 2, centerY: pyramid.height / 2, scale: scale > 0 ? Math.min(scale, MAX_SCALE) : 1 };
 }
 
+/** The place of the section under a place of the screen. */
 export function toSection(view: View, viewer: Size, screen: Point): Point {
   return {
     x: view.centerX + (screen.x - viewer.width / 2) / view.scale,
@@ -66,6 +70,7 @@ export function toSection(view: View, viewer: Size, screen: Point): Point {
   };
 }
 
+/** The place of the screen a place of the section is shown at. */
 export function toScreen(view: View, viewer: Size, section: Point): Point {
   return {
     x: (section.x - view.centerX) * view.scale + viewer.width / 2,
@@ -84,10 +89,12 @@ export interface LibraryView {
   readonly zoom: number;
 }
 
+/** A view as the library holds it. */
 export function libraryView(view: View, pyramid: Size, viewer: Size): LibraryView {
   return { x: view.centerX / pyramid.width, y: view.centerY / pyramid.width, zoom: (view.scale * pyramid.width) / viewer.width };
 }
 
+/** The view that a view of the library stands for. */
 export function viewOfLibrary(held: LibraryView, pyramid: Size, viewer: Size): View {
   return { centerX: held.x * pyramid.width, centerY: held.y * pyramid.width, scale: (held.zoom * viewer.width) / pyramid.width };
 }
@@ -106,6 +113,7 @@ export interface SourceShape {
   readonly maxLevel: number;
 }
 
+/** The shape of a pyramid as the library is told it. */
 export function sourceShape(pyramid: Pyramid): SourceShape {
   return {
     width: pyramid.width,
@@ -118,7 +126,7 @@ export function sourceShape(pyramid: Pyramid): SourceShape {
 }
 
 /**
- * The tile of ours that the library asks for by its level, column and row,
+ * The tile of the pyramid that the library asks for by its level, column and row,
  * or null when the pyramid has no such tile.
  */
 export function tileOfLibrary(pyramid: Pyramid, libraryLevel: number, col: number, row: number): TileAddress | null {
@@ -140,6 +148,7 @@ export function tileSizeOf(pyramid: Pyramid, tile: TileAddress): Size {
   };
 }
 
+/** The name of a tile of a channel under the tiles of its section: `<channel>/<level>/<col>_<row>`. */
 export function tileKey(channel: number, tile: TileAddress): string {
   return `${String(channel)}/${String(tile.level)}/${String(tile.col)}_${String(tile.row)}`;
 }
@@ -161,11 +170,13 @@ export function tileUrl(base: string, key: string, revision: number, attempt = 0
 /** A colour as its share of red, green and blue, each from 0 to 1. */
 export type Tint = readonly [red: number, green: number, blue: number];
 
+/** A tint the viewer offers, by the name it is chosen by. */
 export interface NamedTint {
   readonly name: string;
   readonly tint: Tint;
 }
 
+/** The tints a channel can be given, in the order they are offered. */
 export const TINTS: readonly NamedTint[] = [
   { name: "Gray", tint: [1, 1, 1] },
   { name: "Blue", tint: [0.3, 0.55, 1] },
@@ -176,6 +187,7 @@ export const TINTS: readonly NamedTint[] = [
   { name: "Cyan", tint: [0.2, 0.95, 1] },
 ];
 
+/** How one channel of a section is shown. */
 export interface ChannelSetting {
   readonly visible: boolean;
   readonly tint: Tint;
@@ -194,11 +206,13 @@ export function defaultChannels(count: number): ChannelSetting[] {
   }));
 }
 
+/** A tint as a CSS colour. */
 export function tintCss(tint: Tint): string {
   const [red, green, blue] = tint.map((share) => String(Math.round(Math.min(1, Math.max(0, share)) * 255)));
   return `rgb(${red ?? "255"}, ${green ?? "255"}, ${blue ?? "255"})`;
 }
 
+/** The name of a tint, or "Custom" for one that is not offered. */
 export function tintName(tint: Tint): string {
   return TINTS.find((named) => named.tint.every((share, index) => share === tint[index]))?.name ?? "Custom";
 }
@@ -249,6 +263,7 @@ export function cssMatrix(affine: Affine): string {
   return `matrix(${affine.map((value) => String(Number(value.toFixed(6)))).join(", ")})`;
 }
 
+/** A scale as the percentage the viewer reads. */
 export function zoomText(scale: number): string {
   const percent = scale * 100;
   return `${percent >= 10 ? String(Math.round(percent)) : percent.toFixed(1)}%`;

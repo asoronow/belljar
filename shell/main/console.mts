@@ -89,7 +89,7 @@ export interface ConsoleOptions {
   readonly env: NodeJS.ProcessEnv;
   /** The directory that holds `python/` and `shell/`. */
   readonly appRoot: string;
-  /** How the server is run at the moment of asking. */
+  /** How the server is run when asked. */
   server(): ServerCommand;
   /** Told what the shell writes. */
   onData(data: string): void;
@@ -100,15 +100,19 @@ export interface ConsoleOptions {
 /**
  * The one shell of the console, in a pseudoterminal of the main process.
  *
- * @remarks At most one shell runs. One that was ended by `restart` or `kill`
- * is not reported as ended.
+ * @remarks At most one shell runs. One that `restart` or `kill` ends is not
+ * reported as ended.
  */
 export interface Console {
   /** Start the shell, or answer `running` when one runs. Nothing is started while the environment's interpreter is not there. */
   start(size: ConsoleSize | null): Promise<ConsoleState>;
+  /** Send what the user typed to the shell that runs. */
   write(data: string): void;
+  /** Tell the shell that runs the size of its terminal. */
   resize(size: ConsoleSize): void;
+  /** End the shell and start another. */
   restart(size: ConsoleSize | null): Promise<ConsoleState>;
+  /** End the shell without reporting it as ended. */
   kill(): void;
 }
 
@@ -168,7 +172,7 @@ export function createConsole(options: ConsoleOptions): Console {
     try {
       ended?.kill();
     } catch {
-      // The shell had ended already.
+      // The shell has ended already.
     }
   }
 

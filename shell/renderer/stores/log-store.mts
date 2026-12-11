@@ -22,6 +22,7 @@ export interface LogState {
    * anew from every server that starts, until what is returned is called.
    */
   follow(): Unsubscribe;
+  /** Choose which of the lines the view shows. */
   show(filter: LogFilter): void;
   /** Put every line taken on the clipboard, whatever the filter. */
   copy(): void;

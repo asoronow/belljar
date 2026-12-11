@@ -126,7 +126,7 @@ export function createProjectFormStore(shell: Pick<ShellApi, "invoke" | "run">, 
     /**
      * Ask what the edit in the form would make of the project: how its images would be
      * paired, and which steps would have to run again. `repaired` says the detection
-     * images are other ones, so that the pairing shown no longer holds.
+     * images are other ones, so that the pairing shown does not hold.
      */
     async function previewEdit(repaired: boolean): Promise<void> {
       const asking = ++previews;

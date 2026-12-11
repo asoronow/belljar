@@ -123,7 +123,7 @@ function held(): { shell: ShellApi; asked: string[]; answer(with_?: InvokeOutcom
       onLog: () => () => undefined,
     },
     async answer(instead) {
-      // The request is made a turn after what was asked before it was answered.
+      // A request reaches the shell some turns after the answer to the one before it.
       for (let turn = 0; turn < 20 && pending.length === 0; turn++) {
         await Promise.resolve();
       }

@@ -1,4 +1,4 @@
-// The age ranges of the real `atlas.status`, as the server's own test wrote them to the
+// The age ranges of the real `atlas.status`, as the server's own test writes them to the
 // fixture, read by the model of the window. The Python test of the same fixture fails when the
 // server answers otherwise, so a change on that side arrives here.
 import assert from "node:assert/strict";

@@ -143,7 +143,7 @@ test("a call given a time limit is rejected when the limit passes, and the serve
   await assert.rejects(shared.call("project.create", { folder, images: many.images }, { timeoutMs: 1 }), RpcTimeoutError);
 
   assert.equal(await shared.call("ping", undefined, { timeoutMs: TIME_LIMIT_MS }), "pong");
-  // Jobs run one at a time, so this one is answered after the creation ended.
+  // Jobs run one at a time, so this one is answered after the creation ends.
   await shared.call("view.build_tiles", { folder: few.project, sections: ["s2"] });
   const opened = await shared.call("project.open", { folder });
   assert.ok(isRecord(opened) && Array.isArray(opened["sections"]) && opened["sections"].length === MANY, "the request went on to its end");

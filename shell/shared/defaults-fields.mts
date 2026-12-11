@@ -11,6 +11,7 @@ interface FieldBase {
   readonly label: string;
 }
 
+/** A setting that is a number within bounds. */
 export interface NumberField extends FieldBase {
   readonly kind: "number";
   readonly least: number;
@@ -20,13 +21,17 @@ export interface NumberField extends FieldBase {
   readonly unit: string | null;
 }
 
+/** A setting that is on or off. */
 export interface ToggleField extends FieldBase {
   readonly kind: "toggle";
 }
 
+/** One setting of the Setup screen. */
 export type DefaultsField = NumberField | ToggleField;
+/** The value of a {@link DefaultsField}. */
 export type FieldValue = number | boolean;
 
+/** The settings of the Setup screen, in the order they are shown. */
 export const DEFAULTS_FIELDS: readonly DefaultsField[] = [
   { key: "detection.confidence_threshold", label: "Detection confidence", kind: "number", least: 0, most: 1, whole: false, unit: null },
   { key: "detection.tile_size", label: "Detection tile", kind: "number", least: 1, most: null, whole: true, unit: "px" },

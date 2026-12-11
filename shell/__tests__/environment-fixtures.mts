@@ -1,5 +1,5 @@
 // What the tests of the environment build from: scripts that stand in for `uv` and for the
-// interpreter it sets up.
+// interpreter it sets up, and a manifest that names them.
 import { createHash } from "node:crypto";
 
 import type { Manifest } from "../main/environment/manifest.mjs";
@@ -36,13 +36,17 @@ if [ "$FAKE_PYTHON_BROKEN" = "1" ]; then echo "ModuleNotFoundError" >&2; exit 3;
 exec "$REAL_PYTHON" "$@"
 `;
 
+/** The SHA-256 of some data, in hex as a manifest writes it. */
 export function sha256(data: Buffer | string): string {
   return createHash("sha256").update(data).digest("hex");
 }
 
+/** The text of the list of packages the manifest of {@link manifestOf} names. */
 export const LOCK_TEXT = "numpy==1.26.4 --hash=sha256:0000\n";
+/** The file name of the interpreter archive the manifest of {@link manifestOf} names. */
 export const ARCHIVE_FILE = "cpython-3.12.16+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz";
 
+/** A manifest for linux-x64 alone, with a CUDA list of packages only when asked for. */
 export function manifestOf(change: { version?: string; published?: boolean; cuda?: boolean } = {}): Manifest {
   const lock = { file: "default.txt", sha256: sha256(LOCK_TEXT), index: null };
   return {

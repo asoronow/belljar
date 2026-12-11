@@ -1,5 +1,6 @@
 import { delimiter, join } from "node:path";
 
+/** What `serverCommand` decides from. */
 export interface ServerCommandInput {
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
@@ -8,10 +9,11 @@ export interface ServerCommandInput {
   readonly env: NodeJS.ProcessEnv;
   /** Whether the overrides of the environment are honoured; a packaged app ignores them. */
   readonly allowOverrides: boolean;
-  /** The interpreter of the environment the app built and found working, when there is one. */
+  /** The interpreter of the environment the app builds and verifies, when there is one. */
   readonly builtPython?: string | null;
 }
 
+/** A command, its arguments and the environment it is run with. */
 export interface ServerCommand {
   readonly command: string;
   readonly args: readonly string[];
@@ -56,8 +58,8 @@ export function serverEnv(env: NodeJS.ProcessEnv, appRoot: string): NodeJS.Proce
 /**
  * How the server is run: `python -m belljar.server` with the interpreter of
  * the app's environment and the package of this checkout on its path. The
- * environment is the one the app built, or without one the one earlier
- * versions kept.
+ * environment is the one the app builds, or without one the one earlier
+ * versions keep in the user's home.
  *
  * Outside a packaged app, `BELLJAR_PYTHON` names another interpreter, and
  * `BELLJAR_SERVER_COMMAND`, a JSON array of a command and its arguments,

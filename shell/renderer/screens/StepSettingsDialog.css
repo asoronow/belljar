@@ -6,7 +6,6 @@
   gap: 16px;
 }
 
-/* The numbers of a step stand two in a row at the width of the dialog. */
 .step-settings .field-pair {
   grid-template-columns: 1fr 1fr;
 }

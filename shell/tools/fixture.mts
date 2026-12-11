@@ -12,6 +12,7 @@ const SCRIPT = join(APP_ROOT, "python", "scripts", "fixture_project.py");
 /** How far the work of a fixture project has come; each stage holds what the ones before it hold. */
 export type FixtureStage = "images" | "created" | "estimated" | "aligned";
 
+/** What a fixture project is made with. */
 export interface FixtureOptions {
   readonly stage: FixtureStage;
   /** Number of sections, named `s1`, `s2` and so on; 3 when left out. */
@@ -22,6 +23,7 @@ export interface FixtureOptions {
   readonly height?: number;
 }
 
+/** A fixture project as the script answers with it. */
 export interface FixtureProject {
   /** The folder of the images the project is made of. */
   readonly images: string;

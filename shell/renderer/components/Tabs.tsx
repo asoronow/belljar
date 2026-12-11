@@ -16,6 +16,7 @@ export interface TabsProps<Id extends string> {
   readonly label: string;
   readonly tabs: readonly Tab<Id>[];
   readonly value: Id;
+  /** Called with the tab the user goes to. */
   onChange(id: Id): void;
 }
 

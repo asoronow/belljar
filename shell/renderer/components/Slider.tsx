@@ -11,6 +11,7 @@ export interface SliderProps {
   readonly min: number;
   readonly max: number;
   readonly step?: number;
+  /** Called with each value the thumb is moved to. */
   onChange(value: number): void;
   readonly disabled?: boolean;
 }

@@ -8,11 +8,13 @@ import { dirname, join } from "node:path";
  * licence each states of itself.
  */
 
+/** Someone the app credits, with what they did. */
 export interface Person {
   readonly name: string;
   readonly role: string;
 }
 
+/** An atlas or a model the app uses, with where it comes from. */
 export interface DataCredit {
   readonly id: string;
   readonly kind: "atlas" | "model";
@@ -24,6 +26,7 @@ export interface DataCredit {
   readonly credit: string | null;
 }
 
+/** A font of the window, with the licence file kept beside it. */
 export interface FontCredit {
   readonly name: string;
   readonly copyright: string;
@@ -40,6 +43,7 @@ export interface LibraryCredit {
   readonly licenceFile: string;
 }
 
+/** A package that goes into the app, with the licence it states of itself. */
 export interface PackageCredit {
   readonly name: string;
   readonly version: string;
@@ -47,6 +51,7 @@ export interface PackageCredit {
   readonly licence: string | null;
 }
 
+/** The credits written by hand in `shell/credits.json`. */
 export interface WrittenCredits {
   readonly people: readonly Person[];
   readonly data: readonly DataCredit[];
@@ -54,6 +59,7 @@ export interface WrittenCredits {
   readonly libraries: readonly LibraryCredit[];
 }
 
+/** Everything the Credits screen shows. */
 export interface Credits extends WrittenCredits {
   readonly packages: readonly PackageCredit[];
 }
@@ -83,7 +89,11 @@ function list(value: unknown, what: string): readonly unknown[] {
   return value;
 }
 
-/** Read the credits written by hand, refusing what the screen could not show. */
+/**
+ * Read the credits written by hand, refusing what the screen cannot show.
+ *
+ * @throws When a part is missing or malformed, a text holds an email address, or an id is credited twice.
+ */
 export function parseCredits(value: unknown): WrittenCredits {
   if (!isRecord(value)) {
     throw new Error("the credits must be an object");

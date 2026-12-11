@@ -10,6 +10,7 @@ const ELECTRON = require.resolve("electron");
 
 type Listener = (event: object, payload: unknown) => void;
 
+/** An invocation of the preload that waits for the test to answer it. */
 export interface Deferred {
   readonly channel: string;
   readonly args: readonly unknown[];
@@ -52,12 +53,14 @@ export class FakeElectron {
     },
   };
 
+  /** Deliver a payload to every listener of a channel, as the main process sends one. */
   push(channel: string, payload: unknown): void {
     for (const listener of this.listeners.get(channel) ?? []) {
       listener({}, payload);
     }
   }
 
+  /** Every channel the preload listened on, invoked or sent to, sorted. */
   get channels(): string[] {
     return [...new Set([...this.listeners.keys(), ...this.invocations.map((made) => made.channel), ...this.sent.map((made) => made.channel)])].sort();
   }

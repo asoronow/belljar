@@ -14,7 +14,7 @@ export interface ReviewStripProps {
 
 /**
  * The sections of the review of an alignment in one row, each with its
- * picture under the outlines of its labels and what was said of it.
+ * picture under the outlines of its labels and the verdict it has.
  */
 export function ReviewStrip({ rowRef }: ReviewStripProps): ReactElement {
   const { shell, outlines } = useReviewStores();

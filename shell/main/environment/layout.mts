@@ -22,6 +22,7 @@ export interface Layout {
   readonly cache: string;
 }
 
+/** The layout under the home of a user. */
 export function layoutOf(homeDir: string): Layout {
   const root = join(homeDir, ".belljar", "environment");
   return {
@@ -32,6 +33,11 @@ export function layoutOf(homeDir: string): Layout {
   };
 }
 
+/**
+ * The folder the environment of a version is built in.
+ *
+ * @throws When the version is not named as one is, since a path is made of it.
+ */
 export function versionDir(layout: Layout, version: string): string {
   if (!isVersion(version)) {
     throw new Error("Not the name of a version");
@@ -44,13 +50,15 @@ export function builtPython(folder: string, platform: string): string {
   return platform === "win32" ? join(folder, "env", "Scripts", "python.exe") : join(folder, "env", "bin", "python3");
 }
 
+/** What `state.json` records of the last build. */
 export interface BuildState {
   /** The version built last; null before any build. */
   readonly version: string | null;
-  /** The stage its build failed in and what was written of the failure; null when it did not fail. */
+  /** The stage its build failed in and what the build wrote of the failure; null when it did not fail. */
   readonly lastError: { readonly stage: BuildStage; readonly detail: string } | null;
 }
 
+/** The state before any build, and of a record that cannot be read. */
 export const NO_STATE: BuildState = { version: null, lastError: null };
 
 function parseState(raw: unknown): BuildState {
@@ -65,6 +73,7 @@ function parseState(raw: unknown): BuildState {
   };
 }
 
+/** The recorded state of the last build, or {@link NO_STATE} when none can be read. */
 export async function readState(layout: Layout): Promise<BuildState> {
   try {
     return parseState(JSON.parse(await readFile(layout.state, "utf8")));
@@ -80,12 +89,14 @@ async function replaceFile(path: string, text: string): Promise<void> {
   await rename(beside, path);
 }
 
+/** Record the state of a build. */
 export async function writeState(layout: Layout, state: BuildState): Promise<void> {
   await mkdir(layout.root, { recursive: true });
   const written = { schema: 1, version: state.version, last_error: state.lastError };
   await replaceFile(layout.state, `${JSON.stringify(written, null, 2)}\n`);
 }
 
+/** Record the version the server is run from. */
 export async function writeCurrent(layout: Layout, version: string): Promise<void> {
   await mkdir(layout.root, { recursive: true });
   await replaceFile(layout.current, `${JSON.stringify({ schema: 1, version }, null, 2)}\n`);
@@ -100,6 +111,7 @@ function currentOf(text: string): string | null {
   }
 }
 
+/** The version the server is run from, or null when none is recorded. */
 export async function readCurrent(layout: Layout): Promise<string | null> {
   try {
     return currentOf(await readFile(layout.current, "utf8"));
@@ -110,8 +122,8 @@ export async function readCurrent(layout: Layout): Promise<string | null> {
 
 /**
  * The interpreter of the environment the server is to be run from, or null
- * when none was built or the one built is no longer there. Read at the
- * moment a server is started, which cannot wait.
+ * when none is built or the one built is missing. Read synchronously,
+ * since starting a server cannot wait.
  */
 export function currentPython(homeDir: string, platform: string): string | null {
   const layout = layoutOf(homeDir);

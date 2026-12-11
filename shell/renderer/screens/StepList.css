@@ -26,7 +26,6 @@
   font-size: 13px;
 }
 
-/* How far the step is, and beside it the way to what it made. */
 .step__line {
   display: flex;
   align-items: center;
@@ -34,7 +33,6 @@
   gap: 4px;
 }
 
-/* What the step offers, at the foot of its card: the one thing to do, then its settings. */
 .step__actions {
   display: flex;
   flex-wrap: wrap;
