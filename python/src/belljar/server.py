@@ -1645,7 +1645,7 @@ def _gpu() -> dict[str, Any]:
     that does not load (an ``OSError``), a driver that raises.
     """
     try:
-        from belljar.registration.device import preferred_device
+        from belljar.device import preferred_device
 
         kind = preferred_device()
         if kind == "cuda":

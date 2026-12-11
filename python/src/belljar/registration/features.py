@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 import cv2
 import numpy as np
 
-from belljar.registration.device import preferred_device
+from belljar.device import to_preferred_device
 
 if TYPE_CHECKING:
     import torch
@@ -202,20 +202,7 @@ def load_dinov2_extractor(
     if device is not None:
         return _extractor(model.to(device), device, long_side)
 
-    preferred: str = preferred_device()
-    try:
-        model = model.to(preferred)
-    # Moving a model fails in backend-specific ways (a dtype the accelerator lacks, no memory
-    # left on it), and none of them should stop the model from running on the CPU.
-    except Exception as error:
-        logger.warning(
-            "DINOv2 could not be moved to %s (%s: %s); running it on the CPU",
-            preferred,
-            type(error).__name__,
-            error,
-        )
-        preferred = "cpu"
-        model = model.to(preferred)
+    model, preferred = to_preferred_device(model, "DINOv2")
     return _extractor(model, preferred, long_side)
 
 

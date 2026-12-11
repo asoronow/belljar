@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
-import torch
 from sahi import AutoDetectionModel
 from sahi.predict import get_sliced_prediction
 from skimage.exposure import equalize_adapthist
 
 from belljar.detection.screening import ECCENTRICITY_FILTER_VERSION, screen_predictions
+from belljar.device import preferred_device
 from belljar.io.atomic import write_whole
 from belljar.io.tiff_files import read_tiff
 from belljar.pipeline.progress import may_stop
@@ -137,12 +137,9 @@ def create_detection_model(
         Configured detection model ready for inference. A run that was
         cancelled stops before the next tile is given to it.
     """
-    if torch.cuda.is_available():
+    device: str = preferred_device()
+    if device == "cuda":
         device = "cuda:0"
-    elif torch.backends.mps.is_built():
-        device = "mps"
-    else:
-        device = "cpu"
 
     logger.info("Using device: %s, model: %s", device, model_path)
 

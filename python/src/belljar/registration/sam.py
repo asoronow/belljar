@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belljar.registration.device import preferred_device
+from belljar.device import to_preferred_device
 
 if TYPE_CHECKING:
     import torch
@@ -67,17 +67,5 @@ def load_sam_predictor(
     if device is not None:
         return SamPredictor(model.to(device))
 
-    preferred = preferred_device()
-    try:
-        model = model.to(preferred)
-    # An accelerator can reject the model in backend-specific ways (an operator or a dtype it
-    # lacks), and none of them should stop the model from running on the CPU.
-    except Exception as error:
-        logger.warning(
-            "Segment Anything could not be moved to %s (%s: %s); running it on the CPU",
-            preferred,
-            type(error).__name__,
-            error,
-        )
-        model = model.to("cpu")
+    model, _ = to_preferred_device(model, "Segment Anything")
     return SamPredictor(model)
