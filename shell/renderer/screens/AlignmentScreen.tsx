@@ -55,6 +55,7 @@ function ReviewBanner({ folder }: { readonly folder: string }): ReactElement | n
   const done = useReview((state) => reviewDone(state.sections));
   const buildTiles = useReview((state) => state.buildTiles);
   const failure = useLabelEdits((state) => state.failure);
+  const warning = useLabelEdits((state) => state.warning);
   const dirty = useLabelEdits(editsDirty);
   const job = useJobs((state) => (aligning === null ? undefined : state.jobs.find((candidate) => candidate.id === aligning.id)));
   const cancel = useJobs((state) => state.cancel);
@@ -80,6 +81,9 @@ function ReviewBanner({ folder }: { readonly folder: string }): ReactElement | n
   }
   if (dirty) {
     return <Banner kind="warning" text="Unsaved changes" />;
+  }
+  if (warning !== null) {
+    return <Banner kind="warning" text={warning} />;
   }
   if (problem !== null) {
     return <Banner kind={problem.kind} text={problem.text} />;

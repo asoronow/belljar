@@ -6,8 +6,10 @@ import { failureSentence } from "../failure.mjs";
 import {
   closed,
   isDirty,
+  layersToggled,
   parseLabelEdits,
   parseRegions,
+  parseWarning,
   regionLabel,
   regionNamed,
   saveParams,
@@ -38,7 +40,8 @@ export interface EditTarget {
 
 /**
  * The edits of the labels of one section: areas drawn on the viewer that are
- * erased from the brain or given to another region, kept until they are saved.
+ * erased from the brain or given to another region, and the layers given to
+ * their parents, kept until they are saved.
  */
 export interface LabelEditsState {
   readonly target: EditTarget | null;
@@ -59,6 +62,8 @@ export interface LabelEditsState {
   readonly regions: readonly Region[];
   /** Why the edits could not be saved; null when they were, or were changed since. */
   readonly failure: string | null;
+  /** What the server told of a save that kept the edits; null when it told nothing, or they were changed since. */
+  readonly warning: string | null;
   readonly saving: boolean;
   /** Counts the outlines that could not be closed for want of a region, which the user is then asked for. */
   readonly regionAsked: number;
@@ -81,6 +86,12 @@ export interface LabelEditsState {
   pointer(report: PointerReport, scale: number): void;
   /** Close the outline being drawn into an edit. */
   close(): void;
+  /**
+   * Give every cortical layer of the section to its parent region, or take
+   * that edit away when the edits hold it. The region chosen for a repainting
+   * is let go when the edit is added: it may be a layer.
+   */
+  toggleLayers(): void;
   /** Let go of the outline being drawn, or of the tool when none is. */
   escape(): void;
   /** Take the last edit away. */
@@ -119,7 +130,7 @@ export function createLabelEditsStore(shell: Pick<ShellApi, "invoke">): LabelEdi
 
   return createStore<LabelEditsState>()((set, get) => {
     function change(edits: readonly LabelEdit[]): void {
-      set({ edits, failure: null });
+      set({ edits, failure: null, warning: null });
     }
 
     function setRegion(id: number | null): void {
@@ -232,11 +243,12 @@ export function createLabelEditsStore(shell: Pick<ShellApi, "invoke">): LabelEdi
       regionText: "",
       regions: [],
       failure: null,
+      warning: null,
       saving: false,
       regionAsked: 0,
       show(target) {
         asked += 1;
-        set({ target, kept: null, edits: [], tool: null, corners: [], picking: false, failure: null, saving: false });
+        set({ target, kept: null, edits: [], tool: null, corners: [], picking: false, failure: null, warning: null, saving: false });
         if (target !== null) {
           void load(target);
         }
@@ -276,6 +288,17 @@ export function createLabelEditsStore(shell: Pick<ShellApi, "invoke">): LabelEdi
         }
       },
       close,
+      toggleLayers() {
+        const { kept, edits, saving } = get();
+        const toggled = layersToggled(edits);
+        if (kept === null || saving || toggled.length > kept.editsLimit) {
+          return;
+        }
+        if (toggled.length > edits.length) {
+          set({ region: null, regionText: "", picking: false });
+        }
+        change(toggled);
+      },
       escape() {
         if (get().corners.length > 0) {
           set({ corners: [] });
@@ -308,7 +331,7 @@ export function createLabelEditsStore(shell: Pick<ShellApi, "invoke">): LabelEdi
           set({ saving: false, failure: outcome.ok ? NOT_SAVED : failureSentence(outcome.error, NOT_SAVED) });
           return false;
         }
-        set({ saving: false, kept: read, edits: read.edits, failure: null });
+        set({ saving: false, kept: read, edits: read.edits, failure: null, warning: outcome.ok ? parseWarning(outcome.result) : null });
         return true;
       },
     };

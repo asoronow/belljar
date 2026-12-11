@@ -17,7 +17,19 @@ import {
   type ReviewSection,
 } from "../renderer/alignment-model.mjs";
 import { parseDetections } from "../renderer/detections-model.mjs";
-import { closed, editText, isDirty as editsDirty, parseLabelEdits, parseRegions, regionNamed, saveParams } from "../renderer/label-edits-model.mjs";
+import {
+  LAYERS_TO_PARENTS,
+  closed,
+  convertsLayers,
+  editText,
+  isDirty as editsDirty,
+  layersToggled,
+  parseLabelEdits,
+  parseRegions,
+  parseWarning,
+  regionNamed,
+  saveParams,
+} from "../renderer/label-edits-model.mjs";
 import { redoOf } from "../renderer/new-project-model.mjs";
 import { acceptParams, isDirty, parsePositions, withAp } from "../renderer/positions-model.mjs";
 import { parseStatus, type ProjectStatus } from "../renderer/projects-model.mjs";
@@ -278,4 +290,20 @@ test("a section the detect step has not run for has no detections to review, in 
   assert.deepEqual(detections.ok ? null : [detections.error.code, detections.error.message], [-32602, "the section s1 has no detections"]);
   assert.equal(parseDetections(detections.ok ? detections.result : null), null);
   assert.equal(row?.review, null);
+});
+
+test("the layers of a section are given to their parents by an edit the real server keeps, and are had back by saving without it", async () => {
+  const section = { project: aligned, section: "s2" };
+  const kept = parseLabelEdits(resultOf(await shell.api.invoke("review.labels.get", section), "review.labels.get"));
+  assert.ok(kept !== null);
+  const converted = layersToggled(kept.edits);
+
+  const answer = resultOf(await shell.api.invoke("review.labels.set", saveParams(aligned, "s2", converted)), "review.labels.set");
+  const again = parseLabelEdits(resultOf(await shell.api.invoke("review.labels.get", section), "review.labels.get"));
+  const undone = parseLabelEdits(resultOf(await shell.api.invoke("review.labels.set", saveParams(aligned, "s2", layersToggled(converted))), "review.labels.set"));
+
+  assert.deepEqual([kept.edits, converted], [[], [LAYERS_TO_PARENTS]]);
+  assert.deepEqual([parseLabelEdits(answer)?.edits, parseWarning(answer)], [[LAYERS_TO_PARENTS], null]);
+  assert.equal(convertsLayers(again?.edits ?? []), true);
+  assert.deepEqual(undone?.edits, []);
 });

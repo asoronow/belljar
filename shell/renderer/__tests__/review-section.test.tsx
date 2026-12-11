@@ -191,3 +191,49 @@ test("the Review detections screen shows the cells of a section by channel, thei
   assert.match(first, /data-state="waiting"[^>]*aria-disabled="true"[^>]*>.*NOT DETECTED.*s2/);
   assert.match(second, /s1 · 1 cell · 3 in the section/);
 });
+
+test("Layers to parents is on while the edits of the section hold it, and what the save warns of is told in the banner", async () => {
+  const labels = { section: "s1", width: 300, height: 100, edits_limit: 64, vertices_limit: 256 };
+  const saved: unknown[] = [];
+  const { stores, keeper } = windowOver({
+    "review.alignment.get": () => contract["review.alignment.get"],
+    "project.status": () => ({ ...contract["project.status"], due: {} }),
+    "shell.tileMeta": () => TWO_CHANNELS,
+    "review.labels.get": () => ({ ...labels, edits: [] }),
+    "review.labels.set": (params) => {
+      saved.push(params?.["edits"]);
+      return { ...labels, edits: params?.["edits"], warning: "The pictures of s1 could not be written" };
+    },
+  });
+  const made = createReviewStores(keeper);
+  const held = { ...made, review: current(made.review), edits: current(made.edits) };
+  const draw = (): string =>
+    drawn(
+      stores,
+      <ReviewProvider stores={held}>
+        <AlignmentReview folder={FOLDER} />
+      </ReviewProvider>,
+    );
+  await made.review.getState().open(FOLDER);
+  while (made.edits.getState().kept === null) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  const off = draw();
+  made.edits.getState().toggleLayers();
+  const on = draw();
+  made.edits.getState().toggleLayers();
+  const offAgain = draw();
+  made.edits.getState().toggleLayers();
+  await made.review.getState().saveEdits();
+  const kept = draw();
+
+  assert.match(off, /aria-pressed="false"[^>]*><span>Layers to parents<\/span>/);
+  assert.match(on, /aria-pressed="true"[^>]*><span>Layers to parents<\/span>/);
+  assert.match(on, /data-kind="layers_to_parents"><span>Layers to parents<\/span>.*Unsaved changes|Unsaved changes.*data-kind="layers_to_parents"><span>Layers to parents<\/span>/);
+  assert.match(offAgain, /aria-pressed="false"[^>]*><span>Layers to parents<\/span>/);
+  assert.doesNotMatch(offAgain, /data-kind="layers_to_parents"|Unsaved changes/);
+  assert.deepEqual(saved, [[{ kind: "layers_to_parents" }]]);
+  assert.match(kept, /class="banner"[^>]*data-tone="warn".*The pictures of s1 could not be written/);
+  assert.match(kept, /aria-pressed="true"[^>]*><span>Layers to parents<\/span>/);
+});

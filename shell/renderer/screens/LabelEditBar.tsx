@@ -2,15 +2,16 @@ import { useEffect, useId, useRef, type ReactElement } from "react";
 
 import { Button } from "../components/Button.js";
 import { Icon } from "../components/Icon.js";
-import { editText, regionLabel } from "../label-edits-model.mjs";
+import { convertsLayers, editText, regionLabel } from "../label-edits-model.mjs";
 import { editsDirty } from "../stores/label-edits-store.mjs";
 import { useLabelEdits } from "./review-context.js";
 import { ToggleButton } from "./ToggleButton.js";
 
 /**
  * The tools that edit the labels of the section in the viewer, and the edits
- * made: an area is erased or given to a region, and each edit can be taken
- * away again until the edits are saved.
+ * made: an area is erased or given to a region, or the layers of the whole
+ * section are given to their parents, and each edit can be taken away again
+ * until the edits are saved.
  */
 export function LabelEditBar(): ReactElement {
   const tool = useLabelEdits((state) => state.tool);
@@ -22,6 +23,8 @@ export function LabelEditBar(): ReactElement {
   const saving = useLabelEdits((state) => state.saving);
   const editable = useLabelEdits((state) => state.kept !== null && !state.saving);
   const dirty = useLabelEdits(editsDirty);
+  const layers = useLabelEdits((state) => convertsLayers(state.edits));
+  const toggleLayers = useLabelEdits((state) => state.toggleLayers);
   const choose = useLabelEdits((state) => state.choose);
   const togglePicking = useLabelEdits((state) => state.togglePicking);
   const nameRegion = useLabelEdits((state) => state.nameRegion);
@@ -80,6 +83,9 @@ export function LabelEditBar(): ReactElement {
           </ToggleButton>
         </>
       )}
+      <ToggleButton variant="quiet" pressed={layers} disabled={!editable} tip="Give every cortical layer of this section to its parent region" onPress={toggleLayers}>
+        Layers to parents
+      </ToggleButton>
       <datalist id={choices}>
         {regions.map((entry) => (
           <option key={entry.id} value={regionLabel(entry)} />
