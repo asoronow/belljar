@@ -13,6 +13,7 @@ import { ProjectsScreen } from "../screens/ProjectsScreen.js";
 import { createAppStore } from "../stores/app-store.mjs";
 import { StoresProvider, type Stores } from "../stores/context.js";
 import { createJobsStore } from "../stores/jobs-store.mjs";
+import { createPositionsStore } from "../stores/positions-store.mjs";
 import { createProjectsStore } from "../stores/projects-store.mjs";
 import { createSettingsStore } from "../stores/settings-store.mjs";
 
@@ -46,6 +47,7 @@ function recorded(): { readonly stores: Stores; readonly runs: ScriptedShell } {
       projects: current(createProjectsStore(shell)),
       settings: current(createSettingsStore(shell)),
       jobs: current(createJobsStore(shell, () => 0)),
+      positions: current(createPositionsStore(shell)),
     },
   };
 }

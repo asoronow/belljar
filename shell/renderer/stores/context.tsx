@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 
 import type { AppState, AppStore } from "./app-store.mjs";
 import type { JobsState, JobsStore } from "./jobs-store.mjs";
+import type { PositionsState, PositionsStore } from "./positions-store.mjs";
 import type { ProjectsState, ProjectsStore } from "./projects-store.mjs";
 import type { SettingsState, SettingsStore } from "./settings-store.mjs";
 
@@ -12,6 +13,7 @@ export interface Stores {
   readonly projects: ProjectsStore;
   readonly settings: SettingsStore;
   readonly jobs: JobsStore;
+  readonly positions: PositionsStore;
 }
 
 const StoresContext = createContext<Stores | null>(null);
@@ -53,4 +55,9 @@ export function useSettings<Picked>(selector: (state: SettingsState) => Picked):
 /** Read from the runs; the component is drawn again when what the selector picks changes. */
 export function useJobs<Picked>(selector: (state: JobsState) => Picked): Picked {
   return useStore(useStores().jobs, selector);
+}
+
+/** Read from the review of positions; the component is drawn again when what the selector picks changes. */
+export function usePositions<Picked>(selector: (state: PositionsState) => Picked): Picked {
+  return useStore(useStores().positions, selector);
 }

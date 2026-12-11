@@ -4,12 +4,14 @@ import type { Mark } from "./setup-model.mjs";
 /** What of its atlas slice a section shows: all of it, the cerebrum alone, or all but the cerebrum. */
 export type Region = "A" | "C" | "NC";
 
+/** The choices of what a section shows of its slice, as the screen names them. */
 export const REGION_CHOICES: readonly { readonly value: Region; readonly label: string }[] = [
   { value: "A", label: "Whole section" },
   { value: "C", label: "Cortex only" },
   { value: "NC", label: "No cortex" },
 ];
 
+/** Whether a value names what a section shows of its slice. */
 export function isRegion(value: unknown): value is Region {
   return value === "A" || value === "C" || value === "NC";
 }
@@ -19,6 +21,7 @@ export function regionTag(region: unknown): string | null {
   return region === "C" ? "CORTEX" : region === "NC" ? "NO CORTEX" : null;
 }
 
+/** Where one section is thought to be cut, and how that came about. */
 export interface Position {
   readonly section: string;
   /** The coronal plane of the atlas the section lies at, front to back. */
@@ -37,14 +40,17 @@ export interface Position {
   readonly accepted: boolean;
 }
 
+/** The least and the most a value can be. */
 export type Range = readonly [least: number, most: number];
 
+/** The positions of the sections of a project, in order, with the ranges their values lie in. */
 export interface Positions {
   readonly sections: readonly Position[];
   readonly apRange: Range;
   readonly angleRange: Range;
 }
 
+/** One of the two angles of a cut. */
 export type Axis = "angleX" | "angleY";
 
 const POSITIONS_HASH = "#positions/";
@@ -107,6 +113,7 @@ export function parsePositions(result: unknown): Positions | null {
   return { sections, apRange, angleRange };
 }
 
+/** The value, or the end of the range it lies beyond. */
 export function clamp(value: number, [least, most]: Range): number {
   return Math.min(Math.max(value, least), most);
 }
@@ -169,6 +176,7 @@ export function isChanged(saved: Positions, now: Positions, index: number): bool
   return before !== undefined && after !== undefined && !same(before, after);
 }
 
+/** Whether any section stands otherwise than it was last saved. */
 export function isDirty(saved: Positions, now: Positions): boolean {
   return now.sections.some((_position, index) => isChanged(saved, now, index));
 }
@@ -229,15 +237,18 @@ export function nextUnaccepted(positions: Positions, from: number): number {
   return from;
 }
 
+/** How many of the sections are accepted, as the screen tells it. */
 export function acceptedText(positions: Positions): string {
   const accepted = positions.sections.filter((position) => position.accepted).length;
   return `${String(accepted)} / ${String(positions.sections.length)} accepted`;
 }
 
+/** Whether every section is accepted. */
 export function allAccepted(positions: Positions): boolean {
   return positions.sections.every((position) => position.accepted);
 }
 
+/** The longer side a plane of the atlas is asked for at, in pixels. */
 export const SLICE_SIZE = 512;
 
 /** The params of `view.atlas_slice` for the plane a section is cut at. */
@@ -254,7 +265,10 @@ export function sliceParams(position: Position): Record<string, unknown> {
 }
 
 /** What a key does on the screen: accept this section, show another, or move this one a plane on. */
-export function keyMove(key: string): { readonly accept: true } | { readonly section: number } | { readonly ap: number } | null {
+export type KeyMove = { readonly accept: true } | { readonly section: number } | { readonly ap: number };
+
+/** What a key asks for; null for a key the screen does not answer to. */
+export function keyMove(key: string): KeyMove | null {
   switch (key) {
     case " ":
       return { accept: true };
@@ -271,6 +285,7 @@ export function keyMove(key: string): { readonly accept: true } | { readonly sec
   }
 }
 
+/** An angle as the screen reads it: degrees to one decimal. */
 export function angleText(degrees: number): string {
   return `${degrees.toFixed(1)}°`;
 }
