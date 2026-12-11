@@ -1,3 +1,4 @@
+import type { Params } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 import type { Size } from "./pyramid.mjs";
 import { isRegion, type Region } from "./positions-model.mjs";
@@ -12,24 +13,49 @@ export interface ReviewSection {
   /** Whether the align step has run for it; a section that is not aligned has nothing to review. */
   readonly aligned: boolean;
   readonly review: Verdict | null;
+  /** Whether what it was aligned by has changed since, its position among it: the alignment shown is of before. */
+  readonly stale?: boolean;
   /** What of its atlas slice the section shows. */
   readonly region: Region;
 }
 
-export type ReviewState = Verdict | "aligned" | "waiting";
+export type ReviewState = Verdict | "aligned" | "waiting" | "stale";
 
 const MARKS: Readonly<Record<ReviewState, Mark>> = {
   accepted: { tone: "good", icon: "check", word: "ACCEPTED" },
   flagged: { tone: "warn", icon: "alert", word: "FLAGGED" },
   aligned: { tone: "plain", icon: "ring", word: "ALIGNED" },
   waiting: { tone: "plain", icon: "lock", word: "NOT ALIGNED" },
+  stale: { tone: "warn", icon: "alert", word: "OUT OF DATE" },
 };
 
 export function reviewState(section: ReviewSection): ReviewState {
   if (!section.aligned) {
     return "waiting";
   }
+  if (section.stale === true) {
+    return "stale";
+  }
   return section.review ?? "aligned";
+}
+
+/** The sections with those marked whose alignment the status of the project tells is to be made again. */
+export function withStale(sections: readonly ReviewSection[], status: unknown): readonly ReviewSection[] {
+  const due = isRecord(status) && isRecord(status["due"]) ? status["due"]["align"] : null;
+  const stems: readonly unknown[] = Array.isArray(due) ? due : [];
+  return sections.map((section) => ({ ...section, stale: stems.includes(section.stem) }));
+}
+
+/**
+ * What aligning one section again asks of the server: the step for that
+ * section alone, made though it stands, and then, as a change of the review, what was said of it
+ * taken away, since the alignment it was said of is no more.
+ */
+export function alignAgain(folder: string, stem: string): { readonly run: Params; readonly clear: Readonly<Record<string, null>> } {
+  return {
+    run: { project: folder, sections: [stem], force: true },
+    clear: { [stem]: null },
+  };
 }
 
 export function reviewMark(section: ReviewSection): Mark {

@@ -1,6 +1,7 @@
 import type { InvokeOutcome, Params, ShellApi } from "../api.mjs";
 import {
   acceptAll,
+  alignAgain,
   labelPixel,
   neighbour,
   nextToReview,
@@ -13,19 +14,20 @@ import {
   reviewMark,
   reviewState,
   reviewSummary,
+  withStale,
   type Outlines,
   type ReviewSection,
   type Verdict,
 } from "./alignment-model.mjs";
-import { actionBanner, button, keyLegend, noteBanner, regionTagOf, statusMark, wayBack } from "./components.mjs";
+import { actionBanner, button, keyLegend, noteBanner, progressBanner, regionTagOf, statusMark, wayBack, type ProgressBanner } from "./components.mjs";
 import { el } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import { createLabelEditor } from "./label-editor.mjs";
 import { createThumbnails } from "./review-thumbnails.mjs";
 import { createRowDivider } from "./row-divider.mjs";
 import { projectHash } from "./projects-model.mjs";
-import { positionsHash } from "./run-model.mjs";
-import { tilesAnswer } from "./section-model.mjs";
+import { failedSections, positionsHash, queued, runAfter, runDetail, runError, runFraction, runText, type Running } from "./run-model.mjs";
+import { isSuperseded, tilesAnswer } from "./section-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 import type { TileKeeper } from "./tile-keeper.mjs";
 import { affineOnto, defaultChannels, tilesBase, type Point } from "./viewer-model.mjs";
@@ -38,6 +40,8 @@ export interface AlignmentScreen extends Screen {
 
 const NOT_READ = "The review could not be read";
 const NOT_KEPT = "The review could not be kept";
+const NOT_ALIGNED = "The section could not be aligned";
+const ALIGN = "pipeline.align";
 const OUTLINES = "labels";
 const OUTLINES_SIZE = 2048;
 
@@ -63,6 +67,8 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   /** The pixel of the labels whose region was asked for last, and whether an answer is awaited. */
   let pointed: Point | null = null;
   let asking = false;
+  /** The alignment of one section being made again, with the banner that tells of it. */
+  let aligning: { readonly stem: string; run: Running; readonly banner: ProgressBanner; cancelling: boolean } | null = null;
 
   const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "Review alignment");
   const meta = el("p", { class: "screen__meta" });
@@ -75,6 +81,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   const accept = button({ label: "Accept", variant: "primary", onPress: () => void say("accepted") });
   const flag = button({ label: "Flag", variant: "quiet", onPress: () => void say("flagged") });
   const all = button({ label: "Accept all", variant: "quiet", onPress: () => void keep(acceptAll(sections), false) });
+  const again = button({ label: "Align again", variant: "quiet", onPress: () => void alignSelected() });
   const viewer = createViewer({ label: "Section" });
   /** What the banner last told of the edits; it is touched only when that changes. */
   let noticed: string | null = null;
@@ -101,6 +108,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       { class: "stage__bar" },
       accept,
       flag,
+      again,
       positions,
       el("label", { class: "review-opacity__label", for: "alignment-opacity" }, "Outlines"),
       opacity,
@@ -206,6 +214,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     accept.setAttribute("aria-pressed", shown?.review === "accepted" ? "true" : "false");
     flag.setAttribute("aria-pressed", shown?.review === "flagged" ? "true" : "false");
     positions.hidden = shown?.review !== "flagged";
+    again.disabled = aligning !== null;
     all.disabled = Object.keys(acceptAll(sections)).length === 0;
   }
 
@@ -318,7 +327,7 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
   });
 
   /** Send what is said of some sections, and show the review as the server then has it. */
-  async function keep(changes: Readonly<Record<string, Verdict>>, moveOn: boolean): Promise<void> {
+  async function keep(changes: Readonly<Record<string, Verdict | null>>, moveOn: boolean): Promise<void> {
     if (folder === null || Object.keys(changes).length === 0) {
       return;
     }
@@ -332,7 +341,10 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       bannerSlot.replaceChildren(noteBanner("fail", outcome.ok ? NOT_KEPT : failureSentence(outcome.error, NOT_KEPT)));
       return;
     }
-    sections = read;
+    sections = await marked(at, read);
+    if (folder !== at) {
+      return;
+    }
     const next = moveOn ? nextToReview(sections, selected) : selected;
     if (next !== null && next !== selected) {
       void select(next);
@@ -344,10 +356,72 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     }
   }
 
+  /** The sections with those marked whose alignment is of before a change, as the project tells. */
+  async function marked(at: string, read: readonly ReviewSection[]): Promise<readonly ReviewSection[]> {
+    const status = await shell.invoke("project.status", { folder: at });
+    return status.ok ? withStale(read, status.result) : read;
+  }
+
+  function tellAligning(): void {
+    if (aligning !== null) {
+      aligning.banner.update(runText(aligning.run, aligning.cancelling), runFraction(aligning.run), runDetail(aligning.run, Date.now()));
+    }
+  }
+
+  /**
+   * Align the section in the viewer again, whatever stands for it, and show it as the
+   * step then left it. What the review said of it is taken away: it was said of another alignment.
+   */
+  async function alignSelected(): Promise<void> {
+    if (folder === null || selected === null || aligning !== null || editor.isDirty()) {
+      return;
+    }
+    const at = folder;
+    const stem = selected;
+    const request = alignAgain(at, stem);
+    const banner = progressBanner({
+      label: "Cancel",
+      variant: "quiet",
+      onPress: () => {
+        if (aligning !== null && !aligning.cancelling) {
+          aligning.cancelling = true;
+          banner.taken();
+          tellAligning();
+          void shell.invoke("shell.cancel", { method: ALIGN });
+        }
+      },
+    });
+    aligning = { stem, run: queued("align", Date.now()), banner, cancelling: false };
+    bannerSlot.replaceChildren(banner.element);
+    tellAligning();
+    render();
+    const ticking = setInterval(tellAligning, 1_000);
+    const outcome = await shell.invoke(ALIGN, request.run);
+    clearInterval(ticking);
+    aligning = null;
+    const failed = outcome.ok ? (failedSections(outcome.result)[0]?.error ?? runError(outcome.result)) : null;
+    const done = outcome.ok && failed === null;
+    if (folder !== at) {
+      return;
+    }
+    bannerSlot.replaceChildren(
+      ...(done || isSuperseded(outcome) ? [] : [noteBanner("fail", outcome.ok ? (failed ?? NOT_ALIGNED) : failureSentence(outcome.error, NOT_ALIGNED))]),
+    );
+    if (!done) {
+      render();
+      return;
+    }
+    await keep(request.clear, false);
+    thumbnails.refresh(stem);
+    if (folder === at && selected === stem) {
+      await drawOutlines(at, stem, asked);
+    }
+  }
+
   /** With nothing else to tell, say that every aligned section was reviewed and lead back to the project. */
   function tellDone(): void {
     const at = folder;
-    if (noticed !== null) {
+    if (noticed !== null || aligning !== null) {
       return;
     }
     if (at === null || !reviewDone(sections)) {
@@ -436,7 +510,10 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
       );
       return;
     }
-    sections = read;
+    sections = await marked(at, read);
+    if (mine !== asked) {
+      return;
+    }
     const first = nextToReview(sections, null);
     if (first === null) {
       render();
@@ -481,6 +558,12 @@ export function createAlignmentScreen(shell: ShellApi, keeper: TileKeeper): Alig
     }
   });
   opacity.addEventListener("input", layOutlines);
+  shell.onProgress((told) => {
+    if (aligning !== null && told.method === ALIGN) {
+      aligning.run = runAfter(aligning.run, told, Date.now());
+      tellAligning();
+    }
+  });
 
   return {
     element,

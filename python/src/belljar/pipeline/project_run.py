@@ -53,7 +53,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from belljar.io.atomic import written_whole
 from belljar.io.label_edits import label_edits_path
-from belljar.io.project import Project, ProjectError, applies
+from belljar.io.project import STEPS, Project, ProjectError, applies
 from belljar.io.review import read_alignment_review
 from belljar.pipeline.not_ready import not_ready
 from belljar.pipeline.params import (
@@ -65,6 +65,7 @@ from belljar.pipeline.params import (
     SharpenProjectParams,
 )
 from belljar.pipeline.progress import StepCancelled, stages_told_to
+from belljar.pipeline.steps import project_params_model
 from belljar.types import StepResult
 from belljar.viewer.tile_status import best_image
 
@@ -82,7 +83,9 @@ __all__ = [
     "STEP_VERSIONS",
     "Planned",
     "ProjectRun",
+    "due",
     "imported_summary",
+    "redo_after",
     "run_in_project",
 ]
 
@@ -460,6 +463,70 @@ def plan(
     return run
 
 
+def _done(project: Project, step: StepName) -> list[str]:
+    """The sections a step applies to and is marked done for, in the order of the project."""
+    return [
+        section.stem
+        for section in project.state.sections
+        if applies(step, section)
+        and (state := section.steps.get(step)) is not None
+        and state.status == "done"
+    ]
+
+
+def due(project: Project, config: BelljarConfig) -> dict[str, list[str]]:
+    """The sections each step is marked done for and has to do again, by step.
+
+    A step has a section to do again when a run of it without any option
+    would not pass the section over, or when a step it reads the output of
+    has the section to do again; a step of the whole project then has every
+    section to do again. A step with no such section is left out.
+    """
+    try:
+        config = config.with_age_range(project.state.settings.age)
+    except ValueError:
+        # A run would be refused for it, so there is no plan to compare with.
+        return {}
+    found: dict[str, list[str]] = {}
+    for step in STEPS:
+        params = project_params_model(step)(project=project.folder)
+        again = set(plan(step, project, config, params).remaining)
+        for earlier in DEPENDS_ON[step]:
+            # A max projection run again leaves an image it would write the same as it is.
+            if earlier != "max_projection":
+                again.update(found.get(earlier, ()))
+        done = _done(project, step)
+        stems = [stem for stem in done if stem in again]
+        if stems:
+            found[step] = done if step in PROJECT_UNIT else stems
+    return found
+
+
+def redo_after(project: Project, edited: Project, config: BelljarConfig) -> list[str]:
+    """The steps that stand for a section of ``project`` and would not once it is ``edited``.
+
+    Args:
+        project: The project as it is.
+        edited: The same project with other settings or sections, which
+            need not be written.
+        config: The settings in force.
+
+    Returns:
+        The steps, in the order they run, that have a section to do again
+        because of the change; a step that no longer applies to a section is
+        not one.
+    """
+    before, after = due(project, config), due(edited, config)
+    by_stem = {section.stem: section for section in edited.state.sections}
+    redo: list[str] = []
+    for step in STEPS:
+        stood = set(_done(project, step)) - set(before.get(step, ()))
+        stands = set(_done(edited, step)) - set(after.get(step, ()))
+        if any(applies(step, by_stem[stem]) for stem in stood - stands):
+            redo.append(step)
+    return redo
+
+
 def imported_summary(step_name: str, project: Project, section: Section) -> dict[str, Any]:
     """What the state of a step says of an output that was brought in, not made by a run.
 
@@ -526,11 +593,9 @@ def _inputs(
             inputs["detection"] = Path(section.detection.source)
         return inputs
     if detection is not None and step_name in ("sharpen", "detect"):
-        sharpened = project.output_path("sharpen", section.stem)
-        if step_name == "detect" and sharpened.is_file():
-            return {"image": sharpened}
-        flat = project.detection_max_path(section.stem)
-        return {"image": flat if flat.is_file() else detection}
+        if step_name == "detect" and project.is_done("sharpen", section.stem):
+            return {"image": project.output_path("sharpen", section.stem)}
+        return {"image": project.detection_max(section.stem) or detection}
     if step_name in ("estimate", "align"):
         try:
             inputs = {"image": best_image(project, section).path}

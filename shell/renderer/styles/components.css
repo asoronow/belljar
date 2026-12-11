@@ -896,6 +896,57 @@
   max-width: 760px;
 }
 
+/* A form that fills what the window leaves it and scrolls inside itself. */
+.screen--form {
+  height: calc(100vh - 56px);
+}
+
+.screen--form > * {
+  flex: none;
+}
+
+.screen--form > .form {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 0 12px 4px 0;
+  overflow-y: auto;
+}
+
+.screen--form .field-panel {
+  flex: none;
+}
+
+.image-list__image:has(.image-list__refused, .image-list__large) {
+  flex-wrap: wrap;
+}
+
+.image-list__refused,
+.image-list__large {
+  flex: 1 1 100%;
+  font-size: 12px;
+}
+
+.image-list__refused {
+  color: var(--coral);
+}
+
+.image-list__large {
+  color: var(--amber);
+}
+
+.screen--form .field-panel[hidden] {
+  display: none;
+}
+
+.field-panel__hint {
+  margin: -8px 0 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
 .field-panel {
   display: flex;
   flex-direction: column;

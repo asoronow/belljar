@@ -1,7 +1,7 @@
 import type { InvokeOutcome } from "../api.mjs";
 import { isRecord } from "./json.mjs";
 import type { Region } from "./positions-model.mjs";
-import { NO_MARKS, stepLabelOf, type ReviewMarks } from "./projects-model.mjs";
+import { NO_MARKS, NOTHING_DUE, stepLabelOf, type Due, type ReviewMarks } from "./projects-model.mjs";
 import { parsePyramid, type Pyramid } from "./pyramid.mjs";
 
 export type SectionState = "running" | "failed" | "flagged" | "review" | "done" | "partial" | "empty";
@@ -12,6 +12,27 @@ export interface ImageTold {
   readonly name: string;
   /** Its size in pixels; empty where the project does not tell. */
   readonly size: string;
+  /** What else is worth telling of it before it is used, in a word each: a stack, its channels. */
+  readonly notes: string;
+  /** Why the server tells it is large for this computer, empty when it gives no reason; null when it does not say so. */
+  readonly large: string | null;
+  /** Why the server does not take an image of its format, empty when it gives no reason; null when it takes it. */
+  readonly refused: string | null;
+}
+
+/** The line shown under the folders of images on what size of image is supported; null while there is none. */
+export const IMAGE_SIZE_HINT: string | null = null;
+
+/** What a list of images tells when the format of some is not taken; null when all are. */
+export function refusedText(sections: readonly SectionEntry[]): string | null {
+  const count = sections.flatMap((section) => [section.alignment, section.detection]).filter((image) => image != null && image.refused !== null).length;
+  return count === 0 ? null : `${String(count)} ${count === 1 ? "image is" : "images are"} not in a format that is read`;
+}
+
+/** What a list of images tells when some are large: a warning, and never a reason not to go on. */
+export function largeText(sections: readonly SectionEntry[]): string | null {
+  const count = sections.flatMap((section) => [section.alignment, section.detection]).filter((image) => image != null && image.large !== null).length;
+  return count === 0 ? null : `${String(count)} large ${count === 1 ? "image" : "images"} · this computer may not have the memory for ${count === 1 ? "it" : "them"}`;
 }
 
 /** One section of a project as the map and the list of the project show it. */
@@ -127,9 +148,25 @@ export function sectionSize(section: Record<string, unknown>): string {
   return sectionMeta({ width: section["width"], height: section["height"] });
 }
 
+/** The notes of an image: that it is a stack, and how many channels it has when more than one. */
+export function imageNotes(image: Record<string, unknown>): string {
+  const [channels, planes] = ["channels", "planes"].map((name) => whole(image[name]));
+  const notes = [planes != null && planes > 1 ? "stack" : null, channels != null && channels > 1 ? `${String(channels)} channels` : null];
+  return notes.filter((note) => note !== null).join(" · ");
+}
+
 function imageTold(image: Record<string, unknown>): ImageTold {
   const source = typeof image["source"] === "string" ? image["source"] : "";
-  return { name: source.split(/[\\/]/).pop() ?? "", size: sectionSize(image) };
+  const size = isRecord(image["size"]) ? image["size"] : {};
+  const format = isRecord(image["format"]) ? image["format"] : {};
+  const said = (reason: unknown): string => (typeof reason === "string" ? reason : "");
+  return {
+    name: source.split(/[\\/]/).pop() ?? "",
+    size: sectionSize(image),
+    notes: imageNotes(image),
+    large: size["level"] === "large" ? said(size["reason"]) : null,
+    refused: format["ok"] === false ? said(format["reason"]) : null,
+  };
 }
 
 /** The steps the state of a section is told by, in their order. Sharpening is run when asked and tells nothing of it. */
@@ -171,12 +208,13 @@ export function failureReason(summary: unknown): string {
  * made and its position until then; every step is done; some are; none
  * is. Of the steps, a max projection applies only where an image of the
  * section is a stack, and detection and counting only where it has a
- * detection image.
+ * detection image. A step that has the section to do again is not done for it.
  */
 export function sectionStanding(
   section: Record<string, unknown>,
   marks: ReviewMarks = NO_MARKS,
   running = false,
+  again: Due = NOTHING_DUE,
 ): Pick<SectionEntry, "state" | "failure"> {
   const steps = isRecord(section["steps"]) ? section["steps"] : {};
   const paired = isRecord(section["detection"]);
@@ -193,6 +231,9 @@ export function sectionStanding(
     const told = steps[step];
     const status = isRecord(told) ? told["status"] : null;
     due += 1;
+    if (again.get(step)?.has(stem) === true) {
+      continue;
+    }
     if (status === "done") {
       done.add(step);
       failure = null;
@@ -227,7 +268,12 @@ export function sectionStanding(
  * that is yet to be made from the answer to previewing it, in its order;
  * empty when it lists none.
  */
-export function parseSections(opened: unknown, marks: ReviewMarks = NO_MARKS, running: string | null = null): SectionEntry[] {
+export function parseSections(
+  opened: unknown,
+  marks: ReviewMarks = NO_MARKS,
+  running: string | null = null,
+  again: Due = NOTHING_DUE,
+): SectionEntry[] {
   const sections = isRecord(opened) ? opened["sections"] : null;
   if (!Array.isArray(sections)) {
     return [];
@@ -239,7 +285,7 @@ export function parseSections(opened: unknown, marks: ReviewMarks = NO_MARKS, ru
         stem: section["stem"],
         alignment: imageTold(section),
         detection: isRecord(section["detection"]) ? imageTold(section["detection"]) : null,
-        ...sectionStanding(section, marks, section["stem"] === running),
+        ...sectionStanding(section, marks, section["stem"] === running, again),
         region: marks.regions.get(section["stem"]) ?? "A",
       });
     }

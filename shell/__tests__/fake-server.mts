@@ -45,6 +45,32 @@ function started(id: unknown): void {
   });
 }
 
+// FAKE_SERVER_LARGE=1 has the previews tell the image of the second section as large; detection
+// images of a folder named rgb are told as of a format that is not read.
+const LARGE = { level: "large", reason: "Needs about 40 GB of memory, and this machine has 16 GB." };
+
+/** The sections of a preview, each image with what the real server tells of its size. */
+function sized(sections: unknown): unknown {
+  if (!Array.isArray(sections)) {
+    return sections;
+  }
+  const ok = { level: "ok", reason: null };
+  const format = (source: unknown): unknown =>
+    typeof source === "string" && source.includes("/rgb/")
+      ? { ok: false, reason: "A detection TIFF keeps each channel as a plane, not as RGB" }
+      : { ok: true, reason: null };
+  return sections.map((section: unknown, index) =>
+    isRecord(section)
+      ? {
+          ...section,
+          size: index === 1 && process.env["FAKE_SERVER_LARGE"] === "1" ? LARGE : ok,
+          format: format(null),
+          detection: isRecord(section["detection"]) ? { ...section["detection"], size: ok, format: format(section["detection"]["source"]) } : null,
+        }
+      : section,
+  );
+}
+
 function file(name: string, size: number, extra: Record<string, unknown> = {}): Record<string, unknown> {
   const here = !missing.has(name);
   return { name, state: here ? "verified" : "missing", size, size_on_disk: here ? size : null, ...extra };
@@ -257,6 +283,10 @@ interface FakeProject {
   unreadable: boolean;
   /** Whether its sections have a detection image beside the alignment image. */
   detection?: boolean;
+  /** The folder of its detection images, once an edit gave it others. */
+  detectionFolder?: string;
+  /** The steps an edit left to be done again for the sections they are done for. */
+  due?: readonly string[];
 }
 
 /** How many times wider the detection image of a section is than its alignment image. */
@@ -480,7 +510,7 @@ function opened(folder: string, project: FakeProject, sections = true): Record<s
           detection:
             project.detection === true
               ? {
-                  source: `/data/cells/c${String(index + 1)}.tif`,
+                  source: `${project.detectionFolder ?? "/data/cells"}/c${String(index + 1)}.tif`,
                   width: SECTION_IMAGE.width * DETECTION_SCALE,
                   height: SECTION_IMAGE.height * DETECTION_SCALE,
                   channels: 1,
@@ -509,6 +539,33 @@ function toHead(folder: string, project: FakeProject): void {
   for (const [other, kept] of rest) {
     projects.set(other, kept);
   }
+}
+
+/**
+ * The steps an edit has done again, as the real server tells them of the files: a half
+ * changes the positions, the age and the image type the alignment, a pixel size the
+ * counts, and other detection images what is made of them. Only a step that is done for
+ * a section, and still applies, is one.
+ */
+function redoAfter(project: FakeProject, params: Record<string, unknown>): string[] {
+  const settings = isRecord(params["settings"]) ? params["settings"] : {};
+  const changed = (name: string): boolean => name in settings && settings[name] !== project.settings[name];
+  const again = new Set<string>();
+  const add = (...steps: string[]): void => steps.forEach((step) => again.add(step));
+  if (changed("hemispheres")) {
+    add("estimate", "align", "count");
+  }
+  if (changed("age") || changed("image_type")) {
+    add("align", "count");
+  }
+  if (changed("pixel_size_um") || changed("detection_pixel_size_um")) {
+    add("count");
+  }
+  if (typeof params["detection_images"] === "string" && project.detection === true) {
+    add("sharpen", "detect", "count");
+  }
+  const kept = params["detection_images"] !== null;
+  return STEPS.filter((step, index) => again.has(step) && (project.steps[index]?.[0] ?? 0) > 0 && appliesTo(step, project) && (kept || appliesTo(step, { ...project, detection: false })));
 }
 
 /** Why no project is made of the folders named: one named `empty` holds no image, and one named `fewer` an image less. */
@@ -650,7 +707,7 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
       told(stem, "skipped", "not_a_stack", "The section has no planes to project.");
     } else if (stepFails.has(stem)) {
       told(stem, "failed", "input_missing", "The image of the section is not there.");
-    } else if (params["force"] !== true && stepsDone.has(key(stem))) {
+    } else if (params["force"] !== true && stepsDone.has(key(stem)) && project.due?.includes(step) !== true) {
       told(stem, "skipped");
     }
   }
@@ -658,7 +715,8 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
   const count = (outcome: string): number => [...outcomes.values()].filter((section) => section["outcome"] === outcome).length;
   const setStepCounts = (): void => {
     const index = STEPS.indexOf(step);
-    if (index >= 0) {
+    // A run for some sections leaves the others as they stood.
+    if (index >= 0 && !Array.isArray(params["sections"])) {
       const done = all.filter((stem) => stepsDone.has(key(stem))).length;
       const now: readonly [number, number] = [done, count("failed")];
       project.steps = project.steps.map((counts, at) => (at === index ? now : counts));
@@ -695,6 +753,7 @@ async function runStep(id: unknown, step: string, params: Record<string, unknown
       progress(id, planned.length, planned.length, "Done");
     }
     setStepCounts();
+    project.due = (project.due ?? []).filter((left) => left !== step);
     send({
       jsonrpc: "2.0",
       id,
@@ -923,6 +982,12 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
           folder,
           name: project.name,
           section_count: project.sections,
+          due: Object.fromEntries(
+            (project.due ?? []).flatMap((step) => {
+              const done = appliesTo(step, project) ? (project.steps[STEPS.indexOf(step)]?.[0] ?? 0) : 0;
+              return done > 0 ? [[step, Array.from({ length: done }, (_section, index) => `s${String(index + 1)}`)]] : [];
+            }),
+          ),
           steps: Object.fromEntries(
             STEPS.map((step, index) => {
               const [done, failed] = appliesTo(step, project) ? (project.steps[index] ?? [0, 0]) : [0, 0];
@@ -954,8 +1019,37 @@ function answer(id: unknown, method: unknown, params: Record<string, unknown>): 
         refuse(id, refusal);
       } else {
         const paired = fakeProject("", createImages, [], { detection: typeof params["detection_images"] === "string" });
-        result({ sections: opened("", paired)["sections"] });
+        result({ sections: sized(opened("", paired)["sections"]) });
       }
+      break;
+    }
+    case "project.preview_edit":
+    case "project.set_detection_images":
+    case "project.set_settings": {
+      const found = projectAt(id, params);
+      if (found === null) {
+        break;
+      }
+      const [folder, project] = found;
+      const images = params["detection_images"];
+      const refusal = imagesRefusal(null, images);
+      if (refusal !== null) {
+        refuse(id, refusal.replace(String(createImages), String(project.sections)).replace(String(createImages - 1), String(project.sections - 1)));
+        break;
+      }
+      const redo = redoAfter(project, params);
+      const edited: FakeProject = {
+        ...project,
+        settings: { ...project.settings, ...(isRecord(params["settings"]) ? params["settings"] : {}) },
+        ...(images === undefined ? {} : { detection: typeof images === "string" }),
+        ...(typeof images === "string" ? { detectionFolder: images } : {}),
+      };
+      if (method === "project.preview_edit") {
+        result({ sections: sized(opened(folder, edited)["sections"]), redo });
+        break;
+      }
+      projects.set(folder, { ...edited, due: [...new Set([...(project.due ?? []), ...redo])] });
+      result(method === "project.set_settings" ? edited.settings : opened(folder, edited));
       break;
     }
     case "project.create":

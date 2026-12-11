@@ -1,5 +1,5 @@
 import type { FolderPurpose, LegacySource, ShellApi } from "../api.mjs";
-import { actionBanner, button, choiceGroup, noteBanner, progressBanner, setupNeededBanner, type ProgressBanner } from "./components.mjs";
+import { actionBanner, button, choiceGroup, noteBanner, progressBanner, setupNeededBanner, wayBack, type ProgressBanner } from "./components.mjs";
 import { el, icon } from "./dom.mjs";
 import { failureSentence } from "./failure.mjs";
 import {
@@ -7,24 +7,29 @@ import {
   CANCELLED_CODE,
   EMPTY_FORM,
   HEMISPHERE_CHOICES,
+  IMAGE_HINTS,
   IMAGE_TYPE_CHOICES,
   LEGACY_FOLDERS,
   createParams,
   creatingText,
+  editParams,
+  formOfProject,
   importParams,
   importingText,
   needOf,
   needText,
   notImportedOf,
   notImportedText,
+  redoOf,
+  redoText,
   type LegacyFolders,
   type NewProjectForm,
   type NotImported,
 } from "./new-project-model.mjs";
 import { createImageList } from "./image-list.mjs";
 import { isRecord } from "./json.mjs";
-import { sectionsText } from "./projects-model.mjs";
-import { parseSections, type SectionEntry } from "./section-model.mjs";
+import { projectHash, sectionsText } from "./projects-model.mjs";
+import { IMAGE_SIZE_HINT, largeText, parseSections, refusedText, type SectionEntry } from "./section-model.mjs";
 import { fractionOf } from "./setup-model.mjs";
 import type { Screen } from "./setup-screen.mjs";
 
@@ -41,14 +46,26 @@ interface FolderField {
  * server has made it. The same form imports the folders of an older version:
  * it then takes those folders too, and shows what was not brought in before
  * the project is opened.
+ *
+ * With `editing` the same form changes a project that is there: its settings
+ * and its detection images. `onCreated` is then told the folder once the
+ * changes are saved.
  */
 export interface NewProjectScreen extends Screen {
   /** Tell whether the app lacks something it needs to run: a project cannot be made until it has it. */
   setupNeeded(needed: boolean): void;
+  /** Show the project of a folder to be edited. */
+  open(folder: string): void;
 }
 
-export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: string) => void): NewProjectScreen {
+export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: string) => void, editing = false): NewProjectScreen {
+  const id = editing ? "edit-project" : "new-project";
   let form: NewProjectForm = EMPTY_FORM;
+  /** The project being edited as it was read. */
+  let original: NewProjectForm | null = null;
+  /** The steps the edit shown has done again, and the form they were asked for. */
+  let redo: { readonly of: NewProjectForm; readonly steps: readonly string[] } | null = null;
+  let saving = false;
   let lacking = false;
   /** The folders of an older version chosen so far; null while a new project is made. */
   let legacy: LegacyFolders | null = null;
@@ -64,18 +81,26 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   let refusal: string | null = null;
   let previews = 0;
 
-  const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, "New project");
-  const create = el("button", { type: "button", class: "button", "aria-describedby": "new-project-banner" });
+  const heading = el("h1", { class: "screen__heading", tabindex: "-1" }, editing ? "Edit project" : "New project");
+  const back = editing ? wayBack() : el("a", { class: "button button--quiet", href: "#projects" }, "Back");
+  const create = el("button", { type: "button", class: "button", "aria-describedby": `${id}-banner` });
   // The slot stays in the page and only what is in it changes: a live region is read out
   // when its content changes, not when it is itself put in.
   const bannerSlot = el("div", {
     class: "banner-slot",
-    id: "new-project-banner",
+    id: `${id}-banner`,
     role: "status",
     "aria-live": "polite",
   });
 
-  function folderField(legend: string, label: string, purpose: FolderPurpose, key: FolderKey, optional = false): FolderField {
+  function folderField(
+    legend: string,
+    label: string,
+    purpose: FolderPurpose,
+    key: FolderKey,
+    options: { readonly optional?: boolean; readonly fixed?: boolean; readonly hint?: string } = {},
+  ): FolderField {
+    const { optional = false, fixed = false, hint } = options;
     const path = el("span", { class: "path", role: "group", "aria-label": label });
     const remove = button({
       label: "Remove",
@@ -97,7 +122,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
       "fieldset",
       { class: "field-panel" },
       el("legend", { class: "field-panel__legend" }, legend),
-      el("div", { class: "field-panel__row" }, path, optional ? remove : null, choose),
+      el("div", { class: "field-panel__row" }, path, optional ? remove : null, fixed ? null : choose),
+      hint === undefined ? null : el("p", { class: "field-panel__hint" }, hint),
+      hint === undefined || IMAGE_SIZE_HINT === null ? null : el("p", { class: "field-panel__hint" }, IMAGE_SIZE_HINT),
     );
     return {
       fieldset,
@@ -112,9 +139,15 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     };
   }
 
-  const images = folderField("01 ALIGNMENT IMAGES", "Alignment images folder", "images", "images");
-  const detectionImages = folderField("02 DETECTION IMAGES", "Detection images folder", "images", "detectionImages", true);
-  const saveTo = folderField("05 SAVE TO", "Project folder", "project", "folder");
+  const images = folderField("01 ALIGNMENT IMAGES", "Alignment images folder", "images", "images", {
+    fixed: editing,
+    hint: IMAGE_HINTS.alignment,
+  });
+  const detectionImages = folderField("02 DETECTION IMAGES", "Detection images folder", "images", "detectionImages", {
+    optional: true,
+    hint: IMAGE_HINTS.detection,
+  });
+  const saveTo = folderField(editing ? "05 SAVED IN" : "05 SAVE TO", "Project folder", "project", "folder", { fixed: editing });
   const pairs = createImageList();
   const pairsCount = el("p", { class: "panel__note" });
   const pairsPanel = el(
@@ -125,36 +158,36 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     pairs.element,
   );
 
-  const ages = choiceGroup("new-project-age", AGE_CHOICES, (age) => {
+  const ages = choiceGroup(`${id}-age`, AGE_CHOICES, (age) => {
     set({ age });
   });
   ages.element.classList.add("choices--mono");
-  const hemispheres = choiceGroup("new-project-hemispheres", HEMISPHERE_CHOICES, (chosen) => {
+  const hemispheres = choiceGroup(`${id}-hemispheres`, HEMISPHERE_CHOICES, (chosen) => {
     set({ hemispheres: chosen });
   });
-  const imageTypes = choiceGroup("new-project-image-type", IMAGE_TYPE_CHOICES, (imageType) => {
+  const imageTypes = choiceGroup(`${id}-image-type`, IMAGE_TYPE_CHOICES, (imageType) => {
     set({ imageType });
   });
   const pixelSize = el("input", {
     class: "input input--number",
-    id: "new-project-pixel-size",
+    id: `${id}-pixel-size`,
     type: "text",
     inputmode: "decimal",
     autocomplete: "off",
     placeholder: "not set",
-    "aria-describedby": "new-project-pixel-size-hint",
+    "aria-describedby": `${id}-pixel-size-hint`,
   });
   pixelSize.addEventListener("input", () => {
     set({ pixelSize: pixelSize.value });
   });
   const detectionPixelSize = el("input", {
     class: "input input--number",
-    id: "new-project-detection-pixel-size",
+    id: `${id}-detection-pixel-size`,
     type: "text",
     inputmode: "decimal",
     autocomplete: "off",
     placeholder: "derived",
-    "aria-describedby": "new-project-detection-pixel-size-hint",
+    "aria-describedby": `${id}-detection-pixel-size-hint`,
   });
   detectionPixelSize.addEventListener("input", () => {
     set({ detectionPixelSize: detectionPixelSize.value });
@@ -162,14 +195,14 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   const detectionPixelField = el(
     "div",
     { class: "field" },
-    el("label", { class: "field__label", for: "new-project-detection-pixel-size" }, "Detection pixel size"),
+    el("label", { class: "field__label", for: `${id}-detection-pixel-size` }, "Detection pixel size"),
     el(
       "div",
       { class: "field__inline" },
       detectionPixelSize,
       el(
         "span",
-        { class: "field__unit", id: "new-project-detection-pixel-size-hint" },
+        { class: "field__unit", id: `${id}-detection-pixel-size-hint` },
         "µm / px",
         el("span", { class: "visually-hidden" }, ", a number above 0, or empty to work it out from the sizes of the two images"),
       ),
@@ -180,17 +213,17 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     "fieldset",
     { class: "field-panel" },
     el("legend", { class: "field-panel__legend" }, "04 ANIMAL AND IMAGING"),
-    el("div", { class: "field" }, el("span", { class: "field__label", id: "new-project-age" }, "Age"), ages.element),
+    el("div", { class: "field" }, el("span", { class: "field__label", id: `${id}-age` }, "Age"), ages.element),
     el(
       "div",
       { class: "field-pair" },
       el(
         "div",
         { class: "field" },
-        el("label", { class: "field__label", for: "new-project-pixel-size" }, "Pixel size"),
+        el("label", { class: "field__label", for: `${id}-pixel-size` }, "Pixel size"),
         el("div", { class: "field__inline" }, pixelSize, el(
           "span",
-          { class: "field__unit", id: "new-project-pixel-size-hint" },
+          { class: "field__unit", id: `${id}-pixel-size-hint` },
           "µm / px",
           el("span", { class: "visually-hidden" }, ", a number above 0, or empty when it is not known"),
         )),
@@ -200,13 +233,13 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     el(
       "div",
       { class: "field" },
-      el("span", { class: "field__label", id: "new-project-hemispheres" }, "Each image shows"),
+      el("span", { class: "field__label", id: `${id}-hemispheres` }, "Each image shows"),
       hemispheres.element,
     ),
     el(
       "div",
       { class: "field" },
-      el("span", { class: "field__label", id: "new-project-image-type" }, "Image type"),
+      el("span", { class: "field__label", id: `${id}-image-type` }, "Image type"),
       imageTypes.element,
     ),
   );
@@ -235,6 +268,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     ...legacyPaths.map((made) => made.row),
   );
   const mode = el("button", { type: "button", class: "button button--quiet" });
+  mode.hidden = editing;
   mode.addEventListener("click", () => {
     if (creating === null && imported === null) {
       legacy = legacy === null ? {} : null;
@@ -249,12 +283,11 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
 
   const element = el(
     "div",
-    { class: "screen" },
+    { class: editing ? "screen screen--form" : "screen" },
     el(
       "div",
       { class: "screen__top" },
-      heading,
-      el("a", { class: "button button--quiet", href: "#projects" }, "Back"),
+      ...(editing ? [back, heading] : [heading, back]),
       create,
     ),
     bannerSlot,
@@ -272,18 +305,23 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
 
   function render(): void {
     const need = needOf(form);
-    const busy = creating !== null || imported !== null;
+    const busy = creating !== null || imported !== null || saving;
     const shown = pairing !== null && pairing.images === form.images && pairing.detectionImages === form.detectionImages ? pairing : null;
-    const locked = need !== null || shown === null || busy || lacking;
+    const changed = original !== null && JSON.stringify(editParams(original, form)) !== JSON.stringify(editParams(original, original));
+    // An edit is saved only once what it leads to is shown.
+    const led = redo !== null && redo.of === form ? redo.steps : null;
+    const unread = shown === null ? null : refusedText(shown.sections);
+    const locked = need !== null || shown === null || unread !== null || busy || lacking || (editing && (!changed || led === null));
     pairsPanel.hidden = shown === null;
     if (shown !== null) {
       pairsCount.textContent = sectionsText(shown.sections.length);
       pairs.show(shown.sections, { detection: shown.detectionImages !== null });
     }
+    const large = shown === null ? null : largeText(shown.sections);
     const hadFocus = bannerSlot.contains(document.activeElement);
     const importing = legacy !== null;
 
-    heading.textContent = importing ? "Import project" : "New project";
+    heading.textContent = editing ? "Edit project" : importing ? "Import project" : "New project";
     mode.textContent = importing ? "New project instead" : "Import from an older version";
     legacyFolders.hidden = !importing;
     for (const { source, path } of legacyPaths) {
@@ -296,7 +334,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     create.setAttribute("aria-disabled", locked ? "true" : "false");
     create.replaceChildren(
       ...(locked ? [icon("lock")] : []),
-      el("span", {}, importing ? "Import project" : "Create project"),
+      el("span", {}, editing ? "Save changes" : importing ? "Import project" : "Create project"),
       ...(locked ? [el("span", { class: "visually-hidden" }, " (locked)")] : []),
     );
 
@@ -336,8 +374,15 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
     } else if (refusal !== null) {
       const message = refusal;
       tell(`refusal:${message}`, () => noteBanner("fail", message));
+    } else if (unread !== null) {
+      tell(`unread:${unread}`, () => noteBanner("fail", unread));
     } else if (need !== null) {
       tell(`need:${need}`, () => noteBanner("warn", needText(need)));
+    } else if (changed && led !== null) {
+      const text = [redoText(led), ...(large === null ? [] : [large])].join(" · ");
+      tell(`redo:${text}`, () => (led.length === 0 && large === null ? el("p", { class: "banner-slot__note" }, text) : noteBanner("warn", text)));
+    } else if (large !== null) {
+      tell(`large:${large}`, () => noteBanner("warn", large));
     } else {
       tell("none", () => null);
     }
@@ -382,15 +427,94 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   }
 
   function set(change: Partial<NewProjectForm>): void {
-    if (creating !== null || imported !== null) {
+    if (creating !== null || imported !== null || saving) {
       return;
     }
     const before = form;
     form = { ...form, ...change };
     failure = null;
-    if (form.images !== before.images || form.detectionImages !== before.detectionImages) {
+    if (editing) {
+      void previewEdit(form.detectionImages !== before.detectionImages);
+    } else if (form.images !== before.images || form.detectionImages !== before.detectionImages) {
       void preview();
     }
+    render();
+  }
+
+  /**
+   * Ask what the edit in the form would make of the project: how its images would be
+   * paired, and which steps would have to run again. `repaired` says the detection
+   * images are other ones, so that the pairing shown no longer holds.
+   */
+  async function previewEdit(repaired: boolean): Promise<void> {
+    const asking = ++previews;
+    const of = form;
+    const params = original === null ? null : editParams(original, of);
+    if (repaired) {
+      pairing = null;
+      refusal = null;
+    }
+    if (params === null) {
+      return;
+    }
+    const outcome = await shell.invoke("project.preview_edit", params);
+    if (asking !== previews) {
+      return;
+    }
+    if (outcome.ok) {
+      refusal = null;
+      pairing = { images: of.images ?? "", detectionImages: of.detectionImages, sections: parseSections(outcome.result) };
+      redo = { of, steps: redoOf(outcome.result) };
+    } else {
+      refusal = failureSentence(outcome.error, "The images could not be read");
+    }
+    render();
+  }
+
+  async function load(folder: string): Promise<void> {
+    const asking = ++previews;
+    form = EMPTY_FORM;
+    original = null;
+    pairing = null;
+    redo = null;
+    refusal = null;
+    failure = null;
+    saving = false;
+    back.setAttribute("href", projectHash(folder));
+    render();
+    const outcome = await shell.invoke("project.open", { folder });
+    if (asking !== previews) {
+      return;
+    }
+    const read = outcome.ok ? formOfProject(outcome.result) : null;
+    if (!outcome.ok || read === null) {
+      failure = outcome.ok ? "The project could not be read" : failureSentence(outcome.error, "The project could not be read");
+      render();
+      return;
+    }
+    form = read;
+    original = read;
+    pairing = { images: read.images ?? "", detectionImages: read.detectionImages, sections: parseSections(outcome.result) };
+    render();
+  }
+
+  async function save(): Promise<void> {
+    const params = original === null ? null : editParams(original, form);
+    if (params === null || saving || lacking) {
+      return;
+    }
+    const { folder, settings, detection_images: detection } = params;
+    saving = true;
+    failure = null;
+    render();
+    const paired = detection === undefined ? null : await shell.invoke("project.set_detection_images", { folder, detection_images: detection });
+    const outcome = paired === null || paired.ok ? await shell.invoke("project.set_settings", { folder, settings }) : paired;
+    saving = false;
+    if (outcome.ok) {
+      onCreated(folder);
+      return;
+    }
+    failure = failureSentence(outcome.error, "The changes could not be saved");
     render();
   }
 
@@ -463,7 +587,7 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
   }
 
   create.addEventListener("click", () => {
-    void createProject();
+    void (editing ? save() : createProject());
   });
   shell.onProgress((progress) => {
     if (creating !== null && !stopping && progress.method === running) {
@@ -484,6 +608,9 @@ export function createNewProjectScreen(shell: ShellApi, onCreated: (folder: stri
         lacking = needed;
         render();
       }
+    },
+    open(folder) {
+      void load(folder);
     },
   };
 }

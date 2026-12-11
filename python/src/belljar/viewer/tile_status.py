@@ -88,13 +88,12 @@ def detection_image(project: Project, section: Section) -> TileSource | None:
     """
     if section.detection is None:
         return None
-    candidates = (
-        TileSource("max", project.detection_max_path(section.stem)),
-        TileSource("source", Path(section.detection.source)),
-    )
-    for candidate in candidates:
-        if candidate.path.is_file():
-            return candidate
+    flat = project.detection_max(section.stem)
+    if flat is not None:
+        return TileSource("max", flat)
+    source = Path(section.detection.source)
+    if source.is_file():
+        return TileSource("source", source)
     raise FileNotFoundError(
         f"the detection image of the section {section.stem} is not there: "
         f"{section.detection.source}"

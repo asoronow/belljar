@@ -47,7 +47,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -81,6 +81,7 @@ __all__ = [
     "STEPS",
     "AgeRange",
     "DetectionImage",
+    "ImageFormat",
     "Mismatch",
     "Project",
     "ProjectError",
@@ -88,6 +89,7 @@ __all__ = [
     "ProjectSettings",
     "Section",
     "StepState",
+    "image_format",
     "migrate_pickle_alignment",
     "natural_key",
     "project_lock",
@@ -464,14 +466,7 @@ class Project:
         if progress is None:
             progress = NoProgress()
         sources = _sources(images)
-        paired: Sequence[Path | None] = [None] * len(sources)
-        if detection_images is not None:
-            paired = _sources(detection_images)
-            if len(paired) != len(sources):
-                raise ProjectError(
-                    f"There are {len(sources)} alignment images and {len(paired)} detection "
-                    "images. Every section needs one of each."
-                )
+        paired = _paired(len(sources), detection_images)
         sections: list[Section] = []
         for index, (source, detection) in enumerate(zip(sources, paired, strict=True)):
             progress.raise_if_cancelled()
@@ -479,11 +474,7 @@ class Project:
                 index, len(sources), f"Reading {source.name}", section=section_stem(source)
             )
             section = _read_section(source)
-            if detection is not None:
-                read = _read_section(detection)
-                section.detection = DetectionImage(
-                    **read.model_dump(include=set(DetectionImage.model_fields))
-                )
+            section.detection = _read_detection(detection)
             sections.append(section)
         return sections
 
@@ -533,6 +524,7 @@ class Project:
             progress = NoProgress()
         _refuse_project(folder)
         sections = cls.preview(images, detection_images, progress)
+        _refuse_formats(sections, alignment=True)
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
@@ -805,6 +797,75 @@ class Project:
                 self.state.settings = kept
                 raise
             self._record("settings", changed=changed)
+
+    def with_detection_images(
+        self, detection_images: Path | Sequence[Path] | None
+    ) -> list[Section]:
+        """The sections as they would be with other detection images, or none; nothing is made.
+
+        The images are paired with the sections as :meth:`create` pairs them.
+        What sharpening and the max projection made of the images before is
+        not theirs, so both steps are forgotten for every section.
+
+        Raises:
+            ProjectError: As :meth:`preview` raises it of detection images.
+        """
+        paired = _paired(len(self.state.sections), detection_images)
+        return [
+            section.model_copy(
+                update={
+                    "detection": _read_detection(detection),
+                    "steps": {
+                        step: state
+                        for step, state in section.steps.items()
+                        if step not in ("max_projection", "sharpen")
+                    },
+                }
+            )
+            for section, detection in zip(self.state.sections, paired, strict=True)
+        ]
+
+    def set_detection_images(self, detection_images: Path | Sequence[Path] | None) -> None:
+        """Give the sections other detection images, or none, writing ``project.json`` once.
+
+        The sections become those of :meth:`with_detection_images`. No file
+        is removed.
+
+        Raises:
+            ProjectError: As :meth:`preview` raises it of detection images.
+        """
+        with self._lock:
+            self._refresh()
+            kept, lines = self.state.sections, dict(self._lines)
+            sections = self.with_detection_images(detection_images)
+            _refuse_formats(sections, alignment=False)
+            self.state.sections = sections
+            self._by_stem = {section.stem: section for section in sections}
+            self._lines.clear()
+            try:
+                self._save()
+            except BaseException:
+                self.state.sections = kept
+                self._by_stem = {section.stem: section for section in kept}
+                self._lines.update(lines)
+                raise
+            self._record(
+                "detection_images",
+                images=[
+                    None if section.detection is None else section.detection.source
+                    for section in sections
+                ],
+            )
+
+    def detection_max(self, stem: str) -> Path | None:
+        """The max projection of the detection image a section has now; None when none was made.
+
+        The file alone does not tell: one made of an image the section had
+        before stays where it was.
+        """
+        state = self._section(stem).steps.get("max_projection")
+        path = self.detection_max_path(stem)
+        return path if state is not None and state.status == "done" and path.is_file() else None
 
     def step_counts(self) -> dict[StepName, dict[StepStatus, int]]:
         """How many sections each step is pending, done and failed for, by the status alone.
@@ -1117,6 +1178,96 @@ def _sources(images: Path | Sequence[Path]) -> list[Path]:
             "spelling of accents, would share their outputs: " + _listed(shared, separator="; ")
         )
     return sorted((path.absolute() for path in sources), key=lambda path: natural_key(path.name))
+
+
+def _paired(count: int, detection_images: Path | Sequence[Path] | None) -> Sequence[Path | None]:
+    """The detection image of each of ``count`` sections, in natural order of their names.
+
+    Raises:
+        ProjectError: If there are not as many as the sections.
+    """
+    if detection_images is None:
+        return [None] * count
+    paired = _sources(detection_images)
+    if len(paired) != count:
+        raise ProjectError(
+            f"There are {count} alignment images and {len(paired)} detection "
+            "images. Every section needs one of each."
+        )
+    return paired
+
+
+class ImageFormat(TypedDict):
+    """Whether the steps read an image as what it is for, and why not."""
+
+    ok: bool
+    reason: str | None
+
+
+def image_format(
+    image: Section | DetectionImage, role: Literal["alignment", "detection"]
+) -> ImageFormat:
+    """Judge the format of an image for the steps that read it.
+
+    An alignment image is one channel or an RGB picture, and a detection
+    image one channel or a TIFF of several, each counted on its own. Either
+    may be a stack of one channel, which is max projected. The size of an
+    image is not judged here.
+
+    Args:
+        image: The image as its header was read; its file is read again for
+            what a TIFF tells of its axes and samples.
+        role: Whether sections are aligned by it or cells detected in it.
+    """
+    from belljar.io.formats import is_tiff, tiff_layout
+
+    source = Path(image.source)
+    tiff = is_tiff(source)
+    readable, whole_numbers, colour = True, (image.bit_depth or 8) <= 16, image.channels > 1
+    if tiff:
+        import tifffile
+
+        with tifffile.TiffFile(source) as file:
+            series = file.series[0]
+            readable = tiff_layout(series.axes, series.shape) is not None
+            whole_numbers = whole_numbers and series.dtype.kind in "ui"
+            colour = "S" in series.axes
+    reason = None
+    if not readable:
+        reason = "Its pages are not one image or one stack"
+    elif not whole_numbers:
+        reason = "Images need 8 or 16-bit whole numbers"
+    elif image.channels > 1 and image.planes > 1:
+        reason = "Stacks with several channels are not supported"
+    elif tiff and role == "alignment" and image.channels > 1 and not colour:
+        reason = "Alignment images need one channel"
+    elif tiff and role == "detection" and colour:
+        reason = "A detection TIFF keeps each channel as a plane, not as RGB"
+    return {"ok": reason is None, "reason": reason}
+
+
+def _refuse_formats(sections: Sequence[Section], *, alignment: bool) -> None:
+    """Refuse the first image whose format the steps do not read.
+
+    Raises:
+        ProjectError: Naming the file and what is wrong with it.
+    """
+    for section in sections:
+        judged: list[tuple[Section | DetectionImage, ImageFormat]] = []
+        if alignment:
+            judged.append((section, image_format(section, "alignment")))
+        if section.detection is not None:
+            judged.append((section.detection, image_format(section.detection, "detection")))
+        for image, verdict in judged:
+            if not verdict["ok"]:
+                raise ProjectError(f"{Path(image.source).name}: {verdict['reason']}.")
+
+
+def _read_detection(source: Path | None) -> DetectionImage | None:
+    if source is None:
+        return None
+    read = _read_section(source)
+    return DetectionImage(**read.model_dump(include=set(DetectionImage.model_fields)))
 
 
 def _read_section(source: Path) -> Section:
