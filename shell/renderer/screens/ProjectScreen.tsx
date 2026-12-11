@@ -19,6 +19,7 @@ import { ImageList } from "./ImageList.js";
 import { SectionMap } from "./SectionMap.js";
 import { StepSettingsDialog } from "./StepSettingsDialog.js";
 import { FailedSections, StepList } from "./StepList.js";
+import "./ProjectScreen.css";
 
 /** How often at most the project is read again while a step goes from section to section. */
 const RELOAD_EVERY_MS = 2_000;
@@ -212,7 +213,7 @@ export function ProjectScreen({ folder, keeper }: ProjectScreenProps): ReactElem
   }
 
   return (
-    <div className="screen">
+    <div className="screen screen--project">
       <div className="screen__top">
         <div className="screen__title">
           <ScreenHeading headingRef={heading}>{status?.name ?? "Project"}</ScreenHeading>
