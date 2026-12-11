@@ -66,28 +66,3 @@ def mask_slice_by_region(
     masked_annotation = np.where(keep_mask, annotation_slice, 0).astype(np.uint32)
 
     return masked_atlas, masked_annotation
-
-
-def colorize_annotation(
-    annotation_slice: NDArray,
-    structure_map: dict,
-) -> NDArray:
-    """Convert an annotation slice to an RGB color image using the structure map.
-
-    Args:
-        annotation_slice: 2D annotation image (uint32 region IDs).
-        structure_map: Dict mapping region_id -> {name, acronym, color, id_path}.
-
-    Returns:
-        RGB color image (uint8, shape HxWx3). A pixel whose id is not in the
-        structure map is black.
-    """
-    # The image is looked up in a table of the ids it holds, a few hundred at most, where
-    # comparing it with every id of the structure map would pass over it a thousand times.
-    present, position = np.unique(annotation_slice, return_inverse=True)
-    colors = np.zeros((present.size, 3), dtype=np.uint8)
-    for index, region_id in enumerate(present.tolist()):
-        info = structure_map.get(region_id)
-        if info is not None:
-            colors[index] = info["color"]
-    return colors[position.reshape(annotation_slice.shape)]

@@ -567,7 +567,7 @@ def _score_section(
     row: dict[str, Any] = dict.fromkeys(against.columns)
     row["section"] = name
 
-    report = _read_report(SectionFiles(align_dir, name).paths["Report"])
+    report = _read_report(SectionFiles(align_dir, name).report)
     if report is not None:
         known = section_summary(report)
         for column in ("method", "candidate", "check_folding", "check_position", "seconds"):

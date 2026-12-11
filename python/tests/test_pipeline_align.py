@@ -65,37 +65,20 @@ class TestRun:
         assert result.metrics["sections_processed"] == len(ALIGNED)
         assert result.metrics["sections_total"] == len(NAMES)
 
-    def test_each_aligned_section_has_its_six_files_and_the_others_none(self, run: Run) -> None:
-        assert sorted(path.name for path in run.output_dir.iterdir()) == sorted(
-            f"{kind}_{name}.{extension}"
-            for name in ALIGNED
-            for kind, extension in [
-                ("Annotation", "tif"),
-                ("Atlas", "png"),
-                ("Label", "png"),
-                ("Composite", "png"),
-                ("Masks", "npz"),
-                ("Report", "json"),
-            ]
+    def test_each_aligned_section_has_its_labels_and_report_and_the_others_none(
+        self, run: Run
+    ) -> None:
+        assert sorted(path.stem for path in run.output_dir.iterdir()) == sorted(
+            f"{kind}_{section}" for section in ALIGNED for kind in ("Annotation", "Report")
         )
 
-    def test_files_of_a_section_are_on_the_grid_of_its_image(self, run: Run) -> None:
+    def test_labels_of_a_section_are_on_the_grid_of_its_image(self, run: Run) -> None:
         shape = synthetic.synthetic_slide(torn=False).tissue.shape
         for name in ALIGNED:
             labels = read_labels(run.output_dir / f"Annotation_{name}.tif")
             assert labels.dtype == np.uint32 and labels.shape == shape
             assert set(np.unique(labels)) <= {0, *synthetic.STRUCTURES}
             assert (labels == synthetic.STRIATUM).sum() > 1000
-            atlas_on_section = cv2.imread(
-                str(run.output_dir / f"Atlas_{name}.png"), cv2.IMREAD_UNCHANGED
-            )
-            assert atlas_on_section.shape == shape and atlas_on_section.dtype == np.uint8
-            for kind in ("Label", "Composite"):
-                image = cv2.imread(str(run.output_dir / f"{kind}_{name}.png"))
-                assert image.shape == (*shape, 3)
-            with np.load(run.output_dir / f"Masks_{name}.npz") as masks:
-                assert masks["tissue"].shape == shape
-                assert ("cut" in masks.files) == (name == "torn")
 
     def test_metrics_carry_a_row_per_aligned_section(self, run: Run) -> None:
         rows = run.result.metrics["per_section"]

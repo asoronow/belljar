@@ -143,23 +143,18 @@ one changes its meaning or goes away.
 
 from __future__ import annotations
 
-import io
 import json
-import os
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
-import cv2
-import numpy as np
 import torch
 
 import belljar
 from belljar.atlas.section_slice import slice_for_alignment
-from belljar.atlas.structures import colorize_annotation
 from belljar.imaging.polarity import decide, load_image, to_bright_tissue, to_grey_uint8
-from belljar.io.atomic import part_path
+from belljar.io.atomic import part_path, write_whole
 from belljar.io.label_files import LABEL_FILE_EXTENSION, LabelDescription, encode_label_file
 from belljar.io.strict_json import strict
 from belljar.registration.labels import sample_labels
@@ -168,13 +163,14 @@ from belljar.registration.measures import (
     section_measures,
     tissue_reference_mask,
 )
-from belljar.registration.refine import label_refiner, sample_image
+from belljar.registration.refine import label_refiner
 from belljar.registration.section import align_section
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
+    import numpy as np
     from numpy.typing import NDArray
 
     from belljar.atlas.section_slice import AtlasSlice
@@ -214,19 +210,8 @@ REPORT_SCHEMA = 2
 MIN_OUTLINE_DICE = 0.9
 MEASURES_MASK = "tissue_reference_mask"
 
-_TISSUE_WEIGHT = 0.8
-_LABEL_WEIGHT = 0.2
-
-_LABELS = "Annotation"
-# Kind and extension of every file of a section, in the order they are moved into place.
-_FILE_KINDS = {
-    "Atlas": "png",
-    "Label": "png",
-    "Composite": "png",
-    "Masks": "npz",
-    "Report": "json",
-    _LABELS: LABEL_FILE_EXTENSION,
-}
+# Files beside the labels that only earlier versions wrote; a section aligned again loses them.
+_EARLIER_KINDS = (("Atlas", "png"), ("Label", "png"), ("Composite", "png"), ("Masks", "npz"))
 
 
 @dataclass(frozen=True, eq=False)
@@ -235,14 +220,10 @@ class PreparedTissue:
 
     Attributes:
         image: 8-bit grayscale, bright where there is tissue.
-        as_stored: The image in 8-bit grayscale as its file shows it: dark
-            tissue on a bright slide for a brightfield image. The same as
-            ``image`` for a fluorescence image.
         polarity: The polarity the image was read in, with what decided it.
     """
 
     image: GreyImage
-    as_stored: GreyImage
     polarity: PolarityDecision
 
 
@@ -252,14 +233,12 @@ class Registered:
 
     Attributes:
         labels: Atlas labels on the grid of the section image.
-        atlas_on_section: The atlas reference slice on the same grid.
         sides: The side of the atlas each pixel of the section maps to, as
             `belljar.io.label_files` names the sides.
         dense: The outcome of the registration.
     """
 
     labels: NDArray[np.uint32]
-    atlas_on_section: GreyImage
     sides: NDArray[np.uint8]
     dense: SectionAlignment
 
@@ -322,9 +301,6 @@ class DenseRegistrar:
             )
         return Registered(
             labels=alignment.labels,
-            # The map points into the atlas slice of the chosen registration, the cut one when
-            # the atlas was cut, which is the slice the labels were looked up in.
-            atlas_on_section=sample_image(alignment.registration.atlas, alignment.positions),
             # A cut erases a part of the slice and leaves the rest where it was, so the
             # sides of the slice are those of the slice the map points into.
             sides=sample_labels(atlas_slice.sides, alignment.positions),
@@ -388,8 +364,8 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
             and its pixels when omitted.
 
     Returns:
-        The image as 8-bit grayscale, with bright tissue and as it is stored,
-        and the polarity it was read in.
+        The image as 8-bit grayscale with bright tissue, and the polarity it
+        was read in.
 
     Raises:
         FileNotFoundError: If there is no file at ``path``.
@@ -400,9 +376,7 @@ def prepare_tissue(path: Path, polarity: Polarity | str | None = None) -> Prepar
     stored = load_image(path)
     decision = decide(path, stored, user=polarity)
     grey = to_grey_uint8(stored)
-    return PreparedTissue(
-        image=to_bright_tissue(grey, decision.polarity), as_stored=grey, polarity=decision
-    )
+    return PreparedTissue(image=to_bright_tissue(grey, decision.polarity), polarity=decision)
 
 
 def checked_section_name(name: str) -> str:
@@ -450,73 +424,49 @@ def position_wants_checking(measures: SectionMeasures) -> bool:
 
 
 class SectionFiles:
-    """The files of one section in an output directory, written all or none.
+    """The label file and the report of one section in an output directory.
 
     Attributes:
-        paths: Where each file of the section goes, by its kind: the word
-            its name starts with.
+        labels: Where the labels go. Their presence marks the section aligned.
+        report: Where the report goes.
     """
 
     def __init__(self, output_dir: Path, section_name: str) -> None:
         """Name the files.
 
-        Args:
-            output_dir: Directory the files are in.
-            section_name: Name of the section.
-
         Raises:
             ValueError: If the name cannot name files, as
-                :func:`checked_section_name` tells.
+                `checked_section_name` tells.
         """
         name = checked_section_name(section_name)
-        self.paths = {
-            kind: output_dir / f"{kind}_{name}.{extension}"
-            for kind, extension in _FILE_KINDS.items()
-        }
+        self.labels = output_dir / f"Annotation_{name}.{LABEL_FILE_EXTENSION}"
+        self.report = output_dir / f"Report_{name}.json"
+        self._earlier = [
+            output_dir / f"{kind}_{name}.{extension}" for kind, extension in _EARLIER_KINDS
+        ]
 
     def remove(self) -> None:
-        """Remove every file of the section, whichever run wrote it, and every part file.
+        """Remove every file of the section, also those only earlier versions wrote.
 
         Raises:
             OSError: If a file is there and cannot be removed.
         """
-        for path in self.paths.values():
+        for path in (self.labels, self.report, *self._earlier):
             path.unlink(missing_ok=True)
             part_path(path).unlink(missing_ok=True)
 
-    def write(self, contents: dict[str, bytes]) -> None:
-        """Put the files of the section in place, or none of them.
-
-        Every file is written beside its place first. The files are then
-        moved into place, the labels last. If anything fails on the way,
-        every file of the section is removed again.
-
-        Args:
-            contents: What each file holds, by its kind. The kinds a section
-                has no file of are left out, the labels never.
+    def write(self, labels: bytes, report: bytes) -> None:
+        """Put both files in place, the labels last, or neither.
 
         Raises:
-            ValueError: If ``contents`` names a kind a section has no file
-                of, or holds no labels.
             OSError: If a file cannot be written or moved.
         """
-        unknown = sorted(set(contents) - set(self.paths))
-        if unknown or _LABELS not in contents:
-            raise ValueError(
-                f"the files of a section are {', '.join(self.paths)}, the labels among them; "
-                f"got {', '.join(contents)}"
-            )
-        kinds = [kind for kind in self.paths if kind in contents]
-        complete = False
         try:
-            for kind in kinds:
-                part_path(self.paths[kind]).write_bytes(contents[kind])
-            for kind in kinds:
-                os.replace(part_path(self.paths[kind]), self.paths[kind])
-            complete = True
-        finally:
-            if not complete:
-                self.remove()
+            write_whole(self.report, report)
+            write_whole(self.labels, labels)
+        except BaseException:
+            self.remove()
+            raise
 
 
 class SectionAligner:
@@ -660,36 +610,15 @@ class SectionAligner:
             }
         )
 
-    def contents(
-        self, aligned: AlignedSection, seconds: float, pixel_size_um: float | None = None
-    ) -> dict[str, bytes]:
-        """Encode every file of an aligned section, its report among them.
+    def label_file(self, aligned: AlignedSection, pixel_size_um: float | None = None) -> bytes:
+        """Encode the label file of an aligned section.
 
         Args:
             aligned: The section.
-            seconds: Time the section took before this call; the time the
-                images take to encode is added in the report.
             pixel_size_um: Size of a pixel of the section image in
                 micrometres, which the label file then states.
-
-        Returns:
-            What each file holds, by its kind, for :meth:`SectionFiles.write`.
-            There are masks for the dense registration only.
         """
-        started = time.perf_counter()
-        registered = aligned.registered
-        # The colours of the structure map are red first, and an image is encoded blue first.
-        colours = cv2.cvtColor(
-            colorize_annotation(registered.labels, self._atlas.structure_map), cv2.COLOR_RGB2BGR
-        )
-        composite = cv2.addWeighted(
-            cv2.cvtColor(aligned.tissue.as_stored, cv2.COLOR_GRAY2BGR),
-            _TISSUE_WEIGHT,
-            colours,
-            _LABEL_WEIGHT,
-            0,
-        )
-        height, width = aligned.tissue.as_stored.shape[:2]
+        height, width = aligned.tissue.image.shape[:2]
         described = LabelDescription(
             atlas_name=self._atlas.atlas_name,
             atlas_version=self._atlas.version,
@@ -698,26 +627,8 @@ class SectionAligner:
             hemisphere=aligned.alignment.hemisphere,
             pixel_size_um=pixel_size_um,
         )
-        contents = {
-            _LABELS: encode_label_file(registered.labels, described, registered.sides),
-            "Atlas": _png(registered.atlas_on_section),
-            "Label": _png(colours),
-            "Composite": _png(composite),
-        }
-        dense = registered.dense
-        masks: dict[str, BoolImage] = {
-            "outline": dense.masks.outline,
-            "tissue": dense.masks.tissue,
-            "gaps": dense.masks.gaps,
-        }
-        if dense.cut is not None:
-            masks["cut"] = dense.cut
-        packed = io.BytesIO()
-        np.savez_compressed(packed, **masks)
-        contents["Masks"] = packed.getvalue()
-        report = self.report(aligned, seconds + time.perf_counter() - started)
-        contents["Report"] = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode("utf-8")
-        return contents
+        registered = aligned.registered
+        return encode_label_file(registered.labels, described, registered.sides)
 
     def align_file(
         self,
@@ -761,13 +672,15 @@ class SectionAligner:
         started = time.perf_counter()
         try:
             aligned = self.align(prepare_tissue(image_path, polarity), alignment)
-            contents = self.contents(aligned, time.perf_counter() - started, pixel_size_um)
+            labels = self.label_file(aligned, pixel_size_um)
+            report = self.report(aligned, time.perf_counter() - started)
+            text = json.dumps(report, indent=2, allow_nan=False) + "\n"
         except Exception:
             files.remove()
             raise
         files.remove()
-        files.write(contents)
-        return json.loads(contents["Report"])
+        files.write(labels, text.encode("utf-8"))
+        return json.loads(text)
 
 
 def section_summary(report: dict[str, Any]) -> dict[str, Any]:
@@ -830,10 +743,3 @@ def check_warning(report: dict[str, Any]) -> str | None:
 
 def _file_identity(file: RegisteredFile) -> dict[str, str]:
     return {"name": file.name, "file_name": file.file_name, "sha256": file.sha256}
-
-
-def _png(image: NDArray) -> bytes:
-    encoded, data = cv2.imencode(".png", image)
-    if not encoded:
-        raise ValueError(f"an image of {image.dtype} with shape {image.shape} has no PNG form")
-    return data.tobytes()
