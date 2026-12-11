@@ -29,6 +29,9 @@ function Row({ row, onRemove }: { readonly row: ProjectRow; onRemove(): void }):
       <div className="project-row__text">
         <span className="project-row__name">{row.name}</span>
         <span className="project-row__meta">{row.meta}</span>
+        <span className="project-row__folder" title={row.folder}>
+          <bdi>{row.folder}</bdi>
+        </span>
       </div>
       <Track row={row} />
       {row.action === "open" ? (

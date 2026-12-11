@@ -22,6 +22,7 @@ const CHOSEN: NewProjectForm = { ...EMPTY_FORM, images: "/data/raw", folder: "/d
 
 test("a form starts with the settings a project has when none are given", () => {
   assert.deepEqual(EMPTY_FORM, {
+    name: null,
     images: null,
     detectionImages: null,
     multichannel: false,

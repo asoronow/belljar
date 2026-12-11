@@ -71,6 +71,7 @@ export const SERVER_METHODS = [
   "project.preview_edit",
   "project.set_settings",
   "project.set_detection_images",
+  "project.rename",
   "project.create",
   "project.import_legacy",
   "view.build_tiles",
@@ -132,6 +133,7 @@ export const SHELL_METHODS = [
   "shell.update",
   "shell.applyUpdate",
 ] as const;
+
 
 /** The build of the environment the server runs from: a run of the main process itself. */
 export const BUILD_ENVIRONMENT = "shell.buildEnvironment";

@@ -45,12 +45,13 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypedDict
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StringConstraints,
     TypeAdapter,
     ValidationError,
     field_validator,
@@ -72,6 +73,7 @@ __all__ = [
     "FOLDERS",
     "applies",
     "HISTORY_FILE",
+    "NAME_LIMIT",
     "PROJECT_FILE",
     "SCHEMA_VERSION",
     "SLICE_OF_SETTING",
@@ -83,6 +85,7 @@ __all__ = [
     "Project",
     "ProjectError",
     "ProjectFile",
+    "ProjectName",
     "ProjectSettings",
     "Section",
     "StepState",
@@ -112,6 +115,13 @@ FOLDERS = (
     "tiles",
 )
 """The folders a new project is made with."""
+NAME_LIMIT = 100
+"""The most characters the name of a project has."""
+
+ProjectName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=NAME_LIMIT)
+]
+"""A name given to a project: kept without the spaces around it, and never empty."""
 
 StepName = Literal["max_projection", "sharpen", "estimate", "align", "detect", "count"]
 """The name of a step a project keeps a status of."""
@@ -191,6 +201,10 @@ SLICE_OF_SETTING = {"whole": "W", "left": "L", "right": "R"}
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class _Named(_Model):
+    name: ProjectName
 
 
 class ProjectSettings(_Model):
@@ -348,7 +362,8 @@ class ProjectFile(_Model):
         schema_version: The version of this layout. Version 1 has no
             detection images; a project of it is read as it is and written
             as version 2.
-        name: The name of the project.
+        name: The name of the project, which is shown and nothing else: no
+            path and no output is named by it, and no step reads it.
         created: When it was created, in UTC, as ISO 8601.
         settings: The settings of the project.
         sections: The sections, in their order through the brain.
@@ -528,7 +543,8 @@ class Project:
             detection_images: A folder or the images the cells are detected
                 in, one for each of ``images``; None when the cells are
                 detected in ``images`` themselves.
-            name: Name of the project; the name of the folder when None.
+            name: Name of the project, as `ProjectName` takes it; the name
+                of the folder when None.
             settings: Settings of the project; the defaults when None.
             progress: Told of each image before it is read, and asked
                 before each whether to go on.
@@ -536,13 +552,14 @@ class Project:
         Raises:
             ProjectError: If the folder holds a project or the history of
                 one already, there is no image, one cannot be read, or two
-                share a stem, or the detection images are not as many as the
-                others.
+                share a stem, the detection images are not as many as the
+                others, or the name is empty or too long.
             StepCancelled: If the progress cancelled the creation.
         """
         if progress is None:
             progress = NoProgress()
         _refuse_project(folder)
+        named = folder.absolute().name if name is None else _named(name)
         if settings is None:
             settings = ProjectSettings()
         multichannel = settings.detection_multichannel
@@ -551,7 +568,7 @@ class Project:
         progress.raise_if_cancelled()
         try:
             state = ProjectFile(
-                name=name if name is not None else folder.absolute().name,
+                name=named,
                 created=_now(),
                 settings=settings,
                 sections=sections,
@@ -732,6 +749,23 @@ class Project:
             return {"order": order}
 
         self._change("order", apply)
+
+    def set_name(self, name: str) -> None:
+        """Give the project another name; no file but ``project.json`` and the history changes.
+
+        Raises:
+            ProjectError: If the name is empty or longer than `NAME_LIMIT`
+                characters, once the spaces around it are left out.
+        """
+        named = _named(name)
+
+        def apply(state: ProjectFile) -> dict[str, Any] | None:
+            if state.name == named:
+                return None
+            before, state.name = state.name, named
+            return {"from": before, "to": named}
+
+        self._change("name", apply)
 
     def set_settings(self, settings: ProjectSettings) -> None:
         """Replace the settings; the history takes the fields that changed.
@@ -933,6 +967,18 @@ class Project:
     def _record(self, event: str, **details: Any) -> None:
         with open(self.folder / HISTORY_FILE, "a", encoding="utf-8", newline="\n") as history:
             history.write(_history_line(event, **details))
+
+
+def _named(name: str) -> str:
+    """Return a name as a project keeps it.
+
+    Raises:
+        ProjectError: If it is empty or too long.
+    """
+    try:
+        return _Named(name=name).name
+    except ValidationError:
+        raise ProjectError(f"A project name has 1 to {NAME_LIMIT} characters") from None
 
 
 def _history_line(event: str, **details: Any) -> str:

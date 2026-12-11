@@ -38,8 +38,13 @@ export type Hemispheres = (typeof HEMISPHERE_CHOICES)[number]["value"];
 /** The kind of image the sections of a project are. */
 export type ImageType = (typeof IMAGE_TYPE_CHOICES)[number]["value"];
 
+/** The most characters the name of a project has, as the server takes it. */
+export const NAME_LIMIT = 100;
+
 /** What the form of a project holds, as the user chose and typed it. */
 export interface NewProjectForm {
+  /** The name as typed; null until the user types one, while the project is named after its folder. */
+  readonly name: string | null;
   /** The folder of the images the sections are aligned by. */
   readonly images: string | null;
   /** The folder of the images the cells are detected in; null when they are the same images. */
@@ -58,6 +63,7 @@ export interface NewProjectForm {
 
 /** The form before anything is chosen. */
 export const EMPTY_FORM: NewProjectForm = {
+  name: null,
   images: null,
   detectionImages: null,
   multichannel: false,
@@ -88,10 +94,16 @@ export function pixelSizeOf(typed: string): PixelSize {
   return Number.isFinite(micrometres) && micrometres > 0 ? { kind: "value", micrometres } : { kind: "invalid" };
 }
 
+/** The name the form shows: the one typed, or until then that of the folder the project is saved in. */
+export function shownName(form: Pick<NewProjectForm, "name" | "folder">): string {
+  return form.name ?? form.folder?.split(/[\\/]/).findLast((part) => part !== "") ?? "";
+}
+
 /** A field the form needs filled or corrected. */
-export type Need = "images" | "folder" | "pixelSize" | "detectionPixelSize";
+export type Need = "name" | "images" | "folder" | "pixelSize" | "detectionPixelSize";
 
 const NEED_TEXTS: Readonly<Record<Need, string>> = {
+  name: "Give the project a name",
   images: "Choose the folder of alignment images",
   folder: "Choose where to save the project",
   pixelSize: "Pixel size must be a number above 0, or left empty",
@@ -100,6 +112,9 @@ const NEED_TEXTS: Readonly<Record<Need, string>> = {
 
 /** The one thing the form still needs before a project can be created, in the order of the form. */
 export function needOf(form: NewProjectForm): Need | null {
+  if (form.name !== null && form.name.trim() === "") {
+    return "name";
+  }
   if (form.images === null) {
     return "images";
   }
@@ -123,6 +138,8 @@ export interface CreateParams {
   readonly folder: string;
   readonly images: string;
   readonly detection_images?: string;
+  /** Left out for a project named after its folder. */
+  readonly name?: string;
   readonly settings: {
     readonly pixel_size_um: number | null;
     readonly detection_pixel_size_um: number | null;
@@ -144,6 +161,7 @@ export function createParams(form: NewProjectForm): CreateParams | null {
     folder: form.folder,
     images: form.images,
     ...(form.detectionImages === null ? {} : { detection_images: form.detectionImages }),
+    ...(form.name === null ? {} : { name: form.name.trim() }),
     settings: {
       pixel_size_um: pixel.kind === "value" ? pixel.micrometres : null,
       detection_pixel_size_um: detection.kind === "value" ? detection.micrometres : null,
@@ -172,6 +190,7 @@ export interface ImportParams {
   readonly [name: string]: unknown;
   readonly folder: string;
   readonly sources: LegacyFolders & { readonly images: string; readonly detection_images?: string };
+  readonly name?: string;
   readonly settings: CreateParams["settings"];
 }
 
@@ -181,8 +200,8 @@ export function importParams(form: NewProjectForm, folders: LegacyFolders): Impo
   if (create === null) {
     return null;
   }
-  const { folder, images, detection_images: detection, settings } = create;
-  return { folder, sources: { ...folders, images, ...(detection === undefined ? {} : { detection_images: detection }) }, settings };
+  const { folder, images, detection_images: detection, name, settings } = create;
+  return { folder, sources: { ...folders, images, ...(detection === undefined ? {} : { detection_images: detection }) }, ...(name === undefined ? {} : { name }), settings };
 }
 
 /** What the form tells of an import under way. */
@@ -269,7 +288,7 @@ function choiceOf<Value extends string>(choices: readonly Choice<Value>[], value
 export function formOfProject(opened: unknown): NewProjectForm | null {
   const settings = isRecord(opened) ? opened["settings"] : null;
   const sections: unknown = isRecord(opened) ? opened["sections"] : null;
-  if (!isRecord(opened) || !isRecord(settings) || !Array.isArray(sections) || typeof opened["folder"] !== "string") {
+  if (!isRecord(opened) || !isRecord(settings) || !Array.isArray(sections) || typeof opened["folder"] !== "string" || typeof opened["name"] !== "string") {
     return null;
   }
   const first: unknown = sections[0];
@@ -281,6 +300,7 @@ export function formOfProject(opened: unknown): NewProjectForm | null {
   }
   const typed = (size: unknown): string => (typeof size === "number" ? String(size) : "");
   return {
+    name: opened["name"],
     images: folderOf(first),
     detectionImages: isRecord(first) ? folderOf(first["detection"]) : null,
     multichannel: settings["detection_multichannel"] === true,
@@ -313,6 +333,12 @@ export function editParams(before: NewProjectForm, form: NewProjectForm): EditPa
     settings: create.settings,
     ...(form.detectionImages === before.detectionImages ? {} : { detection_images: form.detectionImages }),
   };
+}
+
+/** The name an edit gives a project, or null when it keeps the one it has. */
+export function renameOf(before: NewProjectForm, form: NewProjectForm): string | null {
+  const name = form.name?.trim() ?? "";
+  return name === "" || name === before.name ? null : name;
 }
 
 const REDO_LABELS: Readonly<Record<string, string>> = {

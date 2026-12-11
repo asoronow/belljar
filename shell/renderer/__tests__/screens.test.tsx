@@ -96,7 +96,7 @@ test("the Projects screen lists each recent project with its state and the one t
 
   assert.match(page, /<h1[^>]*>Projects<\/h1>/);
   assert.match(page, /href="#new-project"/);
-  assert.match(page, /Brain 6<\/span><span class="project-row__meta">3 sections/);
+  assert.match(page, /Brain 6<\/span><span class="project-row__meta">3 sections<\/span><span class="project-row__folder" title="\/fixture\/brain"><bdi>\/fixture\/brain</);
   assert.match(page, /READY/);
   assert.match(page, /aria-label="Open Brain 6"/);
   assert.match(page, /MISSING/);
@@ -137,12 +137,17 @@ test("the New project screen shows how the images of the folders chosen pair, an
   form.getState().change({ images: "/fixture/raw", detectionImages: "/fixture/cells", folder: "/fixture/brain" });
   await until(() => form.getState().pairing !== null);
   const paired = drawn(stores, <ProjectFormScreen />);
+  form.getState().change({ name: "Brain 6, left" });
+  const named = drawn(stores, <ProjectFormScreen />);
 
   assert.match(empty, /<h1[^>]*>New project<\/h1>/);
   assert.match(empty, /Choose the folder of alignment images/);
   assert.match(empty, /Create project<\/span><span class="visually-hidden"> \(locked\)/);
-  assert.doesNotMatch(empty, /03 SECTIONS|Multichannel/);
-  assert.match(paired, /03 SECTIONS<\/legend><p class="panel__note">3 sections/);
+  assert.match(empty, /01 NAME.*<input[^>]*value=""/);
+  assert.match(paired, /<input[^>]*value="brain"/);
+  assert.match(named, /<input[^>]*value="Brain 6, left"/);
+  assert.doesNotMatch(empty, /04 SECTIONS|Multichannel/);
+  assert.match(paired, /04 SECTIONS<\/legend><p class="panel__note">3 sections/);
   assert.match(paired, /class="image-list__stem">s1<.*s1\.png.*c1\.tif/);
   assert.match(paired, /Multichannel/);
   assert.match(paired, /aria-disabled="false"[^>]*><span>Create project<\/span><\/button>/);
@@ -154,12 +159,12 @@ test("the Edit project screen tells what a change leads to before it can be save
   await form.getState().load(FOLDER);
 
   const read = drawn(stores, <ProjectFormScreen folder={FOLDER} />);
-  form.getState().change({ hemispheres: "left" });
+  form.getState().change({ name: "Left hemispheres" });
   await until(() => form.getState().redo !== null);
   const changed = drawn(stores, <ProjectFormScreen folder={FOLDER} />);
 
   assert.match(read, /<h1[^>]*>Edit project<\/h1>/);
-  assert.match(read, /05 SAVED IN.*\/fixture\/brain/);
+  assert.match(read, /<input[^>]*value="Brain 6".*06 SAVED IN.*\/fixture\/brain/);
   assert.doesNotMatch(read, /Choose the (alignment images|project) folder/);
   assert.match(read, /Save changes<\/span><span class="visually-hidden"> \(locked\)/);
   assert.match(changed, /No step needs to run again/);

@@ -336,6 +336,24 @@ def test_forgetting_takes_the_folder_off_the_list_and_touches_nothing_in_it(
     assert sorted(path.name for path in forgotten.iterdir()) == before
 
 
+def test_a_project_is_renamed_where_it_is_shown_and_its_folder_keeps_its_name(
+    client: Client, folder: Path
+) -> None:
+    asked = {"folder": str(folder)}
+    before = _result(client, "project.open", asked)["name"]
+
+    renamed = _result(client, "project.rename", {**asked, "name": "  Brain 6, left  "})
+    long = _refused(client, "project.rename", {**asked, "name": "x" * 101})
+
+    assert before == "project"
+    assert renamed == {"folder": str(folder), "name": "Brain 6, left"}
+    assert long["message"] == "A project name has 1 to 100 characters"
+    assert _result(client, "project.status", asked)["name"] == "Brain 6, left"
+    assert [(entry["name"], Path(entry["folder"]).name) for entry in _recent(client)] == [
+        ("Brain 6, left", "project")
+    ]
+
+
 class TestSettings:
     @pytest.fixture
     def server(self, home: Path) -> BelljarServer:

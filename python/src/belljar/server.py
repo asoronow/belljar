@@ -580,6 +580,7 @@ class BelljarServer:
         self.register_control("project.status", lambda params: _project_status(params, self.config))
         self.register_control("project.set_order", _project_set_order)
         self.register_control("project.set_settings", _project_set_settings)
+        self.register_control("project.rename", self._project_rename)
         self.register_control("project.set_detection_images", _project_set_detection_images)
         self.register_control("project.check", _project_check)
         self.register_control("review.detections.get", _review_detections_get)
@@ -1530,6 +1531,30 @@ class BelljarServer:
 
         return run
 
+    def _project_rename(self, params: Any) -> dict[str, str]:
+        """Give a project another name (``project.rename``).
+
+        The name is what the project is shown by. No folder and no file is
+        renamed, no output is named by it, and no step has anything to do
+        again. Two projects may have the same name. The recent projects
+        list the project by its new name.
+
+        Returns:
+            ``{"folder": str, "name": str}``: the name as it is kept,
+            without the spaces around it.
+
+        Raises:
+            InvalidParams: If the folder holds no project the server can
+                read, or the name is empty or longer than 100 characters.
+        """
+        request = _project_request(_ProjectRenameParams, "project.rename", params)
+        with _project_errors():
+            project = Project.open(request.folder)
+            project.set_name(request.name)
+        renamed = {"folder": str(project.folder), "name": project.state.name}
+        _remember(self.config.home_dir, renamed)
+        return renamed
+
     def _projects_recent(self, params: Any = None) -> dict[str, Any]:
         """List the projects opened or made through this server (``projects.recent``).
 
@@ -2060,7 +2085,9 @@ class _ProjectCreateParams(_ProjectParams):
         detection_images: A folder or the images the cells are detected in,
             one for each of ``images``, as absolute paths. None unless
             given: the cells are then detected in ``images`` themselves.
-        name: Name of the project. The name of the folder unless given.
+        name: Name of the project, 1 to 100 characters once the spaces
+            around it are left out. It is shown and names no file. The name
+            of the folder unless given.
         settings: Settings of the project, as
             `belljar.io.project.ProjectSettings` describes them. The
             defaults unless given.
@@ -2109,7 +2136,8 @@ class _ProjectImportLegacyParams(_ProjectParams):
             "detection_images": str, "max": str, "sharpened": str,
             "alignment": str, "detections": str, "counts": str}``, of which
             only ``images`` is required.
-        name: Name of the project. The name of the folder unless given.
+        name: Name of the project, as ``project.create`` takes it. The
+            name of the folder unless given.
         settings: Settings of the project, as
             `belljar.io.project.ProjectSettings` describes them. The
             defaults unless given.
@@ -2151,6 +2179,17 @@ class _ProjectSetOrderParams(_ProjectParams):
     """
 
     order: list[str]
+
+
+class _ProjectRenameParams(_ProjectParams):
+    """Params of ``project.rename``.
+
+    Attributes:
+        name: The new name, 1 to 100 characters once the spaces around it
+            are left out. Required.
+    """
+
+    name: str
 
 
 class _ProjectSetSettingsParams(_ProjectParams):

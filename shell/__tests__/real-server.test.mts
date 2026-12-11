@@ -211,6 +211,17 @@ test("a build that fails tells the error of the server for the section, and one 
   assert.deepEqual(failureOf(unknown), ["failed", -32602, "the project has no section 'nothing'"]);
 });
 
+test("a project is given another name, and listed by it in the folder it had", async () => {
+  const renamed = await shell.api.invoke("project.rename", { folder, name: "  Left hemispheres " });
+  const empty = await shell.api.invoke("project.rename", { folder, name: " " });
+
+  assert.deepEqual(renamed, { ok: true, result: { folder, name: "Left hemispheres" } });
+  assert.deepEqual(failureOf(empty), ["failed", -32602, "A project name has 1 to 100 characters"]);
+  assert.equal(parseStatus(resultOf(await shell.api.invoke("project.status", { folder }), "project.status"))?.name, "Left hemispheres");
+  const recent = parseRecent(resultOf(await shell.api.invoke("projects.recent"), "projects.recent"));
+  assert.deepEqual(recent?.map((project) => [project.folder, project.name]), [[folder, "Left hemispheres"]]);
+});
+
 test("a project that is forgotten is listed no more", async () => {
   assert.deepEqual(await shell.api.invoke("projects.forget", { folder }), { ok: true, result: { forgotten: true } });
 

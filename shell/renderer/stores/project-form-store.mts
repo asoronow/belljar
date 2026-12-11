@@ -12,6 +12,7 @@ import {
   importingText,
   notImportedOf,
   redoOf,
+  renameOf,
   type LegacyFolders,
   type NewProjectForm,
   type NotImported,
@@ -160,9 +161,11 @@ export function createProjectFormStore(shell: Pick<ShellApi, "invoke" | "run">, 
         return;
       }
       const { folder, settings, detection_images: detection } = params;
+      const name = original === null ? null : renameOf(original, form);
       set({ saving: true, failure: null });
-      // The settings go first: the detection images are judged by the multichannel setting.
-      const settled = await shell.invoke("project.set_settings", { folder, settings });
+      const named = name === null ? null : await shell.invoke("project.rename", { folder, name });
+      // The settings go before the images: the detection images are judged by the multichannel setting.
+      const settled = named !== null && !named.ok ? named : await shell.invoke("project.set_settings", { folder, settings });
       const outcome = settled.ok && detection !== undefined ? await shell.invoke("project.set_detection_images", { folder, detection_images: detection }) : settled;
       set({ saving: false });
       if (outcome.ok) {
