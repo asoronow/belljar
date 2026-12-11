@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from belljar.io.atomic import write_json
+from belljar.io.painted_masks import painted_mask_path
 from belljar.io.project import Project, ProjectError
 from belljar.types import ADULT_POSITION_ATLAS, PositionAtlas, SliceAlignment
 
@@ -129,7 +130,10 @@ def _named(review: dict[str, Any] | None, mark: str) -> set[str]:
 
 
 def _answer(
-    alignments: list[SliceAlignment], atlas: PositionAtlas, review: dict[str, Any] | None
+    project: Project,
+    alignments: list[SliceAlignment],
+    atlas: PositionAtlas,
+    review: dict[str, Any] | None,
 ) -> dict[str, Any]:
     edited = _named(review, "edited")
     accepted = _named(review, "accepted") | edited
@@ -146,6 +150,7 @@ def _answer(
                 "tilt_model": alignment.tilt_model,
                 "source": "edited" if alignment.section_name in edited else "estimated",
                 "accepted": alignment.section_name in accepted,
+                "masked": painted_mask_path(project, alignment.section_name).is_file(),
             }
             for alignment in alignments
         ],
@@ -285,8 +290,9 @@ def get_positions(project: Project) -> dict[str, Any]:
         slice it shows (``"A"`` all of it, ``"C"`` the cerebrum, ``"NC"`` all
         but the cerebrum), the hemisphere and
         tilt model its position is stated in, and whether it was
-        ``"estimated"`` or ``"edited"`` and whether a review ``accepted``
-        it; ``ap_range``, the first and last
+        ``"estimated"`` or ``"edited"``, whether a review ``accepted``
+        it and whether it is ``masked``, a painted mask being saved for it;
+        ``ap_range``, the first and last
         plane of the atlas the positions count that hold the brain;
         ``angle_range``; and ``reviewed``, whether positions were ever saved
         from a review.
@@ -295,7 +301,7 @@ def get_positions(project: Project) -> dict[str, Any]:
         ProjectError: If there are no estimates, or they cannot be read.
     """
     alignments, atlas = _read(project)
-    return _answer(alignments, atlas, _review(project))
+    return _answer(project, alignments, atlas, _review(project))
 
 
 def set_positions(project: Project, positions: list[SectionPosition]) -> dict[str, Any]:
@@ -364,7 +370,7 @@ def set_positions(project: Project, positions: list[SectionPosition]) -> dict[st
     }
     write_json(_review_file(project), review)
     project.record("positions", sections=len(positions), edited=len(edited))
-    return _answer(alignments, atlas, review)
+    return _answer(project, alignments, atlas, review)
 
 
 def repredict_positions(project: Project) -> dict[str, Any]:
@@ -420,6 +426,6 @@ def repredict_positions(project: Project) -> dict[str, Any]:
         )
         project.record("positions", repredicted=len(moved))
     return {
-        **_answer(alignments, atlas, review),
+        **_answer(project, alignments, atlas, review),
         "repredicted": [alignment.section_name for alignment in moved],
     }

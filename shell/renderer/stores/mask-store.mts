@@ -4,10 +4,10 @@ import type { ShellApi } from "../../api.mjs";
 import { failureSentence } from "../failure.mjs";
 import { BRUSH, NO_STROKES, begun, extended, isFull, parseMask, strokesParam, undone, type MaskLimits, type MaskPoint, type Stroke } from "../mask-model.mjs";
 
-const NOT_READ = "The masks could not be read";
+const NOT_READ = "The mask could not be read";
 const NOT_SAVED = "The mask could not be saved";
 
-/** The mask of each section that has one, by the name of the section. */
+/** The mask of each section whose mask was read, by the name of the section. */
 export type Masks = Readonly<Record<string, readonly Stroke[]>>;
 
 /** The masks painted on the atlas slices of the sections of one project, and the brush they are painted with. */
@@ -27,8 +27,10 @@ export interface MaskState {
   readonly saving: boolean;
   /** Why the masks could not be read or saved, in a sentence; null when they could. */
   readonly failure: string | null;
-  /** Read the masks of the sections of a project. */
-  open(folder: string, sections: readonly string[]): Promise<void>;
+  /** Hold the masks of a project; none is read until its section is shown. */
+  open(folder: string): void;
+  /** Read the mask of a section of the project, unless it is held or being read. */
+  show(section: string): Promise<void>;
   /** Let go of the masks: answers still under way are dropped. */
   close(): void;
   /** Have the pointer paint on the slice, or not. */
@@ -89,11 +91,13 @@ const CLOSED = { folder: null, saved: {}, now: {}, limits: null, tool: false, sa
  */
 export function createMaskStore(shell: Pick<ShellApi, "invoke">): MaskStore {
   let asked = 0;
+  const reading = new Set<string>();
 
   return createStore<MaskState>()((set, get) => {
     function change(section: string, changed: (strokes: readonly Stroke[], limits: MaskLimits) => readonly Stroke[]): void {
       const { now, limits, saving } = get();
-      if (limits === null || saving) {
+      // A mask that was not read is not painted on: its saved strokes would be lost.
+      if (limits === null || saving || !(section in now)) {
         return;
       }
       const before = maskOf(now, section);
@@ -106,29 +110,33 @@ export function createMaskStore(shell: Pick<ShellApi, "invoke">): MaskStore {
     return {
       ...CLOSED,
       brushUm: BRUSH.start,
-      async open(folder, sections) {
-        const asking = ++asked;
+      open(folder) {
+        asked += 1;
+        reading.clear();
         set({ ...CLOSED, folder });
-        const outcomes = await Promise.all(sections.map((section) => shell.invoke("review.mask.get", { project: folder, section })));
+      },
+      async show(section) {
+        const { folder, now } = get();
+        if (folder === null || section in now || reading.has(section)) {
+          return;
+        }
+        const asking = asked;
+        reading.add(section);
+        const outcome = await shell.invoke("review.mask.get", { project: folder, section });
         if (asking !== asked) {
           return;
         }
-        const masks: Record<string, readonly Stroke[]> = {};
-        let limits: MaskLimits | null = null;
-        for (const [index, outcome] of outcomes.entries()) {
-          const section = sections[index];
-          const mask = outcome.ok ? parseMask(outcome.result) : null;
-          if (mask === null || section === undefined) {
-            set({ failure: outcome.ok ? NOT_READ : failureSentence(outcome.error, NOT_READ) });
-            return;
-          }
-          masks[section] = mask.strokes;
-          limits = mask.limits;
+        reading.delete(section);
+        const mask = outcome.ok ? parseMask(outcome.result) : null;
+        if (mask === null) {
+          set({ failure: outcome.ok ? NOT_READ : failureSentence(outcome.error, NOT_READ) });
+          return;
         }
-        set({ saved: masks, now: masks, limits });
+        set({ saved: { ...get().saved, [section]: mask.strokes }, now: { ...get().now, [section]: mask.strokes }, limits: mask.limits });
       },
       close() {
         asked += 1;
+        reading.clear();
         set(CLOSED);
       },
       setTool(on) {

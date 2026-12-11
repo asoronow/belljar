@@ -38,6 +38,8 @@ export interface Position {
   readonly edited: boolean;
   /** Whether a review accepted the position, as estimated or as corrected. */
   readonly accepted: boolean;
+  /** Whether a painted mask was saved for the section when the positions were read. */
+  readonly masked: boolean;
 }
 
 /** The least and the most a value can be. */
@@ -108,7 +110,7 @@ export function parsePositions(result: unknown): Positions | null {
     ) {
       return null;
     }
-    sections.push({ section, ap, angleX, angleY, linked, region, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true });
+    sections.push({ section, ap, angleX, angleY, linked, region, hemisphere, tiltModel, edited: row["source"] === "edited", accepted: row["accepted"] === true, masked: row["masked"] === true });
   }
   return { sections, apRange, angleRange };
 }

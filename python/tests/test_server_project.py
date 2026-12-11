@@ -443,6 +443,10 @@ def test_a_painted_mask_is_kept_per_section_and_its_section_is_aligned_again(
     def due() -> dict[str, list[str]]:
         return _result(client, "project.status", {"folder": str(folder)})["due"]
 
+    def masked() -> list[str]:
+        positions = _result(client, "review.positions.get", {"folder": str(folder)})
+        return [row["section"] for row in positions["sections"] if row["masked"]]
+
     due_before = due()
 
     answered = _result(client, "review.mask.set", {**asked, "strokes": strokes})
@@ -451,8 +455,10 @@ def test_a_painted_mask_is_kept_per_section_and_its_section_is_aligned_again(
     assert answered == _result(client, "review.mask.get", asked)
     assert _result(client, "review.mask.get", {**asked, "section": "s2"})["strokes"] == []
     assert (due_before, due()) == ({}, {"align": ["s1"]})
+    assert masked() == ["s1"]
     assert _result(client, "review.mask.set", {**asked, "strokes": []})["strokes"] == []
     assert due() == {}
+    assert masked() == []
 
 
 def test_the_spacing_of_the_sections_keeps_predicted_positions_off_the_front(

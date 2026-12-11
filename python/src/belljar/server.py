@@ -2781,13 +2781,14 @@ def _positions_get(params: Any) -> dict[str, Any]:
         ``{"sections": [{"section": str, "ap": number, "angle_x": number,
         "angle_y": number, "angles_linked": bool, "region": "A" | "C" |
         "NC", "hemisphere": "W" | "L" | "R", "tilt_model": "rotation" |
-        "linear", "source": "estimated" | "edited", "accepted": bool}],
-        "ap_range": [number, number], "angle_range": [number, number],
-        "reviewed": bool}``. ``ap`` is a plane and the angles are degrees,
-        as ``view.atlas_slice`` takes them; ``region`` is what of the slice
-        the section shows: all of it, the cerebrum alone, or all but the
-        cerebrum; ``ap_range`` is the first and last plane that hold the
-        brain.
+        "linear", "source": "estimated" | "edited", "accepted": bool,
+        "masked": bool}], "ap_range": [number, number], "angle_range":
+        [number, number], "reviewed": bool}``. ``ap`` is a plane and the
+        angles are degrees, as ``view.atlas_slice`` takes them; ``region``
+        is what of the slice the section shows: all of it, the cerebrum
+        alone, or all but the cerebrum; ``masked`` is whether a painted mask
+        is saved for the section, as ``review.mask.get`` gives it;
+        ``ap_range`` is the first and last plane that hold the brain.
 
     Raises:
         InvalidParams: If the project cannot be read or has no estimates.
