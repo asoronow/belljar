@@ -8,14 +8,15 @@ project.json     the state: name, settings, sections in order, status of each st
 history.jsonl    one JSON line per change, appended and never rewritten
 max/  sharpened_detection/  detections/  estimates/  annotations/  review/  counts/  logs/
 tiles/           what the window shows of each section, in a folder named by its stem
+max_detection/  tiles_detection/   the same two of the detection images, made when first needed
 ```
 
 ``project.json`` is replaced whole on every change: the new content is
-written to a file of its own beside it, named ``.project.json.<process>.<random>.tmp``,
-flushed to the disk, and moved into place, and the folder is flushed after
-it where the platform can, so a reader finds the state before the change or
-after it, and so does a restart after a power cut. It holds one section per line. A process that is
-killed while it writes can leave such a file behind, which nothing reads.
+written beside it as ``project.json.part``, flushed to the disk, and moved
+into place, so a reader finds the state before the change or after it, and
+so does a restart after a power cut. It holds one section per line. A
+process that is killed while it writes can leave the part file behind, which
+nothing reads.
 
 The state is written first and its line of the history after it. The
 history is a log for people and nothing reads it back: a process that is
