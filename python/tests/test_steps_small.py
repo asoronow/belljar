@@ -233,55 +233,32 @@ def brightfield_image() -> NDArray[np.uint8]:
     return _section_on_slide(slide=235, tissue=90)
 
 
-def _write_ome(path: Path, pixels: NDArray[np.uint8], **channel: object) -> None:
-    tiff.imwrite(path, pixels, ome=True, metadata={"axes": "YX", "Channel": channel})
-
-
 class TestDecide:
-    def test_pixels_alone(self, tmp_path: Path, brightfield_image: NDArray[np.uint8]) -> None:
+    def test_pixels_decide_without_a_user_setting(
+        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
+    ) -> None:
         cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
 
         decision = decide(tmp_path / "section.png")
 
-        assert decision.polarity is Polarity.BRIGHTFIELD
-        assert decision.source == "pixels"
-        assert decision.metadata is None
-        assert decision.pixels is Polarity.BRIGHTFIELD
-        assert not decision.conflict
-        assert decision.note == (
-            "format carries no imaging-mode tags; 100% of the image border is in the bright class"
-        )
-
-    def test_pixels_win_over_stale_metadata_and_the_conflict_is_flagged(
-        self, tmp_path: Path, brightfield_image: NDArray[np.uint8]
-    ) -> None:
-        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Fluorescence")
-
-        decision = decide(tmp_path / "section.ome.tif")
-
-        assert decision.polarity is Polarity.BRIGHTFIELD
-        assert decision.source == "pixels"
-        assert decision.metadata is Polarity.FLUORESCENCE
-        assert decision.pixels is Polarity.BRIGHTFIELD
-        assert decision.conflict
-        assert decision.note == (
-            "metadata says fluorescence (OME ContrastMethod=Fluorescence) but the image looks "
-            "like brightfield (100% of the image border is in the bright class)"
-        )
+        assert decision.to_dict() == {
+            "polarity": "brightfield",
+            "source": "pixels",
+            "pixels": "brightfield",
+            "confidence": 1.0,
+        }
 
     @pytest.mark.parametrize("user", [Polarity.FLUORESCENCE, "fluorescence"])
-    def test_user_setting_overrides_metadata_and_pixels(
+    def test_user_setting_overrides_the_pixels(
         self, tmp_path: Path, brightfield_image: NDArray[np.uint8], user: Polarity | str
     ) -> None:
-        _write_ome(tmp_path / "section.ome.tif", brightfield_image, ContrastMethod="Brightfield")
+        cv2.imwrite(str(tmp_path / "section.png"), brightfield_image)
 
-        decision = decide(tmp_path / "section.ome.tif", user=user)
+        decision = decide(tmp_path / "section.png", user=user)
 
         assert decision.polarity is Polarity.FLUORESCENCE
         assert decision.source == "user"
-        assert decision.metadata is Polarity.BRIGHTFIELD
         assert decision.pixels is Polarity.BRIGHTFIELD
-        assert not decision.conflict
 
 
 class TestToBrightTissue:

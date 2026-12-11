@@ -2,33 +2,23 @@
 
 Every stage that looks at a section assumes that bright means more cell bodies,
 as in a fluorescence image. A brightfield image has it the other way round and
-must be inverted first. This module decides which kind an image is, from two
-pieces of evidence:
-
-    metadata    The imaging mode an OME-TIFF records for its channels, a
-                fluorophore or wavelength on a channel, or a fluorophore or
-                stain named in a channel name or in the file's free text.
-    pixels      The brightness class that fills the image border is the slide,
-                and a bright slide means brightfield.
-
-An explicit user setting always wins. Otherwise the pixels decide, and a
-disagreement with the metadata is reported, because exported images often
-carry stale tags.
+is inverted first. A user setting decides which kind an image is; without one
+the pixels do: the brightness class that fills the image border is the slide,
+and a bright slide means brightfield.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import cv2
 import numpy as np
 
 from belljar.io.formats import is_tiff
-from belljar.io.tiff_files import read_tiff_page, tiff_metadata
+from belljar.io.tiff_files import read_tiff_page, tiff_header
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -36,44 +26,19 @@ if TYPE_CHECKING:
 __all__ = [
     "DecisionSource",
     "ImageDecodeError",
-    "MetadataEvidence",
     "PixelEvidence",
     "Polarity",
     "PolarityDecision",
     "decide",
-    "from_metadata",
     "from_pixels",
     "load_image",
     "to_bright_tissue",
     "to_grey_uint8",
 ]
 
-DecisionSource = Literal["user", "pixels", "metadata_and_pixels"]
+DecisionSource = Literal["user", "pixels"]
 
 _BIGTIFF_SUFFIX = ".btf"
-
-_OME_MODE_ATTRIBUTES = re.compile(r'(ContrastMethod|IlluminationType|AcquisitionMode)="([^"]+)"')
-_OME_FLUOROPHORE_ATTRIBUTES = re.compile(r'(Fluor|EmissionWavelength|ExcitationWavelength)="')
-_OME_CHANNEL_NAMES = re.compile(r'Channel[^>]*Name="([^"]+)"')
-# Names are delimited by letters rather than by \b, which would treat the underscore and digits
-# of "DAPI_1" or "Alexa594" as part of the word. Fluorescent proteins carry prefixes (eGFP, mRFP,
-# sfGFP), so only the end of their names is anchored.
-_FLUOROPHORE_NAMES = re.compile(
-    r"(?:(?<![a-z])(?:dapi|hoechst|tdtomato|mcherry|cy[357]|alexa(?:[ _-]?fluor)?|fitc|tritc"
-    r"|af\d{3})|gfp|yfp|rfp)(?![a-z])",
-    re.IGNORECASE,
-)
-_BRIGHTFIELD_STAINS = re.compile(
-    r"(?<![a-z])(?:bright[ -]?field|nissl|cresyl|h&e|ha?ematoxylin|dab|thionin|transmitted)"
-    r"(?![a-z])",
-    re.IGNORECASE,
-)
-_LASER_LINES = "405|488|555|561|568|594|640|647"
-_LASER_LINE_IN_CHANNEL_NAME = re.compile(rf"(?<![\d.])(?:{_LASER_LINES})(?![\d.])")
-_LASER_LINE_WITH_UNIT = re.compile(rf"(?<![\d.])(?:{_LASER_LINES})\s?nm(?![a-z])", re.IGNORECASE)
-_IMAGEJ_TEXT_FIELDS = ("Info", "Labels")
-_FLUORESCENCE_MODES = ("fluor", "confocal", "photon")
-_BRIGHTFIELD_MODES = ("bright", "transmitted")
 
 _ANALYSIS_MAX_SIDE = 800
 _ANALYSIS_BLUR_SIGMA = 2.0
@@ -91,19 +56,6 @@ class Polarity(str, Enum):
 
     FLUORESCENCE = "fluorescence"
     BRIGHTFIELD = "brightfield"
-
-
-@dataclass(frozen=True)
-class MetadataEvidence:
-    """What a file's metadata says about its polarity.
-
-    Attributes:
-        polarity: The polarity the metadata states, or None when it states none.
-        reason: The tag or name the reading rests on, or why there is none.
-    """
-
-    polarity: Polarity | None
-    reason: str
 
 
 @dataclass(frozen=True)
@@ -128,122 +80,28 @@ class PolarityDecision:
 
     Attributes:
         polarity: The polarity to use.
-        source: Which evidence settled it: ``"user"`` for a user setting,
-            ``"pixels"`` when the metadata is silent or disagrees, and
-            ``"metadata_and_pixels"`` when the two agree.
-        metadata: The polarity read from the metadata, or None.
+        source: What settled it: ``"user"`` for a user setting, ``"pixels"``
+            otherwise.
         pixels: The polarity read from the pixels.
         confidence: Confidence of the pixel reading, from 0 to 1. It describes
             ``pixels`` only, not ``polarity``: a user setting overrides even a
             confident pixel reading, and a section that fills the frame gives a
             confident reading that is wrong.
-        conflict: Whether the metadata and the pixels disagree while the pixels
-            decide. Never set when a user setting decides.
-        note: The reasons behind both readings; empty when a user setting decides.
     """
 
     polarity: Polarity
     source: DecisionSource
-    metadata: Polarity | None
     pixels: Polarity
     confidence: float
-    conflict: bool
-    note: str
 
-    def to_dict(self) -> dict[str, str | float | bool | None]:
+    def to_dict(self) -> dict[str, str | float]:
         """Return the decision as plain JSON-serialisable values keyed by field name."""
         return {
             "polarity": self.polarity.value,
             "source": self.source,
-            "metadata": None if self.metadata is None else self.metadata.value,
             "pixels": self.pixels.value,
             "confidence": self.confidence,
-            "conflict": self.conflict,
-            "note": self.note,
         }
-
-
-def from_metadata(path: Path | str) -> MetadataEvidence:
-    """Read the polarity a file's metadata states.
-
-    Only TIFF files carry anything usable. The first of these that applies
-    decides: an OME ``ContrastMethod``, ``IlluminationType`` or
-    ``AcquisitionMode`` naming a fluorescence or a transmitted-light mode; a
-    fluorophore or an excitation or emission wavelength on an OME channel; a
-    fluorophore name or a laser line, then a brightfield stain name, in the
-    metadata text.
-
-    The metadata text is the OME channel names and the file's free text: the
-    ImageJ ``Info`` and ``Labels`` fields, and the image description unless it
-    is the OME or ImageJ header. Header fields hold image sizes, value ranges
-    and pixel spacings that read like laser lines, so they are never searched,
-    and a bare laser line counts only in a channel name; in free text it must
-    be followed by ``nm``.
-
-    Reading never fails: a file whose tags cannot be parsed states no polarity,
-    and the reason names the error.
-
-    Args:
-        path: Image file.
-
-    Returns:
-        The stated polarity with the tag it rests on, or a None polarity with
-        the reason the file states none.
-    """
-    path = Path(path)
-    if not _is_tiff_like(path):
-        return MetadataEvidence(None, "format carries no imaging-mode tags")
-    # A damaged or mislabelled file fails inside the TIFF parser with its own error, with struct,
-    # OS, key or value errors, and none of them may keep the pixels from deciding.
-    try:
-        return _from_tiff_tags(path)
-    except Exception as error:
-        return MetadataEvidence(None, f"metadata unreadable: {type(error).__name__}")
-
-
-def _from_tiff_tags(path: Path) -> MetadataEvidence:
-    stated = tiff_metadata(path)
-    ome = stated.ome
-    free_text = _imagej_text(stated.imagej)
-    if stated.description is not None:
-        free_text.append(stated.description)
-    photometric = stated.photometric
-    samples_per_pixel = stated.samples_per_pixel
-
-    for attribute, value in _OME_MODE_ATTRIBUTES.findall(ome):
-        mode = value.lower()
-        if any(word in mode for word in _FLUORESCENCE_MODES):
-            return MetadataEvidence(Polarity.FLUORESCENCE, f"OME {attribute}={value}")
-        if any(word in mode for word in _BRIGHTFIELD_MODES):
-            return MetadataEvidence(Polarity.BRIGHTFIELD, f"OME {attribute}={value}")
-    if _OME_FLUOROPHORE_ATTRIBUTES.search(ome):
-        return MetadataEvidence(
-            Polarity.FLUORESCENCE, "OME channel has a fluorophore or wavelength"
-        )
-
-    channel_names = "\n".join(_OME_CHANNEL_NAMES.findall(ome))
-    text = "\n".join([channel_names, *free_text])
-    fluorophore = _FLUOROPHORE_NAMES.search(text)
-    if fluorophore:
-        return MetadataEvidence(
-            Polarity.FLUORESCENCE, f"metadata text names a fluorophore ({fluorophore.group(0)})"
-        )
-    laser_line = _LASER_LINE_IN_CHANNEL_NAME.search(channel_names) or _LASER_LINE_WITH_UNIT.search(
-        text
-    )
-    if laser_line:
-        return MetadataEvidence(
-            Polarity.FLUORESCENCE, f"metadata text names a laser line ({laser_line.group(0)})"
-        )
-    stain = _BRIGHTFIELD_STAINS.search(text)
-    if stain:
-        return MetadataEvidence(
-            Polarity.BRIGHTFIELD, f"metadata text names a brightfield stain ({stain.group(0)})"
-        )
-
-    if photometric == "RGB" and samples_per_pixel >= 3:
-        return MetadataEvidence(None, "RGB TIFF, mode not stated")
-    return MetadataEvidence(None, f"TIFF PhotometricInterpretation={photometric}, mode not stated")
 
 
 def from_pixels(image: NDArray) -> PixelEvidence:
@@ -255,8 +113,7 @@ def from_pixels(image: NDArray) -> PixelEvidence:
 
     A section that fills the frame and touches all four edges puts tissue on
     the border instead, and reads as the opposite polarity with high
-    confidence. A conflict with the metadata in which the pixel confidence is
-    high is that case.
+    confidence.
 
     An image of one flat level has no border class to speak of. It keeps the
     polarity the rule gives it, fluorescence when it is all zero and
@@ -398,7 +255,7 @@ def load_image(path: Path | str) -> NDArray:
 
     try:
         values = read_tiff_page(path)
-        min_is_white = tiff_metadata(path).min_is_white
+        min_is_white = tiff_header(path).min_is_white
     except Exception as error:
         raise ImageDecodeError(
             f"TIFF file could not be decoded: {path} ({type(error).__name__}: {error})"
@@ -421,22 +278,14 @@ def decide(
     image: NDArray | None = None,
     user: Polarity | str | None = None,
 ) -> PolarityDecision:
-    """Decide the polarity to use for an image.
-
-    A user setting wins outright. Without one the pixels decide; the metadata
-    either agrees, says nothing, or disagrees, in which case the conflict is
-    flagged and explained in the note.
+    """Decide the polarity to use for an image: the user's when one is set, else the pixels'.
 
     Args:
-        path: Image file; its metadata is always read.
-        image: The image's pixels when already loaded; read from ``path`` with
-            :func:`load_image` when omitted. They must be as :func:`load_image`
-            returns them, with the values of a MinIsWhite TIFF already flipped:
-            the stored values of such a file read as the opposite polarity.
-        user: Polarity set by the user, as a :class:`Polarity` or its value.
-
-    Returns:
-        The polarity to use together with both readings.
+        path: Image file, read when ``image`` is omitted.
+        image: The image's pixels when already loaded, as `load_image`
+            returns them: the stored values of a MinIsWhite TIFF read as the
+            opposite polarity.
+        user: Polarity set by the user, as a `Polarity` or its value.
 
     Raises:
         FileNotFoundError: If ``image`` is omitted and there is no file at ``path``.
@@ -447,41 +296,12 @@ def decide(
     chosen = _as_polarity(user) if user else None
     if image is None:
         image = load_image(path)
-    metadata = from_metadata(path)
     pixels = from_pixels(image)
-    stated = metadata.polarity
-
-    if chosen is not None:
-        return PolarityDecision(
-            polarity=chosen,
-            source="user",
-            metadata=stated,
-            pixels=pixels.polarity,
-            confidence=pixels.confidence,
-            conflict=False,
-            note="",
-        )
-
-    source: DecisionSource
-    if stated is not None and stated is not pixels.polarity:
-        conflict = True
-        source = "pixels"
-        note = (
-            f"metadata says {stated.value} ({metadata.reason}) "
-            f"but the image looks like {pixels.polarity.value} ({pixels.reason})"
-        )
-    else:
-        conflict = False
-        source = "pixels" if stated is None else "metadata_and_pixels"
-        note = f"{metadata.reason}; {pixels.reason}"
     return PolarityDecision(
-        polarity=pixels.polarity,
-        source=source,
-        metadata=stated,
+        polarity=pixels.polarity if chosen is None else chosen,
+        source="pixels" if chosen is None else "user",
         pixels=pixels.polarity,
         confidence=pixels.confidence,
-        conflict=conflict,
-        note=note,
     )
 
 
@@ -521,18 +341,6 @@ def _as_polarity(value: Polarity | str) -> Polarity:
     except ValueError:
         valid = ", ".join(repr(polarity.value) for polarity in Polarity)
         raise ValueError(f"unknown polarity {value!r}; the valid values are {valid}") from None
-
-
-def _imagej_text(imagej_metadata: dict[str, Any] | None) -> list[str]:
-    """The fields of ImageJ metadata that hold text written by a person or an acquisition."""
-    texts: list[str] = []
-    for field in _IMAGEJ_TEXT_FIELDS:
-        value = (imagej_metadata or {}).get(field)
-        if isinstance(value, str):
-            texts.append(value)
-        elif isinstance(value, (list, tuple)):
-            texts.extend(str(item) for item in value)
-    return texts
 
 
 def _is_tiff_like(path: Path) -> bool:
