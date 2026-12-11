@@ -49,8 +49,8 @@ filesystem on it: a mount that stalls holds up the requests behind them,
     the defaults when the server started. A file that could not be made
     sense of does not keep the server from starting: ``status`` says what was
     found and ``problem`` is a sentence fit to show, the defaults are in force
-    in its place, and the file is kept, under the name ``<path>.set-aside``,
-    when a new one is first written. :mod:`belljar.io.user_settings` describes
+    in its place, and the file is written over when a setting is next
+    changed. :mod:`belljar.io.user_settings` describes
     the file and says which sections of the configuration it keeps: those of
     the app, and not ``training`` or ``estimation.data_generation``. The
     settings of a project are not among these and go on counting for that

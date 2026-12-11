@@ -24,7 +24,6 @@ from belljar.io.label_files import (
 )
 from belljar.io.restricted_pickle import ForbiddenPickle, load_restricted
 from belljar.io.user_settings import (
-    LOCK_SUFFIX,
     SCHEMA_VERSION,
     SETTINGS_FILE,
     NotASetting,
@@ -186,12 +185,7 @@ def _write(home: Path, content: Any) -> bytes:
 
 
 def _names(home: Path) -> list[str]:
-    """What is in the home beside the lock, which stays once a change was made."""
-    return sorted(path.name for path in home.iterdir() if path != _lock_file(home))
-
-
-def _lock_file(home: Path) -> Path:
-    return home / (SETTINGS_FILE + LOCK_SUFFIX)
+    return sorted(path.name for path in home.iterdir())
 
 
 def _file(home: Path) -> Any:

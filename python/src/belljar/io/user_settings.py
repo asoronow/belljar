@@ -23,9 +23,9 @@ kept here. They are in its ``project.json`` and are the ones that count for
 that project.
 
 The file is written whole, flushed to the disk and moved into place, as
-``project.json`` is. It is never lost to a problem in reading it, and such a
-problem never keeps the server from starting: the defaults are used and
-:attr:`UserSettings.status` says what was found.
+``project.json`` is. A problem in reading it never keeps the server from
+starting: the defaults are used and :attr:`UserSettings.status` says what
+was found.
 
     ok             The file was read and every value in it is in force.
     missing        There is no file: nothing was ever set.
@@ -35,51 +35,30 @@ problem never keeps the server from starting: the defaults are used and
     invalid        The file was read, and some of its values are not settings of
                    this version or not values they take; the others are in force.
 
-Under every status but the first two, the file is kept under the name
-``settings.json.set-aside`` before a new one takes its place, so that what
-it held can still be looked at; a file that cannot be kept is not written
-over. It is kept as a second name of the file or as a copy, and stays in its
-place meanwhile: when the new file cannot be written, the old one is still
-there and the next try starts where this one did. A file kept earlier is
-never written over: the next ones are ``settings.json.set-aside.1``,
-``.2`` and so on. Only the file that was read is set aside. When another
-one has taken its place since, that one is read and the change made to what
-it holds.
-
-Two servers may run on one home. Each change is made under a lock on
-``settings.json.lock``, which the system releases when its holder ends: the
-file is read again, the change laid over what it holds now, and the whole
-checked and written, so that neither server drops what the other set.
+A file that could not be made sense of is written over by the next change;
+what it held is not kept. Each change reads the file again and is laid over
+what it holds then.
 """
 
 from __future__ import annotations
 
-import contextlib
 import copy
-import errno
-import itertools
 import json
 import logging
-import os
-import sys
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import ValidationError
 
 from belljar.config import BelljarConfig
-from belljar.io.atomic import file_token, write_durably
+from belljar.io.atomic import write_whole
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
 
-    from belljar.io.atomic import FileToken
-
 __all__ = [
-    "LOCK_SUFFIX",
     "SCHEMA_VERSION",
     "SETTINGS_FILE",
-    "SET_ASIDE_SUFFIX",
     "NotASetting",
     "SettingsError",
     "UserSettings",
@@ -89,8 +68,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 SETTINGS_FILE = "settings.json"
-SET_ASIDE_SUFFIX = ".set-aside"
-LOCK_SUFFIX = ".lock"
 SCHEMA_VERSION = 1
 
 SECTIONS = frozenset(
@@ -113,18 +90,11 @@ A section added to the configuration is kept only once it is named here.
 NOT_KEPT = (("estimation", "data_generation"),)
 """What lies inside a section that is kept and is not kept itself."""
 
-_TRIES = 5
-"""How often a change is made anew to a file that another writer keeps replacing."""
-
 Status = Literal["ok", "missing", "unreadable", "malformed", "newer_version", "invalid"]
 
 
 class SettingsError(OSError):
     """The settings cannot be written; the message is fit to show a user."""
-
-
-class _NotTheFileRead(Exception):
-    """Another file has taken the place of the one that was read."""
 
 
 class NotASetting(ValueError):
@@ -158,13 +128,10 @@ class UserSettings:
 
     def __init__(self, home_dir: Path, base: BelljarConfig) -> None:
         self.path = home_dir / SETTINGS_FILE
-        self.set_aside_path = self.path.with_name(self.path.name + SET_ASIDE_SUFFIX)
-        self.lock_path = self.path.with_name(self.path.name + LOCK_SUFFIX)
         self._base = _dump(base)
         self.values: dict[str, Any] = {}
         self.status: Status = "missing"
         self.problem: str | None = None
-        self._token: FileToken | None = None
         self._read()
 
     @property
@@ -258,16 +225,11 @@ class UserSettings:
         self.values = {}
         self.status = "missing"
         self.problem = None
-        self._token = None
         try:
-            with open(self.path, "rb") as file:
-                self._token = file_token(os.fstat(file.fileno()))
-                raw = file.read()
+            raw = self.path.read_bytes()
         except FileNotFoundError:
             return
         except OSError as error:
-            with contextlib.suppress(OSError):
-                self._token = file_token(os.stat(self.path))
             self._found("unreadable", f"The settings file cannot be read ({error})")
             return
         try:
@@ -304,144 +266,19 @@ class UserSettings:
 
     def _change(self, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         """Write what ``change`` makes of the values the file holds now."""
-        with self._locked():
-            # The lock keeps out a server, and not whoever else writes the file.
-            for _ in range(_TRIES):
-                self._read()
-                if self._write(change(self.values)):
-                    return
-        raise SettingsError(
-            "The settings cannot be written (the settings file keeps being changed)"
-        )
-
-    @contextlib.contextmanager
-    def _locked(self) -> Iterator[None]:
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            file = open(self.lock_path, "ab")  # noqa: SIM115
-        except OSError as error:
-            logger.warning("The settings cannot be written (%s)", error)
-            raise SettingsError(f"The settings cannot be written ({error})") from error
-        with file:
-            _lock(file)
-            try:
-                yield
-            finally:
-                _unlock(file)
-
-    def _write(self, values: dict[str, Any]) -> bool:
-        """Write the file; False, with nothing written, if it is not the file that was read."""
+        self._read()
+        values = change(self.values)
         content = {"schema_version": SCHEMA_VERSION, "values": values}
         encoded = (json.dumps(content, indent=2, allow_nan=False) + "\n").encode()
         try:
-            set_aside = self.status not in ("ok", "missing")
-            write_durably(self.path, encoded, before_placing=self._set_aside if set_aside else None)
-        except _NotTheFileRead:
-            return False
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            write_whole(self.path, encoded, durable=True)
         except OSError as error:
             logger.warning("The settings cannot be written (%s)", error)
             raise SettingsError(f"The settings cannot be written ({error})") from error
         self.values = values
         self.status = "ok"
         self.problem = None
-        return True
-
-    def _set_aside(self) -> None:
-        try:
-            current = file_token(os.stat(self.path))
-        except FileNotFoundError:
-            return
-        if current != self._token:
-            raise _NotTheFileRead
-        for number in itertools.count():
-            name = self.set_aside_path.name + (f".{number}" if number else "")
-            target = self.set_aside_path.with_name(name)
-            try:
-                _keep(self.path, target)
-            except FileNotFoundError:
-                return
-            except FileExistsError:
-                # An earlier try that could not finish has kept this file already.
-                if _same(self.path, target):
-                    return
-                continue
-            return
-
-
-def _same(path: Path, other: Path) -> bool:
-    """Whether two names are of one file, or of files that hold the same."""
-    try:
-        if os.path.samefile(path, other):
-            return True
-        return path.is_file() and other.is_file() and path.read_bytes() == other.read_bytes()
-    except OSError:
-        return False
-
-
-if sys.platform == "win32":
-    import msvcrt
-
-    def _lock(file: BinaryIO) -> None:
-        while True:
-            file.seek(0)
-            try:
-                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
-            except OSError as error:
-                # The call gives up after ten seconds of waiting for the holder.
-                if error.errno not in (errno.EACCES, errno.EDEADLK):
-                    raise
-            else:
-                return
-
-    def _unlock(file: BinaryIO) -> None:
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
-
-else:
-    import fcntl
-
-    def _lock(file: BinaryIO) -> None:
-        # A lock of the open file, so that two in one process keep each other out as two
-        # processes do.
-        fcntl.flock(file.fileno(), fcntl.LOCK_EX)
-
-    def _unlock(file: BinaryIO) -> None:
-        fcntl.flock(file.fileno(), fcntl.LOCK_UN)
-
-
-def _keep(source: Path, target: Path) -> None:
-    """Give what is at ``source`` the name ``target`` as well, and leave it where it is.
-
-    A file gets a second name, or a copy where the filesystem gives a file
-    one name only. What is not a file, such as a folder, can only be moved: a
-    new file could not take its place either.
-
-    Raises:
-        FileExistsError: If something has the name.
-        FileNotFoundError: If nothing is at ``source``.
-    """
-    try:
-        os.link(source, target)
-        return
-    except (FileExistsError, FileNotFoundError):
-        raise
-    except OSError:
-        pass
-    if os.path.lexists(target):
-        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
-    if not source.is_file():
-        os.rename(source, target)
-        return
-    content = source.read_bytes()
-    with open(target, "xb") as file:
-        try:
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-        except BaseException:
-            with contextlib.suppress(OSError):
-                target.unlink()
-            raise
 
 
 def merge(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
